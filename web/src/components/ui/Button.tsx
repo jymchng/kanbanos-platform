@@ -5,20 +5,21 @@ export type ButtonVariant = "default" | "primary" | "secondary" | "outline" | "g
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variantClasses: Record<ButtonVariant, string> = {
-  default: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500",
-  primary: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500",
-  secondary: "border border-slate-700 bg-slate-800 text-slate-100 hover:bg-slate-700",
-  outline: "border border-slate-700 bg-transparent text-slate-200 hover:bg-slate-800",
-  ghost: "border border-transparent text-slate-300 hover:bg-slate-800 hover:text-slate-100",
-  destructive: "border border-red-600 bg-red-600 text-white hover:bg-red-500",
-  danger: "border border-red-600 bg-red-600 text-white hover:bg-red-500",
+  default: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 hover:border-indigo-500",
+  primary: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 hover:border-indigo-500",
+  secondary: "border border-slate-700 bg-slate-900 text-slate-100 hover:border-slate-600 hover:bg-slate-950",
+  outline: "border border-slate-700 bg-transparent text-slate-200 hover:border-slate-600 hover:bg-slate-900",
+  ghost: "border border-transparent text-slate-300 hover:bg-slate-900 hover:text-slate-100",
+  // Destructive actions stay outline until deliberately engaged.
+  destructive: "border border-red-600 bg-transparent text-red-600 hover:bg-red-600 hover:text-white",
+  danger: "border border-red-600 bg-transparent text-red-600 hover:bg-red-600 hover:text-white",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: "h-8 px-2.5 text-xs",
-  md: "h-9 px-3.5 text-sm",
-  lg: "h-10 px-5 text-sm",
-  icon: "h-9 w-9 p-0",
+  sm: "h-7 px-2.5 text-[11px]",
+  md: "h-8 px-3 text-xs",
+  lg: "h-9 px-4 text-sm",
+  icon: "h-8 w-8 p-0",
 };
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
@@ -31,8 +32,8 @@ export function Button({ variant = "default", size = "md", className, type = "bu
     <button
       type={type}
       className={cn(
-        "inline-flex items-center justify-center gap-1.5 rounded-md font-medium transition-colors",
-        "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+        "inline-flex items-center justify-center gap-1.5 rounded font-medium tracking-wide transition-colors",
+        "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-1 focus-visible:ring-offset-slate-950",
         "disabled:cursor-not-allowed disabled:opacity-50",
         variantClasses[variant],
         sizeClasses[size],

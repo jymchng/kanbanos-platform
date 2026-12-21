@@ -162,13 +162,13 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           </div>
 
           {error ? (
-            <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+            <div className="rounded border border-red-700 bg-red-950 px-3 py-2 text-xs leading-5 text-red-300">
               {error}
             </div>
           ) : null}
 
           <div>
-            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">Title</p>
+            <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Title</p>
             {titleDraft === null ? (
               <button
                 type="button"
@@ -199,7 +199,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           </div>
 
           <div>
-            <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-500">Description</p>
+            <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Description</p>
             {descriptionDraft === null ? (
               <button
                 type="button"
@@ -232,19 +232,19 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
             )}
           </div>
 
-          <div className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
+          <div className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500">Due date</p>
+              <p className="text-[10px] uppercase tracking-wide text-slate-500">Due date</p>
               <p className="mt-0.5 text-slate-200">{formatDate(task.due_date) || "Not set"}</p>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500">Workflow</p>
+              <p className="text-[10px] uppercase tracking-wide text-slate-500">Workflow</p>
               <p className="mt-0.5 text-slate-200">
                 {task.workflow_key} · v{task.workflow_version ?? "?"}
               </p>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500">Assignees</p>
+              <p className="text-[10px] uppercase tracking-wide text-slate-500">Assignees</p>
               <div className="mt-1 flex flex-wrap gap-1.5">
                 {(task.assignee_ids ?? []).length === 0 ? (
                   <span className="text-xs text-slate-500">Unassigned</span>
@@ -265,7 +265,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               </div>
             </div>
             <div>
-              <p className="text-[11px] uppercase tracking-wide text-slate-500">Tags</p>
+              <p className="text-[10px] uppercase tracking-wide text-slate-500">Tags</p>
               <div className="mt-1 flex flex-wrap gap-1">
                 {(task.tags ?? []).length === 0 ? (
                   <span className="text-xs text-slate-500">None</span>
@@ -282,7 +282,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
           {attributes.length > 0 ? (
             <div>
-              <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">Attributes</p>
+              <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Attributes</p>
               <div className="divide-y divide-slate-800 rounded-md border border-slate-800">
                 {attributes.map(([key, value]) => (
                   <div key={key} className="flex items-start justify-between gap-3 px-3 py-1.5 text-xs">
@@ -297,7 +297,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           ) : null}
 
           <div>
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">Workflow actions</p>
+            <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Workflow actions</p>
             {transitionsQuery.isLoading ? (
               <Spinner className="h-4 w-4" />
             ) : (transitionsQuery.data ?? []).length === 0 ? (
@@ -321,7 +321,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           </div>
 
           <div>
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-500">Comments</p>
+            <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Comments</p>
             <div className="space-y-2">
               {(commentsQuery.data ?? []).map((comment) => (
                 <div key={comment.id} className="rounded-md border border-slate-800 bg-slate-900/70 px-3 py-2">

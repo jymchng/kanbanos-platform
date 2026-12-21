@@ -27,6 +27,39 @@ async function tryLoadTerminology(): Promise<void> {
   }
 }
 
+function DrawerStack() {
+  const drawers = [
+    { label: "A – F", open: false },
+    { label: "G – M", open: true },
+    { label: "N – Z", open: false },
+  ];
+  return (
+    <div aria-hidden className="relative mt-10 max-w-sm space-y-2.5">
+      {drawers.map((drawer) => (
+        <div
+          key={drawer.label}
+          className="relative border border-slate-700 bg-slate-900 px-3 py-3 shadow-sm"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <span className="label-holder">{drawer.label}</span>
+            <span className="h-2.5 w-12 rounded-full border border-slate-700 bg-slate-950 shadow-inner" />
+          </div>
+          {drawer.open ? (
+            <div className="relative mt-3 border border-slate-800 bg-slate-950 px-3 py-2">
+              <p className="font-mono text-[10px] uppercase tracking-label text-slate-500">
+                Record · 042 · in circulation
+              </p>
+              <p className="mt-1 text-xs leading-5 text-slate-400">
+                Boards, cards, entities, agents. Everything the org works on, filed in one place.
+              </p>
+            </div>
+          ) : null}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function LoginPage() {
   const navigate = useNavigate();
   const [tenantSlug, setTenantSlug] = useState("");
@@ -66,75 +99,102 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-950 px-4">
-      <div className="w-full max-w-sm">
-        <div className="mb-6 text-center">
-          <p className="text-xl font-semibold tracking-tight text-indigo-400">KanbanOS</p>
-          <p className="mt-1 text-xs text-slate-500">Configuration-driven work orchestration</p>
+    <div className="flex min-h-screen bg-slate-950">
+      <aside className="hidden w-[44%] max-w-xl flex-col justify-between border-r border-slate-800 px-10 py-8 md:flex">
+        <div>
+          <p className="font-mono text-[10px] uppercase tracking-label text-slate-500">Work catalogue · reading room</p>
+          <h1 className="mt-3 text-3xl font-bold tracking-tight text-slate-100">KanbanOS</h1>
+          <p className="mt-2 max-w-xs text-sm leading-6 text-slate-400">
+            Configuration-driven work orchestration. The hierarchy, the workflows and the words are yours to set.
+          </p>
+          <DrawerStack />
         </div>
-        <Card>
-          <CardHeader>
-            <CardTitle>Sign in</CardTitle>
-          </CardHeader>
-          <CardContent>
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-1.5">
-                <label htmlFor="tenant" className="block text-xs font-medium text-slate-400">
-                  Tenant slug
-                </label>
-                <Input
-                  id="tenant"
-                  value={tenantSlug}
-                  onChange={(e) => setTenantSlug(e.target.value)}
-                  placeholder="tenant slug"
-                  autoComplete="organization"
-                  autoFocus
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="username" className="block text-xs font-medium text-slate-400">
-                  Username
-                </label>
-                <Input
-                  id="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder="username"
-                  autoComplete="username"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label htmlFor="password" className="block text-xs font-medium text-slate-400">
-                  Password
-                </label>
-                <Input
-                  id="password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="password"
-                  autoComplete="current-password"
-                />
-              </div>
-              {error ? (
-                <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
-                  {error}
+        <p className="font-mono text-[10px] uppercase tracking-label text-slate-600">
+          Multi-tenant · self-hosted · MIT
+        </p>
+      </aside>
+
+      <main className="flex flex-1 items-center justify-center px-4 py-10">
+        <div className="w-full max-w-sm">
+          <div className="mb-6 md:hidden">
+            <p className="font-mono text-[10px] uppercase tracking-label text-slate-500">Work catalogue</p>
+            <p className="mt-1 text-xl font-bold tracking-tight text-slate-100">KanbanOS</p>
+            <p className="mt-1 text-xs text-slate-500">Configuration-driven work orchestration</p>
+          </div>
+
+          <Card>
+            <CardHeader className="flex items-center justify-between">
+              <CardTitle>Sign in</CardTitle>
+              <span className="font-mono text-[10px] uppercase tracking-label text-slate-500">Accession</span>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <label htmlFor="tenant" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
+                    Tenant slug
+                  </label>
+                  <Input
+                    id="tenant"
+                    value={tenantSlug}
+                    onChange={(e) => setTenantSlug(e.target.value)}
+                    placeholder="tenant slug"
+                    autoComplete="organization"
+                    autoFocus
+                  />
                 </div>
-              ) : null}
-              <Button type="submit" className="w-full" disabled={submitting}>
-                {submitting ? (
-                  <>
-                    <Spinner className="h-4 w-4" />
-                    Signing in
-                  </>
-                ) : (
-                  "Sign in"
-                )}
-              </Button>
-            </form>
-          </CardContent>
-        </Card>
-      </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="username" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
+                    Username
+                  </label>
+                  <Input
+                    id="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="username"
+                    autoComplete="username"
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <label htmlFor="password" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
+                    Password
+                  </label>
+                  <Input
+                    id="password"
+                    type="password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="password"
+                    autoComplete="current-password"
+                  />
+                </div>
+                {error ? (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2 rounded border border-red-700 bg-red-950 px-3 py-2 text-xs leading-5 text-red-300"
+                  >
+                    <span aria-hidden className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-red-600" />
+                    <span>{error}</span>
+                  </div>
+                ) : null}
+                <Button type="submit" className="w-full" disabled={submitting}>
+                  {submitting ? (
+                    <>
+                      <Spinner className="h-4 w-4" />
+                      Signing in
+                    </>
+                  ) : (
+                    "Sign in"
+                  )}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <p className="mt-4 text-center font-mono text-[10px] uppercase tracking-label text-slate-600">
+            KanbanOS · work catalogue
+          </p>
+        </div>
+      </main>
     </div>
   );
 }

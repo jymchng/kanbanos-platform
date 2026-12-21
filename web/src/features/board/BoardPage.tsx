@@ -62,18 +62,18 @@ function BoardColumnCard({ card, assigneeNames, onDragStart, onOpen, dragging }:
       onDragStart={(event) => onDragStart(event, card.id)}
       onClick={() => onOpen(card.id)}
       className={cn(
-        "cursor-grab rounded-lg border border-slate-800 bg-slate-900 p-3 transition-colors hover:border-indigo-700/60 active:cursor-grabbing",
+        "cursor-grab rounded border border-slate-800 bg-slate-900 p-3 shadow-sm transition-colors hover:border-slate-600 active:cursor-grabbing",
         dragging && "opacity-40",
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-slate-500">#{card.number}</span>
+      <div className="flex items-center justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5">
+        <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
         <div className="flex items-center gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
           {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
         </div>
       </div>
-      <p className="mt-2 line-clamp-3 text-sm text-slate-100">{card.title}</p>
+      <p className="mt-2 line-clamp-3 text-[13px] font-medium leading-5 text-slate-100">{card.title}</p>
       {(card.tags ?? []).length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1">
           {(card.tags ?? []).map((tag) => (
@@ -228,8 +228,8 @@ export default function BoardPage() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-4 py-3">
-        <h1 className="text-base font-semibold text-slate-100">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-slate-800 bg-slate-950 px-3 py-2.5 md:px-4">
+        <h1 className="min-w-0 truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">
           {snapshotQuery.data?.definition.name ?? terms.board}
         </h1>
         {snapshotQuery.data ? (
@@ -237,17 +237,18 @@ export default function BoardPage() {
             {snapshotQuery.data.total} {snapshotQuery.data.total === 1 ? "card" : "cards"}
           </Badge>
         ) : null}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Filter cards..."
-            className="w-56"
+            aria-label="Filter cards"
+            className="w-full sm:w-56"
           />
           <Select
             value={typeFilter}
             onChange={(event) => setTypeFilter(event.target.value)}
-            className="w-40"
+            className="min-w-0 flex-1 sm:w-40 sm:flex-none"
             aria-label="Filter by type"
           >
             <option value="all">All types</option>
@@ -257,7 +258,9 @@ export default function BoardPage() {
               </option>
             ))}
           </Select>
-          <Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>
+          <Button className="shrink-0" onClick={() => setCreateOpen(true)}>
+            New {terms.task}
+          </Button>
         </div>
       </div>
 
@@ -297,22 +300,24 @@ export default function BoardPage() {
                     event.preventDefault();
                     void handleDrop(column);
                   }}
-                  className="flex h-full w-72 flex-col rounded-lg border border-slate-800 bg-slate-900/40"
+              className="flex h-full w-[min(17rem,85vw)] shrink-0 flex-col rounded border border-slate-800 bg-slate-900/40 sm:w-72"
                 >
-                  <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2.5">
+                  <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
                     <span
-                      className="h-2.5 w-2.5 rounded-full"
+                      className="h-2 w-2 shrink-0 border border-slate-950"
                       style={column.column.color ? { backgroundColor: column.column.color } : undefined}
                     />
-                    <span className="truncate text-sm font-medium text-slate-200">{column.column.label}</span>
-                    <span className="text-xs text-slate-500">{column.cards.length}</span>
+                    <span className="truncate font-mono text-[10px] font-bold uppercase tracking-label text-slate-400">
+                      {column.column.label}
+                    </span>
+                    <span className="font-mono text-[10px] tabular-nums text-slate-500">{column.cards.length}</span>
                     {column.wip_limit !== null && column.wip_limit !== undefined ? (
                       <span
                         className={cn(
-                          "ml-auto rounded border px-1.5 py-0.5 text-[10px] font-medium",
+                          "ml-auto rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wide",
                           column.over_limit
-                            ? "border-red-800 bg-red-500/20 text-red-300"
-                            : "border-slate-700 bg-slate-800 text-slate-400",
+                            ? "border-red-700 bg-red-950 text-red-300"
+                            : "border-slate-700 bg-slate-900 text-slate-500",
                         )}
                       >
                         WIP {column.wip_usage}/{column.wip_limit}
@@ -347,10 +352,10 @@ export default function BoardPage() {
           onClick={() => setDropChoice(null)}
         >
           <div
-            className="w-72 rounded-lg border border-slate-700 bg-slate-900 p-4 shadow-xl"
+            className="w-[min(18rem,calc(100vw-2rem))] rounded border border-slate-700 bg-slate-900 p-4 shadow-xl"
             onClick={(event) => event.stopPropagation()}
           >
-            <p className="mb-3 text-sm font-medium text-slate-200">
+            <p className="mb-3 font-mono text-[10px] font-bold uppercase tracking-label text-slate-400">
               Move to {dropChoice.column.column.label}
             </p>
             <div className="flex flex-col gap-2">

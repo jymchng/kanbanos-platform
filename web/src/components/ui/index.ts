@@ -2,7 +2,7 @@ export { Badge, priorityVariant, stateVariant } from "./Badge";
 export type { BadgeProps, BadgeVariant } from "./Badge";
 export { Button } from "./Button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button";
-export { Card, CardContent, CardHeader, CardTitle } from "./Card";
+export { Card, CardContent, CardHeader, CardMeta, CardTitle } from "./Card";
 export { cn } from "./cn";
 export { Dialog } from "./Dialog";
 export type { DialogProps } from "./Dialog";

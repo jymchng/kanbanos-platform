@@ -97,21 +97,22 @@ export default function TaskListPage() {
   const openDrawer = (task: Task) => setDrawerTaskId(task.id);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-base font-semibold text-slate-100">{terms.task}s</h1>
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <h1 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">{terms.task}s</h1>
         <Badge variant="slate">{tasksQuery.data?.total ?? 0}</Badge>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search tasks..."
-            className="w-52"
+            aria-label="Search tasks"
+            className="col-span-2 w-full sm:w-52"
           />
           <Select
             value={typeFilter}
             onChange={(event) => setTypeFilter(event.target.value)}
-            className="w-36"
+            className="w-full sm:w-36"
             aria-label="Filter by type"
           >
             <option value="">All types</option>
@@ -124,7 +125,7 @@ export default function TaskListPage() {
           <Select
             value={stateFilter}
             onChange={(event) => setStateFilter(event.target.value)}
-            className="w-36"
+            className="w-full sm:w-36"
             aria-label="Filter by state"
           >
             <option value="">All states</option>
@@ -137,7 +138,7 @@ export default function TaskListPage() {
           <Select
             value={priorityFilter}
             onChange={(event) => setPriorityFilter(event.target.value)}
-            className="w-32"
+            className="w-full sm:w-32"
             aria-label="Filter by priority"
           >
             <option value="">All priorities</option>
@@ -147,7 +148,9 @@ export default function TaskListPage() {
               </option>
             ))}
           </Select>
-          <Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>
+          <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
+            New {terms.task}
+          </Button>
         </div>
       </div>
 

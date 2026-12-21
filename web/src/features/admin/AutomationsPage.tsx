@@ -287,9 +287,9 @@ export default function AutomationsPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-slate-100">Automations</h1>
+    <div className="space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Automations</h1>
         <div className="ml-auto flex gap-2">
           <Button variant="secondary" onClick={() => setShowCreate(true)}>New rule</Button>
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
