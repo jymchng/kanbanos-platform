@@ -1,0 +1,12 @@
+# Keep the build context small and deterministic. The server images only
+# need Go sources, migrations and the module files.
+.git
+.github
+bin
+coverage
+coverage.out
+*.out
+web/node_modules
+web/dist
+docs
+tests
