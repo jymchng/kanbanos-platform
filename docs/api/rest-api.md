@@ -356,6 +356,10 @@ GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
 GET      /inbox/counts
 POST     /inbox/{id}/read         POST /inbox/read-all
+GET|POST /webhooks               GET|PATCH|DELETE /webhooks/{id}
+POST     /webhooks/{id}/test
+GET      /webhooks/deliveries?endpoint_id=&limit=&offset=
+GET      /webhooks/deliveries/{id}
 GET      /activity?actor_id=&resource_type=&resource_id=&action=
 GET      /boards/{id}/activity?limit=&offset=
 GET      /roles                  GET /policies/rules
@@ -368,6 +372,18 @@ narrows any filter). `GET /inbox/counts` returns
 `{total, unread, mentioned, assigned, review_requested}`. Mark-read and
 mark-all-read only ever touch the authenticated identity's rows. See
 [agent-inbox.md](agent-inbox.md) for the full flow.
+
+**Webhooks.** `POST /webhooks` registers an outgoing endpoint and returns
+`{endpoint, secret}`; the HMAC-SHA256 secret is shown once and never again.
+`PATCH /webhooks/{id}` edits the URL/events or flips `active` (disabled
+endpoints receive no deliveries), `POST /webhooks/{id}/test` queues a
+`webhook.test` delivery, and `GET /webhooks/deliveries` lists the durable
+delivery records (status, attempts, response, error) for auditing and
+debugging. The worker delivers each event to every active endpoint that
+subscribed to it, retries with exponential backoff, and dead-letters after
+the attempt budget. Requests carry `X-KanbanOS-Signature`
+(`sha256=HMAC(secret, "<timestamp>.<body>")`), `X-KanbanOS-Timestamp`,
+`X-KanbanOS-Delivery` and `X-KanbanOS-Event`.
 
 `/activity` is the audit trail. `/boards/{id}/activity` is the board feed:
 one chronological (newest first), paginated stream merging task domain
