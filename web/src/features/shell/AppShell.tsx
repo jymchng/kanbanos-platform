@@ -6,7 +6,6 @@ import {
   getToken,
   getSessionIdentity,
   listBoards,
-  listNotifications,
   listWorkspaces,
   searchHierarchy,
   setActiveWorkspace,
@@ -16,8 +15,10 @@ import {
 } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
-import { Badge } from "@/components/ui/Badge";
+import { rememberWorkspaceId } from "@/lib/workspace";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { Button } from "@/components/ui/Button";
+import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 
@@ -73,17 +74,6 @@ function NavSection({ title, count, children }: { title: string; count?: number;
   );
 }
 
-function formatRelative(iso?: string | null): string {
-  if (!iso) return "";
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return "";
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (diffSeconds < 60) return "just now";
-  if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}m ago`;
-  if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}h ago`;
-  return `${Math.floor(diffSeconds / 86400)}d ago`;
-}
-
 function BrandMark() {
   return (
     <svg viewBox="0 0 24 24" aria-hidden className="h-5 w-5 shrink-0" fill="none">
@@ -103,11 +93,13 @@ export default function AppShell() {
 
   const identity = getSessionIdentity();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [bellOpen, setBellOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   // Header must be set before any workspace-scoped query fires.
   setActiveWorkspace(workspaceId);
+  useEffect(() => {
+    rememberWorkspaceId(workspaceId);
+  }, [workspaceId]);
 
   const workspacesQuery = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
   const workspaceQuery = useQuery({
@@ -125,10 +117,6 @@ export default function AppShell() {
     queryFn: () => searchHierarchy(workspaceId as string, "", { limit: 200 }),
     enabled: !!workspaceId,
   });
-  const unreadQuery = useQuery({
-    queryKey: ["notifications", "unread"],
-    queryFn: () => listNotifications(true, 50),
-  });
 
   useEffect(() => {
     const token = getToken();
@@ -140,16 +128,15 @@ export default function AppShell() {
   }, [queryClient]);
 
   useEffect(() => {
-    if (!bellOpen && !userMenuOpen && !mobileNavOpen) return;
+    if (!userMenuOpen && !mobileNavOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      setBellOpen(false);
       setUserMenuOpen(false);
       setMobileNavOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bellOpen, userMenuOpen, mobileNavOpen]);
+  }, [userMenuOpen, mobileNavOpen]);
 
   const workspaceOptions = useMemo(() => workspacesQuery.data ?? [], [workspacesQuery.data]);
 
@@ -185,14 +172,18 @@ export default function AppShell() {
     ? [{ to: `/workspaces/${workspaceId}/automations`, label: "Automations" }]
     : [];
   const agentEntries: NavEntry[] = [
-    ...(workspaceId ? [{ to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry" }] : []),
+    ...(workspaceId
+      ? [
+          { to: `/workspaces/${workspaceId}/agent-dashboard`, label: "Agent Dashboard" },
+          { to: `/workspaces/${workspaceId}/review-queue`, label: "Review Queue" },
+          { to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry" },
+        ]
+      : []),
     { to: "/agents", label: "Agent Console" },
   ];
   const settingsEntries: NavEntry[] = workspaceId
     ? [{ to: `/workspaces/${workspaceId}/settings`, label: "Settings" }]
     : [];
-
-  const unreadCount = unreadQuery.data?.total ?? 0;
 
   const handleWorkspaceChange = (nextId: string) => {
     if (!nextId) return;
@@ -213,7 +204,6 @@ export default function AppShell() {
     workspace ? `${workspace.name}${workspace.status !== "active" ? ` (${workspace.status})` : ""}` : "";
 
   const closeMenus = () => {
-    setBellOpen(false);
     setUserMenuOpen(false);
     setMobileNavOpen(false);
   };
@@ -333,7 +323,6 @@ export default function AppShell() {
             aria-expanded={mobileNavOpen}
             onClick={() => {
               setMobileNavOpen((open) => !open);
-              setBellOpen(false);
               setUserMenuOpen(false);
             }}
             className="rounded p-1.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200 md:hidden"
@@ -370,68 +359,8 @@ export default function AppShell() {
 
           <div className="hidden flex-1 md:block" />
 
-          <div className="relative">
-            <button
-              type="button"
-              aria-label="Notifications"
-              aria-expanded={bellOpen}
-              onClick={() => {
-                setBellOpen((open) => !open);
-                setUserMenuOpen(false);
-              }}
-              className="relative rounded p-1.5 text-slate-400 hover:bg-slate-900 hover:text-slate-200"
-            >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-5 w-5">
-                <path
-                  d="M10 3a4.5 4.5 0 0 0-4.5 4.5c0 3-1 4-1.5 4.5h12c-.5-.5-1.5-1.5-1.5-4.5A4.5 4.5 0 0 0 10 3zM8.5 15a1.5 1.5 0 0 0 3 0"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              {unreadCount > 0 ? (
-                <span className="absolute -right-1 -top-1 flex h-4 min-w-4 -rotate-3 items-center justify-center rounded-sm border border-slate-950 bg-indigo-600 px-1 font-mono text-[9px] font-bold text-white">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              ) : null}
-            </button>
-            {bellOpen ? (
-              <>
-                <button
-                  type="button"
-                  aria-label="Close notifications"
-                  className="fixed inset-0 z-40 cursor-default"
-                  onClick={() => setBellOpen(false)}
-                />
-                <div className="fixed inset-x-2 top-14 z-50 animate-sheet-in rounded border border-slate-700 bg-slate-900 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:w-80">
-                  <div className="flex items-center justify-between gap-2 border-b border-slate-800 px-3 py-2">
-                    <span className="font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
-                      Unread notifications
-                    </span>
-                    <Badge variant="indigo">{unreadCount}</Badge>
-                  </div>
-                  <div className="max-h-[min(60vh,18rem)] overflow-y-auto">
-                    {(unreadQuery.data ?? []).slice(0, 8).map((notification) => (
-                      <div
-                        key={notification.id}
-                        className="border-b border-slate-800 px-3 py-2 last:border-0 hover:bg-slate-950/60"
-                      >
-                        <p className="text-xs font-semibold leading-4 text-slate-200">{notification.title}</p>
-                        {notification.body ? (
-                          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-slate-500">{notification.body}</p>
-                        ) : null}
-                        <p className="mt-1 font-mono text-[10px] uppercase tracking-wide text-slate-600">
-                          {formatRelative(notification.created_at)}
-                        </p>
-                      </div>
-                    ))}
-                    {(unreadQuery.data ?? []).length === 0 ? (
-                      <p className="px-3 py-4 text-xs text-slate-500">No unread notifications</p>
-                    ) : null}
-                  </div>
-                </div>
-              </>
-            ) : null}
-          </div>
+          <NotificationBell />
+
 
           <div className="relative">
             <button
@@ -440,7 +369,6 @@ export default function AppShell() {
               aria-expanded={userMenuOpen}
               onClick={() => {
                 setUserMenuOpen((open) => !open);
-                setBellOpen(false);
               }}
               className="flex items-center gap-2 rounded border border-slate-800 bg-slate-900 px-1.5 py-1 text-xs text-slate-300 hover:border-slate-600"
             >
@@ -477,7 +405,9 @@ export default function AppShell() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto" onClick={closeMenus}>
-          <Outlet />
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

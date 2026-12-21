@@ -11,7 +11,8 @@ import {
   listTasks,
 } from "@/lib/api";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Spinner } from "@/components/ui/Spinner";
+import { CardContent } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 function formatWhen(iso?: string | null): string {
   if (!iso) return "";
@@ -134,8 +135,14 @@ export default function DashboardPage() {
           <span className="font-mono text-[10px] tabular-nums text-slate-500">{boards.length}</span>
         </div>
         {boardsQuery.isLoading ? (
-          <div className="flex justify-center py-8">
-            <Spinner />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div key={index} className="rounded-lg border border-slate-800 bg-slate-900/70 p-4">
+                <Skeleton className="h-4 w-1/2" />
+                <Skeleton className="mt-3 h-3 w-full" />
+                <Skeleton className="mt-2 h-3 w-2/3" />
+              </div>
+            ))}
           </div>
         ) : boards.length === 0 ? (
           <div className="mt-4">
@@ -199,9 +206,13 @@ export default function DashboardPage() {
         </div>
         <div className="border-x border-b border-slate-800 bg-slate-900">
           {activityQuery.isLoading ? (
-            <div className="flex justify-center py-6">
-              <Spinner />
-            </div>
+            <CardContent>
+              <div className="space-y-2">
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <Skeleton key={index} className="h-8 w-full" />
+                ))}
+              </div>
+            </CardContent>
           ) : (activityQuery.data ?? []).length === 0 ? (
             <p className="px-4 py-4 text-xs text-slate-500">No recent activity in this workspace.</p>
           ) : (
@@ -216,11 +227,11 @@ export default function DashboardPage() {
                         {event.resource_type} {event.resource_id.slice(0, 8)}
                       </span>
                     </p>
-                    <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-600">
+                    <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-500">
                       {formatWhen(event.at)}
                     </p>
                   </div>
-                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                  <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-slate-400">
                     {formatRelative(event.at)}
                   </span>
                 </div>

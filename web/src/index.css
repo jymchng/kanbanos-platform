@@ -112,6 +112,19 @@
     accent-color: var(--stamp);
   }
 
+  ::selection {
+    background: rgb(99 102 241 / 0.35);
+    color: #f8fafc;
+  }
+
+  :focus-visible {
+    outline-color: var(--accent);
+  }
+
+  input[type="checkbox"] {
+    accent-color: var(--accent);
+  }
+
   ::-webkit-scrollbar {
     width: 10px;
     height: 10px;
