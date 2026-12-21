@@ -384,6 +384,165 @@ func (r *NotificationRepo) ListWebhooks(ctx context.Context, tenantID string) ([
 	return out, rows.Err()
 }
 
+// ListSince returns notifications at or after since, oldest first, for the
+// live inbox stream.
+func (r *NotificationRepo) ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, read_at, created_at
+		FROM notifications
+		WHERE tenant_id=$1 AND recipient_id=$2 AND created_at >= $3
+		ORDER BY created_at ASC, id ASC LIMIT $4`, tenantID, recipientID, since, limit)
+	if err != nil {
+		return nil, wrapQuery(err, "list notifications since")
+	}
+	defer rows.Close()
+	var out []dnotification.Notification
+	for rows.Next() {
+		var n dnotification.Notification
+		var readAt *time.Time
+		if err := rows.Scan(&n.ID, &n.TenantID, &n.RecipientID, &n.Channel, &n.Type, &n.Title, &n.Body,
+			&n.ResourceType, &n.ResourceID, &n.Read, &readAt, &n.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "notification row")
+		}
+		n.ReadAt = readAt
+		out = append(out, n)
+	}
+	return out, rows.Err()
+}
+
+// MarkGroupRead marks every unread notification in one resource group read.
+func (r *NotificationRepo) MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string, at time.Time) (int64, error) {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE notifications SET read=TRUE, read_at=$5
+		WHERE tenant_id=$1 AND recipient_id=$2 AND resource_type=$3 AND resource_id=$4 AND read=FALSE`,
+		tenantID, recipientID, resourceType, resourceID, at)
+	return ct.RowsAffected(), wrapQuery(err, "mark notification group read")
+}
+
+// ListGroups aggregates a recipient's notifications by resource.
+func (r *NotificationRepo) ListGroups(ctx context.Context, tenantID, recipientID string) ([]dnotification.InboxGroup, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT resource_type, resource_id, count(*),
+		       count(*) FILTER (WHERE read=FALSE), max(created_at)
+		FROM notifications
+		WHERE tenant_id=$1 AND recipient_id=$2 AND resource_id <> ''
+		GROUP BY resource_type, resource_id
+		ORDER BY max(created_at) DESC`, tenantID, recipientID)
+	if err != nil {
+		return nil, wrapQuery(err, "list notification groups")
+	}
+	defer rows.Close()
+	out := []dnotification.InboxGroup{}
+	for rows.Next() {
+		var g dnotification.InboxGroup
+		if err := rows.Scan(&g.ResourceType, &g.ResourceID, &g.Total, &g.Unread, &g.LatestAt); err != nil {
+			return nil, wrapQuery(err, "notification group row")
+		}
+		out = append(out, g)
+	}
+	return out, rows.Err()
+}
+
+// Preferences.
+
+func (r *NotificationRepo) ListPreferences(ctx context.Context, tenantID, ownerID string) ([]dnotification.Preference, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT event_type, channel, enabled, updated_at
+		FROM notification_preferences WHERE tenant_id=$1 AND owner_id=$2
+		ORDER BY event_type, channel`, tenantID, ownerID)
+	if err != nil {
+		return nil, wrapQuery(err, "list notification preferences")
+	}
+	defer rows.Close()
+	out := []dnotification.Preference{}
+	for rows.Next() {
+		var p dnotification.Preference
+		if err := rows.Scan(&p.EventType, &p.Channel, &p.Enabled, &p.UpdatedAt); err != nil {
+			return nil, wrapQuery(err, "notification preference row")
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (r *NotificationRepo) UpsertPreference(ctx context.Context, tenantID, ownerID string, p *dnotification.Preference) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		INSERT INTO notification_preferences (tenant_id, owner_id, event_type, channel, enabled, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (tenant_id, owner_id, event_type, channel)
+		DO UPDATE SET enabled=EXCLUDED.enabled, updated_at=EXCLUDED.updated_at`,
+		tenantID, ownerID, p.EventType, p.Channel, p.Enabled, p.UpdatedAt)
+	return wrapQuery(err, "upsert notification preference")
+}
+
+func (r *NotificationRepo) DeletePreference(ctx context.Context, tenantID, ownerID, eventType string, channel dnotification.Channel) error {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		DELETE FROM notification_preferences WHERE tenant_id=$1 AND owner_id=$2 AND event_type=$3 AND channel=$4`,
+		tenantID, ownerID, eventType, channel)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("notification preference")
+	}
+	return wrapQuery(err, "delete notification preference")
+}
+
+// Mutes and snoozes.
+
+func (r *NotificationRepo) ListMutes(ctx context.Context, tenantID, ownerID string) ([]dnotification.Mute, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, owner_id, resource_type, resource_id, until, created_at
+		FROM notification_mutes WHERE tenant_id=$1 AND owner_id=$2
+		ORDER BY created_at DESC`, tenantID, ownerID)
+	if err != nil {
+		return nil, wrapQuery(err, "list notification mutes")
+	}
+	defer rows.Close()
+	out := []dnotification.Mute{}
+	for rows.Next() {
+		var m dnotification.Mute
+		var until *time.Time
+		if err := rows.Scan(&m.ID, &m.TenantID, &m.OwnerID, &m.ResourceType, &m.ResourceID, &until, &m.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "notification mute row")
+		}
+		m.Until = until
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+func (r *NotificationRepo) UpsertMute(ctx context.Context, m *dnotification.Mute) error {
+	// Return the surviving row id: on conflict the original id is kept, so the
+	// caller must not report the freshly generated one.
+	err := r.store.db(ctx).QueryRow(ctx, `
+		INSERT INTO notification_mutes (id, tenant_id, owner_id, resource_type, resource_id, until, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (tenant_id, owner_id, resource_type, resource_id)
+		DO UPDATE SET until=EXCLUDED.until, created_at=EXCLUDED.created_at
+		RETURNING id`,
+		m.ID, m.TenantID, m.OwnerID, m.ResourceType, m.ResourceID, m.Until, m.CreatedAt).Scan(&m.ID)
+	return wrapQuery(err, "upsert notification mute")
+}
+
+func (r *NotificationRepo) DeleteMute(ctx context.Context, tenantID, ownerID, muteID string) error {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		DELETE FROM notification_mutes WHERE tenant_id=$1 AND owner_id=$2 AND id=$3`, tenantID, ownerID, muteID)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("notification mute")
+	}
+	return wrapQuery(err, "delete notification mute")
+}
+
+// ActiveMute reports whether an unexpired mute exists for the resource.
+func (r *NotificationRepo) ActiveMute(ctx context.Context, tenantID, ownerID, resourceType, resourceID string, at time.Time) (bool, error) {
+	var active bool
+	err := r.store.db(ctx).QueryRow(ctx, `
+		SELECT EXISTS(
+			SELECT 1 FROM notification_mutes
+			WHERE tenant_id=$1 AND owner_id=$2 AND resource_type=$3 AND resource_id=$4
+			  AND (until IS NULL OR until > $5)
+		)`, tenantID, ownerID, resourceType, resourceID, at).Scan(&active)
+	return active, wrapQuery(err, "check notification mute")
+}
+
 // AuditRepo implements application/audit.Repository (append-only).
 type AuditRepo struct {
 	store *Store

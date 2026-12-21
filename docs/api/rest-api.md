@@ -375,6 +375,11 @@ GET|POST /webhooks               GET|PATCH|DELETE /webhooks/{id}
 POST     /webhooks/{id}/test
 GET      /webhooks/deliveries?endpoint_id=&limit=&offset=
 GET      /webhooks/deliveries/{id}
+GET      /inbox/groups           POST /inbox/groups/{resourceType}/{resourceId}/read
+GET      /inbox/stream?since=     (server-sent events)
+GET|PUT  /notification-preferences
+DELETE   /notification-preferences/{eventType}/{channel}
+GET|POST /notification-mutes     DELETE /notification-mutes/{id}
 GET      /activity?actor_id=&resource_type=&resource_id=&action=
 GET      /boards/{id}/activity?limit=&offset=
 GET      /roles                  GET /policies/rules
@@ -385,8 +390,12 @@ The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
 narrows any filter). `GET /inbox/counts` returns
 `{total, unread, mentioned, assigned, review_requested}`. Mark-read and
-mark-all-read only ever touch the authenticated identity's rows. See
-[agent-inbox.md](agent-inbox.md) for the full flow.
+mark-all-read only ever touch the authenticated identity's rows. The inbox
+follow-up adds grouping by task/thread (`/inbox/groups`, with a group-level
+mark-read), a live SSE stream (`/inbox/stream`), per-identity type/channel
+preferences (`/notification-preferences`) and mute/snooze of a task or
+thread (`/notification-mutes`). See [agent-inbox.md](agent-inbox.md) for the
+full flow.
 
 **Webhooks.** `POST /webhooks` registers an outgoing endpoint and returns
 `{endpoint, secret}`; the HMAC-SHA256 secret is shown once and never again.

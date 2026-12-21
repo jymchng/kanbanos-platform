@@ -14,6 +14,7 @@ import AgentConsolePage from "@/features/agent/AgentConsolePage";
 import AgentEventsPage from "@/features/agent/AgentEventsPage";
 import AgentDashboardPage from "@/features/agents/AgentDashboardPage";
 import NotificationsPage from "@/features/notifications/NotificationsPage";
+import NotificationSettingsPage from "@/features/notifications/NotificationSettingsPage";
 import DashboardPage from "@/features/board/DashboardPage";
 import BoardPage from "@/features/board/BoardPage";
 import TaskListPage from "@/features/board/TaskListPage";
@@ -65,6 +66,7 @@ export default function App() {
         <Route path="/agents" element={<AgentConsolePage />} />
         <Route path="/agents/events" element={<AgentEventsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
+        <Route path="/notifications/settings" element={<NotificationSettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

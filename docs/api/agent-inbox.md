@@ -41,6 +41,9 @@ GET  /api/v1/inbox?filter=all|unread|mentioned|assigned|review_requested
 GET  /api/v1/inbox/counts
 POST /api/v1/inbox/{notificationId}/read
 POST /api/v1/inbox/read-all
+GET  /api/v1/inbox/groups
+POST /api/v1/inbox/groups/{resourceType}/{resourceId}/read
+GET  /api/v1/inbox/stream?since=RFC3339
 ```
 
 | Filter | Notification types |
@@ -65,6 +68,76 @@ newest-first with the standard envelope
 `{"data": {"read": true}}`; a notification that does not belong to the
 caller is reported as `not_found`. `POST /inbox/read-all` marks every unread
 notification read and returns `{"data": {"marked_read": 4}}`.
+
+## Grouping
+
+`GET /inbox/groups` aggregates the caller's notifications by resource
+(`resource_type` + `resource_id`, i.e. the task or thread they belong to) and
+returns `{resource_type, resource_id, total, unread, latest_at}` per group,
+newest group first. Notifications without a resource are excluded from groups
+but still listed by `GET /inbox`.
+
+`POST /inbox/groups/{resourceType}/{resourceId}/read` marks every unread
+notification in that group read and returns `{"data": {"marked_read": 2}}`.
+Both endpoints are recipient-scoped exactly like the inbox.
+
+## Preferences
+
+Per-identity delivery switches are stored by notification type and channel:
+
+```
+GET    /api/v1/notification-preferences
+PUT    /api/v1/notification-preferences      # body: array of switches
+DELETE /api/v1/notification-preferences/{eventType}/{channel}
+```
+
+```json
+[{"event_type": "comment.mentioned", "channel": "in_app", "enabled": false}]
+```
+
+A missing row means the default: deliver. An explicit `enabled: false` row
+suppresses that type on that channel when the notification is created; the
+dispatch path (worker and server automation actions) checks it in addition to
+the older `notification-rules` filters. `DELETE` removes one row, restoring the
+default. Channels are `in_app`, `email`, `webhook` and `websocket`; only
+`in_app` delivery exists today, the rest are stored for future channels.
+
+## Mutes and snoozes
+
+```
+GET    /api/v1/notification-mutes
+POST   /api/v1/notification-mutes            # {resource_type, resource_id, until?}
+DELETE /api/v1/notification-mutes/{muteId}
+```
+
+Muting a task or thread suppresses every new notification for that resource
+for the caller. `until` omitted (or `null`) is an indefinite mute; a future
+timestamp is a snooze that expires by itself. Posting the same resource again
+replaces the deadline, and `DELETE` undoes the mute. Mutes are checked at
+dispatch time, so they apply to worker-created notifications too.
+
+## Live updates
+
+`GET /inbox/stream` is a server-sent events endpoint for the caller's new
+notifications:
+
+```
+retry: 3000
+
+id: 2026-12-21T18:42:11.512847Z
+event: notification
+data: {"id":"...","type":"comment.mentioned",...}
+```
+
+The server polls the recipient-scoped table every 2s (so it also sees rows
+written by the worker), sends a heartbeat comment every 15s, and closes with
+an `event: error` frame if the database fails. Clients reconnect with the
+standard `Last-Event-ID` header (the `id` of the last event) or
+`?since=RFC3339`; duplicates at the same timestamp are expected and harmless
+because clients refresh by query. The web app consumes the stream
+with an authenticated `fetch` (no token in the URL), reconnects with
+exponential backoff (1s to 30s), and falls back to polling every 30s after
+three consecutive failures.
 
 ## When notifications are produced
 
@@ -91,3 +164,7 @@ recipient, so one identity can never mark another identity's notification.
 Migration `000003_agent_comms` adds only indexes: a GIN index on
 `task_comments.mentions`, a recipient/type index and a partial unread index
 on `notifications`.
+
+Migration `000007_notification_preferences` adds `notification_preferences`
+(primary key `tenant_id, owner_id, event_type, channel`) and
+`notification_mutes` (unique per owner and resource, optional `until`).
