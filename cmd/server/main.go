@@ -15,6 +15,7 @@ import (
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -111,6 +112,7 @@ func main() {
 	tagRepo := postgres.NewTagRepo(store)
 	entityRepo := postgres.NewEntityRepo(store)
 	agentRepo := postgres.NewAgentRepo(store)
+	agentEventRepo := postgres.NewAgentEventRepo(store)
 	activityRepo := postgres.NewActivityRepo(store)
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
@@ -133,6 +135,7 @@ func main() {
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
+	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
 	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo)
@@ -158,7 +161,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, Activity: activitySvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, Activity: activitySvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})

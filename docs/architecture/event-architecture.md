@@ -82,6 +82,22 @@ Server -> client messages:
 Replay is what makes clients crash-safe: reconnect, replay since the last
 seen `seq`, then resume live delivery.
 
+## Agent event subscriptions
+
+Agents consume the same outbox through persisted subscriptions
+(`agent_event_subscriptions` + `agent_event_deliveries`, KOS-IMP-28):
+
+- The worker's outbox consumer calls `agentevents.Dispatcher.Emit` for every
+  consumed event. Matching active, unexpired subscriptions get one delivery
+  row per event (unique on subscription + sequence, so retries are
+  idempotent).
+- Subscribers poll `GET /agent/events?subscription_id=&cursor=` for replay or
+  hold `GET /agent/events/stream` open for SSE, and acknowledge deliveries
+  with `POST /agent/events/{id}/ack`, which advances the subscription cursor.
+- Storage is bounded: deliveries older than 7 days or beyond 2000 per
+  subscription are pruned, and expired subscriptions are dropped. See
+  [agent events](../api/agent-events.md).
+
 ## Automations and loop protection
 
 The worker feeds every consumed event to `automation.Service.HandleEvent`:

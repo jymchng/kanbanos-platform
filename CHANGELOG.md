@@ -7,6 +7,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
+  /agent/subscriptions` register identity-scoped event filters (event types
+  with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
+  `task.commented` aliases, optional board/task filters, expiry). The worker
+  outbox consumer fans matching domain events into persisted deliveries;
+  `GET /agent/events?subscription_id=&cursor=&limit=` replays by cursor,
+  `POST /agent/events/{id}/ack` acknowledges and advances the cursor, and
+  `GET /agent/events/stream` streams Server-Sent Events. Deliveries are
+  retained for 7 days / 2000 per subscription and expired subscriptions are
+  dropped. Migration `000011_agent_event_subscriptions`; the agent console
+  gets a live stream view with pause/resume and event details.
 - Card cancellation with a mandatory reason: `POST /tasks/{id}/cancel`
   persists the trimmed reason (3-2000 chars), actor and timestamp, moves the
   card to a terminal `cancelled` workflow state when one exists (archiving
