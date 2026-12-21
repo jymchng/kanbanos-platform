@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	dboard "github.com/kanbanos/platform/internal/domain/board"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	"github.com/kanbanos/platform/internal/shared/clock"
@@ -46,15 +47,43 @@ type WorkflowSource interface {
 	GetPublished(ctx context.Context, tenantID, key string) (*dworkflow.Definition, error)
 }
 
+// Enforcer is the authorization boundary (implemented by the policy
+// service). Board definitions are configuration: writes require the
+// "configure" action, reads require "view".
+type Enforcer interface {
+	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
+}
+
 // Service implements board use cases.
 type Service struct {
 	repo      Repository
 	tasks     TaskSource
 	workflows WorkflowSource
+	enforcer  Enforcer
 }
 
-func NewService(repo Repository, tasks TaskSource, workflows WorkflowSource) *Service {
-	return &Service{repo: repo, tasks: tasks, workflows: workflows}
+func NewService(repo Repository, tasks TaskSource, workflows WorkflowSource, enforcer Enforcer) *Service {
+	return &Service{repo: repo, tasks: tasks, workflows: workflows, enforcer: enforcer}
+}
+
+// require authorizes an action on a board resource. The workspace travels as
+// a resource attribute; board definitions are tenant/workspace-scoped, so the
+// policy engine resolves membership scope from the caller's memberships.
+func (s *Service) require(ctx context.Context, action string, res dpolicy.Resource) error {
+	dec := s.enforcer.Authorize(ctx, action, "board", res)
+	if !dec.Allowed {
+		return apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+	return nil
+}
+
+func boardResource(tenantID, boardID, workspaceID string) dpolicy.Resource {
+	return dpolicy.Resource{
+		Type:       "board",
+		ID:         boardID,
+		TenantID:   tenantID,
+		Attributes: map[string]any{"workspace_id": workspaceID},
+	}
 }
 
 // CreateInput is the validated input for board creation.
@@ -85,10 +114,16 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
+	if err := validate.RequiredString("workspace_id", in.WorkspaceID, 64); err != nil {
+		return nil, err
+	}
 	if err := validate.StableKey("key", in.Key); err != nil {
 		return nil, err
 	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(idn.TenantID, "", in.WorkspaceID)); err != nil {
 		return nil, err
 	}
 	if in.WorkflowKey == "" {
@@ -106,6 +141,16 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 	}
 	if len(in.AllowedViews) == 0 {
 		in.AllowedViews = []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
+	}
+	if err := validateViews(in.DefaultView, in.AllowedViews); err != nil {
+		return nil, err
+	}
+	// Surface the duplicate-key rule as a validation error before the
+	// database unique constraint turns it into an opaque conflict.
+	if _, err := s.repo.GetDefinitionByKey(ctx, idn.TenantID, in.WorkspaceID, in.Key); err == nil {
+		return nil, apperrors.Conflict("board key %q already exists in this workspace", in.Key)
+	} else if !apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, err
 	}
 	now := clock.Now()
 	b := &dboard.BoardDefinition{
@@ -168,12 +213,40 @@ func validateColumns(wf *dworkflow.Definition, columns []dboard.Column) error {
 	return nil
 }
 
+// validateViews checks the view configuration: every view must be a known
+// view type and the default view must be one of the allowed views.
+func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error {
+	known := map[dboard.ViewType]bool{
+		dboard.ViewKanban: true, dboard.ViewTable: true, dboard.ViewList: true, dboard.ViewCalendar: true,
+	}
+	allowedSet := map[dboard.ViewType]bool{}
+	for i, v := range allowed {
+		if !known[v] {
+			return apperrors.Validation("allowed_views[%d] is not a supported view type (got %q)", i, v)
+		}
+		allowedSet[v] = true
+	}
+	if !known[defaultView] {
+		return apperrors.Validation("default_view is not a supported view type (got %q)", defaultView)
+	}
+	if !allowedSet[defaultView] {
+		return apperrors.Validation("default_view %q must be included in allowed_views", defaultView)
+	}
+	return nil
+}
+
 // Get returns a board definition.
 func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
+	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, boardID, "")); err != nil {
+		return nil, err
+	}
 	return s.repo.GetDefinition(ctx, tenantID, boardID)
 }
 
 func (s *Service) List(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
+	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, "", workspaceID)); err != nil {
+		return pagination.Page[dboard.BoardDefinition]{}, err
+	}
 	items, total, err := s.repo.ListDefinitions(ctx, tenantID, workspaceID, page.Normalize())
 	if err != nil {
 		return pagination.Page[dboard.BoardDefinition]{}, err
@@ -185,6 +258,9 @@ func (s *Service) List(ctx context.Context, tenantID, workspaceID string, page p
 func (s *Service) Update(ctx context.Context, tenantID, boardID string, in CreateInput) (*dboard.BoardDefinition, error) {
 	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(tenantID, b.ID, b.WorkspaceID)); err != nil {
 		return nil, err
 	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
@@ -218,6 +294,13 @@ func (s *Service) Update(ctx context.Context, tenantID, boardID string, in Creat
 }
 
 func (s *Service) Archive(ctx context.Context, tenantID, boardID string) error {
+	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionArchive, boardResource(tenantID, b.ID, b.WorkspaceID)); err != nil {
+		return err
+	}
 	return s.repo.ArchiveDefinition(ctx, tenantID, boardID)
 }
 
@@ -233,6 +316,9 @@ type SnapshotOptions struct {
 func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOptions) (*dboard.BoardSnapshot, error) {
 	b, err := s.repo.GetDefinition(ctx, tenantID, opts.BoardID)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, b.ID, b.WorkspaceID)); err != nil {
 		return nil, err
 	}
 	limit := opts.Limit

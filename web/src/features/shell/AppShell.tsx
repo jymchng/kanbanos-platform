@@ -13,6 +13,7 @@ import {
   setToken,
   Workspace,
 } from "@/lib/api";
+import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import { rememberWorkspaceId } from "@/lib/workspace";
@@ -20,6 +21,9 @@ import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { Button } from "@/components/ui/Button";
 import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
+import { Toast, type ToastKind } from "@/components/ui/Toast";
+import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
 
 interface NavEntry {
@@ -47,10 +51,13 @@ function NavItem({ entry }: { entry: NavEntry }) {
   );
 }
 
-function NavSection({ title, children }: { title: string; children: ReactNode }) {
+function NavSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
   return (
     <div className="px-2 pb-2">
-      <div className="px-3 pb-1 pt-3 text-[11px] font-medium uppercase tracking-wider text-slate-500">{title}</div>
+      <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-3">
+        <span className="text-[11px] font-medium uppercase tracking-wider text-slate-500">{title}</span>
+        {action}
+      </div>
       <div className="space-y-0.5">{children}</div>
     </div>
   );
@@ -66,6 +73,8 @@ export default function AppShell() {
   const identity = getSessionIdentity();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [createBoardOpen, setCreateBoardOpen] = useState(false);
+  const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
   // Header must be set before any workspace-scoped query fires.
   setActiveWorkspace(workspaceId);
@@ -146,9 +155,23 @@ export default function AppShell() {
     ? [{ to: `/workspaces/${workspaceId}/settings`, label: "Settings" }]
     : [];
 
+  const { canCreate: canCreateBoard } = useCanCreateBoard(workspaceId);
+
   const handleWorkspaceChange = (nextId: string) => {
     if (!nextId) return;
     navigate(`/workspaces/${nextId}`);
+  };
+
+  // Optimistically put the new board in the sidebar cache and navigate to it
+  // before the boards list refetches.
+  const handleBoardCreated = (board: BoardDefinition) => {
+    queryClient.setQueryData<BoardDefinition[]>(["boards", workspaceId], (current) => {
+      const items = current ?? [];
+      return items.some((b) => b.id === board.id) ? items : [...items, board];
+    });
+    setCreateBoardOpen(false);
+    setToast({ id: Date.now(), kind: "success", message: `Board "${board.name}" created` });
+    if (workspaceId) navigate(`/workspaces/${workspaceId}/boards/${board.id}`);
   };
 
   const handleLogout = () => {
@@ -214,11 +237,28 @@ export default function AppShell() {
             </NavSection>
           ) : null}
 
-          {boardEntries.length > 0 ? (
-            <NavSection title={`${terms.board}s`}>
+          {workspaceId && (boardEntries.length > 0 || canCreateBoard) ? (
+            <NavSection
+              title={`${terms.board}s`}
+              action={
+                canCreateBoard ? (
+                  <button
+                    type="button"
+                    aria-label="New board"
+                    onClick={() => setCreateBoardOpen(true)}
+                    className="rounded px-1.5 py-0.5 text-xs font-medium text-indigo-400 hover:bg-slate-800 hover:text-indigo-300"
+                  >
+                    + New
+                  </button>
+                ) : null
+              }
+            >
               {boardEntries.map((entry) => (
                 <NavItem key={entry.to} entry={entry} />
               ))}
+              {boardEntries.length === 0 ? (
+                <p className="px-3 py-1 text-xs text-slate-500">No boards yet.</p>
+              ) : null}
             </NavSection>
           ) : null}
 
@@ -331,6 +371,17 @@ export default function AppShell() {
           </ErrorBoundary>
         </main>
       </div>
+
+      {createBoardOpen && workspaceId ? (
+        <CreateBoardDialog
+          workspaceId={workspaceId}
+          onClose={() => setCreateBoardOpen(false)}
+          onCreated={handleBoardCreated}
+        />
+      ) : null}
+      {toast ? (
+        <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
+      ) : null}
     </div>
   );
 }

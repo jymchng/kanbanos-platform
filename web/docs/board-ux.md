@@ -73,3 +73,53 @@ job runs `npm ci && npm run build` (tsc + vite) as the type gate.
 - The localStorage fallback uses the key `kanbanos_board_views:<boardId>` and
   is only used when the views API request fails.
 - Filter groups are AND-ed; values within a group are OR-ed.
+
+## Header workspace dropdown is not clipped
+
+**Symptom.** The workspace name in the header select (for example
+"Engineering") was cut off at the bottom.
+
+**How to check.** Sign in, open any workspace, and look at the workspace
+select in the header. The text must sit clear of the bottom border, and the
+control must keep its 36px height:
+
+```js
+const s = document.querySelector('select[aria-label="Workspace"]');
+const cs = getComputedStyle(s);
+const contentHeight = s.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+// must hold: contentHeight >= parseFloat(cs.lineHeight)
+```
+
+**Root cause.** `@tailwindcss/forms` gives native selects `8px` vertical
+padding, and `text-sm` sets a `20px` line box. The shared `Select` also set a
+fixed `h-9` (36px, border-box), so the usable content box was
+`36 - 2 border - 16 padding = 18px` for a 20px line -- the line box
+overflowed and descenders were clipped. The same base class list also had a
+`w-full` that beat caller widths such as `w-56`, because `cn()` concatenates
+classes and Tailwind emits `w-full` after the numeric width scale.
+
+**Fix.** `web/src/components/ui/Select.tsx` uses `min-h-[36px]` with explicit
+`py-1.5`, `leading-5` and `pr-8` (room for the forms-plugin chevron), and
+omits the default `w-full` when the caller passes a width utility. The
+control renders at the same 36px height with a 22px content box.
+
+**Evidence.** `docs/header-dropdown/`:
+
+| File | What it shows |
+|------|----------------|
+| `before-desktop-select.png` | 8x zoom before: text tight against the bottom border |
+| `after-desktop-select.png` | 8x zoom after: text clear of the border |
+| `after-desktop-header.png` | Header at 1440x900 after the fix |
+| `after-mobile-header.png` | Header at 390x844 after the fix (select shrinks, no overflow) |
+
+**Measured.** Before: content box 18px, line-height 20px, select width 959px
+(`w-full` won over `w-56`). After: content box 22px, line-height 20px, select
+width 224px on desktop and 128px at 390px with no horizontal scroll.
+
+## New board dialog
+
+Visible only to identities whose memberships carry a role with the
+`configure` permission (derived from `GET /me` + `GET /roles`, matching the
+backend policy check on `POST /boards`). It opens from "Boards + New" in the
+sidebar and from the Board Designer. Creating a board adds it to the sidebar
+immediately and navigates to it with a confirmation toast.

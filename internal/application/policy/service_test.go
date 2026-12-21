@@ -356,6 +356,44 @@ func TestListRulesPaginates(t *testing.T) {
 	}
 }
 
+func agentCtx(identityID string) context.Context {
+	return appctx.WithIdentity(context.Background(), appctx.IdentityContext{
+		ID: identityID, TenantID: "t1", Type: appctx.ActorAgent,
+	})
+}
+
+// Agent identities are authorized exactly like humans: by membership roles,
+// not by identity type. An agent holding an admin role may configure boards.
+func TestAgentIdentityWithAdminRoleAllowed(t *testing.T) {
+	svc := apppolicy.NewService(&fakePolicyRepo{
+		memberships: map[string][]apppolicy.MembershipRow{
+			"agent-1": {tenantMembership("tenant_admin")},
+		},
+		roles: map[string]dpolicy.Role{
+			"tenant_admin": {Key: "tenant_admin", Permissions: []string{"view", "create", "configure"}},
+		},
+	})
+	dec := svc.Authorize(agentCtx("agent-1"), dpolicy.ActionConfigure, "board", dpolicy.Resource{Type: "board", TenantID: "t1"})
+	if !dec.Allowed {
+		t.Fatalf("agent with tenant_admin role must be allowed to configure boards, got %+v", dec)
+	}
+}
+
+func TestAgentIdentityWithoutAdminRoleDenied(t *testing.T) {
+	svc := apppolicy.NewService(&fakePolicyRepo{
+		memberships: map[string][]apppolicy.MembershipRow{
+			"agent-2": {tenantMembership("agent_worker")},
+		},
+		roles: map[string]dpolicy.Role{
+			"agent_worker": {Key: "agent_worker", Permissions: []string{"view", "claim", "transition"}},
+		},
+	})
+	dec := svc.Authorize(agentCtx("agent-2"), dpolicy.ActionConfigure, "board", dpolicy.Resource{Type: "board", TenantID: "t1"})
+	if dec.Allowed {
+		t.Fatalf("agent without an admin role must not configure boards, got %+v", dec)
+	}
+}
+
 func contains(s, sub string) bool {
 	return strings.Contains(s, sub)
 }
