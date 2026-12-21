@@ -108,7 +108,7 @@ func main() {
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
-	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events)
+	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo)
 	searchSvc := appsearch.NewService(searchAdapters{

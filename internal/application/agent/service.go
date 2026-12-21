@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
@@ -44,6 +45,10 @@ type Repository interface {
 	CreateDelegation(ctx context.Context, d *dagent.Delegation) error
 	GetDelegation(ctx context.Context, tenantID, delegationID string) (*dagent.Delegation, error)
 	ListDelegations(ctx context.Context, tenantID string, coordinatorID *string, page pagination.PageRequest) ([]dagent.Delegation, int64, error)
+
+	// Structured handoff notes between roles/identities (KOS-IMP-05).
+	CreateHandoff(ctx context.Context, h *dagent.Handoff) error
+	ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error)
 }
 
 // TaskClaimer is the task-engine surface used for atomic claims.
@@ -77,6 +82,11 @@ type Events interface {
 	Publish(ctx context.Context, evt devent.Event) error
 }
 
+// TxRunner runs fn in a database transaction.
+type TxRunner interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
 // Service implements agent use cases.
 type Service struct {
 	repo       Repository
@@ -85,10 +95,11 @@ type Service struct {
 	identities IdentityWriter
 	enforcer   Enforcer
 	events     Events
+	tx         TxRunner
 }
 
-func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events) *Service {
-	return &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events}
+func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events, tx TxRunner) *Service {
+	return &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events, tx: tx}
 }
 
 // RegisterInput creates an agent: identity + profile + credentials are
@@ -484,12 +495,20 @@ func (s *Service) FailExecution(ctx context.Context, tenantID string, in FailExe
 }
 
 // DelegationInput delegates a task from a coordinator agent to another
-// agent (PRD 18.6).
+// agent (PRD 18.6). The optional handoff fields populate the structured
+// handoff note created alongside the delegation; all are backward compatible.
 type DelegationInput struct {
 	TaskID          string `json:"task_id"`
 	CoordinatorID   string `json:"coordinator_agent_id"`
 	DelegateAgentID string `json:"delegate_agent_id"`
 	Note            string `json:"note"`
+
+	FromRole      string   `json:"from_role"`
+	ToRole        string   `json:"to_role"`
+	Summary       string   `json:"summary"`
+	Decisions     []string `json:"decisions"`
+	ArtifactLinks []string `json:"artifact_links"`
+	OpenQuestions []string `json:"open_questions"`
 }
 
 func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationInput) (*dagent.Delegation, error) {
@@ -512,6 +531,7 @@ func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationIn
 	} else if !ok {
 		return nil, apperrors.Forbidden("delegate agent lacks required capabilities for task type %q", t.TypeKey)
 	}
+	now := clock.Now()
 	d := &dagent.Delegation{
 		ID:                 id.NewID(),
 		TenantID:           tenantID,
@@ -520,12 +540,122 @@ func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationIn
 		TaskID:             in.TaskID,
 		Status:             dagent.ExecQueued,
 		Note:               in.Note,
-		CreatedAt:          clock.Now(),
+		CreatedAt:          now,
 	}
-	if err := s.repo.CreateDelegation(ctx, d); err != nil {
+	h := &dagent.Handoff{
+		ID:             id.NewID(),
+		TenantID:       tenantID,
+		TaskID:         in.TaskID,
+		FromIdentityID: in.CoordinatorID,
+		FromRole:       orDefault(in.FromRole, "coordinator"),
+		ToIdentityID:   in.DelegateAgentID,
+		ToRole:         orDefault(in.ToRole, "delegate"),
+		Summary:        orDefault(in.Summary, orDefault(in.Note, "Delegated task to agent "+in.DelegateAgentID)),
+		Decisions:      compactStrings(in.Decisions),
+		ArtifactLinks:  compactStrings(in.ArtifactLinks),
+		OpenQuestions:  compactStrings(in.OpenQuestions),
+		TaskState:      t.StateKey,
+		Source:         dagent.HandoffSourceDelegation,
+		CreatedBy:      in.CoordinatorID,
+		CreatedAt:      now,
+	}
+	// Delegation and its handoff note commit together so a retry cannot
+	// duplicate one without the other.
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.CreateDelegation(tx, d); err != nil {
+			return err
+		}
+		return s.recordHandoff(tx, h)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// HandoffInput is the API input for a manual handoff note (aliased from the
+// domain type in the transport layer).
+type HandoffInput = dagent.HandoffInput
+
+// CreateHandoff writes a structured handoff note on a task manually. The
+// task's current state is captured on the record.
+func (s *Service) CreateHandoff(ctx context.Context, tenantID, taskID string, in HandoffInput) (*dagent.Handoff, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.tasks.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionComment, "task", dpolicy.Resource{Type: "task", ID: taskID, TenantID: tenantID}); !dec.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		return nil, apperrors.Validation("summary is required")
+	}
+	if len(summary) > 5000 {
+		return nil, apperrors.Validation("summary must be at most 5000 characters")
+	}
+	fromID := in.FromIdentityID
+	if fromID == "" {
+		fromID = idn.ID
+	}
+	h := &dagent.Handoff{
+		ID:             id.NewID(),
+		TenantID:       tenantID,
+		TaskID:         taskID,
+		FromIdentityID: fromID,
+		FromRole:       strings.TrimSpace(in.FromRole),
+		ToIdentityID:   strings.TrimSpace(in.ToIdentityID),
+		ToRole:         strings.TrimSpace(in.ToRole),
+		Summary:        summary,
+		Decisions:      compactStrings(in.Decisions),
+		ArtifactLinks:  compactStrings(in.ArtifactLinks),
+		OpenQuestions:  compactStrings(in.OpenQuestions),
+		TaskState:      t.StateKey,
+		Source:         dagent.HandoffSourceManual,
+		CreatedBy:      idn.ID,
+		CreatedAt:      clock.Now(),
+	}
+	if err := s.recordHandoff(ctx, h); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// ListHandoffs returns the handoff notes on a task, newest last.
+func (s *Service) ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error) {
+	return s.repo.ListHandoffs(ctx, tenantID, taskID)
+}
+
+// recordHandoff persists a handoff and publishes its event. It must run
+// inside the caller's transaction.
+func (s *Service) recordHandoff(ctx context.Context, h *dagent.Handoff) error {
+	if err := s.repo.CreateHandoff(ctx, h); err != nil {
+		return err
+	}
+	actorType := "system"
+	if idn, ok := appctx.IdentityFrom(ctx); ok {
+		actorType = string(idn.Type)
+	}
+	return s.events.Publish(ctx, devent.New(h.TenantID, devent.TypeHandoffCreated, "task", h.TaskID,
+		actorType, h.CreatedBy, mustJSON(map[string]any{
+			"handoff_id": h.ID, "from_role": h.FromRole, "to_role": h.ToRole, "source": h.Source,
+		})))
+}
+
+// compactStrings trims entries and drops empties so stored JSONB arrays stay
+// clean.
+func compactStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Service) ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) (pagination.Page[dagent.Execution], error) {
@@ -556,6 +686,13 @@ func orLimit(n int) int {
 		return 50
 	}
 	return n
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
 
 func mustJSON(v any) json.RawMessage {

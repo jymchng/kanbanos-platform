@@ -314,4 +314,52 @@ func (r *AgentRepo) ListDelegations(ctx context.Context, tenantID string, coordi
 	return out, total, rows.Err()
 }
 
+// Handoff notes (KOS-IMP-05).
+
+const handoffCols = `id, tenant_id, task_id, from_identity_id, from_role, to_identity_id, to_role, summary, decisions, artifact_links, open_questions, task_state, source, created_by, created_at`
+
+func scanHandoff(row pgxRow) (*dagent.Handoff, error) {
+	var h dagent.Handoff
+	var decisions, artifacts, questions []byte
+	if err := row.Scan(&h.ID, &h.TenantID, &h.TaskID, &h.FromIdentityID, &h.FromRole, &h.ToIdentityID, &h.ToRole,
+		&h.Summary, &decisions, &artifacts, &questions, &h.TaskState, &h.Source, &h.CreatedBy, &h.CreatedAt); err != nil {
+		return nil, wrapQuery(err, "task handoff")
+	}
+	h.Decisions = scanStrings(decisions)
+	h.ArtifactLinks = scanStrings(artifacts)
+	h.OpenQuestions = scanStrings(questions)
+	return &h, nil
+}
+
+func (r *AgentRepo) CreateHandoff(ctx context.Context, h *dagent.Handoff) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_handoffs (id, tenant_id, task_id, from_identity_id, from_role, to_identity_id, to_role,
+                        summary, decisions, artifact_links, open_questions, task_state, source, created_by, created_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		h.ID, h.TenantID, h.TaskID, h.FromIdentityID, h.FromRole, h.ToIdentityID, h.ToRole,
+		h.Summary, jsonArray(mustJSON(h.Decisions)), jsonArray(mustJSON(h.ArtifactLinks)),
+		jsonArray(mustJSON(h.OpenQuestions)), h.TaskState, h.Source, h.CreatedBy, h.CreatedAt)
+	return wrapQuery(err, "create handoff")
+}
+
+func (r *AgentRepo) ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT `+handoffCols+` FROM task_handoffs
+                WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list handoffs")
+	}
+	defer rows.Close()
+	out := []dagent.Handoff{}
+	for rows.Next() {
+		h, err := scanHandoff(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *h)
+	}
+	return out, rows.Err()
+}
+
 var _ = json.Marshal

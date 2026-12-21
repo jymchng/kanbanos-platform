@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
@@ -46,6 +47,13 @@ type Repository interface {
 	// assignees using an optimistic version check; returns
 	// ErrConcurrencyConflict when the claim races with another actor.
 	ClaimAtomic(ctx context.Context, tenantID, taskID string, assigneeIDs []string, expectedVersion int) (*dtask.Task, error)
+
+	// Review workflow (KOS-IMP-04). SaveReview upserts the single row per
+	// (task, reviewer); the event stream carries the verdict history.
+	SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error
+	GetPendingReview(ctx context.Context, tenantID, taskID, reviewerID string) (*dtask.ReviewRequest, error)
+	ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error)
+	ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error)
 }
 
 // WorkflowCoordinator is the subset of the workflow engine the task engine
@@ -431,11 +439,20 @@ func (s *Service) buildGuardContext(ctx context.Context, tenantID string, t *dta
 			isAssignee = true
 		}
 	}
+	// Approval-based guards read recorded review verdicts. A repository
+	// failure must fail the transition closed rather than count zero.
+	approvals := 0
+	if reviews, err := s.repo.ListReviews(ctx, tenantID, t.ID); err != nil {
+		return dworkflow.GuardContext{}, err
+	} else {
+		approvals = dtask.SummarizeReviews(reviews).Approved
+	}
 	return dworkflow.GuardContext{
 		TaskAttributes:  attrs,
 		Tags:            t.Tags,
 		ActorID:         idn.ID,
 		ActorIsAssignee: isAssignee,
+		ApprovalsDone:   approvals,
 		SubtaskStates:   subtasks,
 		Artifacts:       artifacts,
 	}, nil
@@ -680,6 +697,152 @@ func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAtta
 
 func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
 	return s.repo.ListAttachments(ctx, tenantID, taskID)
+}
+
+// Review workflow (KOS-IMP-04).
+
+// RequestReviewInput asks one or more identities to review a task.
+type RequestReviewInput struct {
+	ReviewerIDs []string `json:"reviewer_ids"`
+	Note        string   `json:"note"`
+}
+
+// RequestReview opens (or reopens) a review request per reviewer. Re-asking
+// the same reviewer starts a new round on the same row.
+func (s *Service) RequestReview(ctx context.Context, tenantID, taskID string, in RequestReviewInput) ([]dtask.ReviewRequest, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+		return nil, err
+	}
+	now := clock.Now()
+	seen := map[string]bool{}
+	normalized := []string{}
+	for _, reviewerID := range in.ReviewerIDs {
+		reviewerID = strings.TrimSpace(reviewerID)
+		if reviewerID == "" || seen[reviewerID] {
+			continue
+		}
+		seen[reviewerID] = true
+		normalized = append(normalized, reviewerID)
+		if err := s.repo.SaveReview(ctx, &dtask.ReviewRequest{
+			ID:          id.NewID(),
+			TenantID:    tenantID,
+			TaskID:      taskID,
+			RequestedBy: idn.ID,
+			ReviewerID:  reviewerID,
+			Status:      dtask.ReviewPending,
+			Note:        in.Note,
+			RequestedAt: now,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if len(seen) == 0 {
+		return nil, apperrors.Validation("reviewer_ids must contain at least one identity id")
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewRequested, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"reviewer_ids": normalized}))); err != nil {
+		return nil, err
+	}
+	return s.repo.ListReviews(ctx, tenantID, taskID)
+}
+
+// RecordVerdictInput is one reviewer's structured outcome.
+type RecordVerdictInput struct {
+	Verdict dtask.ReviewVerdict `json:"verdict"`
+	Summary string              `json:"summary"`
+}
+
+// RecordReviewVerdict records approve / request_changes for the calling
+// identity, deciding their pending request when one exists. A summary is
+// mandatory when requesting changes and capped for storage sanity.
+func (s *Service) RecordReviewVerdict(ctx context.Context, tenantID, taskID string, in RecordVerdictInput) (*dtask.ReviewRequest, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if !in.Verdict.Valid() {
+		return nil, apperrors.Validation("verdict must be %q or %q", dtask.VerdictApprove, dtask.VerdictRequestChanges)
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if len(summary) > 5000 {
+		return nil, apperrors.Validation("summary must be at most 5000 characters")
+	}
+	if in.Verdict == dtask.VerdictRequestChanges && summary == "" {
+		return nil, apperrors.Validation("summary is required when requesting changes")
+	}
+	now := clock.Now()
+	rr, err := s.repo.GetPendingReview(ctx, tenantID, taskID, idn.ID)
+	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, err
+	}
+	if rr == nil {
+		// A verdict without a prior request is still a valid review record.
+		rr = &dtask.ReviewRequest{
+			ID:          id.NewID(),
+			TenantID:    tenantID,
+			TaskID:      taskID,
+			RequestedBy: idn.ID,
+			ReviewerID:  idn.ID,
+			RequestedAt: now,
+		}
+	}
+	rr.ReviewerType = string(idn.Type)
+	rr.Verdict = in.Verdict
+	rr.Summary = summary
+	rr.DecidedAt = &now
+	if in.Verdict == dtask.VerdictApprove {
+		rr.Status = dtask.ReviewApproved
+	} else {
+		rr.Status = dtask.ReviewChangesRequested
+	}
+	if err := s.repo.SaveReview(ctx, rr); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewVerdict, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{
+			"review_id": rr.ID, "reviewer_id": rr.ReviewerID, "verdict": rr.Verdict,
+		}))); err != nil {
+		return nil, err
+	}
+	return rr, nil
+}
+
+// ListReviews returns every review request on a task.
+func (s *Service) ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error) {
+	return s.repo.ListReviews(ctx, tenantID, taskID)
+}
+
+// ReviewSummary aggregates review verdict counts for a task.
+func (s *Service) ReviewSummary(ctx context.Context, tenantID, taskID string) (dtask.ReviewSummary, error) {
+	reviews, err := s.repo.ListReviews(ctx, tenantID, taskID)
+	if err != nil {
+		return dtask.ReviewSummary{}, err
+	}
+	return dtask.SummarizeReviews(reviews), nil
+}
+
+// ReviewQueue returns pending review requests addressed to one identity.
+func (s *Service) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) (pagination.Page[dtask.ReviewQueueItem], error) {
+	items, total, err := s.repo.ReviewQueue(ctx, tenantID, reviewerID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtask.ReviewQueueItem]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
 }
 
 // Board snapshot support.
