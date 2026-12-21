@@ -734,8 +734,6 @@ export default function BoardPage() {
       ) : null}
       <BoardToolbar
         title={snapshotQuery.data?.definition.name ?? terms.board}
-        cardCount={visibleCount}
-        totalCount={totalCount}
         createLabel={`New ${terms.task}`}
         onCreateTask={() => setCreateOpen(true)}
         filters={filters}

@@ -1,5 +1,4 @@
 import { ReactNode } from "react";
-import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/components/ui/cn";
@@ -8,8 +7,6 @@ import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 
 export interface BoardToolbarProps {
   title: string;
-  cardCount: number;
-  totalCount: number;
   createLabel: string;
   onCreateTask: () => void;
   filters: BoardFilters;
@@ -93,8 +90,6 @@ function ViewIcon({ mode }: { mode: BoardViewMode }) {
 
 export function BoardToolbar({
   title,
-  cardCount,
-  totalCount,
   createLabel,
   onCreateTask,
   filters,
@@ -116,10 +111,6 @@ export function BoardToolbar({
     <>
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2.5 md:px-4">
         <h1 className="min-w-0 truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">{title}</h1>
-        <Badge variant="slate">
-          {cardCount === totalCount ? totalCount : `${cardCount} / ${totalCount}`}{" "}
-          {totalCount === 1 ? "card" : "cards"}
-        </Badge>
         <div
           role="group"
           aria-label="Board view"
