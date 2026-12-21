@@ -37,12 +37,12 @@ actually does.
 | 16 | Memberships and Scopes | Implemented | Memberships scoped to tenant, workspace, hierarchy node, or board with role arrays (PRD 16.2); node-subtree scopes resolve via materialized paths. |
 | 17 | Policy Engine | Implemented | System roles + custom roles, ABAC condition types, scope resolution, explainable decisions with reason and matched rules (PRD 17.1-17.4). |
 | 18 | Agent Orchestration | Implemented | Profiles with capabilities and concurrency limits, atomic claim with limit checks, release, delegation records with structured handoff notes, executions with logs/token usage/cost (PRD 18.3, 18.7). |
-| 19 | MCP Server | Partial | 34 tools, resources, prompts, stdio + Streamable HTTP, per-call audit implemented (PRD 19.2, 19.4-19.6); server-initiated notification push is not implemented (subscribe capability is false). |
+| 19 | MCP Server | Implemented (partial push) | 34 tools, resources, prompts, stdio + Streamable HTTP, per-call audit (PRD 19.2, 19.4-19.6); server-initiated notifications: tools/resources/prompts list-changed, progress for tool calls, logging messages, capability negotiation and coalescing/bounded batching over stdio and HTTP SSE. Resource subscribe is still false. |
 | 20 | Agent-Facing REST API | Implemented | `/agent/me`, task discovery, claim/release/complete, delegate, execution progress/complete/fail (PRD 20.3); `/inbox` gives each identity its filtered notifications, unread counts and mark-read flows. |
 | 21 | Human Web UI | Implemented (core) | React 18 + TypeScript strict app under `web/` builds via Vite: config-driven sidebar navigation, kanban board with drag-and-drop + WebSocket live updates, task table/drawer, dynamic entity forms, hierarchy/workflow/entity/board designers, agents admin, automations, agent console, settings. Table/list views and the saved-view switcher exist; board, list and calendar switching is wired in the web app. |
 | 22 | Automation Engine | Implemented | Triggers, condition tree (and/or/not), declarative actions (add_tag, remove_tag, create_comment, send_notification), run records, loop protection (`_automation` source skip) and `max_runs_per_hour` enforcement (PRD 22.1-22.5). |
-| 23 | Notification Engine | Partial | In-app notifications from events, notification rules, due-date scan, WebSocket push of notification messages, `@username` mention resolution and a recipient-scoped inbox API (filters, unread counts, mark-read/mark-all-read); email/webhook channels are enumerated in the domain but never dispatched. |
-| 24 | Event Architecture and Integrations | Partial | Transactional outbox with per-tenant sequence, `SKIP LOCKED` consumption, WebSocket hub with subscriptions + replay implemented; `webhook_endpoints` stored but delivery is not implemented. |
+| 23 | Notification Engine | Implemented (email pending) | In-app notifications from events, notification rules, due-date scan, WebSocket push of notification messages, `@username` mention resolution, a recipient-scoped inbox API (filters, unread counts, mark-read/mark-all-read), and webhook delivery: per-endpoint HMAC secrets, signed payloads, retries with exponential backoff, delivery records, dead-lettering, enable/disable and a test delivery endpoint. Email remains enumerated but undispatched. |
+| 24 | Event Architecture and Integrations | Implemented | Transactional outbox with per-tenant sequence, `SKIP LOCKED` consumption, WebSocket hub with subscriptions + replay, and outbox-driven webhook fan-out to `webhook_endpoints` with durable delivery records drained by the worker. |
 | 25 | Board Engine | Implemented | Board definitions, columns as projections of workflow states, swimlanes, WIP limits, snapshot with per-column usage and over-limit flags. |
 | 26 | Views and Search | Partial | Saved views API (list/create/update/delete, owner-scoped with workspace sharing) with the board saved-view UI (switcher, rename, share, default view, shareable URL state), and unified authorized search (tasks/entities/nodes/boards) implemented; board/list/calendar rendering with switching is wired in the web UI. |
 | 27 | Backend Engineering Standards | Implemented | Explicit constructor injection with no DI framework (27.4), TxRunner with ambient transactions (27.6), background worker process (27.8), context-based identity propagation. |
@@ -60,8 +60,8 @@ actually does.
 ## Quick reading guide by status
 
 - **Partial (API thin spots to finish next):** 11 (formula evaluation),
-  14 (file storage), 19 (MCP push), 23 (notification channels), 24 (webhook
-  delivery), 26 (view UI), 32 (web image), 33 (benchmarks).
+  14 (file storage), 19 (resource subscribe), 23 (email channel),
+  26 (view UI), 32 (web image), 33 (benchmarks).
 - **Scaffolded:** 21 (web UI).
 - **Out-of-scope-initial:** 28 (frontend standards until the UI exists).
 
