@@ -55,17 +55,17 @@ These are the Partial/Scaffolded areas documented in
 |------|--------|-----------------|
 | Formula attributes (COVERAGE 11) | Partial | `formula` is accepted in schemas but never evaluated. |
 | Attachments (14) | Partial | Metadata records only; no file storage driver (`STORAGE_*` reserved). |
-| MCP (19) | Partial | No server-initiated notification push; `subscribe` is false. |
-| Notifications (23) | Partial | In-app only; email/webhook channels are modeled, never dispatched. |
-| Events/integrations (24) | Partial | `webhook_endpoints` is stored, but delivery is not implemented. |
+| MCP (19) | Implemented (partial) | Notification push (list-changed, progress, logging) is in; `subscribe` is still false. |
+| Notifications (23) | Implemented (email pending) | In-app + webhook delivery; the email channel is modeled, never dispatched. |
+| Events/integrations (24) | Implemented | Outbox, WebSocket hub and webhook fan-out with durable delivery records. |
 | Views/search (26) | Partial | Calendar and saved-view UIs are not wired; the APIs exist. |
 | Performance (33) | Partial | Pooling and indexes exist; no benchmarks or load harness. |
 | MCP rate limiting (29) | Not wired | `rate_limited` error class is reserved; no per-identity limiter. |
 | Terminology/localization (3) | Partial | Map stored and served; no locale plumbing beyond that. |
 | Acceptance scenarios (36) | Implemented (partial) | Automated suite exists, but PRD scenarios A-H remain manual. |
 
-Attachment files, webhook delivery and MCP push are the most visible
-integration gaps. The full section-by-section verdict is in COVERAGE.md.
+Attachment files are the most visible integration gap. The full
+section-by-section verdict is in COVERAGE.md.
 
 ## Candidate directions
 
@@ -78,8 +78,6 @@ and each would need design review before implementation.
   usability and safer provisioning.
 - **Attachment storage driver.** Wire the reserved local/S3 settings so
   attachments become real files, with quotas and access checks.
-- **Webhook delivery and MCP notification push.** Complete the two
-  event-delivery paths that are currently placeholders.
 - **Observability extensions.** The metrics and tracing endpoints are
   delivered; dashboards, alert rules and a ratio sampler remain follow-ups.
 - **MCP rate limiting.** A per-identity limiter using the existing
