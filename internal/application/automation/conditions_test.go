@@ -1,0 +1,587 @@
+package automation_test
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	devent "github.com/kanbanos/platform/internal/domain/event"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// ---- fakes ----
+
+type fakeAutoRepo struct {
+	enabled   []dautomation.Definition
+	runs      map[string]*dautomation.Run
+	runOrder  []string
+	runsSince int
+}
+
+func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
+func (f *fakeAutoRepo) GetDefinition(_ context.Context, _, id string) (*dautomation.Definition, error) {
+	for i := range f.enabled {
+		if f.enabled[i].ID == id {
+			return &f.enabled[i], nil
+		}
+	}
+	return nil, apperrors.NotFound("automation %q not found", id)
+}
+func (f *fakeAutoRepo) GetDefinitionByKey(context.Context, string, string) (*dautomation.Definition, error) {
+	return nil, apperrors.NotFound("unused")
+}
+func (f *fakeAutoRepo) ListDefinitions(context.Context, string, pagination.PageRequest) ([]dautomation.Definition, int64, error) {
+	return f.enabled, int64(len(f.enabled)), nil
+}
+func (f *fakeAutoRepo) UpdateDefinition(context.Context, *dautomation.Definition) error {
+	return nil
+}
+func (f *fakeAutoRepo) DeleteDefinition(context.Context, string, string) error {
+	return nil
+}
+func (f *fakeAutoRepo) ListEnabled(context.Context, string) ([]dautomation.Definition, error) {
+	return f.enabled, nil
+}
+func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
+	cp := *r
+	if f.runs == nil {
+		f.runs = map[string]*dautomation.Run{}
+	}
+	f.runs[r.ID] = &cp
+	f.runOrder = append(f.runOrder, r.ID)
+	return nil
+}
+func (f *fakeAutoRepo) FinishRun(_ context.Context, r *dautomation.Run) error {
+	if stored, ok := f.runs[r.ID]; ok {
+		cp := *r
+		*stored = cp
+	}
+	return nil
+}
+func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
+	return f.runsSince, nil
+}
+func (f *fakeAutoRepo) ListRuns(context.Context, string, string, pagination.PageRequest) ([]dautomation.Run, int64, error) {
+	return []dautomation.Run{}, 0, nil
+}
+
+type fakeExecutor struct {
+	calls   []string // action types executed, in order
+	lastEvt devent.Event
+	failOn  map[dautomation.ActionType]string
+}
+
+func (f *fakeExecutor) Execute(_ context.Context, _ *dautomation.Definition, action dautomation.Action, evt devent.Event) error {
+	if msg, fail := f.failOn[action.Type]; fail {
+		f.calls = append(f.calls, string(action.Type))
+		return apperrors.Internal("%s", msg)
+	}
+	f.calls = append(f.calls, string(action.Type))
+	f.lastEvt = evt
+	return nil
+}
+
+// ---- helpers ----
+
+func fieldCond(field string, op dautomation.ConditionOp, value any) dautomation.Condition {
+	return dautomation.Condition{Type: "field", Field: field, Op: op, Value: mustRaw(value)}
+}
+
+func mustRaw(v any) json.RawMessage {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+func transitionEvent(payload string) devent.Event {
+	return devent.Event{
+		ID:            "evt-1",
+		TenantID:      "t1",
+		Type:          devent.TypeTaskTransitioned,
+		AggregateType: "task",
+		AggregateID:   "task-1",
+		Payload:       json.RawMessage(payload),
+		OccurredAt:    time.Now().UTC(),
+	}
+}
+
+func autoDef(key string, conds []dautomation.Condition) dautomation.Definition {
+	return dautomation.Definition{
+		ID:         "auto-" + key,
+		TenantID:   "t1",
+		Key:        key,
+		Name:       key,
+		Enabled:    true,
+		Trigger:    dautomation.TriggerSpec{Type: dautomation.TriggerWorkflowTransition},
+		Conditions: conds,
+		Actions: []dautomation.Action{
+			{Type: dautomation.ActionAddTag, Config: json.RawMessage(`{"tag":"auto"}`)},
+		},
+	}
+}
+
+func newAutoService(def dautomation.Definition) (*appautomation.Service, *fakeAutoRepo, *fakeExecutor) {
+	repo := &fakeAutoRepo{enabled: []dautomation.Definition{def}}
+	exec := &fakeExecutor{}
+	return appautomation.NewService(repo, exec), repo, exec
+}
+
+// ---- tests ----
+// conditionsMatch and evalCondition are unexported; they are exercised through
+// the exported HandleEvent entry point with fakes, as the worker invokes it.
+
+func TestAutomationFieldEqualsMatchAndNoMatch(t *testing.T) {
+	svc, repo, exec := newAutoService(autoDef("on_done", []dautomation.Condition{
+		fieldCond("to_state", dautomation.OpEquals, "done"),
+	}))
+
+	// Matching payload -> one run, one action.
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{"to_state":"done"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(exec.calls) != 1 || exec.calls[0] != string(dautomation.ActionAddTag) {
+		t.Fatalf("executor must run once for a matching event, got %v", exec.calls)
+	}
+	if len(repo.runOrder) != 1 {
+		t.Fatalf("expected one run record, got %d", len(repo.runOrder))
+	}
+
+	// Non-matching payload -> no run, no action.
+	svc2, repo2, exec2 := newAutoService(autoDef("on_done", []dautomation.Condition{
+		fieldCond("to_state", dautomation.OpEquals, "done"),
+	}))
+	if err := svc2.HandleEvent(context.Background(), transitionEvent(`{"to_state":"in_progress"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(exec2.calls) != 0 || len(repo2.runOrder) != 0 {
+		t.Fatalf("no run must be created when the condition does not match: %v %v", exec2.calls, repo2.runOrder)
+	}
+}
+
+func TestAutomationFieldOperators(t *testing.T) {
+	cases := []struct {
+		name    string
+		cond    dautomation.Condition
+		payload string
+		want    bool
+	}{
+		{"not_equals matches", fieldCond("to_state", dautomation.OpNotEquals, "done"), `{"to_state":"open"}`, true},
+		{"not_equals misses", fieldCond("to_state", dautomation.OpNotEquals, "done"), `{"to_state":"done"}`, false},
+		{"numeric greater_than", fieldCond("story_points", dautomation.OpGreaterThan, 2), `{"story_points":5}`, true},
+		{"numeric less_than", fieldCond("story_points", dautomation.OpLessThan, 2), `{"story_points":5}`, false},
+		{"string contains", fieldCond("title", dautomation.OpContains, "login"), `{"title":"fix the login bug"}`, true},
+		{"string contains miss", fieldCond("title", dautomation.OpContains, "logout"), `{"title":"fix the login bug"}`, false},
+		{"in list", fieldCond("state_key", dautomation.OpIn, []string{"review", "done"}), `{"state_key":"review"}`, true},
+		{"in list miss", fieldCond("state_key", dautomation.OpIn, []string{"review"}), `{"state_key":"open"}`, false},
+		{"empty op", fieldCond("note", dautomation.OpEmpty, nil), `{"note":""}`, true},
+		{"not_empty op", fieldCond("note", dautomation.OpNotEmpty, nil), `{"note":"hi"}`, true},
+		{"not_empty on missing", fieldCond("note", dautomation.OpNotEmpty, nil), `{}`, false},
+		{"nested dot path", fieldCond("issue.key", dautomation.OpEquals, "KAN-1"), `{"issue":{"key":"KAN-1"}}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, exec := newAutoService(autoDef("cond", []dautomation.Condition{tc.cond}))
+			if err := svc.HandleEvent(context.Background(), transitionEvent(tc.payload)); err != nil {
+				t.Fatalf("HandleEvent failed: %v", err)
+			}
+			ran := len(repo.runOrder) == 1
+			if ran != tc.want {
+				t.Fatalf("run created = %v, want %v (executor calls %v)", ran, tc.want, exec.calls)
+			}
+		})
+	}
+}
+
+func TestAutomationAndOrNotGroups(t *testing.T) {
+	matchBoth := []dautomation.Condition{{
+		Type: "and", Children: []dautomation.Condition{
+			fieldCond("to_state", dautomation.OpEquals, "done"),
+			fieldCond("priority", dautomation.OpEquals, "high"),
+		},
+	}}
+
+	svc, repo, _ := newAutoService(autoDef("and_group", matchBoth))
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{"to_state":"done","priority":"high"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 1 {
+		t.Fatalf("and-group with all children true must run")
+	}
+
+	svc2, repo2, _ := newAutoService(autoDef("and_group", matchBoth))
+	if err := svc2.HandleEvent(context.Background(), transitionEvent(`{"to_state":"done","priority":"low"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo2.runOrder) != 0 {
+		t.Fatalf("and-group with one false child must not run")
+	}
+
+	orGroup := []dautomation.Condition{{
+		Type: "or", Children: []dautomation.Condition{
+			fieldCond("to_state", dautomation.OpEquals, "done"),
+			fieldCond("priority", dautomation.OpEquals, "high"),
+		},
+	}}
+	svc3, repo3, _ := newAutoService(autoDef("or_group", orGroup))
+	if err := svc3.HandleEvent(context.Background(), transitionEvent(`{"to_state":"open","priority":"high"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo3.runOrder) != 1 {
+		t.Fatalf("or-group with one true child must run")
+	}
+
+	svc4, repo4, _ := newAutoService(autoDef("or_group", orGroup))
+	if err := svc4.HandleEvent(context.Background(), transitionEvent(`{"to_state":"open","priority":"low"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo4.runOrder) != 0 {
+		t.Fatalf("or-group with all false children must not run")
+	}
+
+	notGroup := []dautomation.Condition{{
+		Type: "not", Children: []dautomation.Condition{
+			fieldCond("to_state", dautomation.OpEquals, "cancelled"),
+		},
+	}}
+	svc5, repo5, _ := newAutoService(autoDef("not_group", notGroup))
+	if err := svc5.HandleEvent(context.Background(), transitionEvent(`{"to_state":"in_progress"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo5.runOrder) != 1 {
+		t.Fatalf("not-group over a false child must run")
+	}
+
+	svc6, repo6, _ := newAutoService(autoDef("not_group", notGroup))
+	if err := svc6.HandleEvent(context.Background(), transitionEvent(`{"to_state":"cancelled"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo6.runOrder) != 0 {
+		t.Fatalf("not-group over a true child must not run")
+	}
+}
+
+func TestAutomationTagPresentAssigneeIsStateIn(t *testing.T) {
+	cases := []struct {
+		name    string
+		cond    dautomation.Condition
+		payload string
+		want    bool
+	}{
+		{
+			"tag present",
+			dautomation.Condition{Type: "tag_present", Value: mustRaw("urgent")},
+			`{"tags":["urgent","backend"]}`, true,
+		},
+		{
+			"tag missing",
+			dautomation.Condition{Type: "tag_present", Value: mustRaw("customer")},
+			`{"tags":["urgent","backend"]}`, false,
+		},
+		{
+			"tags absent entirely",
+			dautomation.Condition{Type: "tag_present", Value: mustRaw("urgent")},
+			`{}`, false,
+		},
+		{
+			"assignee matches",
+			dautomation.Condition{Type: "assignee_is", Value: mustRaw("u1")},
+			`{"assignee_ids":["u1","u2"]}`, true,
+		},
+		{
+			"assignee differs",
+			dautomation.Condition{Type: "assignee_is", Value: mustRaw("u9")},
+			`{"assignee_ids":["u1"]}`, false,
+		},
+		{
+			"state in set",
+			dautomation.Condition{Type: "state_in", Value: mustRaw([]string{"review", "done"})},
+			`{"state_key":"review"}`, true,
+		},
+		{
+			"state not in set",
+			dautomation.Condition{Type: "state_in", Value: mustRaw([]string{"done"})},
+			`{"state_key":"review"}`, false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, repo, _ := newAutoService(autoDef("c", []dautomation.Condition{tc.cond}))
+			if err := svc.HandleEvent(context.Background(), transitionEvent(tc.payload)); err != nil {
+				t.Fatalf("HandleEvent failed: %v", err)
+			}
+			if got := len(repo.runOrder) == 1; got != tc.want {
+				t.Fatalf("run created = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestAutomationNoConditionsMatchesEverything(t *testing.T) {
+	svc, repo, exec := newAutoService(autoDef("always", nil))
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 1 || len(exec.calls) != 1 {
+		t.Fatalf("automation without conditions must run for every matching trigger")
+	}
+}
+
+func TestAutomationLoopProtection(t *testing.T) {
+	svc, repo, exec := newAutoService(autoDef("auto1", nil))
+
+	// Event produced by this automation itself must be skipped.
+	if err := svc.HandleEvent(context.Background(),
+		transitionEvent(`{"_automation":"auto1"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 0 {
+		t.Fatalf("automation must not re-trigger on its own event (loop protection)")
+	}
+
+	// Event from a different automation still triggers.
+	if err := svc.HandleEvent(context.Background(),
+		transitionEvent(`{"_automation":"auto2"}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 1 || len(exec.calls) != 1 {
+		t.Fatalf("event from another automation must trigger normally")
+	}
+}
+
+func TestAutomationRateLimit(t *testing.T) {
+	def := autoDef("rate_limited", nil)
+	def.Policy = dautomation.ExecutionPolicy{MaxRunsPerHour: 2, StopOnActionError: true}
+	svc, repo, exec := newAutoService(def)
+
+	repo.runsSince = 2 // already at the cap
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 0 {
+		t.Fatalf("rate limit must skip execution when runs >= max_runs_per_hour")
+	}
+
+	repo.runsSince = 1 // below the cap
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 1 || len(exec.calls) != 1 {
+		t.Fatalf("automation below the cap must run")
+	}
+}
+
+func TestAutomationRunRecordLifecycle(t *testing.T) {
+	svc, repo, exec := newAutoService(autoDef("lifecycle", nil))
+	before := time.Now().UTC().Add(-time.Second)
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 1 {
+		t.Fatalf("expected exactly one run")
+	}
+	run := repo.runs[repo.runOrder[0]]
+	if run.Status != "completed" {
+		t.Errorf("run status = %q, want completed", run.Status)
+	}
+	if run.ActionsRun != 1 {
+		t.Errorf("actions_run = %d, want 1", run.ActionsRun)
+	}
+	if run.FinishedAt == nil || run.FinishedAt.Before(before) {
+		t.Errorf("finished_at must be set: %v", run.FinishedAt)
+	}
+	if run.TriggerEvent != devent.TypeTaskTransitioned {
+		t.Errorf("trigger_event = %q, want task.transitioned", run.TriggerEvent)
+	}
+	if run.AutomationID != "auto-lifecycle" {
+		t.Errorf("automation_id = %q", run.AutomationID)
+	}
+	if exec.lastEvt.ID != "evt-1" {
+		t.Errorf("executor must receive the triggering event")
+	}
+}
+
+func TestAutomationActionFailureMarksRunFailed(t *testing.T) {
+	def := autoDef("failing", nil)
+	def.Actions = []dautomation.Action{
+		{Type: dautomation.ActionAddTag},
+		{Type: dautomation.ActionCreateComment},
+	}
+	def.Policy = dautomation.ExecutionPolicy{}
+	repo := &fakeAutoRepo{enabled: []dautomation.Definition{def}}
+	exec := &fakeExecutor{failOn: map[dautomation.ActionType]string{
+		dautomation.ActionAddTag: "boom",
+	}}
+	svc := appautomation.NewService(repo, exec)
+
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent must not fail: HandleEvent itself returns nil, got %v", err)
+	}
+	run := repo.runs[repo.runOrder[0]]
+	if run.Status != "failed" {
+		t.Fatalf("run status = %q, want failed", run.Status)
+	}
+	if !strings.Contains(run.Error, "boom") {
+		t.Errorf("run error should carry the failure message, got %q", run.Error)
+	}
+	// Without stop_on_action_error the remaining action still runs.
+	if len(exec.calls) != 2 {
+		t.Errorf("both actions should be attempted, got %v", exec.calls)
+	}
+	if run.ActionsRun != 1 {
+		t.Errorf("only the successful action counts, got %d", run.ActionsRun)
+	}
+}
+
+func TestAutomationStopOnActionError(t *testing.T) {
+	def := autoDef("stop_on_error", nil)
+	def.Actions = []dautomation.Action{
+		{Type: dautomation.ActionAddTag},
+		{Type: dautomation.ActionCreateComment},
+	}
+	def.Policy = dautomation.ExecutionPolicy{StopOnActionError: true}
+	repo := &fakeAutoRepo{enabled: []dautomation.Definition{def}}
+	exec := &fakeExecutor{failOn: map[dautomation.ActionType]string{
+		dautomation.ActionAddTag: "stop here",
+	}}
+	svc := appautomation.NewService(repo, exec)
+
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(exec.calls) != 1 {
+		t.Fatalf("stop_on_action_error must halt remaining actions, got %v", exec.calls)
+	}
+	run := repo.runs[repo.runOrder[0]]
+	if run.Status != "failed" {
+		t.Errorf("run status = %q, want failed", run.Status)
+	}
+}
+
+func TestAutomationTriggerMatching(t *testing.T) {
+	// workflow_transition triggers on task.transitioned only.
+	svc, repo, _ := newAutoService(autoDef("tr", nil))
+	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo.runOrder) != 1 {
+		t.Fatalf("workflow_transition must fire on task.transitioned")
+	}
+
+	svc2, repo2, _ := newAutoService(autoDef("tr", nil))
+	evt := transitionEvent(`{}`)
+	evt.Type = devent.TypeTaskCreated
+	if err := svc2.HandleEvent(context.Background(), evt); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo2.runOrder) != 0 {
+		t.Fatalf("workflow_transition must not fire on task.created")
+	}
+
+	// task_assigned trigger fires on task.assigned.
+	def := autoDef("assigned", nil)
+	def.Trigger = dautomation.TriggerSpec{Type: dautomation.TriggerTaskAssigned}
+	svc3, repo3, _ := newAutoService(def)
+	evt3 := transitionEvent(`{}`)
+	evt3.Type = devent.TypeTaskAssigned
+	if err := svc3.HandleEvent(context.Background(), evt3); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo3.runOrder) != 1 {
+		t.Fatalf("task_assigned must fire on task.assigned")
+	}
+
+	evt3b := transitionEvent(`{}`)
+	evt3b.Type = devent.TypeTaskUpdated
+	svc4, repo4, _ := newAutoService(def)
+	if err := svc4.HandleEvent(context.Background(), evt3b); err != nil {
+		t.Fatalf("HandleEvent failed: %v", err)
+	}
+	if len(repo4.runOrder) != 0 {
+		t.Fatalf("task_assigned must not fire on task.updated")
+	}
+}
+
+func TestAutomationCreateValidatesInput(t *testing.T) {
+	repo := &fakeAutoRepo{}
+	exec := &fakeExecutor{}
+	svc := appautomation.NewService(repo, exec)
+	ctx := appctx.WithIdentity(context.Background(), appctx.IdentityContext{
+		ID: "u1", TenantID: "t1", Type: appctx.ActorHuman,
+	})
+
+	base := appautomation.CreateInput{
+		Key:     "auto_ok",
+		Name:    "Auto",
+		Enabled: true,
+		Trigger: dautomation.TriggerSpec{Type: dautomation.TriggerWorkflowTransition},
+		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag}},
+	}
+
+	if _, err := svc.Create(ctx, base); err != nil {
+		t.Fatalf("valid create failed: %v", err)
+	}
+
+	cases := []struct {
+		name        string
+		keyOverride string // empty keeps a unique valid key
+		mutate      func(in appautomation.CreateInput) appautomation.CreateInput
+		code        apperrors.Code
+	}{
+		{"bad key", "Not A Key", nil, apperrors.CodeValidation},
+		{"missing name", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Name = ""
+			return in
+		}, apperrors.CodeValidation},
+		{"unknown trigger", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Trigger = dautomation.TriggerSpec{Type: "turbo_reactor"}
+			return in
+		}, apperrors.CodeValidation},
+		{"no actions", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Actions = nil
+			return in
+		}, apperrors.CodeValidation},
+		{"unknown action", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Actions = []dautomation.Action{{Type: "self_destruct"}}
+			return in
+		}, apperrors.CodeValidation},
+		{"unknown condition type", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Conditions = []dautomation.Condition{{Type: "quantum_flux"}}
+			return in
+		}, apperrors.CodeValidation},
+		{"group condition without children", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Conditions = []dautomation.Condition{{Type: "and"}}
+			return in
+		}, apperrors.CodeValidation},
+		{"field condition without field", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Conditions = []dautomation.Condition{{Type: "field", Op: dautomation.OpEquals}}
+			return in
+		}, apperrors.CodeValidation},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			in := base
+			if tc.mutate != nil {
+				in = tc.mutate(in)
+			}
+			// Keep the key valid so each case fails on its own dimension,
+			// except the bad-key case which must fail key validation itself.
+			if tc.keyOverride != "" {
+				in.Key = tc.keyOverride
+			} else {
+				in.Key = "auto_" + strings.ReplaceAll(strings.ReplaceAll(tc.name, " ", "_"), "-", "_")
+			}
+			_, err := svc.Create(ctx, in)
+			if !apperrors.Is(err, tc.code) {
+				t.Fatalf("expected %s error, got %v", tc.code, err)
+			}
+		})
+	}
+}

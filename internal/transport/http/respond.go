@@ -1,0 +1,106 @@
+// Package http implements the REST transport adapter. Handlers are thin:
+// they decode input, delegate to application services, and encode results
+// (PRD 5.2). All business logic lives in the application layer.
+package http
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// envelope is the standard response envelope.
+type envelope struct {
+	Data any `json:"data"`
+	Meta any `json:"meta,omitempty"`
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(envelope{Data: v})
+}
+
+func writePage[T any](w http.ResponseWriter, page pagination.Page[T]) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(envelope{Data: page.Items, Meta: map[string]any{
+		"total": page.Total, "limit": page.Limit, "offset": page.Offset,
+	}})
+}
+
+func writeCreated(w http.ResponseWriter, v any) {
+	writeJSON(w, http.StatusCreated, v)
+}
+
+// errorStatus maps application error codes to HTTP statuses.
+func errorStatus(code apperrors.Code) int {
+	switch code {
+	case apperrors.CodeNotFound:
+		return http.StatusNotFound
+	case apperrors.CodeUnauthorized:
+		return http.StatusUnauthorized
+	case apperrors.CodeForbidden, apperrors.CodeTenantMismatch:
+		return http.StatusForbidden
+	case apperrors.CodeValidation, apperrors.CodeConfigurationInvalid, apperrors.CodeInvalidTransition:
+		return http.StatusBadRequest
+	case apperrors.CodeConflict, apperrors.CodeConcurrencyConflict:
+		return http.StatusConflict
+	case apperrors.CodeRateLimited:
+		return http.StatusTooManyRequests
+	default:
+		return http.StatusInternalServerError
+	}
+}
+
+func writeError(w http.ResponseWriter, err error) {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		writeJSON(w, errorStatus(appErr.Code), map[string]any{
+			"error": map[string]any{"code": appErr.Code, "message": appErr.Message, "details": appErr.Details},
+		})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]any{
+		"error": map[string]any{"code": "internal_error", "message": "internal server error"},
+	})
+}
+
+// decodeJSON parses a request body into v with a strict size bound.
+func decodeJSON(r *http.Request, v any) error {
+	defer func() { _ = r.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+	if err != nil {
+		return apperrors.Validation("failed to read request body")
+	}
+	if len(body) == 0 {
+		return apperrors.Validation("request body is required")
+	}
+	if err := json.Unmarshal(body, v); err != nil {
+		return apperrors.Validation("invalid JSON body: %v", err)
+	}
+	return nil
+}
+
+// pageFromRequest parses limit/offset query parameters.
+func pageFromRequest(r *http.Request) pagination.PageRequest {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	return pagination.PageRequest{Limit: limit, Offset: offset}
+}
+
+// pathValue extracts a path parameter (Go 1.22 ServeMux).
+func pathValue(r *http.Request, name string) string {
+	return r.PathValue(name)
+}
+
+func trimSlashes(s string) string { return strings.Trim(s, "/") }

@@ -1,0 +1,143 @@
+# Workflow Engine
+
+Workflows (PRD 12) are configuration, not code. There is **no fixed task
+status enum** anywhere in the platform (anti-pattern 34.2): the states a
+task can be in, the transitions between them, and the rules guarding them
+come from published workflow documents.
+
+Code: `internal/application/workflow`, `internal/domain/workflow`
+(`models.go` contains the guard catalogue and `EvaluateGuard`).
+
+## Definitions
+
+A workflow document:
+
+```json
+{
+  "name": "Software Development",
+  "initial_state": "backlog",
+  "states": [
+    {"key": "backlog", "label": "Backlog", "category": "open",
+     "color": "#94a3b8", "is_initial": true, "sort_order": 0},
+    {"key": "completed", "label": "Completed", "category": "done",
+     "is_terminal": true}
+  ],
+  "transitions": [
+    {"key": "submit_review", "from": "implementation", "to": "review",
+     "label": "Submit for Review",
+     "required_permissions": ["transition"],
+     "required_fields": [],
+     "guards": [{"type": "field_exists", "field": "pr_url"}],
+     "assign_on_enter": {"user_ids": ["..."]},
+     "notify_on_enter": ["..."],
+     "audit_note": "PR submitted"}
+  ]
+}
+```
+
+State categories (`open | active | done | cancelled`) exist purely for
+presentation (column coloring, rollups). Exactly one state is `is_initial`;
+terminal states have `is_terminal`.
+
+## Versioning
+
+- Workflow documents live in the configuration engine (domain `workflow`)
+  with immutable published versions; publication also snapshots into
+  `workflow_definitions` for fast `(key, version)` lookups.
+- Tasks pin `workflow_key` + `workflow_version` at creation. Transitions
+  always validate against the pinned version, so an in-flight task is never
+  reinterpreted by a later publish. History rows also record the version.
+
+## Guard catalogue and evaluation semantics
+
+Guards are declarative; `EvaluateGuard(g, GuardContext)` interprets them
+and returns `(passed, humanReadableReason)`. No user code is ever executed
+(PRD 12.3, anti-pattern 34.8). `GuardContext` is assembled from the task and
+its surroundings:
+
+```go
+type GuardContext struct {
+    TaskAttributes  map[string]any
+    Tags            []string
+    ApprovalsDone   int
+    ApprovalsNeeded int
+    SubtaskStates   map[string]int // state key -> count
+    ActorID         string
+    ActorIsAssignee bool
+    Artifacts       []string
+}
+```
+
+| GuardType | Config | Passes when | Failure reason (example) |
+|-----------|--------|-------------|--------------------------|
+| `field_exists` | `field` | attribute key present | `required field pr_url is missing` |
+| `field_not_empty` | `field` | present and non-empty | `field pr_url must not be empty` |
+| `field_equals` | `field`, `config` = value | attribute equals value | `field severity must equal major` |
+| `field_not_equals` | `field`, `config` = value | attribute differs (or absent) | `field env must not equal prod` |
+| `tag_present` | `config` = tag key | tag bound to task | `missing required tag approved` |
+| `approval_count_met` | `config` = needed | done >= needed (or needed = 0) | `approvals: 1/2` |
+| `subtasks_in_state` | `config` = state key | all subtasks in that state (vacuously true with none) | `2 subtasks not in state completed` |
+| `actor_is_assignee` | -- | actor is among assignees | `actor must be an assignee` |
+| `agent_artifact_present` | `config` = field (optional) | that attribute set, else >= 1 artifact | `agent artifact field demo_url is required` |
+
+In addition to guards, a transition may declare `required_fields` (must be
+present to transition) and `required_permissions` (checked against the
+policy engine before guard evaluation).
+
+Unknown guard types fail closed (`unknown guard type ...`), which is also
+how validators catch typos at publish time.
+
+## Instances and history
+
+- `workflow_instances`: one row per task -- `workflow_key`,
+  `workflow_version`, `current_state`, `entered_at`. Created atomically with
+  the task in its initial state.
+- `workflow_transition_history`: append-only rows `{from_state, to_state,
+  transition_key, actor_type, actor_id, note, at, workflow_version}`.
+  `GET /tasks/{id}/history` exposes it; it is the audit backbone for state
+  changes.
+
+## The transition operation
+
+`task.Service.Transition` is the single state-change entry point (used by
+REST and MCP alike):
+
+1. Load task; policy check (`transition` action on the task resource).
+2. Load the pinned workflow version; build `GuardContext`.
+3. `ValidateTransition`: find the transition from the current state by key
+   (or label; empty key picks the single available transition), check
+   required fields, evaluate all guards. Failure -> `invalid_transition`
+   with the failing reasons in details.
+4. In **one transaction**: update task `state_key` and `version`, update the
+   instance, append history, publish `task.transitioned` (and
+   `task.completed` when the target is terminal), apply `assign_on_enter`
+   and `notify_on_enter`.
+
+`GET /tasks/{id}/transitions` lists currently available transitions (from
+the current state, guards evaluated so clients can pre-check).
+
+## Independence from boards and columns
+
+Boards **project** workflow states: a column declares `state_keys`
+(e.g. `"in_progress": ["implementation"]`), and a card's column is derived
+from its `state_key`. Workflows never mention boards; boards never own
+states. Consequences:
+
+- Many boards can visualize one workflow with different column groupings.
+- A workflow can be republished without touching board definitions.
+- "Dragging a card to a column" is, precisely, executing a transition whose
+  target state maps to that column -- guards still apply (see
+  [frontend](frontend.md#board-interactions) concept notes).
+
+## REST surface
+
+```
+GET /api/v1/workflows                      (published list)
+GET /api/v1/workflows/{key}                (latest published)
+GET /api/v1/tasks/{id}/transitions
+GET /api/v1/tasks/{id}/history
+POST /api/v1/tasks/{id}/transitions        {transition_key, note}
+```
+
+Workflow configuration authoring goes through the configuration engine
+endpoints (see [configuration engine](configuration-engine.md)).

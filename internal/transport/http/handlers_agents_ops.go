@@ -1,0 +1,833 @@
+package http
+
+import (
+	"net/http"
+
+	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	appentity "github.com/kanbanos/platform/internal/application/entity"
+	apptag "github.com/kanbanos/platform/internal/application/tag"
+	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	"github.com/kanbanos/platform/internal/shared/id"
+)
+
+// Agents.
+
+func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var status *dagent.Status
+	if v := r.URL.Query().Get("status"); v != "" {
+		sv := dagent.Status(v)
+		status = &sv
+	}
+	page, err := s.agents.ListProfiles(r.Context(), tenantID, status, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleRegisterAgent(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appagent.RegisterInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.agents.RegisterAgent(r.Context(), tenantID, in, func(identityID string) (string, error) {
+		// Issue a long-lived agent token credential; plaintext returned once.
+		cred, err := s.identities.CreateCredential(r.Context(), tenantID, identityID, didentityTypeAgent, "agent token", nil)
+		if err != nil {
+			return "", err
+		}
+		return cred.Secret, nil
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Record(r.Context(), auditEventFor(tenantID, "create", "agent", result.Profile.ID))
+	writeCreated(w, result)
+}
+
+func (s *Server) handleGetAgent(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	profile, err := s.agents.GetProfile(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, profile)
+}
+
+func (s *Server) handleUpdateAgent(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appagent.UpdateProfileInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	profile, err := s.agents.UpdateProfile(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, profile)
+}
+
+func (s *Server) handleAgentCapabilities(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	caps, err := s.agents.ListCapabilities(r.Context(), tenantID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, caps)
+}
+
+// Agent-facing API (PRD 20.3): identity comes from the token, never arguments.
+
+func (s *Server) handleAgentMe(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	profile, err := s.agents.GetProfile(r.Context(), idn.TenantID, idn.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	memberships, err := s.identities.ListMemberships(r.Context(), idn.TenantID, idn.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"profile": profile, "memberships": memberships})
+}
+
+func (s *Server) handleAgentDiscoverTasks(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	q := dagent.DiscoveryQuery{
+		WorkspaceID: r.URL.Query().Get("workspace_id"),
+		Limit:       50,
+	}
+	if v := r.URL.Query().Get("include_assigned"); v == "true" {
+		q.IncludeAssigned = true
+	}
+	if v := r.URL.Query().Get("board_id"); v != "" {
+		q.BoardID = &v
+	}
+	page, err := s.agents.DiscoverWork(r.Context(), idn.TenantID, idn.ID, q)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleAgentClaimTask(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in struct {
+		ExpectedVersion int `json:"expected_version"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.agents.ClaimTask(r.Context(), idn.TenantID, pathValue(r, "id"), idn.ID, in.ExpectedVersion)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Record(r.Context(), auditEventFor(idn.TenantID, "claim", "task", pathValue(r, "id")))
+	writeCreated(w, result)
+}
+
+func (s *Server) handleAgentReleaseTask(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in struct {
+		ExpectedVersion int `json:"expected_version"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	task, err := s.agents.ReleaseTask(r.Context(), idn.TenantID, pathValue(r, "id"), idn.ID, in.ExpectedVersion)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (s *Server) handleAgentCompleteTask(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in struct {
+		Note string `json:"note"`
+	}
+	_ = decodeJSON(r, &in)
+	task, err := s.tasks.CompleteTask(r.Context(), idn.TenantID, pathValue(r, "id"), in.Note)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (s *Server) handleAgentAddComment(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in struct {
+		Body     string `json:"body"`
+		Internal bool   `json:"internal"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	comment, err := s.tasks.AddComment(r.Context(), idn.TenantID, pathValue(r, "id"), in.Body, in.Internal, nil)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, comment)
+}
+
+func (s *Server) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in struct {
+		DelegateAgentID string `json:"delegate_agent_id"`
+		Note            string `json:"note"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	delegation, err := s.agents.Delegate(r.Context(), idn.TenantID, appagent.DelegationInput{
+		TaskID: pathValue(r, "id"), CoordinatorID: idn.ID, DelegateAgentID: in.DelegateAgentID, Note: in.Note,
+	})
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Record(r.Context(), auditEventFor(idn.TenantID, "delegation", "task", pathValue(r, "id")))
+	writeCreated(w, delegation)
+}
+
+func (s *Server) handleListAgentExecutions(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	f := appagent.ExecutionFilter{
+		AgentID: r.URL.Query().Get("agent_id"),
+		TaskID:  r.URL.Query().Get("task_id"),
+	}
+	page, err := s.agents.ListExecutions(r.Context(), tenantID, f, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleAgentExecutionProgress(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appagent.ProgressInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	in.ExecutionID = pathValue(r, "id")
+	exec, err := s.agents.AddProgress(r.Context(), tenantID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, exec)
+}
+
+func (s *Server) handleAgentExecutionComplete(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appagent.CompleteExecutionInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	in.ExecutionID = pathValue(r, "id")
+	exec, err := s.agents.CompleteExecution(r.Context(), tenantID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, exec)
+}
+
+func (s *Server) handleAgentExecutionFail(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appagent.FailExecutionInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	in.ExecutionID = pathValue(r, "id")
+	exec, err := s.agents.FailExecution(r.Context(), tenantID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, exec)
+}
+
+// Automations.
+
+func (s *Server) handleListAutomations(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.automations.List(r.Context(), tenantID, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) {
+	var in appautomation.CreateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	def, err := s.automations.Create(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, def)
+}
+
+func (s *Server) handleGetAutomation(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	def, err := s.automations.Get(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, def)
+}
+
+func (s *Server) handleUpdateAutomation(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appautomation.CreateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	def, err := s.automations.Update(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, def)
+}
+
+func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.automations.Delete(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.automations.ListRuns(r.Context(), tenantID, pathValue(r, "id"), pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+// Notifications.
+
+func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	unreadOnly := r.URL.Query().Get("unread") == "true"
+	page, err := s.notifications.List(r.Context(), idn.TenantID, idn.ID, unreadOnly, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleMarkNotificationRead(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	if err := s.notifications.MarkRead(r.Context(), idn.TenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"read": true})
+}
+
+func (s *Server) handleListNotificationRules(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	rules, err := s.notifications.ListRules(r.Context(), idn.TenantID, idn.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rules)
+}
+
+func (s *Server) handleUpsertNotificationRule(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in appnotificationUpsert
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	rule, err := s.notifications.UpsertRule(r.Context(), idn.TenantID, notificationRuleInput(in))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, rule)
+}
+
+// Audit / activity / policies.
+
+func (s *Server) handleListActivity(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	f := appAuditFilter{
+		ActorID:      r.URL.Query().Get("actor_id"),
+		ResourceType: r.URL.Query().Get("resource_type"),
+		ResourceID:   r.URL.Query().Get("resource_id"),
+		Action:       r.URL.Query().Get("action"),
+	}
+	page, err := s.audit.List(r.Context(), tenantID, f, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleListRoles(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	roles, err := s.rolesList(r.Context(), tenantID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, roles)
+}
+
+func (s *Server) handleListPolicyRules(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	rules, _, err := s.policies.ListRules(r.Context(), tenantID, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rules)
+}
+
+// Search.
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	q := r.URL.Query().Get("q")
+	if q == "" {
+		writeError(w, apperrorsValidation("q parameter is required"))
+		return
+	}
+	result, err := s.search.Everything(r.Context(), tenantID, r.URL.Query().Get("workspace_id"), q, 10)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// Tags.
+
+func (s *Server) handleListTagCategories(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	cats, err := s.tags.ListCategories(r.Context(), tenantID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, cats)
+}
+
+func (s *Server) handleCreateTagCategory(w http.ResponseWriter, r *http.Request) {
+	var in apptag.CreateCategoryInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	cat, err := s.tags.CreateCategory(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, cat)
+}
+
+func (s *Server) handleListTags(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if q := r.URL.Query().Get("q"); q != "" {
+		page, err := s.tags.Search(r.Context(), tenantID, q, pageFromRequest(r))
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writePage(w, page)
+		return
+	}
+	page, err := s.tags.ListTags(r.Context(), tenantID, r.URL.Query().Get("category"), pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleUpsertTag(w http.ResponseWriter, r *http.Request) {
+	var in apptag.UpsertTagInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	tag, err := s.tags.UpsertTag(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, tag)
+}
+
+func (s *Server) handleTagTarget(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in struct {
+		TagKey     string `json:"tag_key"`
+		TargetType string `json:"target_type"`
+		TargetID   string `json:"target_id"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.tags.TagTarget(r.Context(), tenantID, in.TagKey, in.TargetType, in.TargetID); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tagged": true})
+}
+
+func (s *Server) handleUntagTarget(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in struct {
+		TagKey     string `json:"tag_key"`
+		TargetType string `json:"target_type"`
+		TargetID   string `json:"target_id"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.tags.UntagTarget(r.Context(), tenantID, in.TagKey, in.TargetType, in.TargetID); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"untagged": true})
+}
+
+func (s *Server) handleTagsForTarget(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	tags, err := s.tags.TagsForTarget(r.Context(), tenantID, r.URL.Query().Get("target_type"), r.URL.Query().Get("target_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, tags)
+}
+
+// Entities.
+
+func (s *Server) handleListEntityTypes(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.entities.ListTypes(r.Context(), tenantID, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleUpsertEntityType(w http.ResponseWriter, r *http.Request) {
+	var in appentity.EntityTypeInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	t, err := s.entities.UpsertType(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, t)
+}
+
+func (s *Server) handleListEntities(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	f := appentity.Filter{
+		WorkspaceID: q.Get("workspace_id"),
+		TypeKey:     q.Get("type"),
+		Search:      q.Get("q"),
+		Status:      q.Get("status"),
+	}
+	if v := q.Get("node_id"); v != "" {
+		f.NodeID = &v
+	}
+	page, err := s.entities.List(r.Context(), tenantID, f, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleCreateEntity(w http.ResponseWriter, r *http.Request) {
+	var in appentity.EntityInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	e, err := s.entities.CreateEntity(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, e)
+}
+
+func (s *Server) handleGetEntity(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	e, err := s.entities.Get(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) handleUpdateEntity(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in appentity.EntityInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	e, err := s.entities.Update(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, e)
+}
+
+func (s *Server) handleArchiveEntity(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.entities.Archive(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"archived": true})
+}
+
+func (s *Server) handleListEntityRelationships(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	rels, err := s.entities.ListRelationships(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, rels)
+}
+
+func (s *Server) handleCreateEntityRelationship(w http.ResponseWriter, r *http.Request) {
+	var in appentity.RelationshipInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	rel, err := s.entities.CreateRelationship(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, rel)
+}
+
+var _ = id.NewID
+var _ dnotification.Channel

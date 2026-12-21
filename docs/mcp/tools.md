@@ -1,0 +1,118 @@
+# MCP Tool Reference
+
+The 34 tools registered by `BuildTools`
+(`internal/transport/mcp/tools.go`), grouped by capability (PRD 19.5).
+
+Conventions for all tools:
+
+- **Identity**: always the authenticated caller from the token context; no
+  tool accepts caller-identity arguments (PRD 19.4).
+- **Authorization**: evaluated in the application services the tools call
+  (see [authorization](../api/authorization.md)); failures surface as
+  `forbidden` messages.
+- **Errors**: application errors are returned as JSON-RPC errors carrying
+  the message; protocol errors use standard codes (`-32601` unknown method,
+  `-32602` invalid params, `-32603` internal). Domain-specific semantics:
+  `invalid_transition` (guard failure, failing reasons included),
+  `concurrency_conflict` (lost optimistic-concurrency or claim race),
+  `not_found` (id not visible in the caller's tenant scope).
+- **Results**: JSON payloads returned both as text content and
+  `structuredContent`.
+
+## A. Identity and discovery
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `get_my_identity` | -- | Returns caller's identity: id, type (human/agent), username, display name. Use first. |
+| `get_my_memberships` | -- | Caller's memberships: resources (tenant/workspace/node/board) and roles. Explains access scope. |
+| `list_accessible_workspaces` | `limit?`, `offset?` | Workspaces visible to the caller; each may use a different hierarchy schema/terminology. |
+
+## C. Hierarchy
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_hierarchy_children` | `node_id` (required) | Children of a node. Node types are tenant configuration. |
+| `get_hierarchy_ancestors` | `node_id` | Ancestor chain, root to parent. |
+| `get_hierarchy_descendants` | `node_id` | Full subtree excluding the node. |
+| `get_hierarchy_node` | `node_id` | One node: name, type, parent, depth, metadata. |
+| `search_hierarchy` | `q` (required), `workspace_id?` | Search nodes by name within a workspace. |
+
+Read-only; authorization is the caller's view scope. Unknown or
+out-of-tenant ids yield `not_found`.
+
+## E. Boards
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_boards` | `workspace_id` (required) | Boards in a workspace. |
+| `get_board` | `board_id` | Board definition: workflow, task types, columns, swimlanes, WIP config. |
+
+## F. Workflows
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_workflows` | -- | Published workflow definitions (states/transitions vary per tenant). |
+| `get_available_transitions` | `task_id` | Transitions currently available on a task. Call before `transition_task`. |
+| `transition_task` | `task_id`, `transition_key` | Execute a guarded transition. Backend validates guards; errors explain failures (e.g. missing `pr_url`). |
+
+Error semantics for `transition_task`:
+- `invalid_transition` -- no such transition from the current state, or a
+  guard failed (details include the human-readable guard reasons, e.g.
+  `required field pr_url is missing`).
+- `forbidden` -- caller's roles do not grant the `transition` action.
+
+## G. Tasks
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_my_tasks` | `workspace_id` | Tasks assigned to the caller. |
+| `list_available_tasks` | `workspace_id`, `state?` | Unclaimed (unassigned) tasks for discovery. |
+| `search_tasks` | `workspace_id`, `q` | Search tasks by title. |
+| `get_task` | `task_id` | Full task: state, assignees, attributes, due date, current `version`. |
+| `create_task` | `workspace_id`, `type_key`, `title` (required); `description`, `priority`, `assignee_ids`, `node_id`, `board_id`, `attributes`, `due_date` | Create a task of a configured type; workflow/initial state come from the type config; attributes must match the type schema (`validation_failed` otherwise). |
+| `update_task` | `task_id`, `expected_version` (required); `title`, `description`, `priority`, `assignee_ids`, `attributes` | Optimistic-concurrency update. Stale version -> `concurrency_conflict`; reload and retry. |
+| `claim_task` | `task_id`, `expected_version` | Atomically claim an unassigned task for the authenticated agent + start an execution record. Lost race -> `concurrency_conflict`. Capability/concurrency-limit violations -> `forbidden`. |
+| `release_task` | `task_id`, `expected_version` | Release a claimed task back to the pool. |
+| `complete_task` | `task_id`, `note?` | Move the task to its terminal state via the full guard-checked flow (`invalid_transition` possible). |
+| `add_task_comment` | `task_id`, `body` (required), `internal?` | Add a comment; mentions notify identities. |
+| `list_task_comments` | `task_id` | Chronological comments. |
+| `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references`. |
+| `list_task_relationships` | `task_id` | Relationships in both directions. |
+
+## I. Agents
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_agents` | -- | Registered agents with capabilities and concurrency limits (find a delegate). |
+| `get_agent` | `agent_id` | One agent profile: provider, model, capabilities, limits, status. |
+| `delegate_task` | `task_id`, `delegate_agent_id`, `note?` | Delegate to a capability-matched agent (coordinator flow); creates an auditable delegation record. Requires the `delegate` action (agent_coordinator). |
+| `complete_agent_execution` | `execution_id`, `output_refs?` | Close an execution as completed with output references (execution id from `claim_task`). |
+| `fail_agent_execution` | `execution_id`, `error` | Close an execution as failed with an error description. |
+| `add_execution_progress` | `execution_id`, `log` | Append a progress log line (observable by humans watching the board). |
+
+Notes: `delegate_agent_id` is a *target* selection, never an identity
+assumption. Execution mutations are validated against the caller's own
+execution records (acting on someone else's execution is `forbidden`/`not_found`).
+
+## K. Search and catalogue
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `search_everything` | `q` (required), `workspace_id?` | Unified authorized search across tasks, hierarchy nodes, boards, entities; results respect the caller's scope. |
+| `list_task_types` | -- | Configured task types with workflows and required agent capabilities. |
+
+## Error semantics cheat sheet
+
+| Situation | Error the agent sees |
+|-----------|---------------------|
+| Transition missing a guard field | `invalid_transition` + failing guard reasons |
+| No transition with that key from the current state | `invalid_transition` (`no transition "x" from state "y"`) |
+| `update_task`/`claim_task` with stale version | `concurrency_conflict` with current version detail |
+| Another agent won the claim race | `concurrency_conflict` |
+| Task type attribute missing/invalid on create | `validation_failed` with field path |
+| Capability/limit violation, role too weak | `forbidden` with reason |
+| Id from another tenant or deleted row | `not_found` |
+| Malformed tool arguments | JSON-RPC `-32602` invalid params |
+
+See also: [overview](overview.md), [setup](setup.md),
+[authentication](authentication.md), worked flows in [examples.md](examples.md).

@@ -1,0 +1,78 @@
+name: Feature request
+description: Propose a change or addition to KanbanOS.
+title: "[feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Feature requests are considered, not promised. See docs/ROADMAP.md for
+        known candidate directions and docs/COVERAGE.md for current gaps.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched existing issues for a similar request.
+          required: true
+        - label: I checked docs/COVERAGE.md and docs/ROADMAP.md.
+          required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe the situation or limitation, not just the solution.
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What should KanbanOS do? Include API shapes, configuration keys or tool names if you have them.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Workarounds you tried, or other designs you weighed.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - REST API
+        - MCP
+        - WebSocket
+        - Web UI (web/)
+        - Workflow / guards
+        - Policy / authorization
+        - Hierarchy / configuration
+        - Agents
+        - Automations / notifications
+        - Deployment / operations
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: done
+    attributes:
+      label: What would "done" look like?
+      description: Acceptance criteria, example requests, or a test scenario.
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I am willing to open a pull request for this.
+        - label: I can help with tests or documentation.

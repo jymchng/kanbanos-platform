@@ -1,0 +1,192 @@
+// Command migrate applies SQL migrations in order, tracking versions in
+// schema_migrations. It embeds no external migration library: migrations
+// are plain SQL files, applied transactionally.
+package main
+
+import (
+	"context"
+	"flag"
+	"fmt"
+	"log/slog"
+	"os"
+	"sort"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+)
+
+func main() {
+	database := flag.String("database", envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable"), "database URL")
+	dir := flag.String("migrations", envOr("MIGRATIONS_DIR", "./migrations"), "migrations directory")
+	direction := flag.String("dir", "up", "up|down")
+	flag.Parse()
+
+	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
+	ctx := context.Background()
+
+	conn, err := pgx.Connect(ctx, *database)
+	if err != nil {
+		logger.Error("connect failed", "error", err)
+		os.Exit(1)
+	}
+	defer conn.Close(ctx)
+
+	if _, err := conn.Exec(ctx, `
+		CREATE TABLE IF NOT EXISTS schema_migrations (
+			version    BIGINT PRIMARY KEY,
+			applied_at TIMESTAMPTZ NOT NULL DEFAULT now()
+		)`); err != nil {
+		logger.Error("init schema_migrations failed", "error", err)
+		os.Exit(1)
+	}
+
+	files, err := os.ReadDir(*dir)
+	if err != nil {
+		logger.Error("read migrations dir failed", "error", err)
+		os.Exit(1)
+	}
+	type migration struct {
+		version int64
+		up      string
+		down    string
+	}
+	byVersion := map[int64]*migration{}
+	for _, f := range files {
+		name := f.Name()
+		if !strings.HasSuffix(name, ".sql") || strings.Contains(name, ".down.") && !strings.Contains(name, ".up.") {
+			if !strings.HasSuffix(name, ".sql") {
+				continue
+			}
+		}
+		var version int64
+		var kind string
+		if n, err := fmt.Sscanf(name, "%d", &version); err != nil || n != 1 {
+			continue
+		}
+		if strings.Contains(name, ".down.") {
+			kind = "down"
+		} else {
+			kind = "up"
+		}
+		m, ok := byVersion[version]
+		if !ok {
+			m = &migration{version: version}
+			byVersion[version] = m
+		}
+		content, err := os.ReadFile(*dir + "/" + name)
+		if err != nil {
+			logger.Error("read migration failed", "file", name, "error", err)
+			os.Exit(1)
+		}
+		if kind == "down" {
+			m.down = string(content)
+		} else {
+			m.up = string(content)
+		}
+	}
+
+	var versions []int64
+	for v := range byVersion {
+		versions = append(versions, v)
+	}
+	sort.Slice(versions, func(i, j int) bool { return versions[i] < versions[j] })
+
+	applied := map[int64]bool{}
+	rows, err := conn.Query(ctx, `SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		logger.Error("list applied failed", "error", err)
+		os.Exit(1)
+	}
+	for rows.Next() {
+		var v int64
+		if err := rows.Scan(&v); err != nil {
+			logger.Error("scan applied failed", "error", err)
+			os.Exit(1)
+		}
+		applied[v] = true
+	}
+	rows.Close()
+
+	switch *direction {
+	case "up":
+		for _, v := range versions {
+			if applied[v] {
+				continue
+			}
+			m := byVersion[v]
+			if m.up == "" {
+				continue
+			}
+			logger.Info("applying migration", "version", v)
+			tx, err := conn.Begin(ctx)
+			if err != nil {
+				logger.Error("begin failed", "error", err)
+				os.Exit(1)
+			}
+			if _, err := tx.Exec(ctx, m.up); err != nil {
+				_ = tx.Rollback(ctx)
+				logger.Error("migration failed", "version", v, "error", err)
+				os.Exit(1)
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations (version) VALUES ($1)`, v); err != nil {
+				_ = tx.Rollback(ctx)
+				logger.Error("record version failed", "error", err)
+				os.Exit(1)
+			}
+			if err := tx.Commit(ctx); err != nil {
+				logger.Error("commit failed", "error", err)
+				os.Exit(1)
+			}
+		}
+		logger.Info("migrations up to date")
+	case "down":
+		// Revert the most recent applied migration.
+		var last int64
+		found := false
+		for _, v := range versions {
+			if applied[v] {
+				last = v
+				found = true
+			}
+		}
+		if !found {
+			logger.Info("nothing to revert")
+			return
+		}
+		m := byVersion[last]
+		if m.down == "" {
+			logger.Error("no down migration", "version", last)
+			os.Exit(1)
+		}
+		logger.Info("reverting migration", "version", last)
+		tx, err := conn.Begin(ctx)
+		if err != nil {
+			logger.Error("begin failed", "error", err)
+			os.Exit(1)
+		}
+		if _, err := tx.Exec(ctx, m.down); err != nil {
+			_ = tx.Rollback(ctx)
+			logger.Error("revert failed", "error", err)
+			os.Exit(1)
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM schema_migrations WHERE version=$1`, last); err != nil {
+			_ = tx.Rollback(ctx)
+			logger.Error("delete version failed", "error", err)
+			os.Exit(1)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			logger.Error("commit failed", "error", err)
+			os.Exit(1)
+		}
+	default:
+		logger.Error("dir must be up or down")
+		os.Exit(1)
+	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}

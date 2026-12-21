@@ -1,0 +1,108 @@
+# Production Deployment
+
+Guidance for running KanbanOS beyond a single compose host. The binaries are
+cloud-native in the plain sense: stateless processes + one PostgreSQL.
+
+## Topology
+
+```
+            Internet
+               |
+        TLS termination (reverse proxy)
+        /api/v1 -> server fleet   /mcp -> server fleet (MCP_HTTP_ADDR)
+               |
+   +-----------+------------+
+   |                        |
+ server xN (REST/WS/MCP)   worker xN (outbox + scans)
+   |                        |
+   +-----------+------------+
+               |
+        PostgreSQL (primary + replica(s), PITR-capable backups)
+```
+
+## Reverse proxy guidance
+
+- Terminate TLS; forward to `HTTP_ADDR` (`:8080`). Suggested timeouts:
+  read/write generous enough for WebSocket (hours) -- disable proxy read
+  timeout on the WS route or use a dedicated listener.
+- **WebSocket**: `/api/v1/ws` needs `Upgrade`/`Connection` header
+  forwarding (e.g. nginx `proxy_set_header Upgrade $http_upgrade; ...`
+  plus `proxy_http_version 1.1`).
+- **MCP HTTP**: if `MCP_HTTP_ENABLED=true`, route `/mcp` (on
+  `MCP_HTTP_ADDR`, default `:8081`) with the same TLS. Only expose it where
+  agents can reach it; bearer JWT is the sole gate.
+- Pass `X-Request-ID` through if your edge assigns one; the audit model has
+  a `correlation_id` field for joinery.
+- Do not cache `/api/v1/*`; responses are tenant-scoped and bearer-authed.
+
+## Horizontal scaling
+
+- **API servers**: fully stateless; scale N replicas behind the proxy. The
+  only shared state is PostgreSQL and (for WebSocket fan-out) the fact that
+  events are persisted to the outbox -- a client connected to server A sees
+  events published by server B because the hub reads from the database
+  (subscriptions + replay), and same-process publishes are pushed directly.
+- **Workers**: run any number concurrently. Batch consumption uses
+  `SELECT ... FOR UPDATE SKIP LOCKED`, so batches are distributed, never
+  double-processed. Due-date scans run per worker; the scan is idempotent
+  (notifications are per-recipient rows) -- if that duplication matters at
+  your scale, partition the scan or run a single scanner replica.
+- **Migrations**: run once per release by a job/pipeline step
+  (`kanbanos-migrate`), never concurrently; the `schema_migrations` bookkeeping
+  makes reruns safe.
+- **MCP stdio**: per-client process; scales out wherever clients live (it
+  connects directly to PostgreSQL, so network-reachability and a read/write
+  account are prerequisites).
+
+## Backups
+
+PostgreSQL is the only state. Requirements:
+
+- Nightly base backups (`pg_dump` custom format) + WAL archiving for
+  point-in-time recovery (see [backup-and-recovery.md](backup-and-recovery.md)).
+- Test restores regularly; the restore drill is documented in the same file.
+
+## Secrets management
+
+- `AUTH_SECRET` is the crown jewel: everyone holding it can mint valid
+  JWTs. Inject from a secret manager (Vault, AWS Secrets Manager, k8s
+  secrets) as an env var; never bake it into images or compose files.
+  Rotating it invalidates all outstanding tokens (they fail signature
+  verification) -- schedule rotation with that blast radius in mind.
+- `DATABASE_URL` credentials: least-privilege role for app servers/workers;
+  a separate role for migrations (DDL); read-only role for analytics if
+  needed.
+- Demo seed credentials (`password123`, agent token prefixes) are for
+  development only -- do not apply `000002_seed_demo` to production; run
+  migrations without `-seed`.
+
+## Observability
+
+Current reality (honest):
+
+- **Logging**: structured JSON via `log/slog` on stdout (`LOG_LEVEL`
+  controls verbosity). Standard log collection (Promtail/Fluent Bit -> Loki
+  etc.) works out of the box. Key lines: `http listening`,
+  `mcp http listening`, `worker started`, error lines for
+  automation/notification/consume failures.
+- **Audit trail**: `audit_events` + `mcp_tool_invocations` +
+  `mcp_resource_access` are queryable operational history (`GET /activity`).
+- **Metrics**: not implemented. `METRICS_ADDR` is reserved in `.env.example`
+  but no endpoint exists yet (COVERAGE 30). Interim: scrape PostgreSQL
+  metrics and derive platform health from outbox lag
+  (`SELECT count(*) FROM domain_events WHERE published_at IS NULL`),
+  credential/session tables, and process liveness.
+- **Tracing**: not implemented; `OTEL_EXPORTER_OTLP_ENDPOINT` is reserved.
+  Code paths are small and layered, so adding otel later is mechanical
+  (wrap transport + service calls).
+
+## Release procedure
+
+1. CI: `gofmt`, `go vet`, `go test -race` (see
+   [testing](../development/testing.md) as suites land).
+2. Build and push images (multi-stage Dockerfile, static binaries).
+3. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
+4. Rolling-restart servers, then workers (both tolerate old/new mix; the
+   outbox decouples them).
+5. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
+   MCP `initialize` round-trip.

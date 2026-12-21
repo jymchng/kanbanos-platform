@@ -1,0 +1,567 @@
+// Package agent implements the AI agent engine (PRD 18): agent profiles,
+// capability-matched work discovery, atomic claims with concurrency limits,
+// execution records, and delegation.
+package agent
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	devent "github.com/kanbanos/platform/internal/domain/event"
+	didentity "github.com/kanbanos/platform/internal/domain/identity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
+	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// Repository abstracts agent persistence.
+type Repository interface {
+	UpsertProfile(ctx context.Context, p *dagent.Profile) error
+	GetProfile(ctx context.Context, tenantID, agentID string) (*dagent.Profile, error)
+	ListProfiles(ctx context.Context, tenantID string, status *dagent.Status, page pagination.PageRequest) ([]dagent.Profile, int64, error)
+	// IncrementActiveTasks atomically checks the concurrency limit and
+	// increments the counter; returns false when the agent is at its limit
+	// (PRD 18.7).
+	IncrementActiveTasks(ctx context.Context, tenantID, agentID string) (bool, error)
+	DecrementActiveTasks(ctx context.Context, tenantID, agentID string) error
+	CountRunningExecutions(ctx context.Context, tenantID, agentID string) (int, error)
+
+	UpsertCapability(ctx context.Context, tenantID string, c *dagent.Capability) error
+	ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error)
+
+	CreateExecution(ctx context.Context, e *dagent.Execution) error
+	GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
+	UpdateExecution(ctx context.Context, e *dagent.Execution) error
+	ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error)
+
+	CreateDelegation(ctx context.Context, d *dagent.Delegation) error
+	GetDelegation(ctx context.Context, tenantID, delegationID string) (*dagent.Delegation, error)
+	ListDelegations(ctx context.Context, tenantID string, coordinatorID *string, page pagination.PageRequest) ([]dagent.Delegation, int64, error)
+}
+
+// TaskClaimer is the task-engine surface used for atomic claims.
+type TaskClaimer interface {
+	Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error)
+	ClaimForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error)
+	ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error)
+	CompleteTask(ctx context.Context, tenantID, taskID, note string) (*dtask.Task, error)
+	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
+}
+
+// TaskTypeReader resolves task types for capability matching.
+type TaskTypeReader interface {
+	Get(ctx context.Context, tenantID, key string) (*dtask.TaskType, error)
+}
+
+// IdentityWriter creates agent identities and memberships. Implemented by
+// application/identity.Service.
+type IdentityWriter interface {
+	CreateAgentIdentity(ctx context.Context, tenantID string, in appidentity.RegisterUserInput) (*didentity.Identity, error)
+	GrantMembership(ctx context.Context, tenantID string, in appidentity.GrantMembershipInput) (*didentity.Membership, error)
+}
+
+// Enforcer is the authorization boundary.
+type Enforcer interface {
+	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
+}
+
+// Events publishes domain events.
+type Events interface {
+	Publish(ctx context.Context, evt devent.Event) error
+}
+
+// Service implements agent use cases.
+type Service struct {
+	repo       Repository
+	tasks      TaskClaimer
+	types      TaskTypeReader
+	identities IdentityWriter
+	enforcer   Enforcer
+	events     Events
+}
+
+func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events) *Service {
+	return &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events}
+}
+
+// RegisterInput creates an agent: identity + profile + credentials are
+// handled by the identity engine; this registers the profile.
+type RegisterInput struct {
+	Username                string          `json:"username"`
+	DisplayName             string          `json:"display_name"`
+	Description             string          `json:"description"`
+	Provider                string          `json:"provider"`
+	Model                   string          `json:"model"`
+	Runtime                 string          `json:"runtime"`
+	Capabilities            []string        `json:"capabilities"`
+	SupportedTools          []string        `json:"supported_tools"`
+	Endpoint                string          `json:"endpoint"`
+	MaxConcurrentTasks      int             `json:"max_concurrent_tasks"`
+	MaxConcurrentExecutions int             `json:"max_concurrent_executions"`
+	MaxActiveDelegations    int             `json:"max_active_delegations"`
+	Metadata                json.RawMessage `json:"metadata"`
+}
+
+// RegisterResult returns the profile and the one-time agent token.
+type RegisterResult struct {
+	Profile dagent.Profile `json:"profile"`
+	Token   string         `json:"token"` // plaintext agent token, shown once
+}
+
+// RegisterAgent creates an agent identity, profile, and agent token
+// credential. The token is returned exactly once and only its hash is
+// stored (PRD 29.2). Memberships are granted separately so an agent can be
+// scoped to a single project without organization-wide access (PRD 16.2).
+func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in RegisterInput, tokenIssuer func(identityID string) (string, error)) (*RegisterResult, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionConfigure, "agent", dpolicy.Resource{Type: "agent", TenantID: tenantID}); !dec.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+	if len(in.Capabilities) == 0 {
+		return nil, apperrors.Validation("an agent must declare at least one capability")
+	}
+	if in.MaxConcurrentTasks <= 0 {
+		in.MaxConcurrentTasks = 1
+	}
+	if in.MaxConcurrentExecutions <= 0 {
+		in.MaxConcurrentExecutions = 1
+	}
+	if in.MaxActiveDelegations <= 0 {
+		in.MaxActiveDelegations = 1
+	}
+	identity, err := s.identities.CreateAgentIdentity(ctx, tenantID, appidentity.RegisterUserInput{
+		Username: in.Username, DisplayName: in.DisplayName, Description: in.Description,
+	})
+	if err != nil {
+		return nil, err
+	}
+	now := clock.Now()
+	p := &dagent.Profile{
+		ID:                      identity.ID,
+		TenantID:                tenantID,
+		Provider:                in.Provider,
+		Model:                   in.Model,
+		Runtime:                 in.Runtime,
+		Capabilities:            in.Capabilities,
+		SupportedTools:          in.SupportedTools,
+		Endpoint:                in.Endpoint,
+		Status:                  dagent.StatusAvailable,
+		MaxConcurrentTasks:      in.MaxConcurrentTasks,
+		MaxConcurrentExecutions: in.MaxConcurrentExecutions,
+		MaxActiveDelegations:    in.MaxActiveDelegations,
+		Metadata:                in.Metadata,
+		CreatedAt:               now,
+		UpdatedAt:               now,
+	}
+	if err := s.repo.UpsertProfile(ctx, p); err != nil {
+		return nil, err
+	}
+	token := ""
+	if tokenIssuer != nil {
+		token, err = tokenIssuer(identity.ID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	_ = idn
+	return &RegisterResult{Profile: *p, Token: token}, nil
+}
+
+// GrantMembership scopes an agent (or human) to a resource.
+func (s *Service) GrantMembership(ctx context.Context, tenantID string, in appidentity.GrantMembershipInput) (*didentity.Membership, error) {
+	return s.identities.GrantMembership(ctx, tenantID, in)
+}
+
+func (s *Service) GetProfile(ctx context.Context, tenantID, agentID string) (*dagent.Profile, error) {
+	return s.repo.GetProfile(ctx, tenantID, agentID)
+}
+
+func (s *Service) ListProfiles(ctx context.Context, tenantID string, status *dagent.Status, page pagination.PageRequest) (pagination.Page[dagent.Profile], error) {
+	items, total, err := s.repo.ListProfiles(ctx, tenantID, status, page.Normalize())
+	if err != nil {
+		return pagination.Page[dagent.Profile]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+func (s *Service) UpdateProfile(ctx context.Context, tenantID, agentID string, in UpdateProfileInput) (*dagent.Profile, error) {
+	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if in.Provider != nil {
+		p.Provider = *in.Provider
+	}
+	if in.Model != nil {
+		p.Model = *in.Model
+	}
+	if in.Capabilities != nil {
+		p.Capabilities = *in.Capabilities
+	}
+	if in.Endpoint != nil {
+		p.Endpoint = *in.Endpoint
+	}
+	if in.Status != nil {
+		p.Status = *in.Status
+	}
+	if in.MaxConcurrentTasks != nil && *in.MaxConcurrentTasks > 0 {
+		p.MaxConcurrentTasks = *in.MaxConcurrentTasks
+	}
+	p.UpdatedAt = clock.Now()
+	if err := s.repo.UpsertProfile(ctx, p); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+type UpdateProfileInput struct {
+	Provider           *string        `json:"provider"`
+	Model              *string        `json:"model"`
+	Capabilities       *[]string      `json:"capabilities"`
+	Endpoint           *string        `json:"endpoint"`
+	Status             *dagent.Status `json:"status"`
+	MaxConcurrentTasks *int           `json:"max_concurrent_tasks"`
+}
+
+// RegisterCapability registers a capability in the tenant catalogue.
+func (s *Service) RegisterCapability(ctx context.Context, tenantID, key, name, description string) (*dagent.Capability, error) {
+	if key == "" || name == "" {
+		return nil, apperrors.Validation("capability key and name are required")
+	}
+	c := &dagent.Capability{Key: key, Name: name, Description: description}
+	if err := s.repo.UpsertCapability(ctx, tenantID, c); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (s *Service) ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error) {
+	return s.repo.ListCapabilities(ctx, tenantID)
+}
+
+// DiscoverWork returns tasks matching the agent's capabilities and
+// authorization scope (PRD 18.1, 18.2). Only authorized work is returned.
+func (s *Service) DiscoverWork(ctx context.Context, tenantID, agentID string, q dagent.DiscoveryQuery) (pagination.Page[dtask.Task], error) {
+	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
+	if err != nil {
+		return pagination.Page[dtask.Task]{}, err
+	}
+	if q.Capabilities != nil {
+		p.Capabilities = q.Capabilities
+	}
+	f := dtask.Filter{
+		WorkspaceID: q.WorkspaceID,
+		BoardID:     q.BoardID,
+		NodeID:      q.NodeID,
+		Unassigned:  !q.IncludeAssigned,
+	}
+	if len(p.Capabilities) > 0 {
+		// Include all task types; capability matching is applied post-query
+		// against the type's required capabilities.
+		f.TypeKeys = nil
+	}
+	page, err := s.tasks.List(ctx, tenantID, f, pagination.PageRequest{Limit: orLimit(q.Limit)})
+	if err != nil {
+		return pagination.Page[dtask.Task]{}, err
+	}
+	matched := make([]dtask.Task, 0, len(page.Items))
+	for _, t := range page.Items {
+		ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, p.Capabilities)
+		if err != nil {
+			return pagination.Page[dtask.Task]{}, err
+		}
+		if ok {
+			matched = append(matched, t)
+		}
+	}
+	return pagination.NewPage(matched, int64(len(matched)), pagination.PageRequest{Limit: orLimit(q.Limit)}), nil
+}
+
+func (s *Service) capabilityMatch(ctx context.Context, tenantID, typeKey string, capabilities []string) (bool, error) {
+	tt, err := s.types.Get(ctx, tenantID, typeKey)
+	if err != nil {
+		return false, err
+	}
+	if len(tt.RequiredCapabilities) == 0 {
+		return true, nil
+	}
+	set := map[string]bool{}
+	for _, c := range capabilities {
+		set[c] = true
+	}
+	for _, req := range tt.RequiredCapabilities {
+		if !set[req] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// ClaimResult reports a claim outcome.
+type ClaimResult struct {
+	Task      dtask.Task       `json:"task"`
+	Execution dagent.Execution `json:"execution"`
+}
+
+// ClaimTask claims a task for the calling agent: capability check,
+// concurrency limit (atomic), and an atomic non-conflicting claim with an
+// execution record (PRD 18.3, 18.7).
+func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*ClaimResult, error) {
+	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	t, err := s.tasks.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, p.Capabilities); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, apperrors.Forbidden("agent %s lacks required capabilities for task type %q", agentID, t.TypeKey)
+	}
+	if ok, err := s.repo.IncrementActiveTasks(ctx, tenantID, agentID); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, apperrors.Conflict("agent %s is at its concurrent task limit (%d)", agentID, p.MaxConcurrentTasks)
+	}
+	claimed, err := s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
+	if err != nil {
+		_ = s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
+		return nil, err
+	}
+	exec, err := s.startExecutionRecord(ctx, tenantID, agentID, taskID, nil)
+	if err != nil {
+		_ = s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecStarted, "agent_execution", exec.ID,
+		"agent", agentID, mustJSON(map[string]any{"task_id": taskID, "agent_id": agentID}))); err != nil {
+		return nil, err
+	}
+	return &ClaimResult{Task: *claimed, Execution: *exec}, nil
+}
+
+// ReleaseTask returns a claimed task and closes the execution record.
+func (s *Service) ReleaseTask(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
+	t, err := s.tasks.ReleaseForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	_ = s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
+	return t, nil
+}
+
+func (s *Service) startExecutionRecord(ctx context.Context, tenantID, agentID, taskID string, parentID *string) (*dagent.Execution, error) {
+	// Running-execution concurrency check.
+	running, err := s.repo.CountRunningExecutions(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	if running >= p.MaxConcurrentExecutions {
+		return nil, apperrors.Conflict("agent %s is at its concurrent execution limit (%d)", agentID, p.MaxConcurrentExecutions)
+	}
+	now := clock.Now()
+	e := &dagent.Execution{
+		ID:         id.NewID(),
+		TenantID:   tenantID,
+		AgentID:    agentID,
+		TaskID:     taskID,
+		ParentID:   parentID,
+		Status:     dagent.ExecRunning,
+		StartedAt:  &now,
+		CreatedAt:  now,
+		UpdatedAt:  now,
+		InputRefs:  []string{},
+		OutputRefs: []string{},
+		Logs:       []string{},
+	}
+	if err := s.repo.CreateExecution(ctx, e); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// ProgressInput appends progress to an execution (PRD 18.5).
+type ProgressInput struct {
+	ExecutionID string `json:"execution_id"`
+	Log         string `json:"log"`
+}
+
+func (s *Service) AddProgress(ctx context.Context, tenantID string, in ProgressInput) (*dagent.Execution, error) {
+	e, err := s.repo.GetExecution(ctx, tenantID, in.ExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	if e.Status != dagent.ExecRunning && e.Status != dagent.ExecQueued {
+		return nil, apperrors.Conflict("execution %s is already finished", in.ExecutionID)
+	}
+	e.Logs = append(e.Logs, fmt.Sprintf("[%s] %s", clock.Now().UTC().Format("2006-01-02T15:04:05Z"), in.Log))
+	e.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateExecution(ctx, e); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecProgress, "agent_execution", e.ID,
+		"agent", e.AgentID, mustJSON(map[string]any{"log": in.Log}))); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// CompleteExecutionInput closes an execution successfully.
+type CompleteExecutionInput struct {
+	ExecutionID string          `json:"execution_id"`
+	OutputRefs  []string        `json:"output_refs"`
+	TokenUsage  json.RawMessage `json:"token_usage"`
+	CostInfo    json.RawMessage `json:"cost_info"`
+}
+
+func (s *Service) CompleteExecution(ctx context.Context, tenantID string, in CompleteExecutionInput) (*dagent.Execution, error) {
+	e, err := s.repo.GetExecution(ctx, tenantID, in.ExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	if e.Status == dagent.ExecCompleted || e.Status == dagent.ExecFailed || e.Status == dagent.ExecCancelled {
+		return nil, apperrors.Conflict("execution %s is already finished", in.ExecutionID)
+	}
+	now := clock.Now()
+	e.Status = dagent.ExecCompleted
+	e.FinishedAt = &now
+	e.OutputRefs = in.OutputRefs
+	e.TokenUsage = in.TokenUsage
+	e.CostInfo = in.CostInfo
+	e.UpdatedAt = now
+	if err := s.repo.UpdateExecution(ctx, e); err != nil {
+		return nil, err
+	}
+	_ = s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID)
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecCompleted, "agent_execution", e.ID,
+		"agent", e.AgentID, mustJSON(map[string]any{"task_id": e.TaskID}))); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// FailExecutionInput closes an execution with an error.
+type FailExecutionInput struct {
+	ExecutionID string `json:"execution_id"`
+	Error       string `json:"error"`
+}
+
+func (s *Service) FailExecution(ctx context.Context, tenantID string, in FailExecutionInput) (*dagent.Execution, error) {
+	e, err := s.repo.GetExecution(ctx, tenantID, in.ExecutionID)
+	if err != nil {
+		return nil, err
+	}
+	now := clock.Now()
+	e.Status = dagent.ExecFailed
+	e.FinishedAt = &now
+	e.Error = in.Error
+	e.UpdatedAt = now
+	if err := s.repo.UpdateExecution(ctx, e); err != nil {
+		return nil, err
+	}
+	_ = s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID)
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecFailed, "agent_execution", e.ID,
+		"agent", e.AgentID, mustJSON(map[string]any{"error": in.Error, "task_id": e.TaskID}))); err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
+// DelegationInput delegates a task from a coordinator agent to another
+// agent (PRD 18.6).
+type DelegationInput struct {
+	TaskID          string `json:"task_id"`
+	CoordinatorID   string `json:"coordinator_agent_id"`
+	DelegateAgentID string `json:"delegate_agent_id"`
+	Note            string `json:"note"`
+}
+
+func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationInput) (*dagent.Delegation, error) {
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionDelegate, "task", dpolicy.Resource{Type: "task", ID: in.TaskID, TenantID: tenantID}); !dec.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+	delegate, err := s.repo.GetProfile(ctx, tenantID, in.DelegateAgentID)
+	if err != nil {
+		return nil, err
+	}
+	if delegate.Status == dagent.StatusDisabled {
+		return nil, apperrors.Conflict("delegate agent %s is disabled", in.DelegateAgentID)
+	}
+	t, err := s.tasks.Get(ctx, tenantID, in.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, delegate.Capabilities); err != nil {
+		return nil, err
+	} else if !ok {
+		return nil, apperrors.Forbidden("delegate agent lacks required capabilities for task type %q", t.TypeKey)
+	}
+	d := &dagent.Delegation{
+		ID:                 id.NewID(),
+		TenantID:           tenantID,
+		CoordinatorAgentID: in.CoordinatorID,
+		DelegateAgentID:    in.DelegateAgentID,
+		TaskID:             in.TaskID,
+		Status:             dagent.ExecQueued,
+		Note:               in.Note,
+		CreatedAt:          clock.Now(),
+	}
+	if err := s.repo.CreateDelegation(ctx, d); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (s *Service) ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) (pagination.Page[dagent.Execution], error) {
+	items, total, err := s.repo.ListExecutions(ctx, tenantID, f, page.Normalize())
+	if err != nil {
+		return pagination.Page[dagent.Execution]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+// ExecutionFilter narrows execution listings.
+type ExecutionFilter struct {
+	AgentID string                 `json:"agent_id"`
+	TaskID  string                 `json:"task_id"`
+	Status  dagent.ExecutionStatus `json:"status"`
+}
+
+func (s *Service) ListDelegations(ctx context.Context, tenantID string, coordinatorID *string, page pagination.PageRequest) (pagination.Page[dagent.Delegation], error) {
+	items, total, err := s.repo.ListDelegations(ctx, tenantID, coordinatorID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dagent.Delegation]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+func orLimit(n int) int {
+	if n <= 0 || n > 200 {
+		return 50
+	}
+	return n
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}

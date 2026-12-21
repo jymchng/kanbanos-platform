@@ -1,0 +1,459 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"time"
+
+	dentity "github.com/kanbanos/platform/internal/domain/entity"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// mustAttributeDef aliases the entity attribute definition so JSONB
+// attribute schemas scan with the same shape.
+type mustAttributeDef = dentity.AttributeDefinition
+
+// TaskRepo implements application/task.Repository and the task type
+// repository. Task claims use atomic conditional UPDATEs for cross-process
+// correctness (PRD 18.7, 27.7).
+type TaskRepo struct {
+	store *Store
+}
+
+func NewTaskRepo(store *Store) *TaskRepo { return &TaskRepo{store: store} }
+
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at`
+
+func scanTask(row pgxRow) (*dtask.Task, error) {
+	var t dtask.Task
+	var boardID, nodeID, parentID *string
+	var startDate, dueDate *time.Time
+	var estimate, actual *int
+	var assignees, tags []byte
+	var archivedAt *time.Time
+	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &t.Number, &t.TypeKey, &t.Title, &t.Description,
+		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
+		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
+		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt); err != nil {
+		return nil, wrapQuery(err, "task")
+	}
+	t.BoardID = boardID
+	t.NodeID = nodeID
+	t.ParentID = parentID
+	t.StartDate = startDate
+	t.DueDate = dueDate
+	t.EstimateMinutes = estimate
+	t.ActualMinutes = actual
+	t.AssigneeIDs = scanStrings(assignees)
+	t.Tags = scanStrings(tags)
+	t.Attributes = json.RawMessage(orDefaultJSON(t.Attributes))
+	t.ArchivedAt = archivedAt
+	return &t, nil
+}
+
+func orDefaultJSON(b []byte) []byte {
+	if len(b) == 0 {
+		return []byte("{}")
+	}
+	return b
+}
+
+func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
+	db := r.store.db(ctx)
+	// Atomic per-workspace number assignment.
+	var number int64
+	if err := db.QueryRow(ctx, `
+                INSERT INTO workspace_sequences (workspace_id, next_number) VALUES ($1, 2)
+                ON CONFLICT (workspace_id) DO UPDATE SET next_number = workspace_sequences.next_number + 1
+                RETURNING next_number - 1`, t.WorkspaceID).Scan(&number); err != nil {
+		return wrapQuery(err, "allocate task number")
+	}
+	t.Number = number
+	_, err := db.Exec(ctx, `
+                INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version,
+                        state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date,
+                        estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26)`,
+		t.ID, t.TenantID, t.WorkspaceID, t.Number, t.TypeKey, t.Title, t.Description, t.WorkflowKey, t.WorkflowVersion,
+		t.StateKey, t.Priority, jsonArray(mustJSON(t.AssigneeIDs)), t.ReporterID, t.CreatorID,
+		interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID), timePtr(t.StartDate), timePtr(t.DueDate),
+		intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes), jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)),
+		t.Version, t.CreatedAt, t.UpdatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("task conflicts with an existing record")
+	}
+	return wrapQuery(err, "create task")
+}
+
+func (r *TaskRepo) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
+	return scanTask(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+taskCols+` FROM tasks WHERE tenant_id=$1 AND id=$2`, tenantID, taskID))
+}
+
+// Update applies the optimistic version check (PRD 20.4).
+func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion int) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+                UPDATE tasks SET title=$3, description=$4, state_key=$5, priority=$6, assignee_ids=$7,
+                        board_id=$8, node_id=$9, parent_id=$10, start_date=$11, due_date=$12,
+                        estimate_minutes=$13, actual_minutes=$14, attributes=$15, tags=$16,
+                        version=$17, updated_at=$18
+                WHERE tenant_id=$1 AND id=$2 AND version=$19`,
+		t.TenantID, t.ID, t.Title, t.Description, t.StateKey, t.Priority,
+		jsonArray(mustJSON(t.AssigneeIDs)), interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID),
+		timePtr(t.StartDate), timePtr(t.DueDate), intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes),
+		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion)
+	if err != nil {
+		return wrapQuery(err, "update task")
+	}
+	if ct.RowsAffected() == 0 {
+		return apperrors.ConcurrencyConflict("task was modified concurrently (expected version %d)", expectedVersion)
+	}
+	return nil
+}
+
+func (r *TaskRepo) Archive(ctx context.Context, tenantID, taskID string, at time.Time) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `UPDATE tasks SET archived_at=$3, updated_at=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, taskID, at)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("task")
+	}
+	return wrapQuery(err, "archive task")
+}
+
+func (r *TaskRepo) Restore(ctx context.Context, tenantID, taskID string) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `UPDATE tasks SET archived_at=NULL, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, taskID)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("task")
+	}
+	return wrapQuery(err, "restore task")
+}
+
+// buildTaskWhere constructs the WHERE clause and args for task filtering.
+func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
+	where := `tenant_id=$1 AND archived_at IS NULL`
+	args := []any{tenantID}
+	if f.WorkspaceID != "" {
+		args = append(args, f.WorkspaceID)
+		where += ` AND workspace_id=$` + itoaArg(len(args))
+	}
+	if f.BoardID != nil && *f.BoardID != "" {
+		args = append(args, *f.BoardID)
+		where += ` AND board_id=$` + itoaArg(len(args))
+	}
+	if f.NodeID != nil && *f.NodeID != "" {
+		args = append(args, *f.NodeID)
+		where += ` AND node_id=$` + itoaArg(len(args))
+	}
+	if len(f.NodeIDs) > 0 {
+		args = append(args, f.NodeIDs)
+		where += ` AND (node_id = ANY($` + itoaArg(len(args)) + `) OR node_id IS NULL)`
+	}
+	if len(f.TypeKeys) > 0 {
+		args = append(args, f.TypeKeys)
+		where += ` AND type_key = ANY($` + itoaArg(len(args)) + `)`
+	}
+	if len(f.StateKeys) > 0 {
+		args = append(args, f.StateKeys)
+		where += ` AND state_key = ANY($` + itoaArg(len(args)) + `)`
+	}
+	if len(f.Priorities) > 0 {
+		args = append(args, f.Priorities)
+		where += ` AND priority = ANY($` + itoaArg(len(args)) + `)`
+	}
+	if len(f.AssigneeIDs) > 0 {
+		args = append(args, f.AssigneeIDs)
+		where += ` AND assignee_ids ?| $` + itoaArg(len(args))
+	}
+	if f.Unassigned {
+		where += ` AND assignee_ids = '[]'::jsonb`
+	}
+	if f.CreatorID != "" {
+		args = append(args, f.CreatorID)
+		where += ` AND creator_id=$` + itoaArg(len(args))
+	}
+	if f.ParentID != nil && *f.ParentID != "" {
+		args = append(args, *f.ParentID)
+		where += ` AND parent_id=$` + itoaArg(len(args))
+	}
+	if len(f.Tags) > 0 {
+		args = append(args, f.Tags)
+		where += ` AND tags ?| $` + itoaArg(len(args))
+	}
+	if f.Search != "" {
+		args = append(args, "%"+f.Search+"%")
+		where += ` AND title ILIKE $` + itoaArg(len(args))
+	}
+	if f.DueBefore != nil {
+		args = append(args, *f.DueBefore)
+		where += ` AND due_date < $` + itoaArg(len(args))
+	}
+	if f.DueAfter != nil {
+		args = append(args, *f.DueAfter)
+		where += ` AND due_date > $` + itoaArg(len(args))
+	}
+	return where, args
+}
+
+func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
+	db := r.store.db(ctx)
+	where, args := buildTaskWhere(tenantID, f)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count tasks")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
+		` ORDER BY number DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list tasks")
+	}
+	defer rows.Close()
+	var out []dtask.Task
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *t)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
+	var n int
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT count(*) FROM tasks
+                WHERE tenant_id=$1 AND board_id=$2 AND state_key = ANY($3) AND archived_at IS NULL`,
+		tenantID, boardID, stateKeys).Scan(&n)
+	return n, wrapQuery(err, "count tasks in states")
+}
+
+func (r *TaskRepo) SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT state_key, count(*) FROM tasks
+                WHERE tenant_id=$1 AND parent_id=$2 AND archived_at IS NULL
+                GROUP BY state_key`, tenantID, parentID)
+	if err != nil {
+		return nil, wrapQuery(err, "subtask states")
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return nil, wrapQuery(err, "subtask state row")
+		}
+		out[k] = n
+	}
+	return out, rows.Err()
+}
+
+// ClaimAtomic claims a task only when it is unclaimed and at the expected
+// version; the conditional UPDATE guarantees exactly one winner across
+// concurrent claims.
+func (r *TaskRepo) ClaimAtomic(ctx context.Context, tenantID, taskID string, assigneeIDs []string, expectedVersion int) (*dtask.Task, error) {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+                UPDATE tasks SET assignee_ids=$3, version=version+1, updated_at=now()
+                WHERE tenant_id=$1 AND id=$2 AND version=$4 AND assignee_ids='[]'::jsonb`,
+		tenantID, taskID, jsonArray(mustJSON(assigneeIDs)), expectedVersion)
+	if err != nil {
+		return nil, wrapQuery(err, "claim task")
+	}
+	if ct.RowsAffected() == 0 {
+		return nil, apperrors.ConcurrencyConflict("task is already claimed or version changed")
+	}
+	return r.Get(ctx, tenantID, taskID)
+}
+
+func (r *TaskRepo) CreateRelationship(ctx context.Context, rel *dtask.TaskRelationship) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_relationships (id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7)
+                ON CONFLICT (from_task_id, to_task_id, type_key) DO NOTHING`,
+		rel.ID, rel.TenantID, rel.FromTaskID, rel.ToTaskID, rel.TypeKey, rel.CreatedBy, rel.CreatedAt)
+	return wrapQuery(err, "create task relationship")
+}
+
+func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
+                FROM task_relationships WHERE tenant_id=$1 AND (from_task_id=$2 OR to_task_id=$2)`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list task relationships")
+	}
+	defer rows.Close()
+	out := []dtask.TaskRelationship{}
+	for rows.Next() {
+		var rel dtask.TaskRelationship
+		if err := rows.Scan(&rel.ID, &rel.TenantID, &rel.FromTaskID, &rel.ToTaskID, &rel.TypeKey, &rel.CreatedBy, &rel.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "task relationship row")
+		}
+		out = append(out, rel)
+	}
+	return out, rows.Err()
+}
+
+func (r *TaskRepo) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `DELETE FROM task_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("task relationship")
+	}
+	return wrapQuery(err, "delete task relationship")
+}
+
+func (r *TaskRepo) AddComment(ctx context.Context, c *dtask.Comment) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_comments (id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions, created_at, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		c.ID, c.TenantID, c.TaskID, interfaceOrNil(c.ParentID), c.AuthorID, c.AuthorType, c.Body, c.Internal,
+		jsonArray(mustJSON(c.Mentions)), c.CreatedAt, c.UpdatedAt)
+	return wrapQuery(err, "add comment")
+}
+
+func (r *TaskRepo) ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions, created_at, updated_at
+                FROM task_comments WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list comments")
+	}
+	defer rows.Close()
+	out := []dtask.Comment{}
+	for rows.Next() {
+		var c dtask.Comment
+		var parentID *string
+		var mentions []byte
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.TaskID, &parentID, &c.AuthorID, &c.AuthorType, &c.Body,
+			&c.Internal, &mentions, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, wrapQuery(err, "comment row")
+		}
+		c.ParentID = parentID
+		c.Mentions = scanStrings(mentions)
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *TaskRepo) AddAttachment(ctx context.Context, a *dtask.Attachment) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_attachments (id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, uploaded_by, created_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		a.ID, a.TenantID, a.TaskID, a.FileName, a.ContentType, a.SizeBytes, a.StorageKey, a.UploadedBy, a.CreatedAt)
+	return wrapQuery(err, "add attachment")
+}
+
+func (r *TaskRepo) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, uploaded_by, created_at
+                FROM task_attachments WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list attachments")
+	}
+	defer rows.Close()
+	out := []dtask.Attachment{}
+	for rows.Next() {
+		var a dtask.Attachment
+		if err := rows.Scan(&a.ID, &a.TenantID, &a.TaskID, &a.FileName, &a.ContentType, &a.SizeBytes, &a.StorageKey, &a.UploadedBy, &a.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "attachment row")
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// TaskTypeRepo implements application/task.TaskTypeRepository.
+type TaskTypeRepo struct {
+	store *Store
+}
+
+func NewTaskTypeRepo(store *Store) *TaskTypeRepo { return &TaskTypeRepo{store: store} }
+
+func (r *TaskTypeRepo) Upsert(ctx context.Context, t *dtask.TaskType) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_type_definitions (id, tenant_id, workspace_id, key, name, description, icon, color, workflow_key,
+                        required_capabilities, allow_children, attribute_schema, default_permissions, sort_order, active, created_at, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,now(),now())
+                ON CONFLICT (tenant_id, key) DO UPDATE SET
+                        name=EXCLUDED.name, description=EXCLUDED.description, icon=EXCLUDED.icon, color=EXCLUDED.color,
+                        workflow_key=EXCLUDED.workflow_key, required_capabilities=EXCLUDED.required_capabilities,
+                        allow_children=EXCLUDED.allow_children, attribute_schema=EXCLUDED.attribute_schema,
+                        default_permissions=EXCLUDED.default_permissions, sort_order=EXCLUDED.sort_order, active=EXCLUDED.active, updated_at=now()`,
+		t.ID, t.TenantID, interfaceOrNil(t.WorkspaceID), t.Key, t.Name, t.Description, t.Icon, t.Color, t.WorkflowKey,
+		jsonArray(mustJSON(t.RequiredCapabilities)), t.AllowChildren, jsonArray(mustJSON(t.AttributeSchema)),
+		jsonArray(mustJSON(t.DefaultPermissions)), t.SortOrder, t.Active)
+	return wrapQuery(err, "upsert task type")
+}
+
+func scanTaskType(row pgxRow) (*dtask.TaskType, error) {
+	var t dtask.TaskType
+	var workspaceID *string
+	var requiredCaps, attrSchema, defaultPerms []byte
+	if err := row.Scan(&t.ID, &t.TenantID, &workspaceID, &t.Key, &t.Name, &t.Description, &t.Icon, &t.Color,
+		&t.WorkflowKey, &requiredCaps, &t.AllowChildren, &attrSchema, &defaultPerms, &t.SortOrder, &t.Active); err != nil {
+		return nil, wrapQuery(err, "task type")
+	}
+	t.WorkspaceID = workspaceID
+	t.RequiredCapabilities = scanStrings(requiredCaps)
+	t.AttributeSchema = mustScanAttributes(attrSchema)
+	t.DefaultPermissions = scanStrings(defaultPerms)
+	return &t, nil
+}
+
+func mustScanAttributes(b []byte) []mustAttributeDef {
+	var out []mustAttributeDef
+	if len(b) == 0 {
+		return out
+	}
+	_ = jsonUnmarshal(b, &out)
+	return out
+}
+
+func (r *TaskTypeRepo) Get(ctx context.Context, tenantID, key string) (*dtask.TaskType, error) {
+	return scanTaskType(r.store.db(ctx).QueryRow(ctx, `
+                SELECT id, tenant_id, workspace_id, key, name, description, icon, color, workflow_key,
+                        required_capabilities, allow_children, attribute_schema, default_permissions, sort_order, active
+                FROM task_type_definitions WHERE tenant_id=$1 AND key=$2`, tenantID, key))
+}
+
+func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *string, page pagination.PageRequest) ([]dtask.TaskType, int64, error) {
+	db := r.store.db(ctx)
+	where := `tenant_id=$1 AND active=TRUE`
+	args := []any{tenantID}
+	if workspaceID != nil {
+		args = append(args, *workspaceID)
+		where += ` AND (workspace_id=$` + itoaArg(len(args)) + ` OR workspace_id IS NULL)`
+	}
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM task_type_definitions WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count task types")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `
+                SELECT id, tenant_id, workspace_id, key, name, description, icon, color, workflow_key,
+                        required_capabilities, allow_children, attribute_schema, default_permissions, sort_order, active
+                FROM task_type_definitions WHERE `+where+` ORDER BY sort_order LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list task types")
+	}
+	defer rows.Close()
+	var out []dtask.TaskType
+	for rows.Next() {
+		t, err := scanTaskType(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *t)
+	}
+	return out, total, rows.Err()
+}

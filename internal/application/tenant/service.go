@@ -1,0 +1,182 @@
+// Package tenant implements tenant and workspace management (PRD 7).
+package tenant
+
+import (
+	"context"
+	"time"
+
+	dtenant "github.com/kanbanos/platform/internal/domain/tenant"
+	"github.com/kanbanos/platform/internal/shared/clock"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+	"github.com/kanbanos/platform/internal/shared/validate"
+)
+
+// Repository abstracts tenant persistence.
+type Repository interface {
+	CreateTenant(ctx context.Context, t *dtenant.Tenant) error
+	GetTenant(ctx context.Context, tenantID string) (*dtenant.Tenant, error)
+	GetTenantBySlug(ctx context.Context, slug string) (*dtenant.Tenant, error)
+	ListTenants(ctx context.Context, page pagination.PageRequest) ([]dtenant.Tenant, int64, error)
+	UpdateTenant(ctx context.Context, t *dtenant.Tenant) error
+	ArchiveTenant(ctx context.Context, tenantID string, at time.Time) error
+
+	CreateWorkspace(ctx context.Context, w *dtenant.Workspace) error
+	GetWorkspace(ctx context.Context, tenantID, workspaceID string) (*dtenant.Workspace, error)
+	GetWorkspaceBySlug(ctx context.Context, tenantID, slug string) (*dtenant.Workspace, error)
+	ListWorkspaces(ctx context.Context, tenantID string, page pagination.PageRequest) ([]dtenant.Workspace, int64, error)
+	UpdateWorkspace(ctx context.Context, w *dtenant.Workspace) error
+	ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string, at time.Time) error
+}
+
+// Service implements tenant use cases.
+type Service struct {
+	repo Repository
+}
+
+func NewService(repo Repository) *Service { return &Service{repo: repo} }
+
+// CreateTenantInput is the validated input for tenant creation.
+type CreateTenantInput struct {
+	Name        string                `json:"name"`
+	Slug        string                `json:"slug"`
+	Description string                `json:"description"`
+	Config      *dtenant.TenantConfig `json:"config,omitempty"`
+}
+
+// CreateWorkspaceInput is the validated input for workspace creation.
+type CreateWorkspaceInput struct {
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Description string `json:"description"`
+}
+
+func (s *Service) CreateTenant(ctx context.Context, in CreateTenantInput) (*dtenant.Tenant, error) {
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if err := validate.StableKey("slug", in.Slug); err != nil {
+		return nil, apperrors.Validation("slug must be a lowercase slug (2-64 chars)")
+	}
+	if existing, err := s.repo.GetTenantBySlug(ctx, in.Slug); err == nil && existing != nil {
+		return nil, apperrors.Conflict("tenant slug %q already exists", in.Slug)
+	}
+	now := clock.Now()
+	t := &dtenant.Tenant{
+		ID:          id.NewID(),
+		Name:        in.Name,
+		Slug:        in.Slug,
+		Description: in.Description,
+		Status:      dtenant.StatusActive,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if in.Config != nil {
+		t.Config = *in.Config
+	}
+	if err := s.repo.CreateTenant(ctx, t); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (s *Service) GetTenant(ctx context.Context, tenantID string) (*dtenant.Tenant, error) {
+	return s.repo.GetTenant(ctx, tenantID)
+}
+
+func (s *Service) GetTenantBySlug(ctx context.Context, slug string) (*dtenant.Tenant, error) {
+	return s.repo.GetTenantBySlug(ctx, slug)
+}
+
+func (s *Service) ListTenants(ctx context.Context, page pagination.PageRequest) (pagination.Page[dtenant.Tenant], error) {
+	items, total, err := s.repo.ListTenants(ctx, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtenant.Tenant]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+func (s *Service) UpdateTenant(ctx context.Context, tenantID string, in CreateTenantInput) (*dtenant.Tenant, error) {
+	t, err := s.repo.GetTenant(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	t.Name = in.Name
+	t.Description = in.Description
+	t.UpdatedAt = clock.Now()
+	if in.Config != nil {
+		t.Config = *in.Config
+	}
+	if err := s.repo.UpdateTenant(ctx, t); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (s *Service) ArchiveTenant(ctx context.Context, tenantID string) error {
+	return s.repo.ArchiveTenant(ctx, tenantID, clock.Now())
+}
+
+func (s *Service) CreateWorkspace(ctx context.Context, tenantID string, in CreateWorkspaceInput) (*dtenant.Workspace, error) {
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if err := validate.StableKey("slug", in.Slug); err != nil {
+		return nil, apperrors.Validation("slug must be a lowercase slug (2-64 chars)")
+	}
+	if existing, err := s.repo.GetWorkspaceBySlug(ctx, tenantID, in.Slug); err == nil && existing != nil {
+		return nil, apperrors.Conflict("workspace slug %q already exists", in.Slug)
+	}
+	now := clock.Now()
+	w := &dtenant.Workspace{
+		ID:          id.NewID(),
+		TenantID:    tenantID,
+		Name:        in.Name,
+		Slug:        in.Slug,
+		Description: in.Description,
+		Status:      dtenant.StatusActive,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := s.repo.CreateWorkspace(ctx, w); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func (s *Service) GetWorkspace(ctx context.Context, tenantID, workspaceID string) (*dtenant.Workspace, error) {
+	return s.repo.GetWorkspace(ctx, tenantID, workspaceID)
+}
+
+func (s *Service) ListWorkspaces(ctx context.Context, tenantID string, page pagination.PageRequest) (pagination.Page[dtenant.Workspace], error) {
+	items, total, err := s.repo.ListWorkspaces(ctx, tenantID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtenant.Workspace]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+func (s *Service) UpdateWorkspace(ctx context.Context, tenantID, workspaceID string, in CreateWorkspaceInput) (*dtenant.Workspace, error) {
+	w, err := s.repo.GetWorkspace(ctx, tenantID, workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	w.Name = in.Name
+	w.Description = in.Description
+	w.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateWorkspace(ctx, w); err != nil {
+		return nil, err
+	}
+	return w, nil
+}
+
+func (s *Service) ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string) error {
+	return s.repo.ArchiveWorkspace(ctx, tenantID, workspaceID, clock.Now())
+}

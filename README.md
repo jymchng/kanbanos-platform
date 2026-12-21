@@ -1,0 +1,284 @@
+# KanbanOS
+
+[![CI](https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/jymchng/kanbanos-platform?include_prereleases&sort=semver)](https://github.com/jymchng/kanbanos-platform/releases)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Go 1.25](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](go.mod)
+[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](docker-compose.yml)
+[![MCP: 34 tools](https://img.shields.io/badge/MCP-34%20tools-6E56CF)](docs/mcp/overview.md)
+[![Docs](https://img.shields.io/badge/docs-extensive-blue)](docs/)
+[![Stars](https://img.shields.io/github/stars/jymchng/kanbanos-platform?style=flat)](https://github.com/jymchng/kanbanos-platform/stargazers)
+[![Issues](https://img.shields.io/github/issues/jymchng/kanbanos-platform)](https://github.com/jymchng/kanbanos-platform/issues)
+[![Last commit](https://img.shields.io/github/last-commit/jymchng/kanbanos-platform)](https://github.com/jymchng/kanbanos-platform/commits/main)
+
+KanbanOS is a fully configurable, AI-agent-first work orchestration platform: a
+modular-monolith Go backend with PostgreSQL, a transactional event backbone, a
+Model Context Protocol (MCP) server as a first-class transport, and a
+conventionally deployed REST/WebSocket API.
+
+Everything a product team usually hardcodes -- organizational hierarchy, task
+types, workflow states and transitions, board columns, entity schemas, even
+terminology -- is configuration in KanbanOS. Two seeded tenants demonstrate the
+point: `acme` runs a software org (Federation > Organization > Department >
+Team > Project > Board) while `helix` runs a research org (Program >
+Laboratory > Experiment > Dataset > Analysis > Workboard) on the same binaries.
+
+## Key differentiators
+
+1. **Fully configurable hierarchy.** Node types, parent-child relationship
+   rules, and labels are tenant configuration, not code. Generic nodes are
+   stored with materialized paths; subtrees, ancestors, and reparenting are
+   server-side operations.
+2. **Fully configurable workflows.** States, transitions, declarative guards
+   (`field_exists`, `tag_present`, `approval_count_met`, ...), required
+   fields, assign-on-enter, and notify-on-enter are interpreted configuration.
+   Guards never execute user code.
+3. **Fully configurable entities and task types.** Attribute schemas
+   (23 attribute types) drive validation, boards, cards, and search facets.
+4. **Configurable terminology.** Tenant config carries a terminology map, so
+   one deployment can say "Task/Board/Project" and another
+   "Experiment/Workboard/Program".
+5. **Agents as first-class participants.** Agents are identities with
+   credentials, roles, capability profiles, concurrency limits, atomic task
+   claims, execution records (logs, token usage, cost), and auditable
+   delegation.
+6. **MCP as a first-class transport.** 34 typed tools, resources, and prompts
+   are served over stdio and Streamable HTTP, backed by the same application
+   services as REST -- no duplicated business logic.
+7. **Explainable authorization.** RBAC roles + ABAC conditions + scoped
+   memberships produce decisions with human-readable reasons and matched
+   rules.
+
+## Architecture at a glance
+
+```
+                +---------------------+   +---------------------+
+                |   REST /api/v1      |   |  WebSocket /api/v1/ws|
+   humans ----->|  (net/http mux)     |   |  hub: subscribe,    |
+                +---------+-----------+   |  replay, push       |
+                          |               +----------+----------+
+                          v                          |
+                +---------------------+              |
+                | MCP (stdio binary + |              |
+                | Streamable HTTP)    |              |
+                | 34 tools, resources,|              |
+                | prompts             |              |
+                +---------+-----------+              |
+                          |                          |
+                          +------------+-------------+
+                                       v
+                     +-------------------------------+
+                     |  Application services         |  <-- all business rules,
+                     |  task, board, workflow,       |      validation, authorization
+                     |  hierarchy, configuration,    |
+                     |  agent, policy, automation,   |
+                     |  search, tag, entity, ...     |
+                     +---------------+---------------+
+                                     v
+                     +-------------------------------+
+                     |  Domain models                |  <-- plain structs, invariants,
+                     |  (config vs operational)      |      guard evaluation
+                     +---------------+---------------+
+                                     v
+                     +-------------------------------+
+                     |  PostgreSQL infrastructure    |  <-- repositories, TxRunner,
+                     |  outbox publisher/consumer    |      SKIP LOCKED batches
+                     +-------------------------------+
+
+    cmd/server  = REST + WS + MCP HTTP composition root
+    cmd/worker  = outbox consumer (automations, notifications), due-date scans
+    cmd/migrate = SQL migration runner (+ demo seed)
+    cmd/mcp-stdio = local MCP server over stdin/stdout
+```
+
+Full details: [docs/architecture/overview.md](docs/architecture/overview.md).
+
+## Quickstart
+
+Prerequisites: Go (per `go.mod`: 1.25), Docker with Compose, PostgreSQL 16
+(local runs), Node 20 (frontend development once the web UI lands -- see the
+status note below).
+
+### Option A: Docker Compose
+
+```bash
+# Postgres + migrations + seed + API server + worker.
+# The compose file also defines a "web" service, but web/ is still an empty
+# placeholder, so exclude it until the frontend lands:
+docker compose up --build postgres migrate server worker
+```
+
+Then log in:
+
+```bash
+curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"tenant_slug":"acme","username":"alice","password":"password123"}'
+```
+
+### Option B: Make targets (local Go + Postgres)
+
+```bash
+make build                       # binaries into ./bin (server, worker, migrate, mcp-stdio)
+./bin/kanbanos-migrate -database "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable" -seed up
+AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-server
+# in another shell
+AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-worker
+```
+
+`AUTH_SECRET` is mandatory: the server refuses to start without it. The
+migration binary applies `migrations/*.sql` and tracks them in
+`schema_migrations`; `-seed up` also loads the demo tenants.
+
+### Web UI status
+
+The React + TypeScript frontend under `web/` is implemented and builds with
+`npm run build` (strict TypeScript): configuration-driven sidebar navigation,
+Kanban board with drag-and-drop and live WebSocket updates, task list and
+detail drawer, dynamic entity forms, and the visual designers (hierarchy,
+workflow, entity, board), plus agent administration, automations, agent
+console, and tenant settings. Run it with `make web-install && make web-dev`
+(against a running server) or via the compose `web` service.
+See [docs/COVERAGE.md](docs/COVERAGE.md) for the honest status of every area.
+
+## Demo credentials
+
+All demo data is loaded by migration `000002_seed_demo`.
+
+| Tenant | Slug    | Identity     | Type          | Credential / notes                        |
+|--------|---------|--------------|---------------|-------------------------------------------|
+| Acme   | `acme`  | `alice`      | human         | password `password123`, role tenant_admin |
+| Acme   | `acme`  | `bob`        | human         | password `password123`, role member       |
+| Acme   | `acme`  | `carol`      | human         | password `password123`, role viewer       |
+| Acme   | `acme`  | `atlas`      | agent         | agent_token credential; capabilities: backend-development, code-review, testing |
+| Acme   | `acme`  | `scout`      | agent         | agent_token credential; capabilities: research, data-analysis, documentation |
+| Helix  | `helix` | `dana`       | human         | password `password123`, research director |
+| Helix  | `helix` | `helix-agent`| agent         | agent_token credential                    |
+
+Agent tokens: seeded agent credentials store PBKDF2 hashes of random secrets
+(prefixes `ak_atlas01`, `ak_scout01`, `ak_helix01`; the plaintext secrets are
+not recoverable). Transports authenticate with platform JWTs whose `jti`
+references an active credential row -- see
+[docs/api/authentication.md](docs/api/authentication.md) and
+[docs/mcp/setup.md](docs/mcp/setup.md) for how to mint one today
+(`scripts/mktoken`) and which issuance gap remains.
+
+## Connecting MCP clients
+
+**stdio (local, e.g. Claude Desktop):**
+
+```json
+{
+  "mcpServers": {
+    "kanbanos": {
+      "command": "/path/to/kanbanos/bin/kanbanos-mcp-stdio",
+      "args": ["-database", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable",
+               "-auth-secret", "dev-secret-change-me"],
+      "env": { "KANBANOS_TOKEN": "<platform JWT for the calling identity>" }
+    }
+  }
+}
+```
+
+**Streamable HTTP (remote):** enable `MCP_HTTP_ENABLED=true` (listens on
+`MCP_HTTP_ADDR`, default `:8081`), then POST JSON-RPC 2.0 to `/mcp` with
+`Authorization: Bearer <jwt>`:
+
+```bash
+curl -s -X POST http://localhost:8081/mcp \
+  -H 'Authorization: Bearer <jwt>' -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+```
+
+Details and worked agent workflows: [docs/mcp/overview.md](docs/mcp/overview.md),
+[docs/mcp/setup.md](docs/mcp/setup.md), [docs/mcp/examples.md](docs/mcp/examples.md).
+
+## Project layout
+
+```
+kanbanos/
+  cmd/
+    server/         REST + WebSocket + MCP HTTP composition root
+    worker/         background jobs (outbox consumption, due-date scan)
+    migrate/        migration runner (+ -seed demo data)
+    mcp-stdio/      MCP over stdio for local integrations
+  internal/
+    domain/         plain domain models + invariants (workflow guards, events, ...)
+    application/    application services (one package per engine)
+    infrastructure/postgres/  repositories, TxRunner, outbox publisher/consumer
+    transport/
+      http/         REST handlers, middleware, envelope/error mapping
+      websocket/    hub with subscriptions + replay
+      mcp/          JSON-RPC server, tool registry, resources, prompts
+    shared/         errors, authx (JWT), hash (PBKDF2), ctx, id, clock,
+                    pagination, validate
+  migrations/       000001_init (schema), 000002_seed_demo
+  scripts/          mktoken (mint dev JWTs), genhash (PBKDF2 helper)
+  api/openapi/      reserved for OpenAPI artifacts (empty)
+  deployments/      reserved deployment assets (empty)
+  docs/             this documentation tree
+  tests/            e2e/ integration/ performance/ (placeholders, being filled)
+  web/              frontend placeholder (empty)
+  Makefile, docker-compose.yml, Dockerfile, .env.example
+```
+
+## Testing
+
+```bash
+make test          # go test ./...
+make test-race     # with the race detector
+make vet           # go vet ./...
+make lint          # golangci-lint (if installed)
+```
+
+Unit and integration tests are being added under `internal/...` and `tests/`;
+at the v1.0.0 tag the suite is still thin and the platform was verified with a
+live end-to-end smoke test (auth, boards, guarded transitions, optimistic
+concurrency, agent claim/execution, delegation, MCP over stdio and HTTP, audit).
+Strategy and planned scenarios: [docs/development/testing.md](docs/development/testing.md).
+
+## Implementation status (summary)
+
+- Implemented and smoke-verified: auth + revocation, tenancy/workspaces,
+  configuration engine (draft/publish/versions/effective/diff/import/export),
+  hierarchy engine (nodes, moves, subtrees, relationships), workflow engine
+  (guards, instances, history), task engine (optimistic concurrency, atomic
+  claims, comments, relationships, attachment metadata), boards + snapshots +
+  views API, entities, tags, agent orchestration (claim/complete/delegate/
+  executions), policy engine, automations + notifications + audit, outbox +
+  WebSocket hub with replay, MCP (34 tools, resources, prompts) over stdio and
+  Streamable HTTP.
+- Scaffolded or partial: file storage for attachments (metadata only),
+  webhook delivery (table + no delivery),
+  MCP notifications push, formula attribute evaluation, calendar view in the
+  web UI, saved-view web UI, explicit MCP rate limiter, metrics/tracing.
+- The full section-by-section verdict lives in
+  [docs/COVERAGE.md](docs/COVERAGE.md); treat it as the delivery's honesty
+  contract.
+
+## Documentation map
+
+- Architecture: [overview](docs/architecture/overview.md),
+  [backend](docs/architecture/backend.md),
+  [domain model](docs/architecture/domain-model.md),
+  [configuration engine](docs/architecture/configuration-engine.md),
+  [hierarchy engine](docs/architecture/hierarchy-engine.md),
+  [workflow engine](docs/architecture/workflow-engine.md),
+  [policy engine](docs/architecture/policy-engine.md),
+  [event architecture](docs/architecture/event-architecture.md),
+  [frontend (concept)](docs/architecture/frontend.md)
+- API: [REST reference](docs/api/rest-api.md),
+  [authentication](docs/api/authentication.md),
+  [authorization](docs/api/authorization.md)
+- MCP: [overview](docs/mcp/overview.md), [setup](docs/mcp/setup.md),
+  [authentication](docs/mcp/authentication.md), [tools](docs/mcp/tools.md),
+  [resources](docs/mcp/resources.md), [prompts](docs/mcp/prompts.md),
+  [examples](docs/mcp/examples.md)
+- Development: [setup](docs/development/setup.md),
+  [testing](docs/development/testing.md),
+  [database](docs/development/database.md),
+  [code generation](docs/development/code-generation.md)
+- Deployment: [docker](docs/deployment/docker.md),
+  [production](docs/deployment/production.md),
+  [configuration](docs/deployment/configuration.md),
+  [backup and recovery](docs/deployment/backup-and-recovery.md)

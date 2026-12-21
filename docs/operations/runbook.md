@@ -1,0 +1,181 @@
+# Operations Runbook
+
+How to deploy, migrate, verify, troubleshoot and scale a KanbanOS instance.
+Assumes [deployment/docker.md](../deployment/docker.md) and
+[deployment/production.md](../deployment/production.md); environment
+variables are in [deployment/configuration.md](../deployment/configuration.md).
+
+All durable state is PostgreSQL; server, worker and MCP stdio are stateless.
+
+## 1. Prerequisites
+
+- PostgreSQL 16 (compose uses `postgres:16-alpine`).
+- `AUTH_SECRET`: 32+ random bytes. The API server and MCP stdio refuse to run
+  without it; the worker only needs `DATABASE_URL`.
+- Docker + Compose, or Go 1.25 with binaries from `make build`.
+- The migrations directory shipped with the release.
+
+## 2. Deploy with Docker Compose
+
+Compose is a development/staging convenience, not a production orchestrator.
+
+```bash
+export AUTH_SECRET="$(openssl rand -hex 32)"
+
+# 1. Database
+docker compose up -d postgres
+
+# 2. Migrations (one-off). No -seed flag -- see section 3.
+docker compose run --rm migrate \
+  -database "postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable" up
+
+# 3. API and worker. --no-deps avoids re-running the migrate service,
+#    whose baked-in command currently passes an undefined -seed flag.
+docker compose up -d --no-deps server worker
+
+# 4. Optional web UI (check the README for its current status first)
+docker compose up -d --no-deps web
+```
+
+Or add an operator-provided `docker-compose.override.yml` that sets the
+`migrate` service command to `["-database", "<DSN>", "up"]`, then use
+`docker compose up -d --build postgres migrate server worker` normally.
+Without Docker, run the same binaries directly: `make build`, then
+`kanbanos-migrate ... up`, the server with `AUTH_SECRET`, and the worker.
+
+MCP Streamable HTTP is **off** in compose. Add `MCP_HTTP_ENABLED: "true"` and
+`MCP_HTTP_ADDR: ":8081"` to the server service, publish the port, or use MCP
+stdio from a client host.
+
+## 3. Migrate and seed
+
+```bash
+./bin/kanbanos-migrate -database "$DATABASE_URL" up        # apply pending
+./bin/kanbanos-migrate -database "$DATABASE_URL" -dir down  # revert latest
+```
+
+Defined flags today: `-database` (`DATABASE_URL`), `-migrations`
+(`MIGRATIONS_DIR`, default `./migrations`) and `-dir up|down`. Versions are
+tracked in `schema_migrations`; each migration runs in a transaction.
+
+- `migrations/000002_seed_demo` is the demo data, and a plain `up` applies it
+  on a fresh database. Convenient in development, unacceptable in production.
+- The README, Makefile and compose file pass `-seed up`, but the runner does
+  **not** define `-seed`: those commands exit with
+  `flag provided but not defined: -seed` before touching the database. Use
+  `up` (which already includes the seed), or re-run the idempotent
+  `000002_seed_demo.up.sql` with `psql`.
+- For production, exclude the demo seed: pass a migrations directory with
+  `000001_init` and later production migrations but not `000002` via
+  `-migrations`, and never run the full directory against that database. Or
+  initialize with `000001_init.up.sql` and record version 1 in
+  `schema_migrations`.
+- Back up first (section 6); prefer forward fixes plus point-in-time recovery
+  over `down` for data errors.
+
+## 4. Health checks
+
+| Check | Command | Expected |
+|-------|---------|----------|
+| API + DB | `curl -s http://localhost:8080/api/v1/health` | HTTP 200 with service/database status |
+| Login | `curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' -d '{"tenant_slug":"acme","username":"alice","password":"password123"}'` | A JWT (demo credentials, development only) |
+| Worker | `docker compose logs worker` | `worker started`, then no repeating errors |
+| Outbox lag | `psql "$DATABASE_URL" -c "SELECT count(*) FROM domain_events WHERE published_at IS NULL;"` | Small/steady, not monotonically growing |
+| MCP HTTP | `curl -s -X POST http://localhost:8081/mcp -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'` | JSON-RPC result with `serverInfo.name = kanbanos` |
+
+Compose has no HTTP healthcheck for the server; wire `/api/v1/health` into
+your orchestrator.
+
+## 5. Common failures
+
+| Symptom | Likely cause | Fix |
+|---------|--------------|-----|
+| `AUTH_SECRET must be set` at startup | Missing signing secret | Export it everywhere JWTs are verified |
+| `connect failed` / `postgres ping failed` | Bad DSN, DB down, wrong service name | Check `DATABASE_URL`, wait for the healthcheck, `pg_isready -U kanbanos` |
+| `flag provided but not defined: -seed` | Compose/Makefile pass a flag the runner lacks | Drop it; `up` already applies `000002`, or use the override |
+| Server/worker never start after compose up | The `migrate` service failed and they wait for its success | Migrate as above, then `up -d --no-deps server worker` |
+| Login 401 | Wrong slug/user/password, inactive identity, revoked credential | Check the tenant slug and `GET /identities/{id}/credentials` |
+| 403 with a reason | Policy denial: RBAC miss, ABAC deny, out-of-scope membership | Read `reason`/`matched_rules`; check roles, memberships, `GET /policies/rules` |
+| 409 `concurrency_conflict` | Stale `expected_version` | Reload and retry with the current version |
+| 404 or `tenant_mismatch` | Id from another tenant or archived | Use ids from the token's tenant |
+| MCP HTTP refused | `MCP_HTTP_ENABLED` false or wrong address | Enable it and publish the port |
+| MCP 401 | Expired JWT, secret mismatch, revoked credential | Re-mint with the current secret; check the credential |
+| MCP stdio exits | Invalid `KANBANOS_TOKEN`, wrong secret, revoked credential | Mint a fresh JWT ([mcp/setup.md](../mcp/setup.md)) |
+| WebSocket drops via proxy | Missing upgrade headers or short timeout | Forward `Upgrade`/`Connection`, disable read timeout on `/api/v1/ws` |
+| Automations vanish but outbox is empty | Worker down, or handler errors already marked the batch published | Restart the worker and read its logs; lag alone will not show it |
+
+## 6. Backup and restore
+
+PostgreSQL is the only state. The full strategy is in
+[backup-and-recovery.md](../deployment/backup-and-recovery.md).
+
+- Nightly `pg_dump --format=custom` plus WAL archiving for PITR. Back up
+  everything, including the outbox and MCP audit tables. Attachments are
+  metadata-only today; when file storage lands, back up the bucket/volume too.
+- Rehearse restores quarterly against an isolated Postgres: start the server,
+  then check health, login, a board snapshot, a guarded transition and the
+  audit trail.
+- `docker compose down` keeps `pgdata`; `down -v` destroys it.
+
+## 7. Logs and worker operations
+
+- Server and worker log structured JSON via `log/slog` on stdout. `LOG_LEVEL`
+  (server) controls verbosity. Key lines: `http listening`,
+  `mcp http listening`, `worker started`, plus automation/notification/consume
+  errors.
+- The worker polls the outbox continuously (2s backoff) and runs a due-date
+  scan every minute. Restarts are safe; multiple workers are safe.
+- A handler error is logged and the batch is still marked published. When
+  automations or notifications go missing, read worker logs -- outbox lag
+  alone will not reveal it.
+- Useful queries: outbox backlog
+  (`SELECT count(*) FROM domain_events WHERE published_at IS NULL;`),
+  automation runs by status (`SELECT status, count(*) FROM automation_runs
+  GROUP BY status;`) and recent audit volume (`SELECT count(*) FROM
+  audit_events WHERE at > now() - interval '1 hour';`).
+- Audit/MCP trails: `audit_events`, `mcp_tool_invocations`,
+  `mcp_resource_access`; REST surface `GET /api/v1/activity`.
+
+## 8. Rotating secrets and credentials
+
+**`AUTH_SECRET`** rotation invalidates every outstanding token at once: set
+the same new value on the API server and every MCP stdio process, restart,
+then have users log in again and agents re-mint tokens. There is no dual-key
+grace period. Never commit it; inject it from a secret manager.
+**Agent/API credentials**: create a new credential, switch the client to a JWT
+bound to it, then revoke the old one (`DELETE /api/v1/credentials/{id}`);
+revocation takes effect on the next request.
+**Database credentials**: change the role password, update `DATABASE_URL`
+everywhere (server, worker, migrate jobs, stdio) and restart. Compose's fixed
+`kanbanos`/`kanbanos` credentials must change in any shared environment.
+
+**Demo credentials**: `password123` and the seeded agent token prefixes must
+never reach production; do not apply `000002_seed_demo` there.
+
+## 9. Scaling notes
+
+- **API servers**: stateless; run N replicas behind the proxy. PostgreSQL is
+  the only shared state, and WebSocket clients on one server see events from
+  another because subscriptions and replay read the outbox. **MCP HTTP** is
+  served by the same fleet on `MCP_HTTP_ADDR`; **MCP stdio** is one process
+  per client, connecting straight to PostgreSQL.
+- **Workers**: run N; `SKIP LOCKED` distributes batches. The due-date scan
+  runs per worker and is idempotent by recipient; use one scanner replica if
+  duplicate notifications matter.
+- **Migrations**: once per release, never concurrently.
+- **PostgreSQL**: the bottleneck and the single point of state. Size it, keep
+  its indexes, back it up, and use read replicas only for read-heavy
+  analytics. No metrics endpoint exists at 1.0.0; use logs, audit tables and
+  outbox lag.
+
+## 10. Release checklist
+
+1. CI green: `gofmt -l .` empty, `go vet ./...`, `go test ./...` (and `-race`
+   for concurrency changes).
+2. Build and push the image; back up the database and note a restore point.
+3. Run migrations as a separate, single job.
+4. Roll servers, then workers (mixed versions are tolerated; the outbox
+   decouples them).
+5. Post-checks: `/api/v1/health`, a login probe, outbox lag, one MCP
+   `initialize` round-trip; watch logs for one outbox cycle before standing
+   down.

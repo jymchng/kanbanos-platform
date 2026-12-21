@@ -1,0 +1,983 @@
+openapi: 3.0.3
+info:
+  title: KanbanOS Platform API
+  version: 1.0.0
+  description: |
+    REST API for KanbanOS, a fully configurable, AI-agent-first Kanban and work
+    orchestration platform. Hierarchy schemas, workflows, task types, entity
+    types, boards and automations are all driven by versioned configuration
+    definitions (draft -> publish, immutable versions, inheritance with
+    effective resolution). Tasks flow through declarative workflow documents
+    with interpreted guards and optimistic concurrency (a `version` field on
+    every mutable resource); AI agents are first-class identities with
+    capability-matched work discovery, atomic claims, execution records and
+    delegation.
+
+    The REST transport, the WebSocket event stream and the MCP tool surface all
+    delegate to the same application services; this document covers the REST
+    surface only (MCP JSON-RPC tools and WebSocket messages are out of scope).
+
+    Conventions:
+    * Base path `/api/v1`; bearer JWT (HS256) via the `Authorization` header.
+      Tokens carry `sub` (identity id), `tid` (tenant id), `typ` (identity
+      type) and `jti` (credential id, used for immediate revocation).
+    * Every response is enveloped as `{"data": ...}`; list endpoints add a
+      `meta` object with `total`, `limit`, `offset` (see PageMeta).
+    * Errors are `{"data": {"error": {"code", "message", "details"}}}` with
+      codes `not_found | unauthorized | forbidden | validation_failed |
+      conflict | invalid_transition | configuration_invalid |
+      concurrency_conflict`. HTTP mapping: validation failures and
+      `invalid_transition` are 400; `conflict` and `concurrency_conflict` are
+      409. Any authenticated endpoint may also return 401 (missing, invalid or
+      revoked token) or 403 (policy denial) even where not listed per operation.
+    * Extensible JSONB documents (attributes, metadata, filters, configuration
+      documents) are typed as free-form objects with `additionalProperties: true`.
+    * Demo tenant `acme` ships users `alice` / `bob` / `carol` (password
+      `password123`) and agents `atlas` / `scout`; tenant `helix` ships `dana`
+      and `helix-agent`.
+servers:
+  - url: http://localhost:8080
+    description: Local development server (cmd/server).
+security:
+  - bearerAuth: []
+tags:
+  - {name: auth, description: "Login, current identity and service health."}
+  - {name: tenants, description: "Tenant administration."}
+  - {name: workspaces, description: "Workspace containers scoping configuration and work."}
+  - {name: identities, description: "Humans, agents and service accounts plus credentials."}
+  - {name: memberships, description: "Role grants on tenants, workspaces, hierarchy nodes and boards."}
+  - {name: configurations, description: "Versioned configuration engine (draft, publish, versions, effective, validate, diff, import, export)."}
+  - {name: hierarchy, description: "Node trees, node types, relationship rules and node relationships."}
+  - {name: boards, description: "Board definitions, snapshots and saved views."}
+  - {name: workflows, description: "Declarative workflow documents and transition affordances."}
+  - {name: task-types, description: "Task type catalog."}
+  - {name: tasks, description: "Work items, guarded transitions, comments, relationships and attachments."}
+  - {name: tags, description: "Tag categories, tags and bindings to arbitrary targets."}
+  - {name: entities, description: "Entity types, entity instances and entity relationships."}
+  - {name: agents, description: "Agent administration and the agent-facing work API."}
+  - {name: automations, description: "Trigger/condition/action automations and their runs."}
+  - {name: notifications, description: "User notifications and notification rules."}
+  - {name: audit, description: "Activity stream, RBAC roles and ABAC policy rules."}
+  - {name: search, description: "Cross-resource search."}
+
+paths:
+
+  # ------------------------------------------------------------------ auth --
+  /api/v1/health:
+    get:
+      tags: [auth]
+      summary: Service health (public)
+      security: []
+      responses:
+        '200':
+          description: Liveness with database reachability.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      status: {type: string, enum: [ok, degraded], description: "ok when the database ping succeeds."}
+                      version: {type: string, example: "1.0.0", description: "API version."}
+
+  /api/v1/auth/login:
+    post:
+      tags: [auth]
+      summary: Login (public)
+      description: Exchanges tenant slug and credentials for an HS256 JWT bound to the active password credential so revocation is immediate.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant_slug, username, password]
+              properties:
+                tenant_slug: {type: string, description: "URL-safe tenant slug, e.g. acme."}
+                username: {type: string, description: "Username or agent name within the tenant."}
+                password: {type: string, format: password, description: "Plain password, checked against the stored PBKDF2 hash."}
+            example:
+              tenant_slug: acme
+              username: alice
+              password: password123
+      responses:
+        '200':
+          description: Bearer token plus the authenticated identity.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      token: {type: string, description: "JWT to send as Authorization: Bearer <token>."}
+                      identity: {$ref: '#/components/schemas/Identity'}
+              example:
+                data:
+                  token: eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSIsInRpZCI6ImFjbWUifQ.demo-signature
+                  identity:
+                    id: 11111111-1111-4111-8111-111111111111
+                    type: human
+                    username: alice
+                    display_name: Alice Doe
+                    tenant_id: 22222222-2222-4222-8222-222222222222
+                    tenant_slug: acme
+        '401':
+          description: Unknown tenant or bad credentials.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {data: {error: {code: unauthorized, message: "invalid tenant, username, or password"}}}
+
+  /api/v1/me:
+    get: {tags: [auth], summary: Current identity and memberships, responses: {'200': {description: "Authenticated identity with its memberships.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {identity: {$ref: '#/components/schemas/Identity'}, memberships: {type: array, items: {$ref: '#/components/schemas/Membership'}}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  # --------------------------------------------------------------- tenants --
+  /api/v1/tenants:
+    get: {tags: [tenants], summary: List tenants, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated tenants.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Tenant'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [tenants], summary: Create tenant, description: Creates the tenant and its default workspace, both returned in the response., requestBody: {content: {application/json: {schema: {type: object, required: [slug, name], properties: {slug: {type: string, description: "Unique URL-safe slug used at login."}, name: {type: string}, description: {type: string}, settings: {type: object, additionalProperties: true, description: "Tenant-wide JSONB settings."}}}}}}, responses: {'201': {description: "Tenant and auto-created default workspace.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {tenant: {$ref: '#/components/schemas/Tenant'}, workspace: {$ref: '#/components/schemas/Workspace'}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/tenants/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [tenants], summary: Get tenant, responses: {'200': {description: "The tenant.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Tenant'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [tenants], summary: Update tenant, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, status: {type: string, enum: [active, archived]}, settings: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated tenant.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Tenant'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------ workspaces --
+  /api/v1/workspaces:
+    get: {tags: [workspaces], summary: List workspaces, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated workspaces.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Workspace'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [workspaces], summary: Create workspace, requestBody: {content: {application/json: {schema: {type: object, required: [name], properties: {name: {type: string}, slug: {type: string}, description: {type: string}, settings: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Workspace created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Workspace'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/workspaces/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [workspaces], summary: Get workspace, responses: {'200': {description: "The workspace.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Workspace'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------- identities --
+  /api/v1/identities:
+    get: {tags: [identities], summary: List identities, parameters: [{name: type, in: query, schema: {type: string, enum: [human, agent, service_account]}, description: "Filter by identity type."}, {name: q, in: query, schema: {type: string}, description: "Free-text match on username, display name or email."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated identities.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Identity'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [identities], summary: Create identity, requestBody: {content: {application/json: {schema: {type: object, required: [type, username], properties: {type: {type: string, enum: [human, agent, service_account]}, username: {type: string}, display_name: {type: string}, email: {type: string, format: email}, password: {type: string, format: password, description: "Initial password for human identities; stored as a PBKDF2 credential."}, avatar_url: {type: string}, description: {type: string}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Identity created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Identity'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/identities/{identityId}:
+    parameters: [{$ref: '#/components/parameters/identityId'}]
+    get: {tags: [identities], summary: Get identity, responses: {'200': {description: "The identity.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Identity'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [identities], summary: Update identity, requestBody: {content: {application/json: {schema: {type: object, properties: {display_name: {type: string}, email: {type: string, format: email}, avatar_url: {type: string}, description: {type: string}, status: {type: string, enum: [active, disabled]}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated identity.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Identity'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/identities/{identityId}/credentials:
+    parameters: [{$ref: '#/components/parameters/identityId'}]
+    get: {tags: [identities], summary: List credentials, description: Returns credential metadata only; secrets are never retrievable after creation., parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated credentials.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Credential'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [identities], summary: Create credential (API key or agent token), description: The plaintext secret is returned exactly once and stored only as a PBKDF2 hash; the credential id doubles as the JWT revocation key (jti)., requestBody: {content: {application/json: {schema: {type: object, required: [type, name], properties: {type: {type: string, enum: [api_key, agent_token]}, name: {type: string}, ttl_hours: {type: integer, description: "Requested lifetime in hours; omit for no expiry."}}}}}}, responses: {'201': {description: "Credential created with its one-time secret.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {credential: {$ref: '#/components/schemas/Credential'}, secret: {type: string, description: "Plaintext secret, shown only in this response."}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/credentials/{credentialId}:
+    parameters: [{$ref: '#/components/parameters/credentialId'}]
+    delete: {tags: [identities], summary: Revoke credential, description: Revokes the credential and immediately invalidates JWTs minted from it (jti check)., responses: {'204': {description: "Credential revoked."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------ memberships --
+  /api/v1/memberships:
+    get: {tags: [memberships], summary: List memberships, parameters: [{name: identity_id, in: query, schema: {type: string, format: uuid}, description: "Filter by identity."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated memberships.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Membership'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [memberships], summary: Grant membership, requestBody: {content: {application/json: {schema: {type: object, required: [identity_id, resource_type, resource_id, role_keys], properties: {identity_id: {type: string, format: uuid}, workspace_id: {type: string, format: uuid}, resource_type: {type: string, enum: [tenant, workspace, hierarchy_node, board]}, resource_id: {type: string, format: uuid}, role_keys: {type: array, items: {type: string}, description: "Role keys, e.g. tenant_admin, workspace_admin, member, viewer, agent_worker, agent_coordinator."}}}}}}, responses: {'201': {description: "Membership granted.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Membership'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/memberships/{membershipId}:
+    parameters: [{$ref: '#/components/parameters/membershipId'}]
+    delete: {tags: [memberships], summary: Revoke membership, responses: {'204': {description: "Membership revoked."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ---------------------------------------------------------- configurations --
+  /api/v1/configurations:
+    get: {tags: [configurations], summary: List configuration definitions, parameters: [{name: domain, in: query, schema: {type: string, enum: [hierarchy_schema, entity_type, board_type, workflow, task_type, automation, policy, naming, template, view]}, description: "Filter by configuration domain."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated configuration definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/ConfigDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [configurations], summary: Create configuration definition, requestBody: {content: {application/json: {schema: {type: object, required: [domain, key, name], properties: {domain: {type: string, enum: [hierarchy_schema, entity_type, board_type, workflow, task_type, automation, policy, naming, template, view]}, key: {type: string}, name: {type: string}, description: {type: string}, workspace_id: {type: string, format: uuid}, parent_id: {type: string, format: uuid, description: "Parent definition for inheritance chains."}, parent_version: {type: integer, description: "Parent version to inherit from."}, scope_type: {type: string, description: "Scope such as tenant, workspace, hierarchy_node or board."}, scope_id: {type: string, format: uuid}, document: {type: object, additionalProperties: true, description: "Initial draft document."}}}}}}, responses: {'201': {description: "Definition created with version 1 draft.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/ConfigDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/configurations/{definitionId}:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    get: {tags: [configurations], summary: Get configuration definition, responses: {'200': {description: "The definition including latest version and status.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/ConfigDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/{definitionId}/draft:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    put: {tags: [configurations], summary: Replace the draft document, description: Writes the new draft content for the next version; structural validation happens on validate/publish., requestBody: {content: {application/json: {schema: {type: object, required: [document], properties: {document: {type: object, additionalProperties: true, description: "Domain-specific configuration document."}, change_summary: {type: string}}}}}}, responses: {'200': {description: "Draft saved; returns the updated draft version record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/ConfigVersion'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/{definitionId}/publish:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    post:
+      tags: [configurations]
+      summary: Publish the draft version
+      description: Validates the draft, freezes it as an immutable version and runs publication hooks that materialize runtime tables.
+      requestBody: {content: {application/json: {schema: {type: object, properties: {change_summary: {type: string}}}}}}
+      responses:
+        '200': {description: "Published version record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/ConfigVersion'}}}}}}
+        '400':
+          description: Draft failed domain validation (configuration_invalid).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example:
+                data: {error: {code: configuration_invalid, message: "draft document failed validation", details: {issues: [{field: document.transitions, message: "unknown target state"}]}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/configurations/{definitionId}/versions:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    get: {tags: [configurations], summary: List configuration versions, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated immutable versions, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/ConfigVersion'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/{definitionId}/versions/{version}:
+    parameters: [{$ref: '#/components/parameters/definitionId'}, {$ref: '#/components/parameters/version'}]
+    get: {tags: [configurations], summary: Get a specific configuration version, responses: {'200': {description: "The immutable version record with its document.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/ConfigVersion'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/{definitionId}/effective:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    get: {tags: [configurations], summary: Resolve the effective configuration, description: Merges the inheritance chain (parent definitions) into the effective document and reports which versions contributed., responses: {'200': {description: "Effective document with resolution provenance.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {definition_id: {type: string, format: uuid, description: "Configuration definition id."}, version: {type: integer, description: "Published version of this definition used in the merge."}, document: {type: object, additionalProperties: true, description: "Merged effective document."}, resolved_from: {type: array, items: {type: object, additionalProperties: true}, description: "Ordered chain of (definition_id, version) pairs that produced the merge."}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/{definitionId}/validate:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    get: {tags: [configurations], summary: Validate the current draft, responses: {'200': {description: "Validation report; severity error blocks publication.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {valid: {type: boolean, description: "True when no error-severity issues were found."}, issues: {type: array, items: {$ref: '#/components/schemas/ValidationIssue'}}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/{definitionId}/diff:
+    parameters: [{$ref: '#/components/parameters/definitionId'}]
+    get: {tags: [configurations], summary: Diff two configuration versions, parameters: [{name: from, in: query, required: true, schema: {type: integer}, description: "Base version number."}, {name: to, in: query, required: true, schema: {type: integer}, description: "Target version number."}], responses: {'200': {description: "Field-level diff between the two documents.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {from: {type: integer, description: "Base version."}, to: {type: integer, description: "Target version."}, changes: {type: array, items: {type: object, additionalProperties: true, properties: {path: {type: string, description: "Document path of the change."}, op: {type: string, enum: [added, removed, changed]}, before: {type: object, additionalProperties: true, nullable: true}, after: {type: object, additionalProperties: true, nullable: true}}}}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/configurations/import:
+    post: {tags: [configurations], summary: Import configuration definitions, requestBody: {content: {application/json: {schema: {type: object, required: [items], properties: {items: {type: array, items: {type: object, required: [domain, key, document], properties: {domain: {type: string}, key: {type: string}, name: {type: string}, workspace_id: {type: string, format: uuid}, document: {type: object, additionalProperties: true}, change_summary: {type: string}}}}}}}}}, responses: {'200': {description: "Import summary with upserted definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {imported: {type: integer, description: "Number of definitions imported or updated."}, definitions: {type: array, items: {$ref: '#/components/schemas/ConfigDefinition'}}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/configurations/export:
+    get: {tags: [configurations], summary: Export configuration definitions, parameters: [{name: domain, in: query, schema: {type: string}, description: "Optional domain filter."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Optional workspace filter."}], responses: {'200': {description: "Portable export bundle of definitions and documents.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {items: {type: array, items: {type: object, additionalProperties: true, properties: {domain: {type: string}, key: {type: string}, name: {type: string}, version: {type: integer}, status: {type: string}, document: {type: object, additionalProperties: true}}}}}}}}}}}}}
+
+  # -------------------------------------------------------------- hierarchy --
+  /api/v1/hierarchy-schemas/{schemaId}/node-types:
+    parameters: [{$ref: '#/components/parameters/schemaId'}]
+    get: {tags: [hierarchy], summary: List node types of a hierarchy schema, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Node types ordered by sort_order.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NodeType'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-schemas/{schemaId}/rules:
+    parameters: [{$ref: '#/components/parameters/schemaId'}]
+    get: {tags: [hierarchy], summary: List relationship rules of a hierarchy schema, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Rules declaring allowed parent-child pairings and cross-links.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/RelationshipRule'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy/search:
+    get: {tags: [hierarchy], summary: Search hierarchy nodes, parameters: [{name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to search within."}, {name: q, in: query, schema: {type: string}, description: "Free-text match on node name."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Matching nodes with materialized paths.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/hierarchy-nodes:
+    post: {tags: [hierarchy], summary: Create hierarchy node, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, schema_id, node_type_key, name], properties: {workspace_id: {type: string, format: uuid}, schema_id: {type: string, format: uuid}, node_type_key: {type: string}, parent_id: {type: string, format: uuid, nullable: true}, name: {type: string}, description: {type: string}, metadata: {type: object, additionalProperties: true, description: "Validated against the node type metadata_schema."}}}}}}, responses: {'201': {description: "Node created with computed path and depth.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Parent node type not allowed by schema rules.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    get: {tags: [hierarchy], summary: Get hierarchy node, responses: {'200': {description: "The node.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [hierarchy], summary: Update hierarchy node, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, metadata: {type: object, additionalProperties: true}, position: {type: integer}}}}}}, responses: {'200': {description: "Updated node.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    delete: {tags: [hierarchy], summary: Archive hierarchy node, description: Soft delete; the subtree paths remain intact and the node can be restored., responses: {'204': {description: "Node archived."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}/restore:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    post: {tags: [hierarchy], summary: Restore an archived node, responses: {'200': {description: "Restored node.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}/move:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    post: {tags: [hierarchy], summary: Move node to a new parent, description: Reparents the node and rewrites subtree materialized paths in one transaction; cycles are prevented., requestBody: {content: {application/json: {schema: {type: object, required: [new_parent_id], properties: {new_parent_id: {type: string, format: uuid, nullable: true, description: "Null moves the node to the workspace root."}, position: {type: integer}}}}}}, responses: {'200': {description: "Moved node with rewritten path.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Move would create a cycle or violate schema rules.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: conflict, message: "move would create a cycle"}}}}}}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}/children:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    get: {tags: [hierarchy], summary: List direct children, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Children ordered by position.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}/ancestors:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    get: {tags: [hierarchy], summary: List ancestors, responses: {'200': {description: "Ancestors ordered root to parent.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}/descendants:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    get: {tags: [hierarchy], summary: List descendants (subtree), parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Subtree via path-prefix query.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-nodes/{nodeId}/relationships:
+    parameters: [{$ref: '#/components/parameters/nodeId'}]
+    get: {tags: [hierarchy], summary: List node relationships, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Cross-links touching this node.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNodeRelationship'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/hierarchy-node-relationships:
+    post: {tags: [hierarchy], summary: Create node relationship, requestBody: {content: {application/json: {schema: {type: object, required: [from_node_id, to_node_id, rel_type], properties: {from_node_id: {type: string, format: uuid}, to_node_id: {type: string, format: uuid}, rel_type: {type: string}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Relationship created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNodeRelationship'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {description: "No schema rule allows this pair and rel_type.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
+
+  # ----------------------------------------------------------------- boards --
+  /api/v1/boards:
+    get: {tags: [boards], summary: List boards, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated board definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/BoardDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [boards], summary: Create board, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, key, name], properties: {workspace_id: {type: string, format: uuid}, key: {type: string}, name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, type_key: {type: string, description: "Board type configuration key."}, workflow_key: {type: string, description: "Workflow whose states the columns project."}, task_types: {type: array, items: {type: string}}, owner_node_id: {type: string, format: uuid}, owner_identity_id: {type: string, format: uuid}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}}, swimlanes: {type: object, additionalProperties: true, description: "Swimlane mode and field_key."}, filters: {type: object, additionalProperties: true}, wip: {type: object, additionalProperties: true, description: "Board-level WIP policy (board_level, behavior, notify)."}, default_view: {type: string}, allowed_views: {type: array, items: {type: string}}, card_fields: {type: array, items: {type: string}}}}}}, responses: {'201': {description: "Board created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}}
+
+  /api/v1/boards/{boardId}:
+    parameters: [{$ref: '#/components/parameters/boardId'}]
+    get: {tags: [boards], summary: Get board definition, responses: {'200': {description: "The board definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [boards], summary: Update board definition, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, workflow_key: {type: string}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}}, swimlanes: {type: object, additionalProperties: true}, filters: {type: object, additionalProperties: true}, wip: {type: object, additionalProperties: true}, default_view: {type: string}, allowed_views: {type: array, items: {type: string}}, card_fields: {type: array, items: {type: string}}}}}}, responses: {'200': {description: "Updated board definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}}
+    delete: {tags: [boards], summary: Archive board, responses: {'204': {description: "Board archived."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/boards/{boardId}/snapshot:
+    parameters: [{$ref: '#/components/parameters/boardId'}]
+    get:
+      tags: [boards]
+      summary: Get board snapshot
+      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals.
+      responses:
+        '200':
+          description: Board snapshot with definition, columns, cards and WIP usage.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/BoardSnapshot'}
+              example:
+                data:
+                  definition:
+                    id: 8bd3a0e2-1111-4111-8111-111111111111
+                    key: delivery
+                    name: Delivery Board
+                    workflow_key: software_delivery
+                    columns:
+                      - {key: todo, label: To Do, state_keys: [backlog, ready], position: 0}
+                      - {key: doing, label: Doing, state_keys: [in_progress, review], position: 1, wip_limit: 4}
+                      - {key: done, label: Done, state_keys: [done], position: 2}
+                  columns:
+                    - column: {key: doing, label: Doing, state_keys: [in_progress, review], position: 1, wip_limit: 4}
+                      wip_usage: 2
+                      wip_limit: 4
+                      over_limit: false
+                      cards:
+                        - id: 1f0e8c2a-3333-4333-8333-333333333331
+                          number: 42
+                          title: Fix claim race on hot path
+                          type_key: bug
+                          state_key: in_progress
+                          priority: high
+                          assignee_ids: [b2a44111-4444-4444-8444-444444444444]
+                          agent_id: null
+                          tags: [backend]
+                          due_date: "2025-01-31"
+                          fields: {story_points: 3}
+                          position: 0
+                          version: 7
+                        - id: 1f0e8c2a-3333-4333-8333-333333333332
+                          number: 43
+                          title: Draft API review checklist
+                          type_key: task
+                          state_key: review
+                          priority: medium
+                          assignee_ids: []
+                          agent_id: 9c037222-5555-4555-8555-555555555555
+                          tags: [documentation]
+                          due_date: null
+                          fields: {}
+                          position: 1
+                          version: 3
+                  total: 2
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/views:
+    get: {tags: [boards], summary: List saved views, parameters: [{name: board_id, in: query, schema: {type: string, format: uuid}, description: "Filter by board."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated saved views.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/SavedView'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [boards], summary: Save view, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, name], properties: {workspace_id: {type: string, format: uuid}, board_id: {type: string, format: uuid}, name: {type: string}, view_type: {type: string, enum: [board, table, calendar, timeline]}, filters: {type: object, additionalProperties: true}, is_default: {type: boolean}}}}}}, responses: {'201': {description: "View saved.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/views/{viewId}:
+    parameters: [{$ref: '#/components/parameters/viewId'}]
+    delete: {tags: [boards], summary: Delete saved view, responses: {'204': {description: "View deleted."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # --------------------------------------------------------------- workflows --
+  /api/v1/workflows:
+    get: {tags: [workflows], summary: List workflows, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Published workflow definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WorkflowDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/workflows/{key}:
+    parameters: [{$ref: '#/components/parameters/key'}]
+    get: {tags: [workflows], summary: Get workflow by key, description: Returns the current published version of the workflow document., responses: {'200': {description: "Workflow definition with document.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WorkflowDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------- task-types --
+  /api/v1/task-types:
+    get: {tags: [task-types], summary: List task types, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Task type catalog, e.g. task, bug, feature, agent_execution or experiment_run.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/TaskType'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [task-types], summary: Create task type, requestBody: {content: {application/json: {schema: {type: object, required: [key, name], properties: {key: {type: string}, name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, workflow_key: {type: string, description: "Default workflow for tasks of this type."}}}}}}, responses: {'201': {description: "Task type created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/TaskType'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  # ------------------------------------------------------------------- tasks --
+  /api/v1/tasks:
+    get: {tags: [tasks], summary: List tasks, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Scope to a workspace."}, {name: board_id, in: query, schema: {type: string, format: uuid}, description: "Tasks on a board."}, {name: node_id, in: query, schema: {type: string, format: uuid}, description: "Tasks under a hierarchy node."}, {name: type, in: query, schema: {type: string}, description: "Task type key."}, {name: state, in: query, schema: {type: string}, description: "Workflow state key."}, {name: priority, in: query, schema: {type: string}, description: "Priority value."}, {name: assignee, in: query, schema: {type: string, format: uuid}, description: "Assignee identity id."}, {name: tag, in: query, schema: {type: string}, description: "Tag key."}, {name: q, in: query, schema: {type: string}, description: "Free-text title and description search."}, {name: unassigned, in: query, schema: {type: boolean}, description: "Only tasks without assignees."}, {name: due_before, in: query, schema: {type: string, format: date}, description: "Due date upper bound."}, {name: due_after, in: query, schema: {type: string, format: date}, description: "Due date lower bound."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated tasks.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [tasks], summary: Create task, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, type_key, title], properties: {workspace_id: {type: string, format: uuid}, type_key: {type: string, example: bug}, title: {type: string}, description: {type: string}, priority: {type: string, example: high}, assignee_ids: {type: array, items: {type: string, format: uuid}}, node_id: {type: string, format: uuid}, board_id: {type: string, format: uuid}, attributes: {type: object, additionalProperties: true, description: "Typed attributes validated against the task type configuration."}, due_date: {type: string, format: date, nullable: true}}}}}}, responses: {'201': {description: "Task created with per-workspace sequence number and version 1.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/tasks/{taskId}:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [tasks], summary: Get task, responses: {'200': {description: "The task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put:
+      tags: [tasks]
+      summary: Update task (optimistic concurrency)
+      description: Requires expected_version matching the stored version; a mismatch returns 409 concurrency_conflict so stale writers must re-read and retry.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_version]
+              properties:
+                title: {type: string}
+                description: {type: string}
+                priority: {type: string}
+                assignee_ids: {type: array, items: {type: string, format: uuid}}
+                node_id: {type: string, format: uuid}
+                board_id: {type: string, format: uuid}
+                attributes: {type: object, additionalProperties: true}
+                due_date: {type: string, format: date, nullable: true}
+                expected_version: {type: integer, description: "Version the caller last read."}
+      responses:
+        '200': {description: "Updated task with incremented version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '409':
+          description: Version mismatch.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {data: {error: {code: concurrency_conflict, message: "task was modified concurrently", details: {expected_version: 6, actual_version: 7}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete: {tags: [tasks], summary: Archive task, responses: {'204': {description: "Task archived."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/tasks/{taskId}/transitions:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [workflows], summary: List available transitions for a task, description: Guards are evaluated for the caller; each entry reports whether it is currently available., responses: {'200': {description: "Transition affordances from the current state.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Transition'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post:
+      tags: [tasks]
+      summary: Execute a guarded transition
+      requestBody: {content: {application/json: {schema: {type: object, required: [transition_key], properties: {transition_key: {type: string, example: start}, note: {type: string, description: "Optional audit note recorded with the transition."}}}}}}
+      responses:
+        '200': {description: "Task after the transition with updated state and version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400':
+          description: Transition not allowed from the current state or a guard failed.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              examples:
+                invalid_transition:
+                  value: {data: {error: {code: invalid_transition, message: "transition start not available from state done", details: {task_id: 1f0e8c2a-3333-4333-8333-333333333331, current_state: done, allowed: [block, cancel]}}}}
+                validation_failed:
+                  value: {data: {error: {code: validation_failed, message: "guard field_not_empty failed for field review_notes", details: {guard: field_not_empty, field: review_notes}}}}
+        '409':
+          description: Task changed concurrently (version moved under the caller).
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {data: {error: {code: concurrency_conflict, message: "task was modified concurrently", details: {expected_version: 6, actual_version: 7}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/history:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [tasks], summary: Task transition history, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Chronological transition audit entries.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {seq: {type: integer, format: int64, description: "Global domain event sequence."}, transition_key: {type: string, description: "Executed transition, empty for creation."}, from_state: {type: string, nullable: true}, to_state: {type: string}, actor_id: {type: string, format: uuid}, actor_type: {type: string, enum: [human, agent, service_account, system]}, note: {type: string}, at: {type: string, format: date-time}}}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}}}
+
+  /api/v1/tasks/{taskId}/comments:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [tasks], summary: List task comments, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Comments oldest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Comment'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [tasks], summary: Add comment, requestBody: {content: {application/json: {schema: {type: object, required: [body], properties: {body: {type: string}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Comment added.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Comment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/tasks/{taskId}/relationships:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [tasks], summary: List task relationships, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Typed relationships from this task.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/TaskRelationship'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [tasks], summary: Create task relationship, requestBody: {content: {application/json: {schema: {type: object, required: [to_task_id, rel_type], properties: {to_task_id: {type: string, format: uuid}, rel_type: {type: string, description: "Typed relation such as blocks, blocked_by, relates_to, duplicates, parent_of."}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Relationship created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/TaskRelationship'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/task-relationships/{relId}:
+    parameters: [{$ref: '#/components/parameters/relId'}]
+    delete: {tags: [tasks], summary: Delete task relationship, responses: {'204': {description: "Relationship deleted."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/tasks/{taskId}/attachments:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [tasks], summary: List task attachments, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Attachment metadata records.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Attachment'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [tasks], summary: Register attachment, description: Attaches metadata for externally stored bytes; events fan out via attachment.created., requestBody: {content: {application/json: {schema: {type: object, required: [filename, content_type, size_bytes], properties: {filename: {type: string}, content_type: {type: string}, size_bytes: {type: integer, format: int64}, url: {type: string, description: "External storage URL or key."}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Attachment registered.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------------- tags --
+  /api/v1/tag-categories:
+    get: {tags: [tags], summary: List tag categories, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Tag categories ordered by sort_order.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/TagCategory'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [tags], summary: Create tag category, requestBody: {content: {application/json: {schema: {type: object, required: [key, name], properties: {key: {type: string}, name: {type: string}, description: {type: string}, color: {type: string}, sort_order: {type: integer}}}}}}, responses: {'201': {description: "Category created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/TagCategory'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/tags:
+    get: {tags: [tags], summary: List tags, parameters: [{name: q, in: query, schema: {type: string}, description: "Free-text match on tag name or key."}, {name: category, in: query, schema: {type: string}, description: "Category key."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated tags.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Tag'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [tags], summary: Upsert tag, requestBody: {content: {application/json: {schema: {type: object, required: [key, name], properties: {key: {type: string}, name: {type: string}, category: {type: string}, color: {type: string}, description: {type: string}}}}}}, responses: {'201': {description: "Tag created or updated.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Tag'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/tags/bind:
+    post: {tags: [tags], summary: Bind tag to target, requestBody: {content: {application/json: {schema: {type: object, required: [tag_key, target_type, target_id], properties: {tag_key: {type: string}, target_type: {type: string, description: "Target kind such as task, entity or hierarchy_node."}, target_id: {type: string, format: uuid}}}}}}, responses: {'200': {description: "Binding recorded (idempotent).", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {tag_key: {type: string}, target_type: {type: string}, target_id: {type: string, format: uuid}, bound: {type: boolean}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/tags/unbind:
+    post: {tags: [tags], summary: Unbind tag from target, requestBody: {content: {application/json: {schema: {type: object, required: [tag_key, target_type, target_id], properties: {tag_key: {type: string}, target_type: {type: string}, target_id: {type: string, format: uuid}}}}}}, responses: {'200': {description: "Binding removed.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {tag_key: {type: string}, target_type: {type: string}, target_id: {type: string, format: uuid}, bound: {type: boolean, example: false}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/tags/for-target:
+    get: {tags: [tags], summary: Tags for a target, parameters: [{name: target_type, in: query, required: true, schema: {type: string}, description: "Target kind."}, {name: target_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Target id."}], responses: {'200': {description: "Tags bound to the target.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Tag'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  # --------------------------------------------------------------- entities --
+  /api/v1/entity-types:
+    get: {tags: [entities], summary: List entity types, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Entity types with attribute definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/EntityType'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [entities], summary: Upsert entity type, requestBody: {content: {application/json: {schema: {type: object, required: [key, name], properties: {key: {type: string}, name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, workspace_id: {type: string, format: uuid}, is_hierarchy_bound: {type: boolean}, bound_node_types: {type: array, items: {type: string}}, attributes: {type: array, items: {$ref: '#/components/schemas/AttributeDefinition'}}}}}}, responses: {'201': {description: "Entity type created or updated.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/EntityType'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}}
+
+  /api/v1/entities:
+    get: {tags: [entities], summary: List entities, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {name: type, in: query, schema: {type: string}, description: "Entity type key."}, {name: q, in: query, schema: {type: string}, description: "Free-text search on title and searchable attributes."}, {name: node_id, in: query, schema: {type: string, format: uuid}, description: "Entities bound to a hierarchy node."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated entities.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Entity'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [entities], summary: Create entity, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, type_key, title], properties: {workspace_id: {type: string, format: uuid}, type_key: {type: string}, title: {type: string}, status: {type: string}, hierarchy_node_id: {type: string, format: uuid}, attributes: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Entity created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Entity'}}}}}}, '400': {description: "Attributes failed type validation.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
+
+  /api/v1/entities/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [entities], summary: Get entity, responses: {'200': {description: "The entity.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Entity'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [entities], summary: Update entity, requestBody: {content: {application/json: {schema: {type: object, properties: {title: {type: string}, status: {type: string}, hierarchy_node_id: {type: string, format: uuid}, attributes: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated entity.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Entity'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    delete: {tags: [entities], summary: Archive entity, responses: {'204': {description: "Entity archived."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/entities/{id}/relationships:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [entities], summary: List entity relationships, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Relationships touching this entity.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/EntityRelationship'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/entity-relationships:
+    post: {tags: [entities], summary: Create entity relationship, requestBody: {content: {application/json: {schema: {type: object, required: [from_entity_id, to_entity_id, rel_type], properties: {from_entity_id: {type: string, format: uuid}, to_entity_id: {type: string, format: uuid}, rel_type: {type: string}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Relationship created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/EntityRelationship'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  # ----------------------------------------------------------------- agents --
+  /api/v1/agents:
+    get: {tags: [agents], summary: List agent profiles (admin), parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated agent profiles.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentProfile'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [agents], summary: Register agent, description: Creates (or updates) an agent identity of type agent together with its runtime profile., requestBody: {content: {application/json: {schema: {type: object, required: [username, provider], properties: {username: {type: string}, display_name: {type: string}, provider: {type: string, description: "Agent provider or framework."}, model: {type: string}, runtime: {type: string}, capabilities: {type: array, items: {type: string}, example: [backend-development, code-review]}, supported_tools: {type: array, items: {type: string}}, endpoint: {type: string}, max_concurrent_tasks: {type: integer}, max_concurrent_executions: {type: integer}, max_active_delegations: {type: integer}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Agent registered.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentProfile'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/agents/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [agents], summary: Get agent profile, responses: {'200': {description: "The agent profile with live counters.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentProfile'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [agents], summary: Update agent profile, requestBody: {content: {application/json: {schema: {type: object, properties: {display_name: {type: string}, capabilities: {type: array, items: {type: string}}, supported_tools: {type: array, items: {type: string}}, endpoint: {type: string}, status: {type: string, enum: [active, paused, disabled]}, max_concurrent_tasks: {type: integer}, max_concurrent_executions: {type: integer}, max_active_delegations: {type: integer}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated agent profile.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentProfile'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------- agent-facing work API --
+  /api/v1/agent/capabilities:
+    get: {tags: [agents], summary: Capability catalog, description: Public capability vocabulary agents can declare in their profiles., responses: {'200': {description: "Known capabilities.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {capabilities: {type: array, items: {type: string}, example: [backend-development, code-review, testing, research, data-analysis, documentation]}}}}}}}}}}
+
+  /api/v1/agent/me:
+    get: {tags: [agents], summary: Agent profile of the caller, description: Resolves the agent identity from the bearer token, including live concurrency counters., responses: {'200': {description: "Calling agent profile.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentProfile'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/agent/tasks:
+    get: {tags: [agents], summary: Discover available work, description: Capability-matched discovery per the DiscoveryQuery shape; unassigned tasks the agent could claim by default, optionally including already-assigned work., parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Scope discovery to a workspace."}, {name: include_assigned, in: query, schema: {type: boolean}, description: "Include tasks already assigned to this agent."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Discoverable tasks.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/agent/tasks/{taskId}/claim:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [agents]
+      summary: Claim a task atomically
+      description: Conditional UPDATE assigns the task to the calling agent and opens an execution record; fails with 409 concurrency_conflict on version mismatch or when concurrency limits are exhausted.
+      requestBody: {content: {application/json: {schema: {type: object, required: [expected_version], properties: {expected_version: {type: integer, description: "Task version observed during discovery."}}}}}}
+      responses:
+        '200':
+          description: Claimed task together with its open execution.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      task: {$ref: '#/components/schemas/Task'}
+                      execution: {$ref: '#/components/schemas/AgentExecution'}
+              example:
+                data:
+                  task:
+                    id: 1f0e8c2a-3333-4333-8333-333333333331
+                    number: 42
+                    title: Fix claim race on hot path
+                    type_key: bug
+                    workflow_key: software_delivery
+                    state_key: in_progress
+                    priority: high
+                    assignee_ids: [9c037222-5555-4555-8555-555555555555]
+                    agent_id: 9c037222-5555-4555-8555-555555555555
+                    version: 8
+                  execution:
+                    id: e5d1a444-6666-4666-8666-666666666666
+                    agent_id: 9c037222-5555-4555-8555-555555555555
+                    task_id: 1f0e8c2a-3333-4333-8333-333333333331
+                    status: running
+                    input_refs: [platform://tasks/42]
+                    output_refs: []
+                    logs: []
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: "Version mismatch or agent concurrency limit reached.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: concurrency_conflict, message: "task already claimed or version moved on", details: {expected_version: 6, actual_version: 8}}}}}}}
+
+  /api/v1/agent/tasks/{taskId}/release:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post: {tags: [agents], summary: Release a claimed task, requestBody: {content: {application/json: {schema: {type: object, required: [expected_version], properties: {expected_version: {type: integer}}}}}}, responses: {'200': {description: "Unassigned task; open execution is canceled.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}}}
+
+  /api/v1/agent/tasks/{taskId}/complete:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post: {tags: [agents], summary: Complete claimed work, description: Moves the task through the workflow completion transition and finishes the open execution., requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Completion summary recorded on the execution and task audit trail."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "Completion transition not available (invalid_transition).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/agent/tasks/{taskId}/comments:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post: {tags: [agents], summary: Add comment as agent, requestBody: {content: {application/json: {schema: {type: object, required: [body], properties: {body: {type: string}}}}}}, responses: {'201': {description: "Comment added with the agent as author.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Comment'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/agent/tasks/{taskId}/transitions:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [agents], summary: Transition affordances for agents, responses: {'200': {description: "Available transitions evaluated for the calling agent.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Transition'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/agent/tasks/{taskId}/delegate:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post: {tags: [agents], summary: Delegate task to another agent, description: Creates a delegation record bounded by the delegating agent max_active_delegations; target agent limits also apply., requestBody: {content: {application/json: {schema: {type: object, required: [delegate_agent_id], properties: {delegate_agent_id: {type: string, format: uuid}, note: {type: string}}}}}}, responses: {'200': {description: "Delegation created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Delegation'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Delegation limits exhausted.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
+
+  /api/v1/agent/executions:
+    get: {tags: [agents], summary: List agent executions, parameters: [{name: agent_id, in: query, schema: {type: string, format: uuid}, description: "Filter by agent."}, {name: task_id, in: query, schema: {type: string, format: uuid}, description: "Filter by task."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated executions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentExecution'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/agent/executions/{executionId}/progress:
+    parameters: [{$ref: '#/components/parameters/executionId'}]
+    post: {tags: [agents], summary: Append execution progress, requestBody: {content: {application/json: {schema: {type: object, required: [log], properties: {log: {type: string, description: "Progress log line appended to the execution."}}}}}}, responses: {'200': {description: "Execution with appended log.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentExecution'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/agent/executions/{executionId}/complete:
+    parameters: [{$ref: '#/components/parameters/executionId'}]
+    post: {tags: [agents], summary: Complete execution, requestBody: {content: {application/json: {schema: {type: object, properties: {output_refs: {type: array, items: {type: string}, description: "Platform URIs of produced artifacts."}, token_usage: {type: object, additionalProperties: true, description: "Token counters, e.g. prompt, completion, total."}, cost_info: {type: object, additionalProperties: true, description: "Cost breakdown as reported by the provider."}}}}}}, responses: {'200': {description: "Completed execution.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentExecution'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/agent/executions/{executionId}/fail:
+    parameters: [{$ref: '#/components/parameters/executionId'}]
+    post: {tags: [agents], summary: Fail execution, requestBody: {content: {application/json: {schema: {type: object, required: [error], properties: {error: {type: string, description: "Error description stored on the execution."}}}}}}, responses: {'200': {description: "Failed execution record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentExecution'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------- automations --
+  /api/v1/automations:
+    get: {tags: [automations], summary: List automations, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated automation definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [automations], summary: Create automation, requestBody: {content: {application/json: {schema: {type: object, required: [key, name, trigger], properties: {workspace_id: {type: string, format: uuid}, key: {type: string}, name: {type: string}, description: {type: string}, enabled: {type: boolean}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}}, actions: {type: array, items: {type: object, additionalProperties: true, description: "Action with type and config."}}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}}}}}}, responses: {'201': {description: "Automation created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/automations/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [automations], summary: Get automation, responses: {'200': {description: "The automation definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [automations], summary: Update automation, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, enabled: {type: boolean}, trigger: {type: object, additionalProperties: true}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}}, actions: {type: array, items: {type: object, additionalProperties: true}}, execution_policy: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated automation.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    delete: {tags: [automations], summary: Delete automation, responses: {'204': {description: "Automation deleted."}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/automations/{id}/runs:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [automations], summary: List automation runs, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated run history, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationRun'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------------------ notifications --
+  /api/v1/notifications:
+    get: {tags: [notifications], summary: List notifications for the caller, parameters: [{name: unread, in: query, schema: {type: boolean}, description: "Only unread notifications when true."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated notifications, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Notification'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/notifications/{notificationId}/read:
+    parameters: [{$ref: '#/components/parameters/notificationId'}]
+    post: {tags: [notifications], summary: Mark notification read, responses: {'200': {description: "Notification with read flag set.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Notification'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/notification-rules:
+    get: {tags: [notifications], summary: List notification rules, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Rules mapping domain events to channels.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NotificationRule'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [notifications], summary: Upsert notification rule, requestBody: {content: {application/json: {schema: {type: object, required: [name, event_type], properties: {workspace_id: {type: string, format: uuid}, name: {type: string}, event_type: {type: string, description: "Domain event such as task.assigned or task.completed."}, filters: {type: object, additionalProperties: true}, channels: {type: array, items: {type: string, enum: [in_app, email, websocket]}}, enabled: {type: boolean}}}}}}, responses: {'201': {description: "Rule created or updated.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/NotificationRule'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  # ------------------------------------------------------------------ audit --
+  /api/v1/activity:
+    get: {tags: [audit], summary: Query activity stream, parameters: [{name: actor_id, in: query, schema: {type: string, format: uuid}, description: "Filter by acting identity."}, {name: resource_type, in: query, schema: {type: string}, description: "Filter by resource type, e.g. task or board."}, {name: resource_id, in: query, schema: {type: string, format: uuid}, description: "Filter by resource id."}, {name: action, in: query, schema: {type: string}, description: "Filter by action, e.g. task.transitioned."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated audit events, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/roles:
+    get: {tags: [audit], summary: List RBAC roles, responses: {'200': {description: "Roles with their permission sets.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Role'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/policies/rules:
+    get: {tags: [audit], summary: List ABAC policy rules, responses: {'200': {description: "Policy rules evaluated together with memberships for explainable decisions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/PolicyRule'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  # ----------------------------------------------------------------- search --
+  /api/v1/search:
+    get: {tags: [search], summary: Cross-resource search, parameters: [{name: q, in: query, required: true, schema: {type: string}, description: "Search phrase."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Restrict to a workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Matched tasks, entities, nodes, boards and more.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SearchResult'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+components:
+  securitySchemes:
+    bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT, description: HS256 JWT from POST /auth/login or an api_key / agent_token credential.}
+
+  parameters:
+    limit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 50}
+      description: Page size.
+    offset:
+      name: offset
+      in: query
+      schema: {type: integer, minimum: 0, default: 0}
+      description: Records to skip.
+    id: {name: id, in: path, required: true, schema: {type: string, format: uuid}, description: "Resource identifier."}
+    boardId: {name: boardId, in: path, required: true, schema: {type: string, format: uuid}, description: "Board definition id."}
+    credentialId: {name: credentialId, in: path, required: true, schema: {type: string, format: uuid}, description: "Credential id."}
+    definitionId: {name: definitionId, in: path, required: true, schema: {type: string, format: uuid}, description: "Configuration definition id."}
+    executionId: {name: executionId, in: path, required: true, schema: {type: string, format: uuid}, description: "Agent execution id."}
+    identityId: {name: identityId, in: path, required: true, schema: {type: string, format: uuid}, description: "Identity id."}
+    key: {name: key, in: path, required: true, schema: {type: string}, description: "Stable resource key, e.g. workflow key."}
+    membershipId: {name: membershipId, in: path, required: true, schema: {type: string, format: uuid}, description: "Membership id."}
+    nodeId: {name: nodeId, in: path, required: true, schema: {type: string, format: uuid}, description: "Hierarchy node id."}
+    notificationId: {name: notificationId, in: path, required: true, schema: {type: string, format: uuid}, description: "Notification id."}
+    relId: {name: relId, in: path, required: true, schema: {type: string, format: uuid}, description: "Task relationship id."}
+    schemaId: {name: schemaId, in: path, required: true, schema: {type: string, format: uuid}, description: "Hierarchy schema configuration id."}
+    taskId: {name: taskId, in: path, required: true, schema: {type: string, format: uuid}, description: "Task id."}
+    version: {name: version, in: path, required: true, schema: {type: integer}, description: "Configuration version number."}
+    viewId: {name: viewId, in: path, required: true, schema: {type: string, format: uuid}, description: "Saved view id."}
+
+  responses:
+    BadRequest: {description: "Malformed request or a validation_failed error.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: validation_failed, message: "request body failed validation", details: {field: title, reason: required}}}}}}}
+    Unauthorized: {description: "Missing, invalid or revoked bearer token.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: unauthorized, message: "authentication required"}}}}}}
+    Forbidden: {description: "Authenticated but policy denies the action.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: forbidden, message: "membership does not grant this action"}}}}}}
+    NotFound: {description: "Resource does not exist in the caller tenant.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: not_found, message: "resource not found"}}}}}}
+    Conflict: {description: "Uniqueness or state conflict.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: conflict, message: "duplicate key"}}}}}}
+
+  schemas:
+    Error:
+      type: object
+      description: Enveloped error body used by every non-2xx response.
+      properties:
+        data:
+          type: object
+          properties:
+            error:
+              type: object
+              required: [code, message]
+              properties:
+                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict], description: "Stable machine-readable error code."}
+                message: {type: string, description: "Human-readable summary safe to surface in UIs."}
+                details: {type: object, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
+
+    PageMeta:
+      type: object
+      description: Pagination metadata attached to every list response via meta.
+      required: [total, limit, offset]
+      properties: {total: {type: integer, format: int64, description: "Total records matching the filters."}, limit: {type: integer, description: "Page size applied to this response."}, offset: {type: integer, description: "Records skipped before this page."}}
+
+    Tenant:
+      type: object
+      description: Top-level isolation boundary; every query in the platform is tenant-scoped.
+      required: [id, slug, name]
+      properties: {id: {type: string, format: uuid, description: "Tenant identifier."}, slug: {type: string, description: "URL-safe unique slug used at login, e.g. acme or helix."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, settings: {type: object, additionalProperties: true, description: "Tenant-wide JSONB settings (branding, defaults, feature flags)."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Workspace:
+      type: object
+      description: Container scoping configuration definitions, hierarchy trees, boards and work.
+      required: [id, tenant_id, name]
+      properties: {id: {type: string, format: uuid, description: "Workspace identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, name: {type: string, description: "Display name."}, slug: {type: string, description: "URL-safe slug within the tenant."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, settings: {type: object, additionalProperties: true, description: "Workspace-level JSONB settings."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Identity:
+      type: object
+      description: An actor that can authenticate and hold memberships; humans, agents and service accounts share this shape.
+      required: [id, tenant_id, type, username]
+      properties: {id: {type: string, format: uuid, description: "Identity identifier; JWT sub claim."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, type: {type: string, enum: [human, agent, service_account], description: "Actor kind."}, username: {type: string, description: "Unique username within the tenant."}, display_name: {type: string, nullable: true, description: "Preferred display name."}, email: {type: string, format: email, nullable: true, description: "Contact email."}, avatar_url: {type: string, nullable: true, description: "Avatar image URL."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, disabled], description: "Authentication eligibility."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Credential:
+      type: object
+      description: A revocable credential attached to an identity; secrets are PBKDF2-hashed and the id doubles as the JWT jti revocation key.
+      required: [id, identity_id, type, status]
+      properties: {id: {type: string, format: uuid, description: "Credential identifier; issued JWTs embed it as jti."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, identity_id: {type: string, format: uuid, description: "Identity this credential authenticates."}, type: {type: string, enum: [password, api_key, agent_token], description: "Credential kind."}, name: {type: string, description: "Human-friendly label."}, token_prefix: {type: string, nullable: true, description: "Leading characters of the secret for identification."}, ttl_hours: {type: integer, nullable: true, description: "Requested lifetime in hours; null means no expiry."}, expires_at: {type: string, format: date-time, nullable: true, description: "Expiry timestamp."}, status: {type: string, enum: [active, revoked], description: "Lifecycle status; revoking invalidates issued JWTs."}, last_used_at: {type: string, format: date-time, nullable: true, description: "Last successful authentication."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, revoked_at: {type: string, format: date-time, nullable: true, description: "Revocation timestamp."}}
+
+    Membership:
+      type: object
+      description: Role grant binding an identity to a resource scope used by RBAC/ABAC evaluation.
+      required: [id, tenant_id, identity_id, resource_type, resource_id]
+      properties: {id: {type: string, format: uuid, description: "Membership identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Workspace context when granted below tenant level."}, identity_id: {type: string, format: uuid, description: "Granted identity."}, resource_type: {type: string, enum: [tenant, workspace, hierarchy_node, board], description: "Scope kind."}, resource_id: {type: string, format: uuid, description: "Scoped resource id."}, role_keys: {type: array, items: {type: string}, description: "Roles granted in this scope, e.g. member or agent_worker."}, created_at: {type: string, format: date-time, description: "Grant timestamp."}}
+
+    ConfigDefinition:
+      type: object
+      description: A versioned configuration definition; one per domain/key with optional inheritance chains.
+      required: [id, tenant_id, domain, key, name]
+      properties: {id: {type: string, format: uuid, description: "Definition identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace when workspace-scoped."}, domain: {type: string, enum: [hierarchy_schema, entity_type, board_type, workflow, task_type, automation, policy, naming, template, view], description: "Configuration domain."}, key: {type: string, description: "Stable key within the domain."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent definition for inheritance."}, parent_version: {type: integer, nullable: true, description: "Parent version inherited from."}, scope_type: {type: string, nullable: true, description: "Scope such as tenant, workspace, hierarchy_node or board."}, scope_id: {type: string, format: uuid, nullable: true, description: "Scoped resource id."}, latest_version: {type: integer, description: "Highest version number created."}, status: {type: string, enum: [draft, published], description: "Publication state of the latest version."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    ConfigVersion:
+      type: object
+      description: Immutable snapshot of a configuration document at a version; drafts are mutable until published.
+      required: [id, definition_id, version, status, document]
+      properties: {id: {type: string, format: uuid, description: "Version record identifier."}, definition_id: {type: string, format: uuid, description: "Owning configuration definition."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, version: {type: integer, description: "Monotonic version number."}, status: {type: string, enum: [draft, published], description: "Lifecycle state; published versions never change."}, document: {type: object, additionalProperties: true, description: "Domain-specific configuration document (free-form JSONB)."}, change_summary: {type: string, nullable: true, description: "Human summary of the change."}, created_by: {type: string, format: uuid, nullable: true, description: "Authoring identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, published_by: {type: string, format: uuid, nullable: true, description: "Publishing identity."}, published_at: {type: string, format: date-time, nullable: true, description: "Publication timestamp."}}
+
+    ValidationIssue:
+      type: object
+      description: A single validation problem found in a configuration document.
+      properties: {severity: {type: string, enum: [error, warning], description: "Errors block publication."}, code: {type: string, description: "Stable validator code."}, field: {type: string, nullable: true, description: "Document path of the offending field."}, message: {type: string, description: "Human-readable explanation."}}
+
+    HierarchyNode:
+      type: object
+      description: Generic tree node using adjacency plus materialized path for subtree queries and safe reparenting.
+      required: [id, tenant_id, workspace_id, schema_id, node_type_key, name]
+      properties: {id: {type: string, format: uuid, description: "Node identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, schema_id: {type: string, format: uuid, description: "Hierarchy schema configuration this node follows."}, node_type_key: {type: string, description: "Node type key within the schema."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent node; null for roots."}, name: {type: string, description: "Node name."}, description: {type: string, nullable: true, description: "Free-form description."}, metadata: {type: object, additionalProperties: true, description: "JSONB metadata validated against the node type metadata_schema."}, path: {type: string, description: "Materialized path of ancestor keys or ids."}, depth: {type: integer, description: "Zero-based depth in the tree."}, position: {type: integer, description: "Sibling ordering."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp when soft-deleted."}}
+
+    NodeType:
+      type: object
+      description: Node type within a hierarchy schema, e.g. Federation, Organization, Team or Board.
+      required: [id, schema_id, key]
+      properties: {id: {type: string, format: uuid, description: "Node type identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, schema_id: {type: string, format: uuid, description: "Owning hierarchy schema."}, key: {type: string, description: "Stable type key."}, label_singular: {type: string, description: "Singular display label."}, label_plural: {type: string, description: "Plural display label."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, is_container: {type: boolean, description: "Whether instances may have children."}, is_board: {type: boolean, description: "Whether instances of this type host boards."}, sort_order: {type: integer, description: "Display ordering within the schema."}, active: {type: boolean, description: "Whether new nodes may use this type."}, metadata_schema: {type: object, additionalProperties: true, description: "Constraints applied to node metadata."}}
+
+    RelationshipRule:
+      type: object
+      description: Declares which node types may relate and how within a hierarchy schema.
+      properties: {id: {type: string, format: uuid, description: "Rule identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, schema_id: {type: string, format: uuid, description: "Owning hierarchy schema."}, rel_type: {type: string, description: "Relationship type, including parent-child containment."}, from_node_type: {type: string, description: "Source node type key."}, to_node_type: {type: string, description: "Target node type key."}, cardinality: {type: string, nullable: true, description: "Cardinality constraint such as one or many."}, description: {type: string, nullable: true, description: "Free-form description."}, metadata: {type: object, additionalProperties: true, description: "Additional rule parameters."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    HierarchyNodeRelationship:
+      type: object
+      description: Typed cross-link between two hierarchy nodes, validated against schema rules.
+      properties: {id: {type: string, format: uuid, description: "Relationship identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, from_node_id: {type: string, format: uuid, description: "Source node."}, to_node_id: {type: string, format: uuid, description: "Target node."}, rel_type: {type: string, description: "Relationship type."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    AttributeDefinition:
+      type: object
+      description: Typed attribute definition within an entity type; drives validation, search, filters and forms.
+      required: [key, label, type]
+      properties: {key: {type: string, description: "Attribute key."}, label: {type: string, description: "Display label."}, type: {type: string, enum: [text, long_text, rich_text, integer, decimal, boolean, date, datetime, duration, url, email, phone, single_select, multi_select, user_reference, agent_reference, entity_reference, file_attachment, json, formula, rating, currency], description: "Attribute value type."}, required: {type: boolean, description: "Whether values are mandatory."}, default_value: {description: "Default applied on creation; any JSON value."}, validation: {type: object, additionalProperties: true, description: "Validation constraints such as min, max or pattern."}, options: {type: array, items: {type: string}, description: "Choices for select-type attributes."}, placeholder: {type: string, nullable: true, description: "Form placeholder."}, description: {type: string, nullable: true, description: "Help text."}, section: {type: string, nullable: true, description: "Form section grouping."}, searchable: {type: boolean, description: "Included in free-text search."}, filterable: {type: boolean, description: "Usable as a list filter."}, sortable: {type: boolean, description: "Usable for ordering."}, groupable: {type: boolean, description: "Usable for grouping, e.g. swimlanes."}, read_only: {type: boolean, description: "Computed or system-managed."}, sensitivity: {type: string, nullable: true, description: "Sensitivity classification for access policy."}}
+
+    EntityType:
+      type: object
+      description: Configurable entity type with typed attributes; entities can be bound to hierarchy node types.
+      required: [id, tenant_id, key, name]
+      properties: {id: {type: string, format: uuid, description: "Entity type identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable type key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, is_hierarchy_bound: {type: boolean, description: "Whether instances bind to hierarchy nodes."}, bound_node_types: {type: array, items: {type: string}, description: "Node type keys allowed for binding."}, attributes: {type: array, items: {$ref: '#/components/schemas/AttributeDefinition'}, description: "Typed attribute definitions."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Entity:
+      type: object
+      description: Instance of an entity type; attributes are validated against the type definition.
+      required: [id, tenant_id, workspace_id, type_key, title]
+      properties: {id: {type: string, format: uuid, description: "Entity identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, type_key: {type: string, description: "Entity type key."}, hierarchy_node_id: {type: string, format: uuid, nullable: true, description: "Bound hierarchy node."}, title: {type: string, description: "Display title."}, status: {type: string, nullable: true, description: "Lifecycle status."}, attributes: {type: object, additionalProperties: true, description: "Typed attribute values (free-form JSONB)."}, version: {type: integer, description: "Optimistic concurrency version."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp."}}
+
+    EntityRelationship:
+      type: object
+      description: Typed directed relationship between two entities.
+      properties: {id: {type: string, format: uuid, description: "Relationship identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, from_entity_id: {type: string, format: uuid, description: "Source entity."}, to_entity_id: {type: string, format: uuid, description: "Target entity."}, rel_type: {type: string, description: "Relationship type."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    Column:
+      type: object
+      description: Board column projecting one or more workflow states.
+      required: [key, label]
+      properties: {key: {type: string, description: "Column key."}, label: {type: string, description: "Display label."}, state_keys: {type: array, items: {type: string}, description: "Workflow states projected into this column."}, position: {type: integer, description: "Column ordering."}, wip_limit: {type: integer, nullable: true, description: "Work-in-progress limit; null means unlimited."}, color: {type: string, nullable: true, description: "Display color."}, description: {type: string, nullable: true, description: "Free-form description."}, collapsed_by_default: {type: boolean, description: "Initial UI collapse state."}}
+
+    BoardDefinition:
+      type: object
+      description: Board configuration projecting workflow states into columns; boards stay decoupled from workflows via state_keys.
+      required: [id, tenant_id, workspace_id, key, name]
+      properties: {id: {type: string, format: uuid, description: "Board identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, key: {type: string, description: "Stable board key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, type_key: {type: string, nullable: true, description: "Board type configuration key."}, workflow_key: {type: string, nullable: true, description: "Workflow whose states the columns project."}, task_types: {type: array, items: {type: string}, description: "Task type keys accepted on this board."}, owner_node_id: {type: string, format: uuid, nullable: true, description: "Owning hierarchy node."}, owner_identity_id: {type: string, format: uuid, nullable: true, description: "Owning identity."}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}, description: "Ordered column projections."}, swimlanes: {type: object, additionalProperties: true, description: "Swimlane mode and field_key used for row grouping."}, filters: {type: object, additionalProperties: true, description: "Default board filters (free-form JSONB)."}, wip: {type: object, additionalProperties: true, description: "Board-level WIP policy (board_level, behavior, notify)."}, default_view: {type: string, nullable: true, description: "Default view identifier."}, allowed_views: {type: array, items: {type: string}, description: "View types users may switch between."}, card_fields: {type: array, items: {type: string}, description: "Attribute keys shown on cards."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    SavedView:
+      type: object
+      description: Persisted filtered view over a board or workspace for quick recall.
+      properties: {id: {type: string, format: uuid, description: "View identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the view belongs to."}, name: {type: string, description: "Display name."}, view_type: {type: string, enum: [board, table, calendar, timeline], description: "View presentation."}, filters: {type: object, additionalProperties: true, description: "Filter set applied by the view (free-form JSONB)."}, owner_identity_id: {type: string, format: uuid, nullable: true, description: "Creator."}, is_default: {type: boolean, description: "Whether this is the default view."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Card:
+      type: object
+      description: Compact card projection of a task on a board snapshot column.
+      required: [id, number, title, type_key, state_key]
+      properties: {id: {type: string, format: uuid, description: "Task identifier."}, number: {type: integer, description: "Per-workspace sequence number."}, title: {type: string, description: "Task title."}, type_key: {type: string, description: "Task type key."}, state_key: {type: string, description: "Workflow state key."}, priority: {type: string, nullable: true, description: "Priority value."}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Assigned identities."}, agent_id: {type: string, format: uuid, nullable: true, description: "Agent currently executing the task."}, tags: {type: array, items: {type: string}, description: "Bound tag keys."}, due_date: {type: string, format: date, nullable: true, description: "Due date."}, fields: {type: object, additionalProperties: true, description: "Card field values per board card_fields."}, position: {type: number, description: "Ordering within the column."}, version: {type: integer, description: "Task optimistic concurrency version."}}
+
+    BoardSnapshotColumn:
+      type: object
+      description: Snapshot entry for one board column with its cards and WIP usage.
+      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards ordered by position."}, wip_usage: {type: integer, description: "Number of cards currently in the column."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
+
+    BoardSnapshot:
+      type: object
+      description: Full board state combining the definition, per-column card projections and totals.
+      required: [definition, columns, total]
+      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board."}}
+
+    WorkflowState:
+      type: object
+      description: State declared in a workflow document.
+      required: [key]
+      properties: {key: {type: string, description: "State key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, color: {type: string, nullable: true, description: "Display color."}, category: {type: string, nullable: true, description: "Coarse category such as backlog, active or done."}, is_initial: {type: boolean, description: "Whether this is the entry state."}, is_terminal: {type: boolean, description: "Whether the workflow ends here."}, sort_order: {type: integer, description: "Display ordering."}}
+
+    Guard:
+      type: object
+      description: Interpreted guard blocking a transition until satisfied; guards never execute user code.
+      required: [type]
+      properties: {type: {type: string, description: "Guard type, e.g. field_exists, field_not_empty, tag_present, approval_count_met, subtasks_in_state, actor_is_assignee, agent_artifact_present."}, field: {type: string, nullable: true, description: "Task field or attribute inspected by the guard."}, config: {type: object, additionalProperties: true, description: "Guard-specific parameters."}}
+
+    Transition:
+      type: object
+      description: Guarded transition between workflow states; also used for per-task transition affordances where available reports guard evaluation for the caller.
+      required: [key, from, to]
+      properties: {key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}, from: {type: string, description: "Source state key."}, to: {type: string, description: "Target state key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, required_permissions: {type: array, items: {type: string}, description: "Permissions the actor must hold."}, required_fields: {type: array, items: {type: string}, description: "Task fields that must be present."}, guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated before applying the transition."}, assign_on_enter: {type: string, nullable: true, description: "Assignee policy applied on entry."}, notify_on_enter: {type: boolean, description: "Whether notifications fire on entry."}, automatic_actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions executed automatically after entry."}, audit_note: {type: string, nullable: true, description: "Note added to the audit trail."}, available: {type: boolean, description: "Only on transition listings; true when the caller passes all guards."}}
+
+    WorkflowDocument:
+      type: object
+      description: Declarative workflow document; states, guarded transitions and automatic actions interpreted by the engine.
+      required: [name, initial_state, states, transitions]
+      properties: {name: {type: string, description: "Workflow display name."}, description: {type: string, nullable: true, description: "Free-form description."}, initial_state: {type: string, description: "State key tasks start in."}, states: {type: array, items: {$ref: '#/components/schemas/WorkflowState'}, description: "All declared states."}, transitions: {type: array, items: {$ref: '#/components/schemas/Transition'}, description: "All declared guarded transitions."}}
+
+    WorkflowDefinition:
+      type: object
+      description: Published workflow configuration; boards reference it by key but only project its states.
+      required: [id, tenant_id, key, version, document]
+      properties: {id: {type: string, format: uuid, description: "Workflow definition id (configuration definition)."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, key: {type: string, description: "Workflow key referenced by tasks and boards."}, version: {type: integer, description: "Published version."}, document: {$ref: '#/components/schemas/WorkflowDocument'}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Task:
+      type: object
+      description: Core work item; flows through workflow states with guarded transitions and optimistic concurrency.
+      required: [id, tenant_id, workspace_id, number, type_key, title, state_key, version]
+      properties: {id: {type: string, format: uuid, description: "Task identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, number: {type: integer, description: "Per-workspace sequence number."}, type_key: {type: string, description: "Task type key."}, title: {type: string, description: "Task title."}, description: {type: string, nullable: true, description: "Rich description."}, workflow_key: {type: string, description: "Workflow the task follows."}, workflow_version: {type: integer, description: "Workflow version pinned at creation or transition."}, state_key: {type: string, description: "Current workflow state."}, priority: {type: string, nullable: true, description: "Priority value."}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Assigned identities; agents claim by appending their identity."}, reporter_id: {type: string, format: uuid, nullable: true, description: "Reporting identity."}, creator_id: {type: string, format: uuid, nullable: true, description: "Creating identity."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the task sits on."}, node_id: {type: string, format: uuid, nullable: true, description: "Hierarchy node the task belongs to."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent task for subtask trees."}, start_date: {type: string, format: date, nullable: true, description: "Planned start date."}, due_date: {type: string, format: date, nullable: true, description: "Due date; overdue scans feed notifications."}, estimate_minutes: {type: integer, nullable: true, description: "Estimated effort."}, actual_minutes: {type: integer, nullable: true, description: "Recorded effort."}, attributes: {type: object, additionalProperties: true, description: "Typed attributes validated against the task type configuration."}, tags: {type: array, items: {type: string}, description: "Bound tag keys."}, version: {type: integer, description: "Optimistic concurrency version; used in expected_version."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp."}}
+
+    TaskRelationship:
+      type: object
+      description: Typed directed relationship between two tasks.
+      required: [id, tenant_id, from_task_id, to_task_id, rel_type]
+      properties: {id: {type: string, format: uuid, description: "Relationship identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, from_task_id: {type: string, format: uuid, description: "Source task."}, to_task_id: {type: string, format: uuid, description: "Target task."}, rel_type: {type: string, description: "Typed relation such as blocks, blocked_by, relates_to, duplicates, parent_of."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    Comment:
+      type: object
+      description: Comment on a task authored by a human, agent or the system.
+      required: [id, tenant_id, task_id, body]
+      properties: {id: {type: string, format: uuid, description: "Comment identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Commented task."}, author_id: {type: string, format: uuid, nullable: true, description: "Authoring identity."}, author_type: {type: string, enum: [human, agent, system], description: "Author kind."}, body: {type: string, description: "Comment body."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Attachment:
+      type: object
+      description: Attachment metadata; bytes live in external storage.
+      required: [id, tenant_id, task_id, filename]
+      properties: {id: {type: string, format: uuid, description: "Attachment identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Task the attachment belongs to."}, filename: {type: string, description: "Original file name."}, content_type: {type: string, description: "MIME type."}, size_bytes: {type: integer, format: int64, description: "Object size."}, url: {type: string, nullable: true, description: "External storage URL or key."}, uploaded_by: {type: string, format: uuid, nullable: true, description: "Uploading identity."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    AgentProfile:
+      type: object
+      description: Runtime profile and live limits for an agent identity.
+      required: [id, tenant_id, provider]
+      properties: {id: {type: string, format: uuid, description: "Agent profile id."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, identity_id: {type: string, format: uuid, nullable: true, description: "Linked agent identity used for authentication."}, provider: {type: string, description: "Agent provider or framework."}, model: {type: string, nullable: true, description: "Model identifier."}, runtime: {type: string, nullable: true, description: "Runtime environment."}, capabilities: {type: array, items: {type: string}, description: "Declared capabilities used for discovery matching."}, supported_tools: {type: array, items: {type: string}, description: "Tools the agent can invoke."}, endpoint: {type: string, nullable: true, description: "Callback endpoint."}, status: {type: string, enum: [active, paused, disabled], description: "Operational status."}, max_concurrent_tasks: {type: integer, description: "Task claim ceiling enforced atomically."}, max_concurrent_executions: {type: integer, description: "Open execution ceiling."}, max_active_delegations: {type: integer, description: "Outstanding delegation ceiling."}, active_tasks: {type: integer, description: "Currently claimed tasks."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    AgentExecution:
+      type: object
+      description: Execution record tracking one agent run against a task, with logs, token usage and cost.
+      required: [id, tenant_id, agent_id, task_id, status]
+      properties: {id: {type: string, format: uuid, description: "Execution identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, agent_id: {type: string, format: uuid, description: "Executing agent."}, task_id: {type: string, format: uuid, description: "Task being worked on."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent execution for nested runs."}, status: {type: string, enum: [pending, running, completed, failed, canceled], description: "Execution lifecycle."}, input_refs: {type: array, items: {type: string}, description: "Platform URIs consumed, e.g. platform://tasks/42."}, output_refs: {type: array, items: {type: string}, description: "Platform URIs of produced artifacts."}, error: {type: string, nullable: true, description: "Error description when failed."}, token_usage: {type: object, additionalProperties: true, description: "Token counters such as prompt, completion and total."}, cost_info: {type: object, additionalProperties: true, description: "Cost breakdown as reported by the provider."}, logs: {type: array, items: {type: object, additionalProperties: true}, description: "Append-only progress log entries."}, started_at: {type: string, format: date-time, nullable: true, description: "Start timestamp."}, finished_at: {type: string, format: date-time, nullable: true, description: "Completion timestamp."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    Delegation:
+      type: object
+      description: Record of an agent handing work to another agent, bounded by both agents delegation limits.
+      required: [id, tenant_id, task_id, from_agent_id, delegate_agent_id]
+      properties: {id: {type: string, format: uuid, description: "Delegation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Delegated task."}, from_agent_id: {type: string, format: uuid, description: "Delegating agent."}, delegate_agent_id: {type: string, format: uuid, description: "Receiving agent."}, note: {type: string, nullable: true, description: "Handoff note."}, status: {type: string, enum: [pending, accepted, completed, rejected], description: "Delegation lifecycle."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    DiscoveryQuery:
+      type: object
+      description: Declarative discovery filter applied as query parameters on GET /agent/tasks.
+      properties: {workspace_id: {type: string, format: uuid, description: "Scope discovery to a workspace."}, include_assigned: {type: boolean, description: "Include tasks already assigned to this agent."}, q: {type: string, nullable: true, description: "Free-text filter."}, capability: {type: string, nullable: true, description: "Capability the work should require."}, limit: {type: integer, description: "Page size."}, offset: {type: integer, description: "Records to skip."}}
+
+    AutomationCondition:
+      type: object
+      description: Condition node evaluated against the triggering event; and/or/not nodes nest children recursively.
+      required: [type]
+      properties: {type: {type: string, enum: [field, tag_present, assignee_is, state_in, and, or, not], description: "Condition kind."}, field: {type: string, nullable: true, description: "Field inspected by field conditions."}, op: {type: string, enum: [equals, not_equals, greater_than, less_than, contains, empty, not_empty, in], description: "Comparison operator."}, value: {description: "Compared value; any JSON value."}, children: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "Nested conditions for and, or, not."}}
+
+    AutomationDefinition:
+      type: object
+      description: Trigger/condition/action automation executed by the worker from the domain event outbox.
+      required: [id, tenant_id, key, name, trigger]
+      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    AutomationRun:
+      type: object
+      description: One execution of an automation by the worker.
+      required: [id, tenant_id, automation_id, status]
+      properties: {id: {type: string, format: uuid, description: "Run identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, automation_id: {type: string, format: uuid, description: "Automation that ran."}, trigger_event: {type: string, nullable: true, description: "Domain event that fired the run."}, status: {type: string, enum: [success, failed, skipped], description: "Run outcome."}, error: {type: string, nullable: true, description: "Failure description."}, started_at: {type: string, format: date-time, description: "Run start."}, finished_at: {type: string, format: date-time, nullable: true, description: "Run end."}}
+
+    Notification:
+      type: object
+      description: In-app notification for a recipient produced by notification rules.
+      required: [id, tenant_id, recipient_id]
+      properties: {id: {type: string, format: uuid, description: "Notification identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, recipient_id: {type: string, format: uuid, description: "Receiving identity."}, type: {type: string, description: "Notification kind."}, title: {type: string, description: "Short title."}, body: {type: string, nullable: true, description: "Longer body."}, resource_type: {type: string, nullable: true, description: "Related resource kind."}, resource_id: {type: string, format: uuid, nullable: true, description: "Related resource id."}, read: {type: boolean, description: "Whether the recipient read it."}, read_at: {type: string, format: date-time, nullable: true, description: "Read timestamp."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    NotificationRule:
+      type: object
+      description: Rule mapping domain events to notification channels with optional filters.
+      required: [id, tenant_id, name, event_type]
+      properties: {id: {type: string, format: uuid, description: "Rule identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Scoped workspace."}, name: {type: string, description: "Display name."}, event_type: {type: string, description: "Domain event such as task.assigned or task.completed."}, filters: {type: object, additionalProperties: true, description: "Event filters (free-form JSONB)."}, channels: {type: array, items: {type: string, enum: [in_app, email, websocket]}, description: "Delivery channels."}, enabled: {type: boolean, description: "Whether the rule is active."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    AuditEvent:
+      type: object
+      description: Immutable audit trail entry covering REST, MCP, WebSocket and worker actions.
+      required: [id, tenant_id, action, resource_type, at]
+      properties: {id: {type: string, format: uuid, description: "Event identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Scoped workspace."}, actor_type: {type: string, enum: [human, agent, service_account, system], description: "Actor kind."}, actor_id: {type: string, format: uuid, nullable: true, description: "Acting identity."}, action: {type: string, description: "Action performed, e.g. task.transitioned."}, resource_type: {type: string, description: "Affected resource kind."}, resource_id: {type: string, format: uuid, nullable: true, description: "Affected resource id."}, before: {type: object, additionalProperties: true, nullable: true, description: "Resource state before the action."}, after: {type: object, additionalProperties: true, nullable: true, description: "Resource state after the action."}, correlation_id: {type: string, nullable: true, description: "Correlation across a request chain."}, source: {type: string, enum: [rest, mcp, websocket, worker], description: "Transport that produced the action."}, ip: {type: string, nullable: true, description: "Client address when applicable."}, at: {type: string, format: date-time, description: "Event timestamp."}}
+
+    SearchResult:
+      type: object
+      description: Cross-resource search matches.
+      properties: {query: {type: string, description: "Echo of the search phrase."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Workspace restriction."}, total: {type: integer, description: "Total matches."}, results: {type: array, description: "Hits ordered by relevance.", items: {type: object, properties: {type: {type: string, description: "Hit kind such as task, entity, hierarchy_node, board or comment."}, id: {type: string, format: uuid, description: "Resource id."}, title: {type: string, description: "Display title."}, snippet: {type: string, nullable: true, description: "Match context."}, score: {type: number, description: "Relevance score."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}}}}}
+
+    Role:
+      type: object
+      description: RBAC role with the permission set it grants.
+      properties: {key: {type: string, description: "Role key such as tenant_admin, workspace_admin, member, viewer, agent_worker or agent_coordinator."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, permissions: {type: array, items: {type: string}, description: "Granted permission identifiers."}}
+
+    PolicyRule:
+      type: object
+      description: ABAC rule evaluated together with memberships for explainable authorization decisions.
+      properties: {id: {type: string, format: uuid, description: "Rule identifier."}, key: {type: string, description: "Stable rule key."}, effect: {type: string, enum: [allow, deny], description: "Decision when the rule matches."}, action: {type: string, description: "Action the rule governs."}, resource_type: {type: string, description: "Resource kind the rule governs."}, condition: {type: object, additionalProperties: true, description: "Match condition (free-form JSONB)."}, description: {type: string, nullable: true, description: "Free-form description."}}
+
+    TagCategory:
+      type: object
+      description: Grouping for tags.
+      properties: {key: {type: string, description: "Category key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, color: {type: string, nullable: true, description: "Display color."}, sort_order: {type: integer, description: "Display ordering."}}
+
+    Tag:
+      type: object
+      description: Tag bindable to tasks, entities, hierarchy nodes and other targets.
+      properties: {key: {type: string, description: "Tag key."}, name: {type: string, description: "Display name."}, category: {type: string, nullable: true, description: "Category key."}, color: {type: string, nullable: true, description: "Display color."}, description: {type: string, nullable: true, description: "Free-form description."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    TaskType:
+      type: object
+      description: Task type catalog entry; demo tenants ship task, bug, feature, agent_execution and research-oriented types.
+      properties: {key: {type: string, description: "Type key such as task, bug or agent_execution."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, workflow_key: {type: string, nullable: true, description: "Default workflow for tasks of this type."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}

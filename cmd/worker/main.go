@@ -1,0 +1,173 @@
+// Command worker runs background jobs (PRD 27.8): domain event
+// consumption (automation + notifications), scheduled due-date checks,
+// and webhook delivery placeholders. Long-running work never executes
+// inside HTTP handlers.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apptag "github.com/kanbanos/platform/internal/application/tag"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	devent "github.com/kanbanos/platform/internal/domain/event"
+	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/shared/clock"
+	"github.com/kanbanos/platform/internal/shared/id"
+)
+
+func main() {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
+	databaseURL := envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable")
+	pollInterval := 2 * time.Second
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	store, err := postgres.New(ctx, databaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer store.Close()
+
+	automationRepo := postgres.NewAutomationRepo(store)
+	notificationRepo := postgres.NewNotificationRepo(store)
+	tagRepo := postgres.NewTagRepo(store)
+
+	// Automation engine consumes task/tag/notification actions; the task
+	// comment action is handled with a direct store write in this worker.
+	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: appnotification.NewService(notificationRepo)}
+	automationSvc := appautomation.NewService(automationRepo, executor)
+	notificationSvc := appnotification.NewService(notificationRepo)
+
+	logger.Info("worker started", "poll_interval", pollInterval.String())
+
+	dueTicker := time.NewTicker(time.Minute)
+	defer dueTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			logger.Info("worker stopping")
+			return
+		case <-dueTicker.C:
+			runDueDateScan(ctx, store, notificationSvc, logger)
+		default:
+			err := store.ConsumeBatch(ctx, 50, func(events []devent.Event) error {
+				for _, evt := range events {
+					// Automation engine (PRD 22).
+					if err := automationSvc.HandleEvent(ctx, evt); err != nil {
+						logger.Error("automation handling failed", "event", evt.Type, "error", err)
+					}
+					// Notification routing (PRD 23).
+					var payload map[string]any
+					_ = json.Unmarshal(evt.Payload, &payload)
+					if err := notificationSvc.DispatchEvent(ctx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
+						logger.Error("notification dispatch failed", "event", evt.Type, "error", err)
+					}
+				}
+				return nil
+			})
+			if err != nil && ctx.Err() == nil {
+				logger.Error("consume batch failed", "error", err)
+				time.Sleep(pollInterval)
+			}
+		}
+	}
+}
+
+// runDueDateScan emits due-date-approaching notifications for tasks due
+// within 24 hours (scheduled trigger, PRD 22.2).
+func runDueDateScan(ctx context.Context, store *postgres.Store, notifications *appnotification.Service, logger *slog.Logger) {
+	rows, err := store.Query(ctx, `
+		SELECT id, tenant_id, assignee_ids, title, due_date FROM tasks
+		WHERE archived_at IS NULL AND due_date IS NOT NULL
+		  AND due_date BETWEEN now() AND now() + interval '24 hours'`)
+	if err != nil {
+		logger.Debug("due date scan skipped", "error", err)
+		return
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID, tenantID, title string
+		var assignees []byte
+		var due time.Time
+		if err := rows.Scan(&taskID, &tenantID, &assignees, &title, &due); err != nil {
+			continue
+		}
+		var ids []string
+		_ = json.Unmarshal(assignees, &ids)
+		for _, assignee := range ids {
+			var payload = map[string]any{"assignee_ids": []any{assignee}, "title": title}
+			if err := notifications.DispatchEvent(ctx, payload, tenantID, "task.due_date_approaching", "task", taskID); err != nil {
+				logger.Debug("due notification failed", "error", err)
+			}
+		}
+	}
+}
+
+// workerActionExecutor executes declarative automation actions inside the
+// worker process (PRD 22.4).
+type workerActionExecutor struct {
+	store         *postgres.Store
+	tags          *apptag.Service
+	notifications *appnotification.Service
+}
+
+func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error {
+	switch action.Type {
+	case "add_tag":
+		tagKey, _ := jsonStr(action.Config, "tag_key")
+		if tagKey != "" {
+			return e.tags.TagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
+		}
+	case "remove_tag":
+		tagKey, _ := jsonStr(action.Config, "tag_key")
+		if tagKey != "" {
+			return e.tags.UntagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
+		}
+	case "create_comment":
+		body, _ := jsonStr(action.Config, "body")
+		if body != "" {
+			_, err := e.store.Exec(ctx, `
+				INSERT INTO task_comments (id, tenant_id, task_id, author_id, author_type, body, internal, mentions, created_at, updated_at)
+				VALUES ($1,$2,$3,'system','system',$4,false,'[]'::jsonb,now(),now())`,
+				id.NewID(), evt.TenantID, evt.AggregateID, fmt.Sprintf("[automation:%s] %s", def.Key, body))
+			return err
+		}
+	case "send_notification":
+		return e.notifications.DispatchEvent(ctx, map[string]any{
+			"automation": def.Key, "title": def.Name, "assignee_ids": []any{evt.ActorID},
+		}, evt.TenantID, "task.assigned", evt.AggregateType, evt.AggregateID)
+	}
+	return nil
+}
+
+func jsonStr(raw json.RawMessage, key string) (string, error) {
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return "", err
+	}
+	v, _ := m[key].(string)
+	return v, nil
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+var _ = clock.Now
+var _ dnotification.Channel

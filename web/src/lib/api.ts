@@ -1,0 +1,973 @@
+// Typed REST client for the KanbanOS platform API (base path /api/v1).
+// Every response is enveloped as {data, meta?}; errors carry {error:{code,message,details}}.
+
+const API_BASE = "/api/v1";
+const TOKEN_KEY = "kanbanos_token";
+const IDENTITY_KEY = "kanbanos_identity";
+const WORKSPACE_HEADER = "X-Workspace-ID";
+
+export function getToken(): string | null {
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string | null): void {
+  try {
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // storage unavailable; session stays in memory only
+  }
+}
+
+export interface SessionIdentity {
+  id: string;
+  type: string;
+  username: string;
+  display_name: string;
+  tenant_id: string;
+  tenant_slug: string;
+}
+
+export function getSessionIdentity(): SessionIdentity | null {
+  try {
+    const raw = window.localStorage.getItem(IDENTITY_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as SessionIdentity;
+  } catch {
+    return null;
+  }
+}
+
+export function setSessionIdentity(identity: SessionIdentity | null): void {
+  try {
+    if (identity) window.localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
+    else window.localStorage.removeItem(IDENTITY_KEY);
+  } catch {
+    // storage unavailable
+  }
+}
+
+let activeWorkspaceId: string | null = null;
+
+export function setActiveWorkspace(workspaceId: string | null): void {
+  activeWorkspaceId = workspaceId;
+}
+
+export function getActiveWorkspace(): string | null {
+  return activeWorkspaceId;
+}
+
+export class ApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+  readonly details?: unknown;
+
+  constructor(message: string, code: string, status: number, details?: unknown) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.status = status;
+    this.details = details;
+  }
+}
+
+interface Envelope<T> {
+  data?: T;
+  meta?: { total?: number; limit?: number; offset?: number };
+  error?: { code?: string; message?: string; details?: unknown };
+}
+
+export interface Page<T> extends Array<T> {
+  total: number;
+  /** Object-style access to the same array (both shapes are supported). */
+  items: T[];
+  limit: number;
+  offset: number;
+}
+
+type QueryValue = string | number | boolean | null | undefined | string[];
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  query?: Record<string, QueryValue>;
+}
+
+function buildQuery(query?: Record<string, QueryValue>): string {
+  if (!query) return "";
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === "") continue;
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        if (item !== "" && item !== undefined && item !== null) params.append(key, item);
+      }
+      continue;
+    }
+    params.append(key, String(value));
+  }
+  const encoded = params.toString();
+  return encoded ? `?${encoded}` : "";
+}
+
+async function requestRaw<T>(
+  path: string,
+  options: RequestOptions = {},
+): Promise<{ data: T; total: number | null; limit: number; offset: number }> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
+
+  const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
+    method: options.method ?? "GET",
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  let payload: Envelope<T> | null = null;
+  try {
+    payload = (await response.json()) as Envelope<T>;
+  } catch {
+    payload = null;
+  }
+
+  if (!response.ok) {
+    const err = payload?.error;
+    throw new ApiError(
+      err?.message ?? `Request failed (${response.status})`,
+      err?.code ?? "internal_error",
+      response.status,
+      err?.details,
+    );
+  }
+
+  if (payload !== null && payload.data !== undefined) {
+    return {
+      data: payload.data as T,
+      total: payload.meta?.total ?? null,
+      limit: payload.meta?.limit ?? 0,
+      offset: payload.meta?.offset ?? 0,
+    };
+  }
+  return { data: payload as unknown as T, total: null, limit: 0, offset: 0 };
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const { data } = await requestRaw<T>(path, options);
+  return data;
+}
+
+// Raw transport used by the `api` helper below: returns the parsed response
+// body as-is (callers unwrap the {data, meta} envelope themselves).
+async function requestEnvelope(path: string, options: RequestOptions = {}): Promise<unknown> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
+
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: options.method ?? "GET",
+    headers,
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  let payload: unknown = null;
+  try {
+    payload = await response.json();
+  } catch {
+    payload = null;
+  }
+  if (!response.ok) {
+    const err = (payload as Envelope<unknown> | null)?.error;
+    throw new ApiError(
+      err?.message ?? `Request failed (${response.status})`,
+      err?.code ?? "internal_error",
+      response.status,
+      err?.details,
+    );
+  }
+  return payload;
+}
+
+// Low-level escape hatch for endpoints without a dedicated typed wrapper.
+export const api = {
+  get: (path: string) => requestEnvelope(path),
+  post: (path: string, body?: unknown) => requestEnvelope(path, { method: "POST", body }),
+  put: (path: string, body?: unknown) => requestEnvelope(path, { method: "PUT", body }),
+  del: (path: string) => requestEnvelope(path, { method: "DELETE" }),
+};
+
+async function list<T>(path: string, options: RequestOptions = {}): Promise<Page<T>> {
+  const { data, total, limit, offset } = await requestRaw<unknown>(path, options);
+  const items = Array.isArray(data) ? (data as T[]) : [];
+  return Object.assign(items, {
+    total: total ?? items.length,
+    limit,
+    offset,
+    items: items as T[],
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Resource types
+// ---------------------------------------------------------------------------
+
+export interface Workspace {
+  id: string;
+  tenant_id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Task {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  number: number;
+  type_key: string;
+  title: string;
+  description?: string;
+  workflow_key: string;
+  workflow_version?: number;
+  state_key: string;
+  priority?: string;
+  assignee_ids?: string[];
+  reporter_id?: string;
+  creator_id?: string;
+  board_id?: string | null;
+  node_id?: string | null;
+  parent_id?: string | null;
+  start_date?: string | null;
+  due_date?: string | null;
+  estimate_minutes?: number | null;
+  actual_minutes?: number | null;
+  attributes?: Record<string, unknown>;
+  tags?: string[];
+  version: number;
+  created_at: string;
+  updated_at: string;
+  archived_at?: string | null;
+}
+
+export interface Column {
+  key: string;
+  label: string;
+  state_keys: string[];
+  position?: number;
+  wip_limit?: number | null;
+  color?: string;
+  description?: string;
+  collapsed_by_default?: boolean;
+}
+
+export interface Card {
+  id: string;
+  number: number;
+  title: string;
+  type_key: string;
+  state_key: string;
+  priority?: string;
+  assignee_ids?: string[];
+  agent_id?: string;
+  tags?: string[];
+  due_date?: string | null;
+  fields?: Record<string, unknown>;
+  position?: number;
+  version: number;
+}
+
+export interface BoardDefinition {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  key: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  type_key?: string;
+  workflow_key: string;
+  task_types?: string[];
+  owner_node_id?: string | null;
+  owner_identity_id?: string | null;
+  columns: Column[];
+  swimlanes?: { mode?: string; field_key?: string };
+  wip?: { board_level?: boolean; behavior?: string; notify?: boolean };
+  default_view?: string;
+  allowed_views?: string[];
+  card_fields?: string[];
+}
+
+export interface ColumnWithCards {
+  column: Column;
+  cards: Card[];
+  wip_usage: number;
+  wip_limit: number | null;
+  over_limit: boolean;
+}
+
+export interface BoardSnapshot {
+  definition: BoardDefinition;
+  columns: ColumnWithCards[];
+  total: number;
+}
+
+export interface WorkflowState {
+  key: string;
+  label: string;
+  description?: string;
+  color?: string;
+  category: string;
+  is_initial?: boolean;
+  is_terminal?: boolean;
+  sort_order?: number;
+}
+
+export interface WorkflowTransition {
+  key: string;
+  from: string;
+  to: string;
+  label: string;
+  description?: string;
+  required_permissions?: string[];
+  required_fields?: string[];
+}
+
+export interface WorkflowDefinition {
+  id: string;
+  tenant_id: string;
+  key: string;
+  version: number;
+  document: {
+    name: string;
+    description?: string;
+    initial_state: string;
+    states: WorkflowState[];
+    transitions: WorkflowTransition[];
+  };
+}
+
+export interface NodeType {
+  id: string;
+  tenant_id: string;
+  schema_id: string;
+  key: string;
+  label_singular: string;
+  label_plural: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  is_container?: boolean;
+  is_board?: boolean;
+  sort_order?: number;
+  active?: boolean;
+}
+
+export interface HierarchyNode {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  schema_id: string;
+  node_type_key: string;
+  parent_id?: string | null;
+  name: string;
+  description?: string;
+  metadata?: Record<string, unknown>;
+  path: string;
+  depth: number;
+  position: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConfigDefinition {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  domain: string;
+  key: string;
+  name: string;
+  description?: string;
+  parent_id?: string | null;
+  parent_version?: number | null;
+  scope_type?: string;
+  scope_id?: string | null;
+  latest_version?: number;
+  status: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ConfigVersion {
+  id: string;
+  definition_id: string;
+  tenant_id: string;
+  version: number;
+  status: string;
+  document: unknown;
+  change_summary?: string;
+  created_by?: string;
+  created_at: string;
+  published_by?: string | null;
+  published_at?: string | null;
+}
+
+export interface Identity {
+  id: string;
+  tenant_id: string;
+  type: string;
+  username?: string;
+  display_name: string;
+  email?: string;
+  avatar_url?: string;
+  description?: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Membership {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  identity_id: string;
+  resource_type: string;
+  resource_id?: string | null;
+  role_keys: string[];
+  created_at: string;
+}
+
+export interface AgentProfile {
+  id: string;
+  tenant_id: string;
+  provider?: string;
+  model?: string;
+  runtime?: string;
+  capabilities?: string[];
+  supported_tools?: string[];
+  endpoint?: string;
+  status: string;
+  max_concurrent_tasks?: number;
+  max_concurrent_executions?: number;
+  max_active_delegations?: number;
+  active_tasks?: number;
+}
+
+export interface AgentExecution {
+  id: string;
+  tenant_id: string;
+  agent_id: string;
+  task_id: string;
+  parent_id?: string | null;
+  status: string;
+  input_refs?: string[];
+  output_refs?: string[];
+  error?: string;
+  token_usage?: unknown;
+  cost_info?: unknown;
+  logs?: string[];
+  started_at?: string | null;
+  finished_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface EntityAttribute {
+  key: string;
+  label: string;
+  type: string;
+  required?: boolean;
+  default_value?: unknown;
+  options?: string[];
+  placeholder?: string;
+  description?: string;
+  section?: string;
+}
+
+export interface EntityTypeDefinition {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  key: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  is_hierarchy_bound?: boolean;
+  bound_node_types?: string[];
+  attributes?: EntityAttribute[];
+}
+
+export interface EntityRecord {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  type_key: string;
+  hierarchy_node_id?: string | null;
+  title: string;
+  status?: string;
+  attributes?: Record<string, unknown>;
+}
+
+export interface Tag {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  key: string;
+  name: string;
+  description?: string;
+  color?: string;
+  icon?: string;
+  category_key?: string;
+}
+
+export interface AuditEvent {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  actor_type: string;
+  actor_id: string;
+  action: string;
+  resource_type: string;
+  resource_id: string;
+  source?: string;
+  ip?: string;
+  at: string;
+}
+
+export interface AutomationCondition {
+  type: string;
+  field?: string;
+  op?: string;
+  value?: unknown;
+  children?: AutomationCondition[];
+}
+
+export interface AutomationDef {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  key: string;
+  name: string;
+  description?: string;
+  enabled: boolean;
+  trigger: { type: string; config?: Record<string, unknown> };
+  conditions?: AutomationCondition[];
+  actions: { type: string; config?: Record<string, unknown> }[];
+  execution_policy?: { max_runs_per_hour?: number; debounce?: number; stop_on_action_error?: boolean };
+  created_by?: string;
+}
+
+export interface Notification {
+  id: string;
+  tenant_id: string;
+  recipient_id: string;
+  channel: string;
+  type: string;
+  title: string;
+  body?: string;
+  resource_type?: string;
+  resource_id?: string;
+  read: boolean;
+  read_at?: string | null;
+  created_at: string;
+}
+
+export interface TaskType {
+  id: string;
+  tenant_id: string;
+  workspace_id?: string | null;
+  key: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  workflow_key: string;
+  required_capabilities?: string[];
+  allow_children?: boolean;
+  attribute_schema?: EntityAttribute[];
+  sort_order?: number;
+  active?: boolean;
+}
+
+export interface TaskComment {
+  id: string;
+  tenant_id: string;
+  task_id: string;
+  parent_id?: string | null;
+  author_id: string;
+  author_type: string;
+  body: string;
+  internal?: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SearchHit {
+  type: string;
+  id: string;
+  title: string;
+  subtitle?: string;
+  url?: string;
+}
+
+export interface SearchResult {
+  query: string;
+  tasks: SearchHit[];
+  hierarchy_nodes: SearchHit[];
+  boards: SearchHit[];
+  entities: SearchHit[];
+}
+
+// ---------------------------------------------------------------------------
+// Endpoints
+// ---------------------------------------------------------------------------
+
+export interface LoginResponse {
+  token: string;
+  identity: SessionIdentity;
+}
+
+export async function login(tenantSlug: string, username: string, password: string): Promise<LoginResponse> {
+  return request<LoginResponse>("/auth/login", {
+    method: "POST",
+    body: { tenant_slug: tenantSlug, username, password },
+  });
+}
+
+export interface MeResponse {
+  identity: Identity;
+  memberships: Membership[];
+}
+
+export async function getMe(): Promise<MeResponse> {
+  return request<MeResponse>("/me");
+}
+
+export async function listWorkspaces(): Promise<Page<Workspace>> {
+  return list<Workspace>("/workspaces");
+}
+
+export async function getWorkspace(workspaceId: string): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${workspaceId}`);
+}
+
+export async function listBoards(workspaceId?: string): Promise<Page<BoardDefinition>> {
+  return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId } });
+}
+
+export async function getBoardSnapshot(boardId: string): Promise<BoardSnapshot> {
+  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`);
+}
+
+export type TaskListParams = {
+  workspace_id?: string;
+  board_id?: string;
+  node_id?: string;
+  type?: string[];
+  state?: string[];
+  priority?: string[];
+  assignee?: string[];
+  tag?: string[];
+  q?: string;
+  unassigned?: boolean;
+  due_before?: string;
+  due_after?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function listTasks(params: TaskListParams = {}): Promise<Page<Task>> {
+  return list<Task>("/tasks", { query: params });
+}
+
+export interface CreateTaskInput {
+  workspace_id: string;
+  type_key: string;
+  title: string;
+  description?: string;
+  priority?: string;
+  assignee_ids?: string[];
+  node_id?: string;
+  board_id?: string;
+  attributes?: Record<string, unknown>;
+  due_date?: string;
+}
+
+export async function createTask(input: CreateTaskInput): Promise<Task> {
+  return request<Task>("/tasks", { method: "POST", body: input });
+}
+
+export async function getTask(taskId: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}`);
+}
+
+export interface UpdateTaskInput {
+  title?: string;
+  description?: string;
+  priority?: string;
+  assignee_ids?: string[];
+  due_date?: string;
+  clear_due_date?: boolean;
+  estimate_minutes?: number;
+  actual_minutes?: number;
+  attributes?: Record<string, unknown>;
+  board_id?: string;
+  tags?: string[];
+}
+
+export async function updateTask(taskId: string, input: UpdateTaskInput, expectedVersion: number): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}`, {
+    method: "PUT",
+    body: { ...input, expected_version: expectedVersion },
+  });
+}
+
+export async function transitionTask(taskId: string, transitionKey: string, note?: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/transitions`, {
+    method: "POST",
+    body: { transition_key: transitionKey, note: note ?? "" },
+  });
+}
+
+export async function listTaskTypes(): Promise<Page<TaskType>> {
+  return list<TaskType>("/task-types");
+}
+
+export async function listWorkflows(): Promise<Page<WorkflowDefinition>> {
+  return list<WorkflowDefinition>("/workflows");
+}
+
+export async function getTaskTransitions(taskId: string): Promise<WorkflowTransition[]> {
+  const page = await list<WorkflowTransition>(`/tasks/${taskId}/transitions`);
+  return Array.from(page);
+}
+
+export async function listHierarchyChildren(nodeId: string): Promise<HierarchyNode[]> {
+  const page = await list<HierarchyNode>(`/hierarchy-nodes/${nodeId}/children`);
+  return Array.from(page);
+}
+
+export async function getHierarchyAncestors(nodeId: string): Promise<HierarchyNode[]> {
+  const page = await list<HierarchyNode>(`/hierarchy-nodes/${nodeId}/ancestors`);
+  return Array.from(page);
+}
+
+export async function getHierarchyDescendants(nodeId: string): Promise<HierarchyNode[]> {
+  const page = await list<HierarchyNode>(`/hierarchy-nodes/${nodeId}/descendants`);
+  return Array.from(page);
+}
+
+export async function searchHierarchy(
+  workspaceId: string,
+  q: string,
+  params: { limit?: number } = {},
+): Promise<Page<HierarchyNode>> {
+  return list<HierarchyNode>("/hierarchy/search", { query: { workspace_id: workspaceId, q, limit: params.limit } });
+}
+
+export async function listNodeTypes(schemaId: string): Promise<Page<NodeType>> {
+  return list<NodeType>(`/hierarchy-schemas/${schemaId}/node-types`);
+}
+
+export async function listEntityTypes(): Promise<Page<EntityTypeDefinition>> {
+  return list<EntityTypeDefinition>("/entity-types");
+}
+
+export async function listEntities(
+  workspaceId?: string,
+  typeKey?: string,
+  q?: string,
+): Promise<Page<EntityRecord>> {
+  return list<EntityRecord>("/entities", { query: { workspace_id: workspaceId, type: typeKey, q } });
+}
+
+export async function search(workspaceId: string, q: string): Promise<SearchResult> {
+  return request<SearchResult>("/search", { query: { q, workspace_id: workspaceId } });
+}
+
+export type ActivityParams = {
+  actor_id?: string;
+  resource_type?: string;
+  resource_id?: string;
+  action?: string;
+  workspace_id?: string;
+  limit?: number;
+}
+
+export async function listActivity(params: ActivityParams = {}): Promise<Page<AuditEvent>> {
+  return list<AuditEvent>("/activity", { query: params });
+}
+
+export async function listNotifications(unreadOnly = false, limit = 50): Promise<Page<Notification>> {
+  return list<Notification>("/notifications", { query: { unread: unreadOnly ? "true" : undefined, limit } });
+}
+
+export async function listAgents(): Promise<Page<AgentProfile>> {
+  return list<AgentProfile>("/agents");
+}
+
+export async function listAutomations(): Promise<Page<AutomationDef>> {
+  return list<AutomationDef>("/automations");
+}
+
+export async function listTags(q?: string): Promise<Page<Tag>> {
+  return list<Tag>("/tags", { query: { q } });
+}
+
+export async function listConfigs(domain?: string, workspaceId?: string): Promise<Page<ConfigDefinition>> {
+  return list<ConfigDefinition>("/configurations", { query: { domain, workspace_id: workspaceId } });
+}
+
+export async function publishConfig(configId: string, changeSummary?: string): Promise<ConfigVersion> {
+  return request<ConfigVersion>(`/configurations/${configId}/publish`, {
+    method: "POST",
+    body: { change_summary: changeSummary ?? "" },
+  });
+}
+
+export async function getConfigEffective(configId: string): Promise<ConfigVersion> {
+  return request<ConfigVersion>(`/configurations/${configId}/effective`);
+}
+
+export async function listMemberships(
+  params: { workspace_id?: string; identity_id?: string } = {},
+): Promise<Page<Membership>> {
+  return list<Membership>("/memberships", { query: params });
+}
+
+export async function listIdentities(params: { type?: string; q?: string; limit?: number } = {}): Promise<Page<Identity>> {
+  return list<Identity>("/identities", { query: params });
+}
+
+export async function listAgentExecutions(
+  params: { agent_id?: string; task_id?: string } = {},
+): Promise<Page<AgentExecution>> {
+  return list<AgentExecution>("/agent/executions", { query: params });
+}
+
+export interface ClaimResponse {
+  task: Task;
+  execution: AgentExecution;
+}
+
+export async function claimTask(taskId: string, expectedVersion: number): Promise<ClaimResponse> {
+  return request<ClaimResponse>(`/agent/tasks/${taskId}/claim`, {
+    method: "POST",
+    body: { expected_version: expectedVersion },
+  });
+}
+
+export async function releaseTask(taskId: string, expectedVersion: number): Promise<Task> {
+  return request<Task>(`/agent/tasks/${taskId}/release`, {
+    method: "POST",
+    body: { expected_version: expectedVersion },
+  });
+}
+
+export async function completeTask(taskId: string, note?: string): Promise<Task> {
+  return request<Task>(`/agent/tasks/${taskId}/complete`, {
+    method: "POST",
+    body: { note: note ?? "" },
+  });
+}
+
+export async function listTaskComments(taskId: string): Promise<Page<TaskComment>> {
+  return list<TaskComment>(`/tasks/${taskId}/comments`);
+}
+
+export async function addTaskComment(taskId: string, body: string): Promise<TaskComment> {
+  return request<TaskComment>(`/tasks/${taskId}/comments`, { method: "POST", body: { body } });
+}
+
+export interface Role {
+  id: string;
+  tenant_id: string;
+  key: string;
+  name: string;
+  description?: string;
+  permissions?: string[];
+  scope_type?: string;
+  scope_id?: string | null;
+}
+
+export async function listRoles(): Promise<Page<Role>> {
+  return list<Role>("/roles");
+}
+
+export interface AgentCapability {
+  key: string;
+  name: string;
+  description?: string;
+}
+
+export async function listAgentCapabilities(): Promise<Page<AgentCapability>> {
+  return list<AgentCapability>("/agent/capabilities");
+}
+
+export async function getBoard(boardId: string): Promise<BoardDefinition> {
+  return request<BoardDefinition>(`/boards/${boardId}`);
+}
+
+export interface AutomationRun {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  trigger_event?: string;
+  status: string;
+  actions_run?: number;
+  error?: string;
+  started_at?: string;
+  finished_at?: string | null;
+}
+
+export async function listAutomationRuns(
+  automationId: string,
+  params: { limit?: number; offset?: number } = {},
+): Promise<Page<AutomationRun>> {
+  return list<AutomationRun>(`/automations/${automationId}/runs`, { query: params });
+}
+
+export async function revokeMembership(membershipId: string): Promise<void> {
+  await request<unknown>(`/memberships/${membershipId}`, { method: "DELETE" });
+}
+
+export async function getConfigVersions(configId: string): Promise<Page<ConfigVersion>> {
+  return list<ConfigVersion>(`/configurations/${configId}/versions`);
+}
+
+export async function updateConfigDraft(
+  configId: string,
+  document: unknown,
+  changeSummary?: string,
+): Promise<ConfigVersion> {
+  return request<ConfigVersion>(`/configurations/${configId}/draft`, {
+    method: "PUT",
+    body: { document, change_summary: changeSummary ?? "" },
+  });
+}
+
+export interface ConfigIssue {
+  field?: string;
+  message: string;
+  severity?: string;
+}
+
+export interface ConfigValidation {
+  valid: boolean;
+  issues: ConfigIssue[];
+}
+
+export async function validateConfig(configId: string): Promise<ConfigValidation> {
+  return request<ConfigValidation>(`/configurations/${configId}/validate`);
+}

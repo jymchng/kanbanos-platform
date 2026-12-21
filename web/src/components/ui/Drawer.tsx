@@ -1,0 +1,62 @@
+import React, { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { cn } from "./cn";
+
+export interface DrawerProps {
+  open: boolean;
+  onClose: () => void;
+  title?: React.ReactNode;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  widthClassName?: string;
+}
+
+export function Drawer({ open, onClose, title, children, footer, widthClassName = "max-w-md" }: DrawerProps) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [open]);
+
+  if (!open) return null;
+
+  return createPortal(
+    <div className="fixed inset-0 z-40 flex">
+      <div className="absolute inset-0 bg-black/60" onClick={onClose} />
+      <aside
+        className={cn(
+          "relative ml-auto flex h-full w-full flex-col border-l border-slate-800 bg-slate-900 shadow-2xl",
+          widthClassName,
+        )}
+      >
+        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="min-w-0 text-sm font-semibold text-slate-100">{title}</div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close panel"
+            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4">
+              <path d="M5 5l10 10M15 5L5 15" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div className="flex-1 overflow-y-auto px-4 py-4">{children}</div>
+        {footer ? <div className="border-t border-slate-800 px-4 py-3">{footer}</div> : null}
+      </aside>
+    </div>,
+    document.body,
+  );
+}

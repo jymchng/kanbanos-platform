@@ -1,0 +1,86 @@
+# Configuration Reference
+
+Complete environment variable reference. Sources of truth:
+`.env.example`, `cmd/server/main.go` (`loadConfig`), `cmd/worker/main.go`,
+`cmd/mcp-stdio/main.go`, `Makefile`, `docker-compose.yml`.
+
+## Consumed today
+
+| Variable | Default | Consumers | Description |
+|----------|---------|-----------|-------------|
+| `HTTP_ADDR` | `:8080` | server | Listen address for REST + WebSocket. |
+| `DATABASE_URL` | `postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable` | server, worker, migrate (flag `-database`), mcp-stdio (flag `-database`) | PostgreSQL DSN. Compose builds the service DNS name variant. |
+| `AUTH_SECRET` | **required** (server exits if empty) | server, worker, mcp-stdio (flag `-auth-secret`) | HS256 signing secret for all platform JWTs. Must be identical across processes; changing it invalidates all tokens. |
+| `MCP_HTTP_ENABLED` | `false` | server | When `"true"`, serves MCP Streamable HTTP on `MCP_HTTP_ADDR`. Not set in compose. |
+| `MCP_HTTP_ADDR` | `:8081` | server | Listen address for the MCP HTTP endpoint (`POST /mcp`). |
+| `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
+
+Worker-adjacent:
+
+| Variable | Default | Consumers | Description |
+|----------|---------|-----------|-------------|
+| `WORKER_POLL_INTERVAL` | `2s` (hardcoded in `cmd/worker`) | worker | Documented knob; the current implementation polls the outbox continuously with a fixed 2s backoff and a 1-minute due-date ticker. Treat as informational until wired. |
+
+stdio token (not an env of the platform services, but of the MCP client
+session):
+
+| Variable | Default | Consumers | Description |
+|----------|---------|-----------|-------------|
+| `KANBANOS_TOKEN` | required for stdio (or `-token` flag) | mcp-stdio | Platform JWT for the calling identity; authenticated once at process start. |
+
+## Reserved / scaffolded (declared in `.env.example`, not yet consumed)
+
+| Variable | Default | Intended consumer | Status |
+|----------|---------|-------------------|--------|
+| `REDIS_URL` | empty | caching / pubsub | Not used by current code (outbox + Postgres cover events). |
+| `WORKER_ENABLED` | `true` | process supervision | The worker is a separate binary; this flag has no effect today. |
+| `STORAGE_DRIVER` | `local` | attachment file storage | Attachments are metadata-only (COVERAGE 14). |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | local storage driver | Reserved. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved. |
+| `LOG_FORMAT` | `json` | logger | slog JSON handler is hardcoded; the knob is reserved. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | tracing | Metrics/tracing scaffolded (COVERAGE 30). |
+| `METRICS_ADDR` | `:9090` | metrics endpoint | Reserved. |
+| `DEFAULT_PAGE_SIZE` | `50` | pagination | Pagination defaults are `50`/`200` in the shared pagination package. |
+| `MAX_PAGE_SIZE` | `200` | pagination | Reserved as an env knob. |
+
+## Makefile-level variables
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `DATABASE_URL` | `postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable` | used by `make migrate`, `make migrate-down`, `make seed`, `make mcp-stdio` |
+| `HTTP_ADDR` | `:8080` | informational (targets read env at runtime) |
+| `AUTH_SECRET` | `dev-secret-change-me` | Makefile default for local runs -- override for anything shared |
+
+## Compose-level configuration
+
+- `AUTH_SECRET: ${AUTH_SECRET:-dev-secret-change-me}` for server/worker:
+  export `AUTH_SECRET` on the host for non-default secrets.
+- Postgres credentials are fixed (`kanbanos`/`kanbanos`/`kanbanos`) --
+  change them for any shared environment and mirror the change in
+  `DATABASE_URL` of dependents.
+- Add MCP HTTP to compose by adding to the `server` service:
+
+```yaml
+  environment:
+    MCP_HTTP_ENABLED: "true"
+    MCP_HTTP_ADDR: ":8081"
+  ports:
+    - "8081:8081"
+```
+
+## CLI flags (binaries)
+
+| Binary | Flags |
+|--------|-------|
+| `kanbanos-migrate` | `-database` (required), `-seed up|down` (also applies `000002`) |
+| `kanbanos-mcp-stdio` | `-database`, `-auth-secret`, `-token` (env fallbacks: `DATABASE_URL`, `AUTH_SECRET`, `KANBANOS_TOKEN`) |
+| `kanbanos-server` | env only |
+| `kanbanos-worker` | env only |
+
+## Guidance
+
+- Use long random `AUTH_SECRET` values (32+ bytes); rotate deliberately.
+- Keep `LOG_LEVEL=info` in production; `debug` is noisy and can log
+  identifiers.
+- Only enable `MCP_HTTP_ENABLED` where agents should reach the platform;
+  put TLS in front (see [production.md](production.md)).

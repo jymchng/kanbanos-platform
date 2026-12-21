@@ -1,0 +1,65 @@
+import { Navigate, Route, Routes } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import LoginPage from "@/features/auth/LoginPage";
+import AppShell from "@/features/shell/AppShell";
+import HierarchyPage from "@/features/hierarchy/HierarchyPage";
+import HierarchyDesignerPage from "@/features/admin/HierarchyDesignerPage";
+import WorkflowDesignerPage from "@/features/admin/WorkflowDesignerPage";
+import EntityDesignerPage from "@/features/admin/EntityDesignerPage";
+import BoardDesignerPage from "@/features/admin/BoardDesignerPage";
+import AgentsAdminPage from "@/features/admin/AgentsAdminPage";
+import AutomationsPage from "@/features/admin/AutomationsPage";
+import SettingsPage from "@/features/admin/SettingsPage";
+import AgentConsolePage from "@/features/agent/AgentConsolePage";
+import DashboardPage from "@/features/board/DashboardPage";
+import BoardPage from "@/features/board/BoardPage";
+import TaskListPage from "@/features/board/TaskListPage";
+import { getToken, listWorkspaces } from "@/lib/api";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Spinner } from "@/components/ui/Spinner";
+
+function WorkspaceRedirect() {
+  const workspacesQuery = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
+  if (!getToken()) return <Navigate to="/login" replace />;
+  if (workspacesQuery.isLoading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <Spinner />
+      </div>
+    );
+  }
+  const first = workspacesQuery.data?.[0];
+  if (first) return <Navigate to={`/workspaces/${first.id}`} replace />;
+  return (
+    <div className="flex h-full items-center justify-center p-8">
+      <EmptyState
+        title="No workspaces available"
+        description="Ask a tenant administrator to create a workspace and add you as a member."
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<LoginPage />} />
+      <Route path="/" element={<AppShell />}>
+        <Route index element={<WorkspaceRedirect />} />
+        <Route path="/workspaces/:workspaceId" element={<DashboardPage />} />
+        <Route path="/workspaces/:workspaceId/hierarchy" element={<HierarchyPage />} />
+        <Route path="/workspaces/:workspaceId/boards/:boardId" element={<BoardPage />} />
+        <Route path="/workspaces/:workspaceId/tasks" element={<TaskListPage />} />
+        <Route path="/workspaces/:workspaceId/hierarchy-designer" element={<HierarchyDesignerPage />} />
+        <Route path="/workspaces/:workspaceId/workflow-designer" element={<WorkflowDesignerPage />} />
+        <Route path="/workspaces/:workspaceId/entity-designer" element={<EntityDesignerPage />} />
+        <Route path="/workspaces/:workspaceId/board-designer" element={<BoardDesignerPage />} />
+        <Route path="/workspaces/:workspaceId/agents" element={<AgentsAdminPage />} />
+        <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
+        <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
+        <Route path="/agents" element={<AgentConsolePage />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

@@ -1,0 +1,131 @@
+// Package board implements the configurable board engine (PRD 11). Boards
+// are visualization/operational contexts; they are NOT coupled to workflows
+// (anti-pattern 34.4): columns project workflow states, they are not states.
+package board
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// BoardType is a configurable board archetype (PRD 11.2).
+type BoardType struct {
+	ID                 string         `json:"id"`
+	TenantID           string         `json:"tenant_id"`
+	Key                string         `json:"key"`
+	Name               string         `json:"name"`
+	Description        string         `json:"description,omitempty"`
+	Icon               string         `json:"icon,omitempty"`
+	PresentationConfig map[string]any `json:"presentation_config,omitempty"`
+}
+
+// Column is a visual projection of one or more workflow states.
+type Column struct {
+	Key                string   `json:"key"`
+	Label              string   `json:"label"`
+	StateKeys          []string `json:"state_keys"`
+	Position           int      `json:"position"`
+	WIPLimit           *int     `json:"wip_limit,omitempty"`
+	Color              string   `json:"color,omitempty"`
+	Description        string   `json:"description,omitempty"`
+	CollapsedByDefault bool     `json:"collapsed_by_default"`
+}
+
+// SwimlaneConfig defines row grouping (PRD 11.5).
+type SwimlaneConfig struct {
+	Mode      string `json:"mode"` // none | assignee | agent | task_type | tag | parent | custom_field | state
+	FieldKey  string `json:"field_key,omitempty"`
+	SortOrder string `json:"sort_order,omitempty"`
+}
+
+// WIPConfig defines limit behavior when exceeded (PRD 11.7).
+type WIPConfig struct {
+	BoardLevel *int   `json:"board_level,omitempty"`
+	Behavior   string `json:"behavior"` // warn | block | require_justification
+	Notify     bool   `json:"notify"`
+}
+
+// ViewType enumerates view kinds; Kanban is primary (PRD 15.1).
+type ViewType string
+
+const (
+	ViewKanban   ViewType = "kanban"
+	ViewTable    ViewType = "table"
+	ViewList     ViewType = "list"
+	ViewCalendar ViewType = "calendar"
+)
+
+// BoardDefinition is the full board configuration.
+type BoardDefinition struct {
+	ID              string          `json:"id"`
+	TenantID        string          `json:"tenant_id"`
+	WorkspaceID     string          `json:"workspace_id"`
+	Key             string          `json:"key"`
+	Name            string          `json:"name"`
+	Description     string          `json:"description,omitempty"`
+	Icon            string          `json:"icon,omitempty"`
+	Color           string          `json:"color,omitempty"`
+	TypeKey         string          `json:"type_key"`
+	WorkflowKey     string          `json:"workflow_key"`
+	TaskTypes       []string        `json:"task_types,omitempty"`
+	OwnerNodeID     *string         `json:"owner_node_id,omitempty"` // optional linkage to hierarchy
+	OwnerIdentityID *string         `json:"owner_identity_id,omitempty"`
+	Columns         []Column        `json:"columns"`
+	Swimlanes       SwimlaneConfig  `json:"swimlanes"`
+	Filters         json.RawMessage `json:"filters,omitempty"`
+	WIP             WIPConfig       `json:"wip"`
+	DefaultView     ViewType        `json:"default_view"`
+	AllowedViews    []ViewType      `json:"allowed_views"`
+	CardFields      []string        `json:"card_fields,omitempty"`
+	CreatedBy       string          `json:"created_by"`
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	ArchivedAt      *time.Time      `json:"archived_at,omitempty"`
+}
+
+// SavedView is a persisted view configuration with sharing scope (PRD 15.3).
+type SavedView struct {
+	ID         string          `json:"id"`
+	TenantID   string          `json:"tenant_id"`
+	BoardID    *string         `json:"board_id,omitempty"`
+	OwnerID    string          `json:"owner_id"`
+	Name       string          `json:"name"`
+	ViewType   ViewType        `json:"view_type"`
+	Config     json.RawMessage `json:"config"`
+	Sharing    string          `json:"sharing"` // private | users | team | workspace | tenant
+	SharedWith []string        `json:"shared_with,omitempty"`
+	CreatedAt  time.Time       `json:"created_at"`
+	UpdatedAt  time.Time       `json:"updated_at"`
+}
+
+// BoardSnapshot is the data payload for the kanban UI: columns with cards.
+type BoardSnapshot struct {
+	Definition BoardDefinition   `json:"definition"`
+	Columns    []ColumnWithCards `json:"columns"`
+	Total      int               `json:"total"`
+}
+
+type ColumnWithCards struct {
+	Column    Column `json:"column"`
+	Cards     []Card `json:"cards"`
+	WIPUsage  int    `json:"wip_usage"`
+	WIPLimit  *int   `json:"wip_limit"`
+	OverLimit bool   `json:"over_limit"`
+}
+
+// Card is the presentation projection of a task on a board.
+type Card struct {
+	ID          string          `json:"id"`
+	Number      int64           `json:"number"`
+	Title       string          `json:"title"`
+	TypeKey     string          `json:"type_key"`
+	StateKey    string          `json:"state_key"`
+	Priority    string          `json:"priority,omitempty"`
+	AssigneeIDs []string        `json:"assignee_ids,omitempty"`
+	AgentID     string          `json:"agent_id,omitempty"`
+	Tags        []string        `json:"tags,omitempty"`
+	DueDate     *time.Time      `json:"due_date,omitempty"`
+	Fields      json.RawMessage `json:"fields,omitempty"` // card fields projection
+	Position    float64         `json:"position"`
+	Version     int             `json:"version"`
+}

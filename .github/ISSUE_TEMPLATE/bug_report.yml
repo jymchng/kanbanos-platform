@@ -1,0 +1,102 @@
+name: Bug report
+description: Something in KanbanOS is broken or behaves unexpectedly.
+title: "[bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please redact secrets: never paste
+        `AUTH_SECRET`, JWTs, passwords, agent token secrets or database
+        connection strings that contain passwords.
+
+  - type: checkboxes
+    id: preflight
+    attributes:
+      label: Before you start
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I checked docs/COVERAGE.md -- this is not a documented known gap.
+          required: true
+        - label: This is not a security vulnerability (those go through SECURITY.md, never a public issue).
+          required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      description: Which part of KanbanOS is affected?
+      options:
+        - REST API
+        - MCP (stdio or Streamable HTTP)
+        - WebSocket
+        - Web UI (web/)
+        - Workflow / guards
+        - Policy / authorization
+        - Hierarchy / configuration
+        - Agents / executions / delegation
+        - Migrations / deployment
+        - Documentation
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Release version, image tag, or commit SHA.
+      placeholder: "1.0.0 / ghcr.io/... / abc1234"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: How are you running it?
+      options:
+        - Docker Compose
+        - Local binaries (make build)
+        - Other (describe below)
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Actual behavior, including the exact error code and message if there is one.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Commands, requests or UI clicks that trigger it reliably.
+      placeholder: |
+        1. Start postgres, migrate and server
+        2. POST /api/v1/...
+        3. Observe ...
+      render: bash
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or output
+      description: Server/worker logs, HTTP responses, or MCP JSON-RPC errors. Redact secrets.
+      render: text
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Anything else?
+      description: Configuration documents (redacted), database version, tenant slug, or other context.

@@ -1,0 +1,58 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: kanbanos
+      POSTGRES_PASSWORD: kanbanos
+      POSTGRES_DB: kanbanos
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kanbanos"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  migrate:
+    build: .
+    entrypoint: ["/app/kanbanos-migrate"]
+    command: ["-database", "postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable", "-seed", "up"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  server:
+    build: .
+    entrypoint: ["/app/kanbanos-server"]
+    environment:
+      HTTP_ADDR: ":8080"
+      DATABASE_URL: postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable
+      AUTH_SECRET: ${AUTH_SECRET:-dev-secret-change-me}
+      LOG_LEVEL: info
+    ports:
+      - "8080:8080"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  worker:
+    build: .
+    entrypoint: ["/app/kanbanos-worker"]
+    environment:
+      DATABASE_URL: postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable
+      AUTH_SECRET: ${AUTH_SECRET:-dev-secret-change-me}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  web:
+    build: ./web
+    ports:
+      - "3000:80"
+    depends_on:
+      - server
+
+volumes:
+  pgdata:

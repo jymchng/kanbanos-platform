@@ -1,0 +1,135 @@
+# Development Setup
+
+## Prerequisites
+
+| Tool | Version | Notes |
+|------|---------|-------|
+| Go | >= 1.25 | `go.mod` declares `go 1.25.0`; the Dockerfile uses `golang:1.23-alpine`, which auto-downloads the newer toolchain (GOTOOLCHAIN=auto). Install a matching toolchain locally. |
+| PostgreSQL | 16 | Compose uses `postgres:16-alpine`; local installs work too. |
+| Node | 20 | Only for frontend work once `web/` is implemented -- the directory is currently an empty placeholder. |
+| Docker + Compose | current | For the containerized quickstart. |
+| golangci-lint | optional | `make lint` is a no-op without it. |
+
+## Repository variables and environment
+
+Copy `.env.example` to `.env` if your tooling loads it (the Go binaries read
+the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
+
+| Variable | Default (code) | Used by | Meaning |
+|----------|----------------|---------|---------|
+| `HTTP_ADDR` | `:8080` | server | REST + WebSocket listen address |
+| `DATABASE_URL` | `postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable` | all | Postgres DSN |
+| `AUTH_SECRET` | -- (required) | server, worker, mcp-stdio | HS256 JWT signing secret; server exits without it |
+| `MCP_HTTP_ENABLED` | `false` | server | start the MCP Streamable HTTP listener |
+| `MCP_HTTP_ADDR` | `:8081` | server | MCP HTTP listen address |
+| `REDIS_URL` | empty | reserved | not consumed by current code |
+| `WORKER_ENABLED` | `true` | reserved | worker behavior is a separate binary today |
+| `WORKER_POLL_INTERVAL` | `2s` | worker (hardcoded 2s today) | outbox polling cadence |
+| `STORAGE_DRIVER` | `local` | reserved | attachments file storage (not wired yet) |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | reserved | local storage path |
+| `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | reserved | S3-compatible storage (not wired yet) |
+| `LOG_LEVEL` | `info` | server | debug / info / warn / error |
+| `LOG_FORMAT` | `json` | reserved | slog JSON is hardcoded today |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | reserved | tracing (scaffolded) |
+| `METRICS_ADDR` | `:9090` | reserved | metrics endpoint (scaffolded) |
+| `DEFAULT_PAGE_SIZE` | `50` | reserved | pagination default |
+| `MAX_PAGE_SIZE` | `200` | reserved | pagination cap |
+
+Honest note: `REDIS_URL`, `STORAGE_*`, `LOG_FORMAT`,
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `METRICS_ADDR`, and pagination vars are
+declared in `.env.example` as forward-looking configuration; the current
+code consumes the server/worker/MCP subset listed above. See
+[docs/COVERAGE.md](../COVERAGE.md) sections 30/33.
+
+## Make targets
+
+```
+make help        # target list
+make build       # ./bin/kanbanos-{server,worker,migrate,mcp-stdio}
+make run         # go run ./cmd/server
+make worker      # go run ./cmd/worker
+make migrate     # go run ./cmd/migrate -database "$DATABASE_URL" up
+make migrate-down
+make seed        # migrate with -seed up (schema + demo data)
+make mcp-stdio   # go run ./cmd/mcp-stdio with Makefile defaults
+make test        # go test ./...
+make test-race   # go test -race ./...
+make vet         # go vet ./...
+make lint        # golangci-lint run
+make tidy        # go mod tidy
+make docker-up   # docker compose up --build -d
+make docker-down # docker compose down -v
+make web-install / web-dev / web-build   # cd web && npm ... (placeholder today)
+```
+
+`DATABASE_URL` defaults to
+`postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable` and
+`AUTH_SECRET` to `dev-secret-change-me` inside the Makefile.
+
+## Step-by-step (local, no Docker for the app)
+
+```bash
+# 1. Postgres (any method); compose is convenient:
+docker compose up -d postgres
+
+# 2. Build binaries
+make build
+
+# 3. Apply schema + demo seed
+./bin/kanbanos-migrate -database "$DATABASE_URL" -seed up
+
+# 4. Run the API
+AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-server
+# (optional) MCP over HTTP:
+MCP_HTTP_ENABLED=true AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-server
+
+# 5. Run the background worker
+AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-worker
+
+# 6. Verify
+curl -s http://localhost:8080/api/v1/health
+curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"tenant_slug":"acme","username":"alice","password":"password123"}'
+```
+
+## Web dev server
+
+Intended flow once the frontend exists: `make web-install && make
+web-dev` (Vite dev server proxying `/api/v1` to `:8080`). Today `web/` is
+empty, so these targets fail by design -- do not treat that as a setup
+mistake. Status: [docs/COVERAGE.md](../COVERAGE.md) section 21.
+
+## Seed data inventory
+
+Migration `000002_seed_demo` (idempotent, applied by `make seed` or compose
+`migrate`):
+
+- **Tenant `acme`** -- workspace `engineering`; hierarchy schema
+  `engineering_org` (Federation > Organization > Department > Team > Project
+  > Board) with materialized nodes; users alice (tenant_admin), bob
+  (member), carol (viewer), password `password123`; agents atlas
+  (backend-development/code-review/testing) and scout
+  (research/data-analysis/documentation) with `agent_token` credentials;
+  six system roles; workflow `software_dev`
+  (backlog > ready > implementation > review > testing > completed, with the
+  `pr_url` guard on submit_review and a blocked detour); task types
+  task/bug/feature/agent_execution; board `eng-kanban` with columns
+  projecting workflow states (WIP limits on In Progress/Review); tasks incl.
+  one in `review` carrying `pr_url`.
+- **Tenant `helix`** -- workspace; schema `research_org` (Program >
+  Laboratory > Experiment > Dataset > Analysis > Workboard); user dana
+  (`password123`); agent helix-agent; workflow `research_pipeline`; task
+  types experiment_run/dataset_prep/analysis_task; a workboard and tasks in
+  proposed/approved/running states.
+- Six agent capabilities catalogue for acme.
+
+Re-running the seed is safe (`ON CONFLICT DO NOTHING`); `make migrate-down`
+steps the schema back.
+
+## IDE and tooling notes
+
+- Route table lives in `internal/transport/http/server.go` -- the fastest
+  way to learn the API surface.
+- `go vet ./...` and `gofmt` must stay clean ([AGENTS.md](../../AGENTS.md)).
+- For MCP experiments, see [docs/mcp/setup.md](../mcp/setup.md).

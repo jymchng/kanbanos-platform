@@ -1,0 +1,111 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, vet and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: kanbanos
+          POSTGRES_PASSWORD: kanbanos
+          POSTGRES_DB: kanbanos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kanbanos -d kanbanos"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Download modules
+        run: go mod download
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "These files are not gofmt-clean:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Build
+        run: go build ./...
+
+      - name: Unit and protocol tests
+        run: go test ./...
+
+      - name: Apply migrations
+        env:
+          DATABASE_URL: postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable
+        run: go run ./cmd/migrate -database "$DATABASE_URL" up
+
+      - name: Integration tests (MCP stdio end-to-end)
+        # The test itself detects this and skips otherwise. It connects to
+        # 127.0.0.1:5432 with kanbanos/kanbanos and expects the demo seed,
+        # which the migration step above applies.
+        env:
+          KANBANOS_INTEGRATION: "1"
+        run: go test ./tests/integration/... -v
+
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install golangci-lint
+        # The checked-in .golangci.yml uses the v1 configuration schema, and
+        # v1 binaries cannot analyze a Go 1.25 module. Install a v2 binary and
+        # migrate a throwaway copy of the config below.
+        uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
+          install-only: true
+          verify: false
+
+      - name: Migrate the v1 configuration
+        run: golangci-lint migrate
+
+      - name: Run golangci-lint
+        # Advisory for now: the 1.0.0 baseline does not pass its own lint
+        # configuration yet (docs/development/testing.md calls it advisory
+        # until enabled). Make this blocking once the backlog is cleared.
+        continue-on-error: true
+        run: golangci-lint run

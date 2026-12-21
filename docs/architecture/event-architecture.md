@@ -1,0 +1,116 @@
+# Event Architecture
+
+KanbanOS uses a **transactional outbox** as its event backbone. Domain
+events are written in the same transaction as the state change that caused
+them, then consumed by the worker (automations, notifications) and streamed
+to humans via the WebSocket hub with replay. There is no external broker.
+
+Code: `internal/infrastructure/postgres/store.go` (outbox), `domain/event`
+(vocabulary), `internal/transport/websocket/hub.go`.
+
+## Outbox
+
+- Table `domain_events`: `seq` (bigserial), `tenant_id`, `type`,
+  `aggregate_type`, `aggregate_id`, `actor_type`, `actor_id`, `payload`
+  (jsonb), `published_at` (null until consumed), `created_at`.
+- `OutboxPublisher.Publish` is called **inside** `InTx` blocks (e.g. task
+  transition publishes `task.transitioned` atomically with the state write).
+  Consumers never miss an event and never see one without its state change.
+- `seq` is global (one database) but every query is tenant-scoped; the
+  websocket replay uses per-tenant sequence ordering.
+
+## SKIP LOCKED consumption
+
+```sql
+SELECT ... FROM domain_events
+WHERE published_at IS NULL
+ORDER BY seq
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+```
+
+`Store.ConsumeBatch(ctx, limit, handler)`:
+
+1. Fetch + lock a batch with `SKIP LOCKED` (safe for N concurrent workers).
+2. Run the handler (automations + notification dispatch per event).
+3. Mark the batch published (`MarkPublished`) in the same tx.
+
+Failure semantics: a handler error is logged and the batch is still marked
+published (at-least-once per batch, best-effort per event); the worker keeps
+polling every 2s. This is a deliberate simplicity trade-off -- events drive
+automations/notifications, not billing.
+
+## Event vocabulary
+
+Fixed constants in `domain/event/models.go` (extend there, never inline):
+
+```
+task.created task.updated task.assigned task.claimed task.started
+task.completed task.transitioned task.archived
+board.created board.updated
+hierarchy.node.created hierarchy.node.moved
+entity.created entity.updated
+comment.created attachment.created
+configuration.published
+agent.execution.started agent.execution.progress
+agent.execution.completed agent.execution.failed
+automation.executed
+```
+
+Payloads are small JSON maps (ids, keys, states); consumers needing detail
+fetch the aggregate.
+
+## WebSocket hub
+
+Endpoint: `GET /api/v1/ws?token=<jwt>` (same authx JWT semantics as REST).
+
+Client -> server messages:
+
+| Message | Shape | Purpose |
+|---------|-------|---------|
+| `subscribe` | `{"type":"subscribe","types":["board","task","agent_execution","all"],"ids":[...]}` | scope the push stream by event type and aggregate ids |
+| `unsubscribe` | `{"type":"unsubscribe", ...}` | drop subscriptions |
+| `replay` | `{"type":"replay","replay":{"since_seq":123}}` | re-deliver events with `seq > since_seq` from the outbox |
+| `ping` | `{"type":"ping"}` | liveness |
+
+Server -> client messages:
+
+- `{"type":"event","seq":N,"event":{...}}` -- one domain event.
+- `{"type":"notification","payload":{...}}` -- an in-app notification for
+  the connected user (assignments, mentions, due dates).
+
+Replay is what makes clients crash-safe: reconnect, replay since the last
+seen `seq`, then resume live delivery.
+
+## Automations and loop protection
+
+The worker feeds every consumed event to `automation.Service.HandleEvent`:
+
+1. Trigger match (`task.created`, `task.transitioned`, ... -- see
+   [automation in COVERAGE 22](../COVERAGE.md)).
+2. **Loop protection**: if the event payload carries `_automation` equal to
+   this automation's key (set when an automation action caused the event),
+   skip -- automations cannot trigger themselves.
+3. **Rate limit**: if `execution_policy.max_runs_per_hour` is set and the
+   run count in the last hour reached it, skip (`debounce` and
+   `stop_on_action_error` are part of the policy model).
+4. Conditions (field/tag/assignee/state + and/or/not tree) must match.
+5. A `Run` record is created (`automation_runs`), actions execute
+   (`add_tag`, `remove_tag`, `create_comment`, `send_notification`), and the
+   run is finalized with `automation.executed` event.
+
+Notifications dispatch (`notification.Service.DispatchEvent`) resolves
+recipients per event type (assignees on `task.assigned`, mentioned users on
+`comment.created`, etc.), filters by notification rules, and writes in-app
+notifications. Webhook/email channels are enumerated in the domain but not
+implemented -- see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24.
+
+## Extension points
+
+- New event type: add a constant in `domain/event/models.go`, publish in the
+  relevant service tx; websocket clients see it automatically if subscribed.
+- New consumer: implement it in `cmd/worker`'s consume loop (or register a
+  second handler) -- the outbox is consumer-agnostic.
+- External integration: webhooks are the intended path; the
+  `webhook_endpoints` table exists but delivery is **not implemented**
+  (honest status in [COVERAGE.md](../COVERAGE.md)).

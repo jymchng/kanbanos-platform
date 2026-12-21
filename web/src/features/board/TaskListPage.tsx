@@ -1,0 +1,246 @@
+import { useMemo, useState } from "react";
+import { useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import {
+  ApiError,
+  listBoards,
+  listIdentities,
+  listTaskTypes,
+  listTasks,
+  Task,
+} from "@/lib/api";
+import { useTerminology } from "@/lib/terminology";
+import TaskDrawer from "@/features/task/TaskDrawer";
+import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
+import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { EmptyState } from "@/components/ui/EmptyState";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import { Spinner } from "@/components/ui/Spinner";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
+
+function formatDate(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+}
+
+function isOverdue(iso?: string | null): boolean {
+  if (!iso) return false;
+  const date = new Date(iso).getTime();
+  return !Number.isNaN(date) && date < Date.now();
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return (
+    parts
+      .slice(0, 2)
+      .map((part) => part.charAt(0).toUpperCase())
+      .join("") || "?"
+  );
+}
+
+const PRIORITY_OPTIONS = ["critical", "high", "medium", "low"] as const;
+
+export default function TaskListPage() {
+  const params = useParams();
+  const workspaceId = params.workspaceId ?? "";
+  const terms = useTerminology();
+
+  const [typeFilter, setTypeFilter] = useState("");
+  const [stateFilter, setStateFilter] = useState("");
+  const [priorityFilter, setPriorityFilter] = useState("");
+  const [search, setSearch] = useState("");
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+
+  const tasksQuery = useQuery({
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, search],
+    queryFn: () =>
+      listTasks({
+        workspace_id: workspaceId,
+        type: typeFilter ? [typeFilter] : undefined,
+        state: stateFilter ? [stateFilter] : undefined,
+        priority: priorityFilter ? [priorityFilter] : undefined,
+        q: search.trim() || undefined,
+        limit: 100,
+      }),
+    enabled: workspaceId !== "",
+  });
+  const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
+  const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
+  const boardsQuery = useQuery({
+    queryKey: ["boards", workspaceId],
+    queryFn: () => listBoards(workspaceId),
+    enabled: workspaceId !== "",
+  });
+
+  const nameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of identitiesQuery.data ?? []) {
+      map.set(item.id, item.display_name || item.username || item.id);
+    }
+    return map;
+  }, [identitiesQuery.data]);
+
+  const tasks = tasksQuery.data ?? [];
+
+  const stateOptions = useMemo(() => {
+    const states = new Set<string>();
+    for (const task of tasks) states.add(task.state_key);
+    return Array.from(states).sort();
+  }, [tasks]);
+
+  const openDrawer = (task: Task) => setDrawerTaskId(task.id);
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-4 p-6">
+      <div className="flex flex-wrap items-center gap-2">
+        <h1 className="text-base font-semibold text-slate-100">{terms.task}s</h1>
+        <Badge variant="slate">{tasksQuery.data?.total ?? 0}</Badge>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          <Input
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Search tasks..."
+            className="w-52"
+          />
+          <Select
+            value={typeFilter}
+            onChange={(event) => setTypeFilter(event.target.value)}
+            className="w-36"
+            aria-label="Filter by type"
+          >
+            <option value="">All types</option>
+            {(taskTypesQuery.data ?? []).map((type) => (
+              <option key={type.key} value={type.key}>
+                {type.name}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={stateFilter}
+            onChange={(event) => setStateFilter(event.target.value)}
+            className="w-36"
+            aria-label="Filter by state"
+          >
+            <option value="">All states</option>
+            {stateOptions.map((state) => (
+              <option key={state} value={state}>
+                {state}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={priorityFilter}
+            onChange={(event) => setPriorityFilter(event.target.value)}
+            className="w-32"
+            aria-label="Filter by priority"
+          >
+            <option value="">All priorities</option>
+            {PRIORITY_OPTIONS.map((priority) => (
+              <option key={priority} value={priority}>
+                {priority}
+              </option>
+            ))}
+          </Select>
+          <Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>
+        </div>
+      </div>
+
+      {tasksQuery.isLoading ? (
+        <div className="flex justify-center py-10">
+          <Spinner />
+        </div>
+      ) : tasksQuery.isError ? (
+        <EmptyState
+          title="Could not load tasks"
+          description={tasksQuery.error instanceof ApiError ? tasksQuery.error.message : undefined}
+        />
+      ) : tasks.length === 0 ? (
+        <EmptyState
+          title="No tasks found"
+          description="Adjust the filters or create a new task."
+          action={<Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>}
+        />
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead className="w-16">#</TableHead>
+              <TableHead>Title</TableHead>
+              <TableHead className="w-28">Type</TableHead>
+              <TableHead className="w-32">State</TableHead>
+              <TableHead className="w-28">Priority</TableHead>
+              <TableHead className="w-48">Assignees</TableHead>
+              <TableHead className="w-28">Due</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {tasks.map((task) => (
+              <TableRow key={task.id} className="cursor-pointer" onClick={() => openDrawer(task)}>
+                <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
+                <TableCell>
+                  <span className="block max-w-md truncate font-medium text-slate-100">{task.title}</span>
+                  {(task.tags ?? []).length > 0 ? (
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {(task.tags ?? []).map((tag) => (
+                        <Badge key={tag} variant="slate">
+                          {tag}
+                        </Badge>
+                      ))}
+                    </span>
+                  ) : null}
+                </TableCell>
+                <TableCell>
+                  <Badge variant="indigo">{task.type_key}</Badge>
+                </TableCell>
+                <TableCell>
+                  <Badge variant={stateVariant(task.state_key)}>{task.state_key}</Badge>
+                </TableCell>
+                <TableCell>
+                  {task.priority ? (
+                    <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge>
+                  ) : (
+                    <span className="text-xs text-slate-600">-</span>
+                  )}
+                </TableCell>
+                <TableCell>
+                  <div className="flex -space-x-1.5">
+                    {(task.assignee_ids ?? []).slice(0, 4).map((id) => (
+                      <span
+                        key={id}
+                        title={nameById.get(id) ?? id}
+                        className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-[10px] font-semibold text-slate-300"
+                      >
+                        {initialsOf(nameById.get(id) ?? id)}
+                      </span>
+                    ))}
+                    {(task.assignee_ids ?? []).length === 0 ? (
+                      <span className="text-xs text-slate-600">Unassigned</span>
+                    ) : null}
+                  </div>
+                </TableCell>
+                <TableCell className={isOverdue(task.due_date) ? "text-xs text-red-400" : "text-xs text-slate-500"}>
+                  {formatDate(task.due_date) || "-"}
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+
+      {boardsQuery.isSuccess && (boardsQuery.data?.length ?? 0) === 0 ? (
+        <p className="text-xs text-slate-600">
+          No boards configured in this workspace; tasks are not placed on a board yet.
+        </p>
+      ) : null}
+
+      <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
+      <CreateTaskDialog open={createOpen} onClose={() => setCreateOpen(false)} workspaceId={workspaceId} />
+    </div>
+  );
+}

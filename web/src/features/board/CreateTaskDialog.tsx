@@ -1,0 +1,248 @@
+import { FormEvent, useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError, createTask, listBoards, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
+import { Dialog } from "@/components/ui/Dialog";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import { Spinner } from "@/components/ui/Spinner";
+import { Textarea } from "@/components/ui/Textarea";
+
+const PRIORITIES = ["critical", "high", "medium", "low"] as const;
+
+export interface CreateTaskDialogProps {
+  open: boolean;
+  onClose: () => void;
+  workspaceId: string;
+  defaultBoardId?: string;
+  onCreated?: (task: Task) => void;
+}
+
+export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, onCreated }: CreateTaskDialogProps) {
+  const queryClient = useQueryClient();
+  const [typeKey, setTypeKey] = useState("");
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [priority, setPriority] = useState("medium");
+  const [boardId, setBoardId] = useState(defaultBoardId ?? "");
+  const [nodeId, setNodeId] = useState("");
+  const [attributesText, setAttributesText] = useState("{}");
+  const [error, setError] = useState<string | null>(null);
+
+  const taskTypesQuery = useQuery({
+    queryKey: ["task-types"],
+    queryFn: listTaskTypes,
+    enabled: open,
+  });
+  const boardsQuery = useQuery({
+    queryKey: ["boards", workspaceId],
+    queryFn: () => listBoards(workspaceId),
+    enabled: open && workspaceId !== "",
+  });
+  const nodesQuery = useQuery({
+    queryKey: ["hierarchy-search", workspaceId, ""],
+    queryFn: () => searchHierarchy(workspaceId, "", { limit: 200 }),
+    enabled: open && workspaceId !== "",
+  });
+
+  useEffect(() => {
+    if (!open) return;
+    setTitle("");
+    setDescription("");
+    setPriority("medium");
+    setBoardId(defaultBoardId ?? "");
+    setNodeId("");
+    setAttributesText("{}");
+    setError(null);
+  }, [open, defaultBoardId]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (typeKey) return;
+    const first = (taskTypesQuery.data ?? [])[0];
+    if (first) setTypeKey(first.key);
+  }, [open, typeKey, taskTypesQuery.data]);
+
+  const selectedType = useMemo(
+    () => (taskTypesQuery.data ?? []).find((type) => type.key === typeKey) ?? null,
+    [taskTypesQuery.data, typeKey],
+  );
+  const attributeKeys = (selectedType?.attribute_schema ?? []).map((attribute) => attribute.key);
+
+  const createMutation = useMutation({
+    mutationFn: async (): Promise<Task> => {
+      let attributes: Record<string, unknown> = {};
+      const raw = attributesText.trim();
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new Error("Attributes must be a JSON object");
+        }
+        attributes = parsed as Record<string, unknown>;
+      }
+      return createTask({
+        workspace_id: workspaceId,
+        type_key: typeKey,
+        title: title.trim(),
+        description: description.trim() || undefined,
+        priority,
+        attributes,
+        board_id: boardId || undefined,
+        node_id: nodeId || undefined,
+      });
+    },
+    onSuccess: (task) => {
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["board-snapshot"] });
+      onCreated?.(task);
+      onClose();
+    },
+    onError: (err: unknown) => {
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : err instanceof Error ? err.message : "Failed to create task");
+    },
+  });
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!title.trim()) {
+      setError("Title is required");
+      return;
+    }
+    if (!typeKey) {
+      setError("Select a task type");
+      return;
+    }
+    createMutation.mutate();
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} title="New Task" widthClassName="max-w-lg">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label htmlFor="ct-type" className="block text-xs font-medium text-slate-400">
+              Type
+            </label>
+            <Select id="ct-type" value={typeKey} onChange={(event) => setTypeKey(event.target.value)}>
+              {taskTypesQuery.isLoading ? <option value="">Loading...</option> : null}
+              {(taskTypesQuery.data ?? []).map((type) => (
+                <option key={type.key} value={type.key}>
+                  {type.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="ct-priority" className="block text-xs font-medium text-slate-400">
+              Priority
+            </label>
+            <Select id="ct-priority" value={priority} onChange={(event) => setPriority(event.target.value)}>
+              {PRIORITIES.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="ct-title" className="block text-xs font-medium text-slate-400">
+            Title
+          </label>
+          <Input
+            id="ct-title"
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            placeholder="Short summary"
+            autoFocus
+          />
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="ct-description" className="block text-xs font-medium text-slate-400">
+            Description
+          </label>
+          <Textarea
+            id="ct-description"
+            rows={4}
+            value={description}
+            onChange={(event) => setDescription(event.target.value)}
+            placeholder="Details, acceptance criteria, links..."
+          />
+        </div>
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label htmlFor="ct-board" className="block text-xs font-medium text-slate-400">
+              Board (optional)
+            </label>
+            <Select id="ct-board" value={boardId} onChange={(event) => setBoardId(event.target.value)}>
+              <option value="">None</option>
+              {(boardsQuery.data ?? []).map((board) => (
+                <option key={board.id} value={board.id}>
+                  {board.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="ct-node" className="block text-xs font-medium text-slate-400">
+              Node (optional)
+            </label>
+            <Select id="ct-node" value={nodeId} onChange={(event) => setNodeId(event.target.value)}>
+              <option value="">None</option>
+              {(nodesQuery.data ?? []).map((node) => (
+                <option key={node.id} value={node.id}>
+                  {"\u00A0".repeat(node.depth * 2)}
+                  {node.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <label htmlFor="ct-attributes" className="block text-xs font-medium text-slate-400">
+            Attributes (JSON)
+          </label>
+          <Textarea
+            id="ct-attributes"
+            rows={4}
+            value={attributesText}
+            onChange={(event) => setAttributesText(event.target.value)}
+            placeholder='{"field": "value"}'
+            className="font-mono text-xs"
+          />
+          {attributeKeys.length > 0 ? (
+            <p className="text-[10px] text-slate-500">Schema keys: {attributeKeys.join(", ")}</p>
+          ) : (
+            <p className="text-[10px] text-slate-500">The selected type defines no attribute schema.</p>
+          )}
+        </div>
+
+        {error ? (
+          <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+            {error}
+          </div>
+        ) : null}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose} disabled={createMutation.isPending}>
+            Cancel
+          </Button>
+          <Button type="submit" disabled={createMutation.isPending}>
+            {createMutation.isPending ? (
+              <>
+                <Spinner className="h-4 w-4" />
+                Creating
+              </>
+            ) : (
+              "Create task"
+            )}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}

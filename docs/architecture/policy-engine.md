@@ -1,0 +1,120 @@
+# Policy Engine
+
+The policy engine (PRD 17) answers every authorization question with an
+**explainable decision**. It combines RBAC roles, declarative ABAC rules,
+and membership scopes, including inheritance through the hierarchy subtree.
+
+Code: `internal/application/policy`, `internal/domain/policy`.
+
+## Model
+
+- **Role** = named permission set. Permission strings come from a fixed
+  action vocabulary: `view, create, edit, delete, archive, restore, assign,
+  move, comment, attach, transition, configure, manage_permissions,
+  execute_automation, delegate, approve, execute, claim`. New actions can be
+  registered without changing the evaluator. Seeded system roles
+  (`is_system = true`): `tenant_admin`, `workspace_admin`, `member`,
+  `viewer`, `agent_worker`, `agent_coordinator` (tenants may add custom
+  roles; see `GET /roles`).
+- **Membership** binds an identity to a scope with roles:
+  `resource_type in {tenant, workspace, hierarchy_node, board}`,
+  `resource_id`, `role_keys[]`. A tenant-scope membership grants roles
+  tenant-wide; a node membership grants them over that node's subtree.
+- **Rule** (ABAC) = `effect(allow|deny) + actions[] + resource_type +
+  condition + priority + enabled`. Seven declarative condition types:
+  `attribute_equals`, `is_assignee`, `is_creator`, `same_hierarchy_node`,
+  `in_node_subtree`, `identity_type_is`, `has_capability`.
+- **Decision** = `{allowed, reason, matched_rules[]}` -- always returned so
+  denials are explainable (PRD 17.4).
+
+## Membership resolution
+
+1. Load active memberships for the identity (tenant, workspace, node, board
+   scopes).
+2. Collect role keys per scope; permissions are the union of role
+   permissions valid within each scope.
+3. Node-scoped memberships expand to subtree scope using materialized paths
+   (a membership on node N covers every node whose path starts with N's
+   path).
+4. Inheritance modes (`inherit | extend | restrict | override`) are modeled
+   on `InheritanceMode` for how child scopes combine inherited rights.
+
+## Evaluation flow
+
+For `require(ctx, action, resource)` inside application services:
+
+1. Build the `Subject` from the context identity (type, capabilities,
+   memberships, node ids) and the `Resource` (type, id, owning node/board,
+   attributes such as `assignee_ids`, `creator_id`).
+2. Deny by default. Evaluate ABAC rules in priority order; a matching
+   enabled `deny` rule wins immediately; matching `allow` rules grant and
+   are recorded in `matched_rules`.
+3. Otherwise check RBAC: does any scope-valid role of the subject include
+   the action for this resource?
+4. Return the decision; services translate denials into
+   `apperrors.Forbidden` carrying the reason.
+
+## Agent-specific security
+
+- Agents authenticate as identities of type `agent`; `identity_type_is` and
+  `has_capability` conditions let rules target agents specifically (e.g.
+  "allow claim only for identities with capability backend-development").
+- Seeded roles express least privilege: `agent_worker` =
+  `{view, claim, transition, comment, attach, execute}`; `agent_coordinator`
+  adds `delegate, assign`.
+- Concurrency limits (`max_concurrent_tasks`, `max_concurrent_executions`,
+  `max_active_delegations`) are enforced in the agent service, orthogonal
+  to RBAC.
+- Every MCP tool call is audited with the caller identity; identity comes
+  only from the token, never tool arguments (PRD 19.4).
+
+## Example: explainable denial
+
+```json
+// carol (viewer) attempts: POST /api/v1/tasks/{id}/transitions
+{
+  "data": {
+    "error": {
+      "code": "forbidden",
+      "message": "transition denied: role viewer does not grant action
+                  transition on task",
+      "details": {
+        "action": "transition",
+        "resource_type": "task",
+        "reason": "role viewer does not grant action transition on task",
+        "matched_rules": []
+      }
+    }
+  }
+}
+```
+
+```json
+// ABAC deny-rule hit: agent without required capability attempts claim
+{
+  "data": {
+    "error": {
+      "code": "forbidden",
+      "message": "claim denied: identity lacks capability research",
+      "details": {
+        "action": "claim",
+        "matched_rules": ["deny-claim-without-research-capability"],
+        "reason": "identity lacks capability research"
+      }
+    }
+  }
+}
+```
+
+`GET /policies/rules` lists rules; `GET /roles` lists roles; `GET /activity`
+shows the audit trail (actor, action, resource, before/after).
+
+## Design notes
+
+- The evaluator is an interpreter over typed conditions -- no embedded
+  expression language, no arbitrary code (anti-pattern 34.8).
+- Scopes are data (membership rows), not code paths: adding a scope type is
+  a schema-level change, not an engine rewrite.
+- Because hierarchy scope resolution uses the materialized path, subtree
+  grants are index-range queries, consistent with
+  [hierarchy engine](hierarchy-engine.md).

@@ -1,0 +1,379 @@
+// Package board implements the configurable board engine (PRD 11): board
+// definitions, column projections of workflow states, WIP usage, and the
+// board snapshot for the kanban UI.
+package board
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	dboard "github.com/kanbanos/platform/internal/domain/board"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
+	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
+	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+	"github.com/kanbanos/platform/internal/shared/validate"
+)
+
+// Repository abstracts board persistence.
+type Repository interface {
+	CreateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
+	GetDefinition(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error)
+	GetDefinitionByKey(ctx context.Context, tenantID, workspaceID, key string) (*dboard.BoardDefinition, error)
+	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
+	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
+	ArchiveDefinition(ctx context.Context, tenantID, boardID string) error
+
+	CreateView(ctx context.Context, v *dboard.SavedView) error
+	GetView(ctx context.Context, tenantID, viewID string) (*dboard.SavedView, error)
+	ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error)
+	UpdateView(ctx context.Context, v *dboard.SavedView) error
+	DeleteView(ctx context.Context, tenantID, viewID string) error
+}
+
+// TaskSource supplies tasks for the board snapshot (implemented by the
+// task engine via this narrow interface).
+type TaskSource interface {
+	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
+}
+
+// WorkflowSource resolves published workflows.
+type WorkflowSource interface {
+	GetPublished(ctx context.Context, tenantID, key string) (*dworkflow.Definition, error)
+}
+
+// Service implements board use cases.
+type Service struct {
+	repo      Repository
+	tasks     TaskSource
+	workflows WorkflowSource
+}
+
+func NewService(repo Repository, tasks TaskSource, workflows WorkflowSource) *Service {
+	return &Service{repo: repo, tasks: tasks, workflows: workflows}
+}
+
+// CreateInput is the validated input for board creation.
+type CreateInput struct {
+	WorkspaceID  string                 `json:"workspace_id"`
+	Key          string                 `json:"key"`
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	Icon         string                 `json:"icon"`
+	Color        string                 `json:"color"`
+	TypeKey      string                 `json:"type_key"`
+	WorkflowKey  string                 `json:"workflow_key"`
+	TaskTypes    []string               `json:"task_types"`
+	OwnerNodeID  *string                `json:"owner_node_id"`
+	Columns      []dboard.Column        `json:"columns"`
+	Swimlanes    *dboard.SwimlaneConfig `json:"swimlanes"`
+	WIP          *dboard.WIPConfig      `json:"wip"`
+	DefaultView  dboard.ViewType        `json:"default_view"`
+	AllowedViews []dboard.ViewType      `json:"allowed_views"`
+	CardFields   []string               `json:"card_fields"`
+}
+
+// Create validates and persists a board definition. Columns must reference
+// states of the configured workflow; a column is a projection of states,
+// never a state itself (PRD 11.4, anti-pattern 34.4).
+func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefinition, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := validate.StableKey("key", in.Key); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if in.WorkflowKey == "" {
+		return nil, apperrors.Validation("workflow_key is required")
+	}
+	wf, err := s.workflows.GetPublished(ctx, idn.TenantID, in.WorkflowKey)
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey)
+	}
+	if err := validateColumns(wf, in.Columns); err != nil {
+		return nil, err
+	}
+	if in.DefaultView == "" {
+		in.DefaultView = dboard.ViewKanban
+	}
+	if len(in.AllowedViews) == 0 {
+		in.AllowedViews = []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
+	}
+	now := clock.Now()
+	b := &dboard.BoardDefinition{
+		ID:           id.NewID(),
+		TenantID:     idn.TenantID,
+		WorkspaceID:  in.WorkspaceID,
+		Key:          in.Key,
+		Name:         in.Name,
+		Description:  in.Description,
+		Icon:         in.Icon,
+		Color:        in.Color,
+		TypeKey:      orDefaultStr(in.TypeKey, "kanban"),
+		WorkflowKey:  in.WorkflowKey,
+		TaskTypes:    in.TaskTypes,
+		OwnerNodeID:  in.OwnerNodeID,
+		Columns:      in.Columns,
+		Swimlanes:    orSwimlanes(in.Swimlanes),
+		WIP:          orWIP(in.WIP),
+		DefaultView:  in.DefaultView,
+		AllowedViews: in.AllowedViews,
+		CardFields:   in.CardFields,
+		CreatedBy:    idn.ID,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := s.repo.CreateDefinition(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func validateColumns(wf *dworkflow.Definition, columns []dboard.Column) error {
+	states := map[string]bool{}
+	for _, st := range wf.Document.States {
+		states[st.Key] = true
+	}
+	columnKeys := map[string]bool{}
+	covered := map[string]bool{}
+	for i, c := range columns {
+		if err := validate.StableKey(fmt.Sprintf("columns[%d].key", i), c.Key); err != nil {
+			return err
+		}
+		if columnKeys[c.Key] {
+			return apperrors.Validation("column key %q is duplicated", c.Key)
+		}
+		columnKeys[c.Key] = true
+		if len(c.StateKeys) == 0 {
+			return apperrors.Validation("column %q must reference at least one workflow state", c.Key)
+		}
+		for _, sk := range c.StateKeys {
+			if !states[sk] {
+				return apperrors.ConfigurationInvalid("column %q references unknown workflow state %q", c.Key, sk)
+			}
+			if covered[sk] {
+				return apperrors.ConfigurationInvalid("workflow state %q is mapped to more than one column", sk)
+			}
+			covered[sk] = true
+		}
+	}
+	return nil
+}
+
+// Get returns a board definition.
+func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
+	return s.repo.GetDefinition(ctx, tenantID, boardID)
+}
+
+func (s *Service) List(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
+	items, total, err := s.repo.ListDefinitions(ctx, tenantID, workspaceID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dboard.BoardDefinition]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+// Update modifies a board definition with column validation.
+func (s *Service) Update(ctx context.Context, tenantID, boardID string, in CreateInput) (*dboard.BoardDefinition, error) {
+	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, b.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateColumns(wf, in.Columns); err != nil {
+		return nil, err
+	}
+	b.Name = in.Name
+	b.Description = in.Description
+	b.Icon = in.Icon
+	b.Color = in.Color
+	b.TaskTypes = in.TaskTypes
+	b.Columns = in.Columns
+	if in.Swimlanes != nil {
+		b.Swimlanes = *in.Swimlanes
+	}
+	if in.WIP != nil {
+		b.WIP = *in.WIP
+	}
+	b.CardFields = in.CardFields
+	b.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateDefinition(ctx, b); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+func (s *Service) Archive(ctx context.Context, tenantID, boardID string) error {
+	return s.repo.ArchiveDefinition(ctx, tenantID, boardID)
+}
+
+// SnapshotOptions configures the board snapshot query.
+type SnapshotOptions struct {
+	BoardID    string  `json:"board_id"`
+	Limit      int     `json:"limit"`
+	SwimlaneBy *string `json:"swimlane_by"`
+}
+
+// Snapshot builds the kanban payload: columns with their card projections
+// and WIP usage (PRD 11.4, 11.7).
+func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOptions) (*dboard.BoardSnapshot, error) {
+	b, err := s.repo.GetDefinition(ctx, tenantID, opts.BoardID)
+	if err != nil {
+		return nil, err
+	}
+	limit := opts.Limit
+	if limit <= 0 || limit > 2000 {
+		limit = 1000
+	}
+	tasksPage, err := s.tasks.List(ctx, tenantID, dtask.Filter{BoardID: &b.ID, WorkspaceID: b.WorkspaceID}, pagination.PageRequest{Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	tasks := tasksPage.Items
+
+	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{}}
+	byState := map[string][]dboard.Card{}
+	for _, t := range tasks {
+		card := taskToCard(t)
+		byState[t.StateKey] = append(byState[t.StateKey], card)
+	}
+	used := map[string]bool{}
+	for _, col := range b.Columns {
+		cards := []dboard.Card{}
+		for _, sk := range col.StateKeys {
+			cards = append(cards, byState[sk]...)
+			used[sk] = true
+		}
+		cwc := dboard.ColumnWithCards{
+			Column:   col,
+			Cards:    cards,
+			WIPUsage: len(cards),
+			WIPLimit: col.WIPLimit,
+		}
+		if col.WIPLimit != nil && len(cards) > *col.WIPLimit {
+			cwc.OverLimit = true
+		}
+		snapshot.Columns = append(snapshot.Columns, cwc)
+	}
+	snapshot.Total = len(tasks)
+	return snapshot, nil
+}
+
+func taskToCard(t dtask.Task) dboard.Card {
+	agentID := ""
+	for _, a := range t.AssigneeIDs {
+		agentID = a // presentation picks the first assignee; UI resolves identities
+		break
+	}
+	fields := map[string]any{}
+	if len(t.Attributes) > 0 {
+		_ = json.Unmarshal(t.Attributes, &fields)
+	}
+	return dboard.Card{
+		ID:          t.ID,
+		Number:      t.Number,
+		Title:       t.Title,
+		TypeKey:     t.TypeKey,
+		StateKey:    t.StateKey,
+		Priority:    string(t.Priority),
+		AssigneeIDs: t.AssigneeIDs,
+		AgentID:     agentID,
+		Tags:        t.Tags,
+		DueDate:     t.DueDate,
+		Fields:      mustJSONFields(fields),
+		Version:     t.Version,
+	}
+}
+
+func mustJSONFields(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}
+
+// Saved views.
+
+type SaveViewInput struct {
+	BoardID    *string         `json:"board_id"`
+	Name       string          `json:"name"`
+	ViewType   dboard.ViewType `json:"view_type"`
+	Config     json.RawMessage `json:"config"`
+	Sharing    string          `json:"sharing"`
+	SharedWith []string        `json:"shared_with"`
+}
+
+func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in SaveViewInput) (*dboard.SavedView, error) {
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	switch in.Sharing {
+	case "", "private", "users", "team", "workspace", "tenant":
+	default:
+		return nil, apperrors.Validation("sharing must be private|users|team|workspace|tenant")
+	}
+	v := &dboard.SavedView{
+		ID:         id.NewID(),
+		TenantID:   tenantID,
+		BoardID:    in.BoardID,
+		OwnerID:    ownerID,
+		Name:       in.Name,
+		ViewType:   in.ViewType,
+		Config:     in.Config,
+		Sharing:    orDefaultStr(in.Sharing, "private"),
+		SharedWith: in.SharedWith,
+		CreatedAt:  clock.Now(),
+		UpdatedAt:  clock.Now(),
+	}
+	if err := s.repo.CreateView(ctx, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func (s *Service) ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error) {
+	return s.repo.ListViews(ctx, tenantID, ownerID, boardID)
+}
+
+func (s *Service) DeleteView(ctx context.Context, tenantID, viewID string) error {
+	return s.repo.DeleteView(ctx, tenantID, viewID)
+}
+
+func orDefaultStr(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+func orSwimlanes(s *dboard.SwimlaneConfig) dboard.SwimlaneConfig {
+	if s == nil {
+		return dboard.SwimlaneConfig{Mode: "none"}
+	}
+	return *s
+}
+
+func orWIP(w *dboard.WIPConfig) dboard.WIPConfig {
+	if w == nil {
+		return dboard.WIPConfig{Behavior: "warn"}
+	}
+	if w.Behavior == "" {
+		w.Behavior = "warn"
+	}
+	return *w
+}

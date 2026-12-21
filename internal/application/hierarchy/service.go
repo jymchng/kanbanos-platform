@@ -1,0 +1,610 @@
+// Package hierarchy implements the configurable organizational structure
+// engine (PRD 9): configuration-driven node types, generic node instances
+// with materialized paths, traversal, reparenting, and schema evolution.
+package hierarchy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
+	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
+	"github.com/kanbanos/platform/internal/shared/clock"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+	"github.com/kanbanos/platform/internal/shared/validate"
+)
+
+// Repository abstracts hierarchy persistence.
+type Repository interface {
+	ReplaceSchemaArtifacts(ctx context.Context, tenantID, schemaID string, nodeTypes []dhierarchy.NodeType, rules []dhierarchy.RelationshipRule) error
+	ListNodeTypes(ctx context.Context, tenantID, schemaID string) ([]dhierarchy.NodeType, error)
+	GetNodeType(ctx context.Context, tenantID, schemaID, key string) (*dhierarchy.NodeType, error)
+	ListRelationshipRules(ctx context.Context, tenantID, schemaID string) ([]dhierarchy.RelationshipRule, error)
+
+	CreateNode(ctx context.Context, n *dhierarchy.Node) error
+	GetNode(ctx context.Context, tenantID, nodeID string) (*dhierarchy.Node, error)
+	UpdateNodeMeta(ctx context.Context, n *dhierarchy.Node) error
+	ArchiveNode(ctx context.Context, tenantID, nodeID string, at time.Time) error
+	RestoreNode(ctx context.Context, tenantID, nodeID string) error
+	MoveSubtree(ctx context.Context, tenantID, nodeID string, newParentID *string, oldPath, newPath string, depthDelta int) error
+
+	ListChildren(ctx context.Context, tenantID, parentID string, includeArchived bool) ([]dhierarchy.Node, error)
+	DescendantsByPath(ctx context.Context, tenantID, path string, limit int) ([]dhierarchy.Node, error)
+	NodesByIDs(ctx context.Context, tenantID string, ids []string) ([]dhierarchy.Node, error)
+	SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) ([]dhierarchy.Node, int64, error)
+	CountChildren(ctx context.Context, tenantID, parentID string) (map[string]int, error)
+
+	AddNodeRelationship(ctx context.Context, r dhierarchy.NodeRelationship) error
+	ListNodeRelationships(ctx context.Context, tenantID, nodeID string) ([]dhierarchy.NodeRelationship, error)
+	DeleteNodeRelationship(ctx context.Context, tenantID, relID string) error
+}
+
+// Service implements hierarchy use cases.
+type Service struct {
+	repo Repository
+}
+
+func NewService(repo Repository) *Service { return &Service{repo: repo} }
+
+// SyncSchema materializes a published hierarchy schema document into node
+// types and relationship rules (PRD 9.1). Called by the configuration
+// publication hook.
+func (s *Service) SyncSchema(ctx context.Context, tenantID, schemaID string, document json.RawMessage) error {
+	var doc dhierarchy.SchemaDocument
+	if err := json.Unmarshal(document, &doc); err != nil {
+		return apperrors.ConfigurationInvalid("invalid hierarchy schema document: %v", err)
+	}
+	types := make([]dhierarchy.NodeType, 0, len(doc.NodeTypes))
+	for i, t := range doc.NodeTypes {
+		types = append(types, dhierarchy.NodeType{
+			ID:             id.NewID(),
+			TenantID:       tenantID,
+			SchemaID:       schemaID,
+			Key:            t.Key,
+			LabelSingular:  t.Label,
+			LabelPlural:    labelOr(t.LabelPlural, t.Label),
+			Description:    t.Description,
+			Icon:           t.Icon,
+			Color:          t.Color,
+			IsContainer:    t.IsContainer,
+			IsBoard:        t.IsBoard,
+			SortOrder:      i + 1,
+			Active:         true,
+			MetadataSchema: t.MetadataSchema,
+		})
+	}
+	rules := make([]dhierarchy.RelationshipRule, 0, len(doc.Relationships))
+	for _, r := range doc.Relationships {
+		rules = append(rules, dhierarchy.RelationshipRule{
+			ID:          id.NewID(),
+			TenantID:    tenantID,
+			SchemaID:    schemaID,
+			ParentKey:   r.Parent,
+			ChildKey:    r.Child,
+			MinChildren: r.MinChildren,
+			MaxChildren: r.MaxChildren,
+			Required:    r.Required,
+			Ordered:     r.Ordered,
+		})
+	}
+	return s.repo.ReplaceSchemaArtifacts(ctx, tenantID, schemaID, types, rules)
+}
+
+func labelOr(v, fallback string) string {
+	if v == "" {
+		return fallback
+	}
+	return v
+}
+
+// ValidateSchemaDocument validates a hierarchy schema document (PRD 9.1,
+// 8.5). No node type is hardcoded (anti-pattern 34.1).
+func ValidateSchemaDocument(document json.RawMessage) []dconfig.Issue {
+	var doc dhierarchy.SchemaDocument
+	if err := json.Unmarshal(document, &doc); err != nil {
+		return []dconfig.Issue{{Path: "$", Code: "invalid_json", Message: err.Error()}}
+	}
+	var issues []dconfig.Issue
+	if err := validate.RequiredString("$.name", doc.Name, 120); err != nil {
+		issues = append(issues, issue("$.name", "required", "%s", err.Error()))
+	}
+	if len(doc.NodeTypes) == 0 {
+		issues = append(issues, issue("$.node_types", "required", "at least one node type is required"))
+	}
+	keys := map[string]bool{}
+	for i, t := range doc.NodeTypes {
+		path := fmt.Sprintf("$.node_types[%d]", i)
+		if err := validate.StableKey(path+".key", t.Key); err != nil {
+			issues = append(issues, issue(path+".key", "invalid_key", "%s", err.Error()))
+		}
+		if keys[t.Key] {
+			issues = append(issues, issue(path+".key", "duplicate", "node type key %q is duplicated", t.Key))
+		}
+		keys[t.Key] = true
+		if t.IsBoard && t.IsContainer {
+			issues = append(issues, issue(path, "invalid", "a board node type cannot also be a container"))
+		}
+	}
+	childKeys := map[string]bool{}
+	for i, r := range doc.Relationships {
+		path := fmt.Sprintf("$.relationships[%d]", i)
+		if !keys[r.Parent] {
+			issues = append(issues, issue(path+".parent", "unknown_reference", "parent type %q is not defined", r.Parent))
+		}
+		if !keys[r.Child] {
+			issues = append(issues, issue(path+".child", "unknown_reference", "child type %q is not defined", r.Child))
+		}
+		if r.Parent == r.Child {
+			issues = append(issues, issue(path, "self_reference", "a node type cannot be its own child"))
+		}
+		childKeys[r.Child] = true
+	}
+	// Cycle detection over the type graph.
+	adj := map[string][]string{}
+	for _, r := range doc.Relationships {
+		adj[r.Parent] = append(adj[r.Parent], r.Child)
+	}
+	state := map[string]int{}
+	var visit func(string) bool
+	visit = func(k string) bool {
+		switch state[k] {
+		case 1:
+			return true // cycle
+		case 2:
+			return false
+		}
+		state[k] = 1
+		for _, c := range adj[k] {
+			if visit(c) {
+				return true
+			}
+		}
+		state[k] = 2
+		return false
+	}
+	for k := range keys {
+		if visit(k) {
+			issues = append(issues, issue("$.relationships", "cycle", "the parent-child graph contains a cycle"))
+			break
+		}
+	}
+	return issues
+}
+
+func issue(path, code, format string, args ...any) dconfig.Issue {
+	return dconfig.Issue{Path: path, Code: code, Message: fmt.Sprintf(format, args...)}
+}
+
+// CreateNodeInput is the input for hierarchy node creation.
+type CreateNodeInput struct {
+	WorkspaceID string          `json:"workspace_id"`
+	SchemaID    string          `json:"schema_id"`
+	NodeTypeKey string          `json:"node_type_key"`
+	ParentID    *string         `json:"parent_id"`
+	Name        string          `json:"name"`
+	Description string          `json:"description"`
+	Metadata    json.RawMessage `json:"metadata"`
+	Position    *int            `json:"position"`
+}
+
+// CreateNode creates a node instance, validating the configured schema:
+// node type activity, parent-child relationship rules, cardinality, and
+// metadata schema conformance (PRD 9.3, 9.4).
+func (s *Service) CreateNode(ctx context.Context, actor string, in CreateNodeInput) (*dhierarchy.Node, error) {
+	if err := validate.RequiredString("name", in.Name, 200); err != nil {
+		return nil, err
+	}
+	nodeType, err := s.repo.GetNodeType(ctx, "", in.SchemaID, in.NodeTypeKey)
+	if err != nil {
+		return nil, err
+	}
+	if !nodeType.Active {
+		return nil, apperrors.ConfigurationInvalid("node type %q is not active", in.NodeTypeKey)
+	}
+
+	var parent *dhierarchy.Node
+	var parentPath string
+	depth := 0
+	if in.ParentID != nil && *in.ParentID != "" {
+		parent, err = s.repo.GetNode(ctx, nodeType.TenantID, *in.ParentID)
+		if err != nil {
+			return nil, err
+		}
+		if parent.ArchivedAt != nil {
+			return nil, apperrors.Conflict("cannot create a child under an archived node")
+		}
+		parentType, err := s.repo.GetNodeType(ctx, nodeType.TenantID, parent.SchemaID, parent.NodeTypeKey)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkRelationship(ctx, nodeType, parentType, parent.ID); err != nil {
+			return nil, err
+		}
+		parentPath = parent.Path
+		depth = parent.Depth + 1
+	} else {
+		// Root nodes: allowed only for types that are not a child of any rule.
+		rules, err := s.repo.ListRelationshipRules(ctx, nodeType.TenantID, nodeType.SchemaID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rules {
+			if r.ChildKey == nodeType.Key {
+				return nil, apperrors.ConfigurationInvalid("node type %q requires a parent of type %q", nodeType.Key, r.ParentKey)
+			}
+		}
+	}
+
+	if err := validateMetadata(nodeType.MetadataSchema, in.Metadata); err != nil {
+		return nil, err
+	}
+
+	now := clock.Now()
+	nodeID := id.NewID()
+	node := &dhierarchy.Node{
+		ID:          nodeID,
+		TenantID:    nodeType.TenantID,
+		WorkspaceID: in.WorkspaceID,
+		SchemaID:    nodeType.SchemaID,
+		NodeTypeKey: nodeType.Key,
+		ParentID:    in.ParentID,
+		Name:        in.Name,
+		Description: in.Description,
+		Metadata:    in.Metadata,
+		Path:        parentPath + nodeID + dhierarchy.PathSeparator,
+		Depth:       depth,
+		Position:    positionOr(in.Position),
+		CreatedBy:   actor,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := s.repo.CreateNode(ctx, node); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+func (s *Service) checkRelationship(ctx context.Context, childType, parentType *dhierarchy.NodeType, parentID string) error {
+	if !parentType.IsContainer {
+		return apperrors.ConfigurationInvalid("node type %q cannot contain children", parentType.Key)
+	}
+	rules, err := s.repo.ListRelationshipRules(ctx, childType.TenantID, childType.SchemaID)
+	if err != nil {
+		return err
+	}
+	var rule *dhierarchy.RelationshipRule
+	for i := range rules {
+		if rules[i].ParentKey == parentType.Key && rules[i].ChildKey == childType.Key {
+			rule = &rules[i]
+			break
+		}
+	}
+	if rule == nil {
+		return apperrors.ConfigurationInvalid("relationship %s -> %s is not allowed by the schema", parentType.Key, childType.Key)
+	}
+	if rule.MaxChildren != nil {
+		counts, err := s.repo.CountChildren(ctx, childType.TenantID, parentID)
+		if err != nil {
+			return err
+		}
+		total := 0
+		for _, n := range counts {
+			total += n
+		}
+		if total >= *rule.MaxChildren {
+			return apperrors.Conflict("parent already has %d children (max %d)", total, *rule.MaxChildren)
+		}
+	}
+	return nil
+}
+
+// MoveInput describes a reparenting request.
+type MoveInput struct {
+	NewParentID *string `json:"new_parent_id"` // nil moves the node to root level
+	Position    *int    `json:"position"`
+}
+
+// MoveNode reparents a node with cycle prevention, path rewriting of the
+// whole subtree, and auditability (PRD 9.7).
+func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in MoveInput) (*dhierarchy.MoveResult, error) {
+	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node.ArchivedAt != nil {
+		return nil, apperrors.Conflict("cannot move an archived node")
+	}
+
+	var newParent *dhierarchy.Node
+	var newPath string
+	newDepth := 0
+	if in.NewParentID != nil && *in.NewParentID != "" {
+		if *in.NewParentID == nodeID {
+			return nil, apperrors.Conflict("a node cannot be its own parent")
+		}
+		newParent, err = s.repo.GetNode(ctx, tenantID, *in.NewParentID)
+		if err != nil {
+			return nil, err
+		}
+		// Cycle prevention: the new parent must not be inside the subtree.
+		if strings.Contains(newParent.Path, node.Path) {
+			return nil, apperrors.Conflict("cannot move a node under its own descendant")
+		}
+		parentType, err := s.repo.GetNodeType(ctx, tenantID, newParent.SchemaID, newParent.NodeTypeKey)
+		if err != nil {
+			return nil, err
+		}
+		childType, err := s.repo.GetNodeType(ctx, tenantID, node.SchemaID, node.NodeTypeKey)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.checkRelationship(ctx, childType, parentType, newParent.ID); err != nil {
+			return nil, err
+		}
+		newPath = newParent.Path + nodeID + dhierarchy.PathSeparator
+		newDepth = newParent.Depth + 1
+	} else {
+		// Root move: verify the type may be a root.
+		rules, err := s.repo.ListRelationshipRules(ctx, tenantID, node.SchemaID)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rules {
+			if r.ChildKey == node.NodeTypeKey {
+				return nil, apperrors.ConfigurationInvalid("node type %q requires a parent", node.NodeTypeKey)
+			}
+		}
+		newPath = nodePathRoot(nodeID)
+		newDepth = 0
+	}
+
+	if node.Path == newPath && newDepth == node.Depth {
+		return &dhierarchy.MoveResult{MovedNodeIDs: 0, NewPath: node.Path, NewDepth: node.Depth}, nil
+	}
+
+	depthDelta := newDepth - node.Depth
+	if err := s.repo.MoveSubtree(ctx, tenantID, nodeID, in.NewParentID, node.Path, newPath, depthDelta); err != nil {
+		return nil, err
+	}
+	return &dhierarchy.MoveResult{MovedNodeIDs: 1, NewPath: newPath, NewDepth: newDepth}, nil
+}
+
+func nodePathRoot(nodeID string) string {
+	return nodeID + dhierarchy.PathSeparator
+}
+
+func (s *Service) GetNode(ctx context.Context, tenantID, nodeID string) (*dhierarchy.Node, error) {
+	return s.repo.GetNode(ctx, tenantID, nodeID)
+}
+
+// Ancestors returns the ancestor chain from the node's materialized path.
+func (s *Service) Ancestors(ctx context.Context, tenantID, nodeID string) ([]dhierarchy.Node, error) {
+	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	ids := splitPath(node.Path)
+	// Exclude the node itself.
+	if len(ids) > 0 && ids[len(ids)-1] == nodeID {
+		ids = ids[:len(ids)-1]
+	}
+	if len(ids) == 0 {
+		return []dhierarchy.Node{}, nil
+	}
+	nodes, err := s.repo.NodesByIDs(ctx, tenantID, ids)
+	if err != nil {
+		return nil, err
+	}
+	return orderAlongPath(nodes, ids), nil
+}
+
+// Descendants returns nodes under the given node (exclusive).
+func (s *Service) Descendants(ctx context.Context, tenantID, nodeID string, limit int) ([]dhierarchy.Node, error) {
+	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 10000 {
+		limit = 1000
+	}
+	return s.repo.DescendantsByPath(ctx, tenantID, node.Path, limit)
+}
+
+func (s *Service) ListChildren(ctx context.Context, tenantID, nodeID string, includeArchived bool) ([]dhierarchy.Node, error) {
+	return s.repo.ListChildren(ctx, tenantID, nodeID, includeArchived)
+}
+
+func (s *Service) Search(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) (pagination.Page[dhierarchy.Node], error) {
+	items, total, err := s.repo.SearchNodes(ctx, tenantID, workspaceID, query, typeKeys, page.Normalize())
+	if err != nil {
+		return pagination.Page[dhierarchy.Node]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+func (s *Service) ListNodeTypes(ctx context.Context, tenantID, schemaID string) ([]dhierarchy.NodeType, error) {
+	return s.repo.ListNodeTypes(ctx, tenantID, schemaID)
+}
+
+func (s *Service) ListRelationshipRules(ctx context.Context, tenantID, schemaID string) ([]dhierarchy.RelationshipRule, error) {
+	return s.repo.ListRelationshipRules(ctx, tenantID, schemaID)
+}
+
+func (s *Service) UpdateNode(ctx context.Context, tenantID, nodeID string, in UpdateNodeInput) (*dhierarchy.Node, error) {
+	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if in.Name != nil {
+		if err := validate.RequiredString("name", *in.Name, 200); err != nil {
+			return nil, err
+		}
+		node.Name = *in.Name
+	}
+	if in.Description != nil {
+		node.Description = *in.Description
+	}
+	if in.Metadata != nil {
+		nodeType, err := s.repo.GetNodeType(ctx, tenantID, node.SchemaID, node.NodeTypeKey)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateMetadata(nodeType.MetadataSchema, in.Metadata); err != nil {
+			return nil, err
+		}
+		node.Metadata = in.Metadata
+	}
+	node.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateNodeMeta(ctx, node); err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+type UpdateNodeInput struct {
+	Name        *string         `json:"name"`
+	Description *string         `json:"description"`
+	Metadata    json.RawMessage `json:"metadata"`
+}
+
+func (s *Service) ArchiveNode(ctx context.Context, tenantID, nodeID string) error {
+	return s.repo.ArchiveNode(ctx, tenantID, nodeID, clock.Now())
+}
+
+func (s *Service) RestoreNode(ctx context.Context, tenantID, nodeID string) error {
+	return s.repo.RestoreNode(ctx, tenantID, nodeID)
+}
+
+// NodeRelationshipInput creates a cross-hierarchy typed relationship (PRD 9.9).
+type NodeRelationshipInput struct {
+	FromNodeID string          `json:"from_node_id"`
+	ToNodeID   string          `json:"to_node_id"`
+	RelType    string          `json:"rel_type"`
+	Metadata   json.RawMessage `json:"metadata"`
+}
+
+var allowedRelTypes = map[string]bool{
+	"related_to": true, "depends_on": true, "owned_by": true, "sponsored_by": true,
+	"reports_to": true, "part_of": true, "references": true,
+}
+
+func (s *Service) AddNodeRelationship(ctx context.Context, tenantID, actor string, in NodeRelationshipInput) (dhierarchy.NodeRelationship, error) {
+	if !allowedRelTypes[in.RelType] {
+		return dhierarchy.NodeRelationship{}, apperrors.Validation("rel_type must be one of related_to|depends_on|owned_by|sponsored_by|reports_to|part_of|references")
+	}
+	rel := dhierarchy.NodeRelationship{
+		ID:         id.NewID(),
+		TenantID:   tenantID,
+		FromNodeID: in.FromNodeID,
+		ToNodeID:   in.ToNodeID,
+		RelType:    in.RelType,
+		Metadata:   in.Metadata,
+		CreatedBy:  actor,
+		CreatedAt:  clock.Now(),
+	}
+	if err := s.repo.AddNodeRelationship(ctx, rel); err != nil {
+		return dhierarchy.NodeRelationship{}, err
+	}
+	return rel, nil
+}
+
+func (s *Service) ListNodeRelationships(ctx context.Context, tenantID, nodeID string) ([]dhierarchy.NodeRelationship, error) {
+	return s.repo.ListNodeRelationships(ctx, tenantID, nodeID)
+}
+
+// validateMetadata checks metadata against the node type's declared
+// metadata schema (required properties and shallow types).
+func validateMetadata(schema json.RawMessage, metadata json.RawMessage) error {
+	if len(schema) == 0 {
+		return nil
+	}
+	var spec struct {
+		Required []string `json:"required"`
+		Props    map[string]struct {
+			Type string `json:"type"`
+		} `json:"properties"`
+	}
+	if err := json.Unmarshal(schema, &spec); err != nil {
+		return apperrors.ConfigurationInvalid("node type metadata_schema is not a valid schema object")
+	}
+	if len(metadata) == 0 {
+		if len(spec.Required) > 0 {
+			return apperrors.Validation("metadata is required for this node type")
+		}
+		return nil
+	}
+	var m map[string]any
+	if err := json.Unmarshal(metadata, &m); err != nil {
+		return apperrors.Validation("metadata must be a JSON object")
+	}
+	for _, req := range spec.Required {
+		if _, ok := m[req]; !ok {
+			return apperrors.Validation("metadata.%s is required", req)
+		}
+	}
+	for k, v := range m {
+		if p, ok := spec.Props[k]; ok {
+			if !typeMatches(p.Type, v) {
+				return apperrors.Validation("metadata.%s must be of type %s", k, p.Type)
+			}
+		}
+	}
+	return nil
+}
+
+func typeMatches(jsonType string, v any) bool {
+	switch jsonType {
+	case "string":
+		_, ok := v.(string)
+		return ok
+	case "number":
+		_, ok := v.(float64)
+		return ok
+	case "boolean":
+		_, ok := v.(bool)
+		return ok
+	case "object":
+		_, ok := v.(map[string]any)
+		return ok
+	case "array":
+		_, ok := v.([]any)
+		return ok
+	default:
+		return true
+	}
+}
+
+// splitPath parses a materialized path "/a/b/" into ["a","b"].
+func splitPath(path string) []string {
+	trimmed := strings.Trim(path, dhierarchy.PathSeparator)
+	if trimmed == "" {
+		return nil
+	}
+	return strings.Split(trimmed, dhierarchy.PathSeparator)
+}
+
+func orderAlongPath(nodes []dhierarchy.Node, ids []string) []dhierarchy.Node {
+	byID := map[string]dhierarchy.Node{}
+	for _, n := range nodes {
+		byID[n.ID] = n
+	}
+	out := make([]dhierarchy.Node, 0, len(ids))
+	for _, i := range ids {
+		if n, ok := byID[i]; ok {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func positionOr(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}

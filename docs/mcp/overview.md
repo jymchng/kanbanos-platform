@@ -1,0 +1,88 @@
+# MCP Overview
+
+KanbanOS treats the Model Context Protocol as a **first-class transport**:
+the MCP server (PRD 19) is a thin adapter over the same application services
+REST uses -- tools contain no business logic (anti-pattern 34.7/34.11), and
+every tool call is authorized and audited identically.
+
+Code: `internal/transport/mcp` (`protocol.go` JSON-RPC core, `tools.go`
+tool catalogue, `registry.go`, `resources.go`, `prompts.go`), process
+entrypoints `cmd/mcp-stdio` (local) and `cmd/server` (Streamable HTTP).
+
+## Capabilities
+
+Protocol: JSON-RPC 2.0, `protocolVersion 2024-11-05`, server
+`{"name":"kanbanos","version":"1.0.0"}`.
+
+| Capability | Supported | Notes |
+|------------|-----------|-------|
+| `tools` | yes | 34 tools, `listChanged: false` |
+| `resources` | yes (read) | URIs under `platform://...`, `subscribe: false`, `listChanged: false` |
+| `prompts` | yes | 6 prompts, `listChanged: false` |
+| Server-initiated notifications | **not implemented** | the server never pushes notifications; GET/SSE is rejected with metadata (see honest note in [COVERAGE 19](../COVERAGE.md)) |
+
+Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`,
+`tools/call`, `resources/list`, `resources/templates/list`,
+`resources/read`, `prompts/list`, `prompts/get`. Batch request arrays are
+accepted on HTTP POST. Tool results return both `content` (text) and
+`structuredContent` (JSON).
+
+`initialize` returns a `sessionId` and server instructions telling agents to
+discover identity, hierarchy, boards, and tasks via tools.
+
+## Tool catalogue (34 tools, capability groups)
+
+Grouping follows PRD 19.5 as implemented in `BuildTools`:
+
+| Group | Tools |
+|-------|-------|
+| **A. Identity and discovery** | `get_my_identity`, `get_my_memberships`, `list_accessible_workspaces` |
+| **C. Hierarchy** | `list_hierarchy_children`, `get_hierarchy_ancestors`, `get_hierarchy_descendants`, `get_hierarchy_node`, `search_hierarchy` |
+| **E. Boards** | `list_boards`, `get_board` |
+| **F. Workflows** | `list_workflows`, `get_available_transitions`, `transition_task` |
+| **G. Tasks** | `list_my_tasks`, `list_available_tasks`, `search_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `release_task`, `complete_task`, `add_task_comment`, `list_task_comments`, `create_task_relationship`, `list_task_relationships` |
+| **I. Agents** | `list_agents`, `get_agent`, `delegate_task`, `complete_agent_execution`, `fail_agent_execution`, `add_execution_progress` |
+| **K. Search and catalogue** | `search_everything`, `list_task_types` |
+
+Full per-tool reference: [tools.md](tools.md). Resources: [resources.md](resources.md).
+Prompts: [prompts.md](prompts.md).
+
+## Design principles
+
+1. **Shared services, no duplicated logic.** `ToolDeps` carries the exact
+   application services (tenants, identities, hierarchy, boards, workflows,
+   tasks, task types, agents, search). A tool is: parse args -> call service
+   -> return result. Guard evaluation, optimistic concurrency, authorization
+   live below.
+2. **Never trust tool arguments for identity** (PRD 19.4). The caller
+   identity comes exclusively from the authenticated token context; no tool
+   accepts "who am I" or "act as" parameters.
+3. **Audit everything.** Each `tools/call` records an invocation row
+   (`mcp_tool_invocations`: tool, args, status, error, duration) and each
+   `resources/read` records access (`mcp_resource_access`), via the optional
+   `Recorder` (wired in the API server process).
+4. **Explainable failures.** Domain errors surface with their codes -- e.g.
+   `invalid_transition` with failing guard reasons, `concurrency_conflict`
+   on lost claim races -- so agents can correct course.
+
+## Transports
+
+- **stdio**: `cmd/mcp-stdio` -- one process per client (e.g. Claude
+  Desktop). Authenticates once at startup with `KANBANOS_TOKEN`; logs go to
+  stderr, JSON-RPC on stdout. Setup: [setup.md](setup.md).
+- **Streamable HTTP**: POST `/mcp` with bearer auth on `MCP_HTTP_ADDR`
+  (default `:8081`), enabled with `MCP_HTTP_ENABLED=true`. GET/SSE returns
+  405 with guidance; DELETE closes a session.
+
+Session auth details: [authentication.md](authentication.md).
+Worked agent workflows (matching the smoke test): [examples.md](examples.md).
+
+## What MCP does not do today
+
+- No push notifications to clients (no SSE channel; clients poll or
+  re-invoke).
+- No write tools for configuration/administration (tools are work-oriented:
+  tasks, boards, hierarchy reads, agent operations); configuration management
+  stays on REST.
+- No rate limiting beyond audit (an explicit limiter is scaffolded -- see
+  [authentication.md](authentication.md)).

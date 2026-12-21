@@ -1,0 +1,131 @@
+# Changelog
+
+All notable changes to KanbanOS are documented here. Format based on
+Keep a Changelog; versioning is semantic. Dates are delivery dates.
+
+## [1.0.0] - 2026-12-01
+
+Initial implementation of the KanbanOS PRD: a fully configurable,
+AI-agent-first work orchestration platform delivered as a Go modular monolith
+with PostgreSQL, REST + WebSocket + MCP transports, and demo seed data for
+two tenants. Verified by a live smoke test (auth, boards, guarded workflow
+transitions, optimistic concurrency, agent claim/execution lifecycle,
+delegation, MCP over stdio and Streamable HTTP, audit trails). The honest,
+section-by-section status lives in [docs/COVERAGE.md](docs/COVERAGE.md).
+
+### Phase 1 -- Foundation
+
+- Go module `github.com/kanbanos/platform` (Go 1.25 per `go.mod`); minimal
+  dependencies: `pgx/v5`, `gorilla/websocket`.
+- Shared packages: typed application errors (`internal/shared/errors` with
+  stable codes), HS256 JWT issuer/parser (`authx`), PBKDF2 hashing (`hash`),
+  identity/workspace context propagation (`ctx`), ids, clock, pagination,
+  key validation.
+- PostgreSQL store with ambient transactions (`InTx` carries the tx in the
+  context), outbox publisher, `SKIP LOCKED` batch consumer, replay query.
+- Migration runner `cmd/migrate` with `schema_migrations` tracking and demo
+  seed; initial schema of 45+ tables.
+- Composition root `cmd/server` with explicit constructor injection (no DI
+  framework); background worker `cmd/worker`; `cmd/mcp-stdio`.
+
+### Phase 2 -- Tenancy, identities, memberships
+
+- Tenants and workspaces CRUD; tenant config includes terminology map.
+- Identities of type `human | agent | service_account`; credentials
+  (`password`, `api_key`, `agent_token`) stored as PBKDF2 hashes; login
+  issues 24h HS256 JWTs bound to the active credential id (`jti`) so
+  revocation is immediate.
+- Memberships scoped to tenant, workspace, hierarchy node subtree, or board
+  with role arrays.
+
+### Phase 3 -- Configuration engine
+
+- Configuration definitions with immutable versions (draft -> published),
+  per-domain validators returning path-addressed issues, publication hooks
+  that materialize runtime tables, inheritance chains with effective
+  resolution (objects merge by key, keyed arrays merge by key, cycle
+  rejection), version diff, and tenant-wide import/export.
+
+### Phase 4 -- Hierarchy engine
+
+- Schema documents: node types (container/board flags, metadata schema) and
+  parent-child relationship rules; generic node model with materialized
+  paths and depth; subtree moves with cycle prevention and single-transaction
+  path rewriting; archive/restore; cross-node typed relationships.
+
+### Phase 5 -- Workflow engine
+
+- Declarative workflows: states (categories, initial/terminal), transitions
+  with required permissions/fields and 9 interpreted guard types
+  (`field_exists`, `field_equals`, `field_not_equals`, `field_not_empty`,
+  `tag_present`, `approval_count_met`, `subtasks_in_state`,
+  `actor_is_assignee`, `agent_artifact_present`), assign-on-enter,
+  notify-on-enter. Workflow instances + immutable transition history;
+  atomic guarded transitions (guard eval, task update, instance, history,
+  event in one tx). No arbitrary code execution.
+
+### Phase 6 -- Task engine
+
+- Task types with attribute schemas (23 attribute types; formula accepted
+  but not evaluated) and required agent capabilities; tasks with
+  per-workspace numbering, optimistic concurrency (`expected_version`),
+  typed relationships, comments, attachment metadata, tag bindings;
+  rich list filters.
+
+### Phase 7 -- Boards and views
+
+- Board definitions with columns as projections of workflow states,
+  swimlanes, WIP limits, allowed views, card fields; snapshot endpoint with
+  per-column WIP usage and over-limit flags; saved views API.
+
+### Phase 8 -- Policy engine
+
+- System roles (tenant_admin, workspace_admin, member, viewer,
+  agent_worker, agent_coordinator) plus custom roles; ABAC rules with
+  declarative conditions; membership scopes with subtree inheritance
+  (inherit/extend/restrict/override modes modeled); explainable decisions
+  with reasons and matched rules.
+
+### Phase 9 -- Agents as first-class participants
+
+- Agent profiles (provider, model, runtime, capabilities, concurrency
+  limits), capability catalogue, atomic claims via conditional UPDATE with
+  concurrency-limit checks, release, delegate with audit records,
+  executions with logs, token usage, cost, output refs; agent-facing REST
+  surface.
+
+### Phase 10 -- Events, automations, notifications, MCP
+
+- Transactional outbox (domain_events with per-tenant sequence), worker
+  consumption, WebSocket hub with typed subscriptions and replay since a
+  sequence; automation engine (triggers, condition tree, declarative
+  actions: add_tag, remove_tag, create_comment, send_notification; run
+  records and loop-protection policy fields); notification rules and inbox;
+  due-date scan; audit query surface.
+- MCP server (JSON-RPC 2.0, protocolVersion 2024-11-05): 34 tools in
+  capability groups A/C/E/F/G/I/K, resources under `platform://...`, 6
+  prompts, per-invocation audit, stdio and Streamable HTTP transports with
+  bearer JWT auth and credential-revocation checks.
+
+### Known gaps at 1.0.0 (documented, not hidden)
+
+- Web UI: React 18 + TypeScript strict app under `web/` (shell with
+  config-driven navigation, kanban board with drag-and-drop and live
+  WebSocket updates, task views, dynamic entity forms, hierarchy/workflow/
+  entity/board designers, agent admin/console, automations, settings);
+  builds with `npm run build`.
+- Attachments: metadata records only; no file storage driver wired
+  (`STORAGE_*` env vars are reserved).
+- Webhooks: `webhook_endpoints` table exists; delivery is not implemented.
+- MCP: no server-initiated notifications push (subscribe capability false).
+- Formula attribute type: accepted in schemas, never evaluated.
+- Calendar view: modeled in board definitions/API, no UI rendering.
+- Saved views: API exists, no UI.
+- Explicit MCP rate limiter: not wired; per-request audit only.
+- Metrics/tracing: env vars reserved; JSON slog logging only.
+- Tests: suite being added (`internal/...`, `tests/`); v1.0.0 verified by
+  smoke test rather than a large automated suite.
+
+See [docs/COVERAGE.md](docs/COVERAGE.md) for the complete verdict table.
+
+[1.0.0]: #1000---2026-12-01

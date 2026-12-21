@@ -1,0 +1,210 @@
+// Command server is the API composition root: it constructs all
+// dependencies explicitly (no DI framework, PRD 27.4) and starts the HTTP
+// server with REST, WebSocket, and MCP Streamable HTTP endpoints.
+package main
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	nethttp "net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appaudit "github.com/kanbanos/platform/internal/application/audit"
+	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	appboard "github.com/kanbanos/platform/internal/application/board"
+	appconfig "github.com/kanbanos/platform/internal/application/configuration"
+	appentity "github.com/kanbanos/platform/internal/application/entity"
+	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
+	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	appsearch "github.com/kanbanos/platform/internal/application/search"
+	apptag "github.com/kanbanos/platform/internal/application/tag"
+	apptask "github.com/kanbanos/platform/internal/application/task"
+	apptenant "github.com/kanbanos/platform/internal/application/tenant"
+	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
+	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/transport/http"
+	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
+	"github.com/kanbanos/platform/internal/transport/websocket"
+)
+
+// config carries runtime configuration (environment variables, PRD 4.1).
+type config struct {
+	HTTPAddr    string
+	DatabaseURL string
+	AuthSecret  string
+	MCPEnabled  bool
+	MCPAddr     string
+	LogLevel    string
+}
+
+func loadConfig() config {
+	cfg := config{
+		HTTPAddr:    envOr("HTTP_ADDR", ":8080"),
+		DatabaseURL: envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable"),
+		AuthSecret:  envOr("AUTH_SECRET", ""),
+		MCPEnabled:  envOr("MCP_HTTP_ENABLED", "false") == "true",
+		MCPAddr:     envOr("MCP_HTTP_ADDR", ":8081"),
+		LogLevel:    envOr("LOG_LEVEL", "info"),
+	}
+	if cfg.AuthSecret == "" {
+		fmt.Fprintln(os.Stderr, "AUTH_SECRET must be set (see .env.example)")
+		os.Exit(1)
+	}
+	return cfg
+}
+
+func main() {
+	cfg := loadConfig()
+	logger := newLogger(cfg.LogLevel)
+
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	store, err := postgres.New(ctx, cfg.DatabaseURL)
+	if err != nil {
+		logger.Error("database connection failed", "error", err)
+		os.Exit(1)
+	}
+	defer store.Close()
+	logger.Info("database connected")
+
+	// Repositories.
+	tenantRepo := postgres.NewTenantRepo(store)
+	identityRepo := postgres.NewIdentityRepo(store)
+	policyRepo := postgres.NewPolicyRepo(store)
+	configRepo := postgres.NewConfigRepo(store)
+	hierarchyRepo := postgres.NewHierarchyRepo(store)
+	workflowRepo := postgres.NewWorkflowRepo(store)
+	taskRepo := postgres.NewTaskRepo(store)
+	taskTypeRepo := postgres.NewTaskTypeRepo(store)
+	boardRepo := postgres.NewBoardRepo(store)
+	tagRepo := postgres.NewTagRepo(store)
+	entityRepo := postgres.NewEntityRepo(store)
+	agentRepo := postgres.NewAgentRepo(store)
+	automationRepo := postgres.NewAutomationRepo(store)
+	notificationRepo := postgres.NewNotificationRepo(store)
+	auditRepo := postgres.NewAuditRepo(store)
+
+	// Cross-cutting adapters.
+	auditService := appaudit.NewService(auditRepo)
+	events := postgres.NewOutboxPublisher(store)
+
+	// Services (explicit constructor injection).
+	tenantSvc := apptenant.NewService(tenantRepo)
+	identitySvc := appidentity.NewService(identityRepo)
+	policySvc := apppolicy.NewService(policyRepo)
+	configSvc := appconfig.NewService(configRepo)
+	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
+	workflowSvc := appworkflow.NewService(workflowRepo)
+	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
+	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store)
+	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc)
+	tagSvc := apptag.NewService(tagRepo)
+	entitySvc := appentity.NewService(entityRepo)
+	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events)
+	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
+	notificationSvc := appnotification.NewService(notificationRepo)
+	searchSvc := appsearch.NewService(searchAdapters{
+		tasks:    taskSvc,
+		entities: entitySvc,
+		nodes:    hierarchySvc,
+		boards:   boardSvc,
+	})
+
+	// Configuration publication hooks materialize published documents into
+	// engine runtime tables (PRD 8.2); validators are domain-specific (8.5).
+	wireConfigurationEngine(configSvc, hierarchySvc, workflowSvc, taskTypeSvc)
+
+	// Automation action executor: bridges declarative actions to services.
+	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
+	automationSvc = appautomation.NewService(automationRepo, executor)
+
+	// WebSocket hub with outbox replay.
+	hub := websocket.NewHub(logger, cfg.AuthSecret, identitySvc, store)
+
+	// HTTP server.
+	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret}, http.ServerDeps{
+		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
+		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc,
+		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
+		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
+	})
+
+	// MCP Streamable HTTP endpoint (PRD 19.2 remote deployments).
+	mcpSrv := mcpserver.NewServer(mcpserver.Deps{
+		Logger:     logger,
+		Secret:     cfg.AuthSecret,
+		Identities: identitySvc,
+		Tools: mcpserver.BuildTools(mcpserver.ToolDeps{
+			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
+			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
+			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+		}),
+		Resources: mcpserver.StaticResources(),
+		Prompts:   mcpserver.BuildPrompts(),
+		Recorder:  newMCPRecorder(store),
+		ToolsDeps: mcpserver.ToolDeps{
+			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
+			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
+			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+		},
+	})
+
+	mux := nethttp.NewServeMux()
+	mux.Handle("/", srv.Handler())
+	if cfg.MCPEnabled {
+		mcpMux := nethttp.NewServeMux()
+		mcpMux.Handle("/mcp", mcpSrv.StreamableHTTPHandler())
+		go func() {
+			logger.Info("mcp http listening", "addr", cfg.MCPAddr)
+			if err := nethttp.ListenAndServe(cfg.MCPAddr, mcpMux); err != nil {
+				logger.Error("mcp http server failed", "error", err)
+			}
+		}()
+	}
+
+	httpServer := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: mux}
+	go func() {
+		logger.Info("http listening", "addr", cfg.HTTPAddr)
+		if err := httpServer.ListenAndServe(); err != nil && err != nethttp.ErrServerClosed {
+			logger.Error("http server failed", "error", err)
+			os.Exit(1)
+		}
+	}()
+
+	<-ctx.Done()
+	logger.Info("shutting down")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func newLogger(level string) *slog.Logger {
+	var lv slog.Level
+	switch level {
+	case "debug":
+		lv = slog.LevelDebug
+	case "warn":
+		lv = slog.LevelWarn
+	case "error":
+		lv = slog.LevelError
+	default:
+		lv = slog.LevelInfo
+	}
+	return slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: lv}))
+}

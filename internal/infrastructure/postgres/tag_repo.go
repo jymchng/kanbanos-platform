@@ -1,0 +1,198 @@
+package postgres
+
+import (
+	"context"
+
+	dtag "github.com/kanbanos/platform/internal/domain/tag"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// TagRepo implements application/tag.Repository.
+type TagRepo struct {
+	store *Store
+}
+
+func NewTagRepo(store *Store) *TagRepo { return &TagRepo{store: store} }
+
+func (r *TagRepo) CreateCategory(ctx context.Context, c *dtag.Category) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO tag_categories (id, tenant_id, key, name, description, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6)`, c.ID, c.TenantID, c.Key, c.Name, c.Description, c.CreatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("tag category key already exists")
+	}
+	return wrapQuery(err, "create tag category")
+}
+
+func (r *TagRepo) ListCategories(ctx context.Context, tenantID string) ([]dtag.Category, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, key, name, description, created_at
+		FROM tag_categories WHERE tenant_id=$1 ORDER BY key`, tenantID)
+	if err != nil {
+		return nil, wrapQuery(err, "list tag categories")
+	}
+	defer rows.Close()
+	out := []dtag.Category{}
+	for rows.Next() {
+		var c dtag.Category
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.Key, &c.Name, &c.Description, &c.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "tag category row")
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+func (r *TagRepo) UpsertTag(ctx context.Context, t *dtag.Tag) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO tags (id, tenant_id, workspace_id, key, name, description, color, icon, category_key, parent_key, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		ON CONFLICT (tenant_id, key) DO UPDATE SET
+			name=EXCLUDED.name, description=EXCLUDED.description, color=EXCLUDED.color, icon=EXCLUDED.icon,
+			category_key=EXCLUDED.category_key, parent_key=EXCLUDED.parent_key`,
+		t.ID, t.TenantID, interfaceOrNil(t.WorkspaceID), t.Key, t.Name, t.Description, t.Color, t.Icon,
+		t.CategoryKey, t.ParentKey, t.CreatedAt)
+	return wrapQuery(err, "upsert tag")
+}
+
+func scanTag(row pgxRow) (*dtag.Tag, error) {
+	var t dtag.Tag
+	var workspaceID, parentKey *string
+	if err := row.Scan(&t.ID, &t.TenantID, &workspaceID, &t.Key, &t.Name, &t.Description, &t.Color, &t.Icon,
+		&t.CategoryKey, &parentKey, &t.CreatedAt); err != nil {
+		return nil, wrapQuery(err, "tag")
+	}
+	t.WorkspaceID = workspaceID
+	t.ParentKey = parentKey
+	return &t, nil
+}
+
+const tagCols = `id, tenant_id, workspace_id, key, name, description, color, icon, category_key, parent_key, created_at`
+
+func (r *TagRepo) GetTag(ctx context.Context, tenantID, key string) (*dtag.Tag, error) {
+	return scanTag(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+tagCols+` FROM tags WHERE tenant_id=$1 AND key=$2`, tenantID, key))
+}
+
+func (r *TagRepo) ListTags(ctx context.Context, tenantID string, categoryKey string, page pagination.PageRequest) ([]dtag.Tag, int64, error) {
+	db := r.store.db(ctx)
+	where := `tenant_id=$1`
+	args := []any{tenantID}
+	if categoryKey != "" {
+		args = append(args, categoryKey)
+		where += ` AND category_key=$` + itoaArg(len(args))
+	}
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tags WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count tags")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `SELECT `+tagCols+` FROM tags WHERE `+where+
+		` ORDER BY key LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list tags")
+	}
+	defer rows.Close()
+	var out []dtag.Tag
+	for rows.Next() {
+		t, err := scanTag(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *t)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *TagRepo) SearchTags(ctx context.Context, tenantID, query string, page pagination.PageRequest) ([]dtag.Tag, int64, error) {
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tags WHERE tenant_id=$1 AND (name ILIKE $2 OR key ILIKE $2)`,
+		tenantID, "%"+query+"%").Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count tag search")
+	}
+	rows, err := db.Query(ctx, `SELECT `+tagCols+` FROM tags
+		WHERE tenant_id=$1 AND (name ILIKE $2 OR key ILIKE $2)
+		ORDER BY key LIMIT $3 OFFSET $4`, tenantID, "%"+query+"%", page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "search tags")
+	}
+	defer rows.Close()
+	var out []dtag.Tag
+	for rows.Next() {
+		t, err := scanTag(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *t)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *TagRepo) Bind(ctx context.Context, b *dtag.Binding) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO tag_bindings (id, tenant_id, tag_key, target_type, target_id, created_by, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7)
+		ON CONFLICT (tag_key, target_type, target_id) DO NOTHING`,
+		b.ID, b.TenantID, b.TagKey, b.TargetType, b.TargetID, b.CreatedBy, b.CreatedAt)
+	return wrapQuery(err, "bind tag")
+}
+
+func (r *TagRepo) Unbind(ctx context.Context, tenantID, tagKey, targetType, targetID string) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+		DELETE FROM tag_bindings WHERE tenant_id=$1 AND tag_key=$2 AND target_type=$3 AND target_id=$4`,
+		tenantID, tagKey, targetType, targetID)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("tag binding")
+	}
+	return wrapQuery(err, "unbind tag")
+}
+
+func (r *TagRepo) ListBindingsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]dtag.Binding, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, tag_key, target_type, target_id, created_by, created_at
+		FROM tag_bindings WHERE tenant_id=$1 AND target_type=$2 AND target_id=$3 ORDER BY created_at`, tenantID, targetType, targetID)
+	if err != nil {
+		return nil, wrapQuery(err, "list bindings")
+	}
+	defer rows.Close()
+	out := []dtag.Binding{}
+	for rows.Next() {
+		var b dtag.Binding
+		if err := rows.Scan(&b.ID, &b.TenantID, &b.TagKey, &b.TargetType, &b.TargetID, &b.CreatedBy, &b.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "binding row")
+		}
+		out = append(out, b)
+	}
+	return out, rows.Err()
+}
+
+func (r *TagRepo) ListBindingsForTag(ctx context.Context, tenantID, tagKey string, page pagination.PageRequest) ([]dtag.Binding, int64, error) {
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tag_bindings WHERE tenant_id=$1 AND tag_key=$2`, tenantID, tagKey).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count bindings")
+	}
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, tag_key, target_type, target_id, created_by, created_at
+		FROM tag_bindings WHERE tenant_id=$1 AND tag_key=$2 ORDER BY created_at LIMIT $3 OFFSET $4`,
+		tenantID, tagKey, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list bindings for tag")
+	}
+	defer rows.Close()
+	var out []dtag.Binding
+	for rows.Next() {
+		var b dtag.Binding
+		if err := rows.Scan(&b.ID, &b.TenantID, &b.TagKey, &b.TargetType, &b.TargetID, &b.CreatedBy, &b.CreatedAt); err != nil {
+			return nil, 0, err
+		}
+		out = append(out, b)
+	}
+	return out, total, rows.Err()
+}

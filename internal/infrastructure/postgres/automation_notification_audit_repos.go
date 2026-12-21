@@ -1,0 +1,393 @@
+package postgres
+
+import (
+	"context"
+
+	"time"
+
+	appaudit "github.com/kanbanos/platform/internal/application/audit"
+	daudit "github.com/kanbanos/platform/internal/domain/audit"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// AutomationRepo implements application/automation.Repository.
+type AutomationRepo struct {
+	store *Store
+}
+
+func NewAutomationRepo(store *Store) *AutomationRepo { return &AutomationRepo{store: store} }
+
+func (r *AutomationRepo) CreateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO automation_definitions (id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		a.ID, a.TenantID, interfaceOrNil(a.WorkspaceID), a.Key, a.Name, a.Description, a.Enabled,
+		jsonOrObject(mustJSON(a.Trigger)), jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)),
+		jsonOrObject(mustJSON(a.Policy)), a.CreatedBy, a.CreatedAt, a.UpdatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("automation key already exists")
+	}
+	return wrapQuery(err, "create automation")
+}
+
+func scanAutomation(row pgxRow) (*dautomation.Definition, error) {
+	var a dautomation.Definition
+	var workspaceID *string
+	var trigger, conditions, actions, policy []byte
+	if err := row.Scan(&a.ID, &a.TenantID, &workspaceID, &a.Key, &a.Name, &a.Description, &a.Enabled,
+		&trigger, &conditions, &actions, &policy, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "automation definition")
+	}
+	a.WorkspaceID = workspaceID
+	_ = jsonUnmarshal(trigger, &a.Trigger)
+	_ = jsonUnmarshal(conditions, &a.Conditions)
+	_ = jsonUnmarshal(actions, &a.Actions)
+	_ = jsonUnmarshal(policy, &a.Policy)
+	return &a, nil
+}
+
+const autoCols = `id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at`
+
+func (r *AutomationRepo) GetDefinition(ctx context.Context, tenantID, automationID string) (*dautomation.Definition, error) {
+	return scanAutomation(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+autoCols+` FROM automation_definitions WHERE tenant_id=$1 AND id=$2`, tenantID, automationID))
+}
+
+func (r *AutomationRepo) GetDefinitionByKey(ctx context.Context, tenantID, key string) (*dautomation.Definition, error) {
+	return scanAutomation(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+autoCols+` FROM automation_definitions WHERE tenant_id=$1 AND key=$2`, tenantID, key))
+}
+
+func (r *AutomationRepo) ListDefinitions(ctx context.Context, tenantID string, page pagination.PageRequest) ([]dautomation.Definition, int64, error) {
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_definitions WHERE tenant_id=$1`, tenantID).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count automations")
+	}
+	rows, err := db.Query(ctx, `SELECT `+autoCols+` FROM automation_definitions WHERE tenant_id=$1
+		ORDER BY created_at LIMIT $2 OFFSET $3`, tenantID, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list automations")
+	}
+	defer rows.Close()
+	var out []dautomation.Definition
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *a)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *AutomationRepo) UpdateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+		UPDATE automation_definitions SET name=$3, description=$4, enabled=$5, trigger=$6, conditions=$7,
+			actions=$8, execution_policy=$9, updated_at=$10
+		WHERE tenant_id=$1 AND id=$2`,
+		a.TenantID, a.ID, a.Name, a.Description, a.Enabled, jsonOrObject(mustJSON(a.Trigger)),
+		jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)), jsonOrObject(mustJSON(a.Policy)), a.UpdatedAt)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("automation")
+	}
+	return wrapQuery(err, "update automation")
+}
+
+func (r *AutomationRepo) DeleteDefinition(ctx context.Context, tenantID, automationID string) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `DELETE FROM automation_definitions WHERE tenant_id=$1 AND id=$2`, tenantID, automationID)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("automation")
+	}
+	return wrapQuery(err, "delete automation")
+}
+
+func (r *AutomationRepo) ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error) {
+	rows, err := r.store.db(ctx).Query(ctx,
+		`SELECT `+autoCols+` FROM automation_definitions WHERE tenant_id=$1 AND enabled=TRUE`, tenantID)
+	if err != nil {
+		return nil, wrapQuery(err, "list enabled automations")
+	}
+	defer rows.Close()
+	out := []dautomation.Definition{}
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
+}
+
+func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.Status, run.ActionsRun, run.Error,
+		run.StartedAt, timePtr(run.FinishedAt))
+	return wrapQuery(err, "create automation run")
+}
+
+func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+		UPDATE automation_runs SET status=$3, actions_run=$4, error=$5, finished_at=$6
+		WHERE tenant_id=$1 AND id=$2`,
+		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error, timePtr(run.FinishedAt))
+	if ct.RowsAffected() == 0 {
+		return errNotFound("automation run")
+	}
+	return wrapQuery(err, "finish automation run")
+}
+
+func (r *AutomationRepo) CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error) {
+	var n int
+	err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT count(*) FROM automation_runs WHERE automation_id=$1 AND started_at >= $2`, automationID, since).Scan(&n)
+	return n, wrapQuery(err, "count automation runs")
+}
+
+func (r *AutomationRepo) ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND automation_id=$2`, tenantID, automationID).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count automation runs")
+	}
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at
+		FROM automation_runs WHERE tenant_id=$1 AND automation_id=$2
+		ORDER BY started_at DESC LIMIT $3 OFFSET $4`, tenantID, automationID, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list automation runs")
+	}
+	defer rows.Close()
+	var out []dautomation.Run
+	for rows.Next() {
+		var run dautomation.Run
+		var finishedAt *time.Time
+		if err := rows.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.Status,
+			&run.ActionsRun, &run.Error, &run.StartedAt, &finishedAt); err != nil {
+			return nil, 0, wrapQuery(err, "automation run row")
+		}
+		run.FinishedAt = finishedAt
+		out = append(out, run)
+	}
+	return out, total, rows.Err()
+}
+
+// NotificationRepo implements application/notification.Repository.
+type NotificationRepo struct {
+	store *Store
+}
+
+func NewNotificationRepo(store *Store) *NotificationRepo { return &NotificationRepo{store: store} }
+
+func (r *NotificationRepo) CreateNotification(ctx context.Context, n *dnotification.Notification) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO notifications (id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		n.ID, n.TenantID, n.RecipientID, n.Channel, n.Type, n.Title, n.Body, n.ResourceType, n.ResourceID, n.Read, n.CreatedAt)
+	return wrapQuery(err, "create notification")
+}
+
+func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, recipientID string, unreadOnly bool, page pagination.PageRequest) ([]dnotification.Notification, int64, error) {
+	db := r.store.db(ctx)
+	where := `tenant_id=$1 AND recipient_id=$2`
+	args := []any{tenantID, recipientID}
+	if unreadOnly {
+		where += ` AND read=FALSE`
+	}
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count notifications")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, read_at, created_at
+		FROM notifications WHERE `+where+` ORDER BY created_at DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list notifications")
+	}
+	defer rows.Close()
+	var out []dnotification.Notification
+	for rows.Next() {
+		var n dnotification.Notification
+		var readAt *time.Time
+		if err := rows.Scan(&n.ID, &n.TenantID, &n.RecipientID, &n.Channel, &n.Type, &n.Title, &n.Body,
+			&n.ResourceType, &n.ResourceID, &n.Read, &readAt, &n.CreatedAt); err != nil {
+			return nil, 0, wrapQuery(err, "notification row")
+		}
+		n.ReadAt = readAt
+		out = append(out, n)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *NotificationRepo) MarkRead(ctx context.Context, tenantID, notificationID string, at time.Time) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, notificationID, at)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("notification")
+	}
+	return wrapQuery(err, "mark notification read")
+}
+
+func (r *NotificationRepo) UpsertRule(ctx context.Context, rule *dnotification.Rule) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO notification_rules (id, tenant_id, owner_id, event_types, channels, enabled, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (id) DO NOTHING`,
+		rule.ID, rule.TenantID, rule.OwnerID, jsonArray(mustJSON(rule.EventTypes)),
+		jsonArray(mustJSON(rule.Channels)), rule.Enabled, rule.CreatedAt, rule.UpdatedAt)
+	return wrapQuery(err, "upsert notification rule")
+}
+
+func (r *NotificationRepo) DeleteRule(ctx context.Context, tenantID, ruleID string) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `DELETE FROM notification_rules WHERE tenant_id=$1 AND id=$2`, tenantID, ruleID)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("notification rule")
+	}
+	return wrapQuery(err, "delete notification rule")
+}
+
+func (r *NotificationRepo) ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, owner_id, event_types, channels, enabled, created_at, updated_at
+		FROM notification_rules WHERE tenant_id=$1 AND owner_id=$2 ORDER BY created_at`, tenantID, ownerID)
+	if err != nil {
+		return nil, wrapQuery(err, "list notification rules")
+	}
+	defer rows.Close()
+	out := []dnotification.Rule{}
+	for rows.Next() {
+		var rule dnotification.Rule
+		var eventTypes, channels []byte
+		if err := rows.Scan(&rule.ID, &rule.TenantID, &rule.OwnerID, &eventTypes, &channels, &rule.Enabled, &rule.CreatedAt, &rule.UpdatedAt); err != nil {
+			return nil, wrapQuery(err, "notification rule row")
+		}
+		rule.EventTypes = scanStrings(eventTypes)
+		_ = jsonUnmarshal(channels, &rule.Channels)
+		out = append(out, rule)
+	}
+	return out, rows.Err()
+}
+
+func (r *NotificationRepo) UpsertWebhook(ctx context.Context, w *dnotification.WebhookEndpoint) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO webhook_endpoints (id, tenant_id, url, secret_hash, events, active, created_at, updated_at)
+		VALUES ($1,$2,$3,'',$4,$5,$6,$7)`,
+		w.ID, w.TenantID, w.URL, jsonArray(mustJSON(w.Events)), w.Active, w.CreatedAt, w.UpdatedAt)
+	return wrapQuery(err, "upsert webhook")
+}
+
+func (r *NotificationRepo) DeleteWebhook(ctx context.Context, tenantID, webhookID string) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `DELETE FROM webhook_endpoints WHERE tenant_id=$1 AND id=$2`, tenantID, webhookID)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("webhook")
+	}
+	return wrapQuery(err, "delete webhook")
+}
+
+func (r *NotificationRepo) ListWebhooks(ctx context.Context, tenantID string) ([]dnotification.WebhookEndpoint, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, url, events, active, created_at, updated_at
+		FROM webhook_endpoints WHERE tenant_id=$1 ORDER BY created_at`, tenantID)
+	if err != nil {
+		return nil, wrapQuery(err, "list webhooks")
+	}
+	defer rows.Close()
+	out := []dnotification.WebhookEndpoint{}
+	for rows.Next() {
+		var w dnotification.WebhookEndpoint
+		var events []byte
+		if err := rows.Scan(&w.ID, &w.TenantID, &w.URL, &events, &w.Active, &w.CreatedAt, &w.UpdatedAt); err != nil {
+			return nil, wrapQuery(err, "webhook row")
+		}
+		w.Events = scanStrings(events)
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// AuditRepo implements application/audit.Repository (append-only).
+type AuditRepo struct {
+	store *Store
+}
+
+func NewAuditRepo(store *Store) *AuditRepo { return &AuditRepo{store: store} }
+
+func (r *AuditRepo) Append(ctx context.Context, e *daudit.Event) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+		INSERT INTO audit_events (id, tenant_id, workspace_id, actor_type, actor_id, action, resource_type, resource_id, before, after, correlation_id, source, ip, at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		e.ID, e.TenantID, interfaceOrNil(e.WorkspaceID), e.ActorType, e.ActorID, e.Action, e.ResourceType, e.ResourceID,
+		jsonOrObject(e.Before), jsonOrObject(e.After), e.CorrelationID, e.Source, e.IP, e.At)
+	return wrapQuery(err, "append audit event")
+}
+
+func (r *AuditRepo) List(ctx context.Context, tenantID string, f appaudit.Filter, page pagination.PageRequest) ([]daudit.Event, int64, error) {
+	db := r.store.db(ctx)
+	where := `tenant_id=$1`
+	args := []any{tenantID}
+	if f.ActorID != "" {
+		args = append(args, f.ActorID)
+		where += ` AND actor_id=$` + itoaArg(len(args))
+	}
+	if f.ResourceType != "" {
+		args = append(args, f.ResourceType)
+		where += ` AND resource_type=$` + itoaArg(len(args))
+	}
+	if f.ResourceID != "" {
+		args = append(args, f.ResourceID)
+		where += ` AND resource_id=$` + itoaArg(len(args))
+	}
+	if f.Action != "" {
+		args = append(args, f.Action)
+		where += ` AND action=$` + itoaArg(len(args))
+	}
+	if f.Source != "" {
+		args = append(args, f.Source)
+		where += ` AND source=$` + itoaArg(len(args))
+	}
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count audit events")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, workspace_id, actor_type, actor_id, action, resource_type, resource_id, before, after, correlation_id, source, ip, at
+		FROM audit_events WHERE `+where+` ORDER BY at DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list audit events")
+	}
+	defer rows.Close()
+	var out []daudit.Event
+	for rows.Next() {
+		var e daudit.Event
+		var workspaceID *string
+		var before, after []byte
+		if err := rows.Scan(&e.ID, &e.TenantID, &workspaceID, &e.ActorType, &e.ActorID, &e.Action,
+			&e.ResourceType, &e.ResourceID, &before, &after, &e.CorrelationID, &e.Source, &e.IP, &e.At); err != nil {
+			return nil, 0, wrapQuery(err, "audit event row")
+		}
+		e.WorkspaceID = workspaceID
+		e.Before = rawOrNull(before)
+		e.After = rawOrNull(after)
+		out = append(out, e)
+	}
+	return out, total, rows.Err()
+}

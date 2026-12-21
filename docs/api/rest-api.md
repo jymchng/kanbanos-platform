@@ -1,0 +1,295 @@
+# REST API Reference
+
+Base path: `/api/v1`. All responses are enveloped:
+
+```json
+{"data": ..., "meta": {...}}
+```
+
+Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
+`not_found | unauthorized | forbidden | validation_failed | conflict |
+invalid_transition | configuration_invalid | tenant_mismatch |
+concurrency_conflict | rate_limited | internal_error`.
+
+Authentication: `Authorization: Bearer <jwt>` on every endpoint except
+`GET /health` and `POST /auth/login` (see
+[authentication](authentication.md)). Optional `X-Workspace-ID` header adds
+workspace context. List endpoints accept `page`/`page_size` (defaults:
+`DEFAULT_PAGE_SIZE=50`, max `MAX_PAGE_SIZE=200`) and return
+`meta: {page, page_size, total}`.
+
+## Auth and self
+
+### POST /auth/login (public)
+
+```bash
+curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"tenant_slug":"acme","username":"alice","password":"password123"}'
+```
+
+```json
+{"data": {"token": "<jwt>", "identity": {"id": "a1000000-...", "type": "human",
+ "username": "alice", "display_name": "Alice Admin", "tenant_id": "a0000000-...",
+ "tenant_slug": "acme"}}, "meta": {}}
+```
+
+Tokens are valid 24h and bound to the active password credential (`jti`).
+
+### GET /me
+
+Returns the authenticated identity (identity resolved from the JWT).
+
+### GET /health (public)
+
+Liveness probe.
+
+## Tenants and workspaces
+
+```
+GET|POST /tenants            GET|PUT /tenants/{id}
+GET|POST /workspaces         GET /workspaces/{id}
+```
+
+Tenant shape: `{id, name, slug, description, status, config}` -- `config`
+carries the terminology map/locale. Workspace: `{id, tenant_id, name, slug,
+description}`.
+
+## Identities, credentials, memberships
+
+```
+GET|POST /identities?type=&q=     GET|PUT /identities/{id}
+POST /identities/{id}/credentials {type: api_key|agent_token, name, ttl_hours}
+GET  /identities/{id}/credentials
+DELETE /credentials/{id}          (revocation)
+GET|POST /memberships             DELETE /memberships/{id}
+```
+
+Identity: `{id, tenant_id, type: human|agent|service_account, username,
+display_name, email, avatar_url, description, status, metadata}`.
+
+Credential creation returns the plaintext secret **exactly once**:
+
+```json
+{"data": {"credential": {"id": "c1...", "type": "agent_token", "prefix": "ak_...",
+          "status": "active", ...}, "secret": "<shown once, stored hashed>"}}
+```
+
+Note: the stored secret is a PBKDF2 hash of the returned value; the
+transports authenticate with JWTs whose `jti` references this credential --
+see [authentication](authentication.md) for how the pieces fit.
+
+Membership: `{id, workspace_id, identity_id, resource_type:
+tenant|workspace|hierarchy_node|board, resource_id, role_keys[]}`.
+
+## Configuration engine
+
+```
+GET|POST /configurations?domain=&workspace_id=
+GET      /configurations/{id}
+PUT      /configurations/{id}/draft     {document, change_summary}
+POST     /configurations/{id}/publish   {change_summary}
+GET      /configurations/{id}/versions | /versions/{version}
+GET      /configurations/{id}/effective | /validate
+GET      /configurations/{id}/diff?from=&to=
+POST     /configurations/import
+GET      /configurations/export?domain=
+```
+
+Validation failures return `configuration_invalid` with `details.issues` =
+`[{path, code, message}]`. Domains: `hierarchy_schema | entity_type |
+board_type | workflow | task_type | automation | policy | naming | template |
+view`. See [configuration engine](../architecture/configuration-engine.md).
+
+## Hierarchy engine
+
+```
+GET  /hierarchy-schemas/{schemaID}/node-types | /rules
+GET  /hierarchy/search?workspace_id=&q=
+POST /hierarchy-nodes            {workspace_id, schema_id, node_type_key,
+                                  parent_id, name, description, metadata}
+GET|PUT|DELETE /hierarchy-nodes/{id}
+POST /hierarchy-nodes/{id}/move        {new_parent_id, position}
+POST /hierarchy-nodes/{id}/restore
+GET  /hierarchy-nodes/{id}/children|ancestors|descendants|relationships
+POST /hierarchy-node-relationships     {from_node_id, to_node_id, rel_type, metadata}
+```
+
+Node shape: `{id, node_type_key, parent_id, name, metadata, path, depth,
+position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
+`move` reparents with subtree path rewrite (cycle-safe).
+
+## Boards and views
+
+```
+GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
+GET /boards/{id}/snapshot
+GET|POST /views                     DELETE /views/{id}
+```
+
+Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
+owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
+collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
+allowed_views, card_fields}`.
+
+Snapshot:
+
+```json
+{"data": {"definition": {...},
+  "columns": [{"column": {"key": "in_progress", "wip_limit": 4},
+               "cards": [{"id": "...", "number": 42, "title": "...",
+                          "type_key": "bug", "state_key": "implementation",
+                          "priority": "high", "assignee_ids": [...],
+                          "agent_id": null, "tags": ["go"],
+                          "due_date": "...", "fields": {"pr_url": "..."},
+                          "position": 1.0, "version": 7}],
+               "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
+  "total": 9}}
+```
+
+## Workflows and task types
+
+```
+GET /workflows                  GET /workflows/{key}
+GET /tasks/{id}/transitions     GET /tasks/{id}/history
+GET|POST /task-types
+```
+
+Workflow definition document shape: see
+[workflow engine](../architecture/workflow-engine.md). Task types carry
+`workflow_key`, `required_capabilities`, `attribute_schema`.
+
+## Tasks
+
+```
+GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
+         assignee=&tag=&q=&unassigned=&due_before=&due_after=
+POST /tasks   {workspace_id, type_key, title, description, priority,
+               assignee_ids, node_id, board_id, attributes, due_date}
+GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
+POST /tasks/{id}/transitions    {transition_key, note}
+GET|POST /tasks/{id}/comments
+GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
+GET|POST /tasks/{id}/attachments       (metadata only)
+```
+
+Task shape: `{id, tenant_id, workspace_id, number, type_key, title,
+description, workflow_key, workflow_version, state_key, priority,
+assignee_ids[], reporter_id, creator_id, board_id, node_id, parent_id,
+start_date, due_date, estimate_minutes, actual_minutes, attributes{}, tags[],
+version, created_at, updated_at, archived_at}`.
+
+**Optimistic concurrency**: every `PUT` must pass the `version` you read as
+`expected_version`; stale writes fail:
+
+```json
+{"data": {"error": {"code": "concurrency_conflict",
+  "message": "task was modified by another actor",
+  "details": {"current_version": 7, "expected_version": 5}}}}
+```
+
+**Guarded transition** -- attempt without the guard field:
+
+```bash
+curl -s -X POST .../api/v1/tasks/d1000000-.../transitions \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"transition_key":"submit_review"}'
+```
+
+```json
+{"data": {"error": {"code": "invalid_transition",
+  "message": "guard failed on transition submit_review",
+  "details": {"failures": ["required field pr_url is missing"]}}}}
+```
+
+Set `attributes.pr_url` and the same call succeeds, returning the updated
+task (state `review`) and appending history.
+
+Relationship types: `parent_child, blocks, depends_on, related_to,
+duplicates, implements, tests, references`. Comments: `{body, internal,
+mentions[]}`.
+
+## Tags
+
+```
+GET|POST /tag-categories
+GET|POST /tags?q=&category=
+POST /tags/bind   {tag_key, target_type, target_id}
+POST /tags/unbind {tag_key, target_type, target_id}
+GET  /tags/for-target?target_type=&target_id=
+```
+
+## Entities
+
+```
+GET|POST /entity-types
+GET|POST /entities?workspace_id=&type=&q=&node_id=
+GET|PUT|DELETE /entities/{id}
+GET /entities/{id}/relationships    POST /entity-relationships
+```
+
+Entity types define attribute schemas (23 attribute types; `formula` is
+accepted but not evaluated). Attribute definition shape: `{key, label, type,
+required, default_value, validation, options[], placeholder, description,
+section, searchable, filterable, sortable, groupable, read_only,
+sensitivity}`.
+
+## Agents (admin) and agent API
+
+Admin:
+
+```
+GET|POST /agents       GET|PUT /agents/{id}      GET /agent/capabilities
+```
+
+Agent profile: `{id, provider, model, runtime, capabilities[],
+supported_tools[], endpoint, status, max_concurrent_tasks,
+max_concurrent_executions, max_active_delegations, active_tasks, metadata}`.
+
+Agent API (identity from token; agents call these themselves):
+
+```
+GET  /agent/me
+GET  /agent/tasks?workspace_id=&include_assigned=
+POST /agent/tasks/{id}/claim    {expected_version}   -> {task, execution}
+POST /agent/tasks/{id}/release  {expected_version}
+POST /agent/tasks/{id}/complete {note}
+POST /agent/tasks/{id}/comments {body}
+GET  /agent/tasks/{id}/transitions
+POST /agent/tasks/{id}/delegate {delegate_agent_id, note}
+GET  /agent/executions?agent_id=&task_id=
+POST /agent/executions/{id}/progress {log}
+POST /agent/executions/{id}/complete {output_refs, token_usage, cost_info}
+POST /agent/executions/{id}/fail    {error}
+```
+
+A race-lost claim returns `concurrency_conflict` (another actor claimed the
+task first); capability/limit violations return `forbidden`.
+
+## Automations, notifications, audit, search
+
+```
+GET|POST /automations            GET|PUT|DELETE /automations/{id}
+GET      /automations/{id}/runs
+GET      /notifications?unread=  POST /notifications/{id}/read
+GET|POST /notification-rules
+GET      /activity?actor_id=&resource_type=&resource_id=&action=
+GET      /roles                  GET /policies/rules
+GET      /search?q=&workspace_id=
+```
+
+Automation shape: `{key, name, enabled, trigger:{type, config},
+conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,
+op, value, children}], actions:[{type, config}], execution_policy:{
+max_runs_per_hour, debounce, stop_on_action_error}}`.
+
+Audit event: `{actor_type: human|agent|service_account|system, actor_id,
+action, resource_type, resource_id, before, after, correlation_id,
+source: rest|mcp|websocket|worker, ip, at}`.
+
+## WebSocket
+
+`GET /api/v1/ws?token=<jwt>`. Client messages: `subscribe {types, ids}`,
+`unsubscribe`, `replay {replay:{since_seq}}`, `ping`. Server pushes
+`{type:"event", seq, event}` and `{type:"notification", payload}`. Event
+types: see [event architecture](../architecture/event-architecture.md).

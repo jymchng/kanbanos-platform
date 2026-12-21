@@ -1,0 +1,144 @@
+// Package automation implements the declarative automation engine (PRD 22).
+// Automations are auditable, permission-aware, rate-limited, and protected
+// against infinite loops. Arbitrary code execution is not supported
+// (anti-pattern 34.8).
+package automation
+
+import (
+	"encoding/json"
+	"time"
+)
+
+// TriggerType enumerates supported event/schedule triggers (PRD 22.2).
+type TriggerType string
+
+const (
+	TriggerEntityCreated      TriggerType = "entity_created"
+	TriggerEntityUpdated      TriggerType = "entity_updated"
+	TriggerEntityArchived     TriggerType = "entity_archived"
+	TriggerTaskAssigned       TriggerType = "task_assigned"
+	TriggerWorkflowTransition TriggerType = "workflow_transition"
+	TriggerDueDateApproaching TriggerType = "due_date_approaching"
+	TriggerDueDateExceeded    TriggerType = "due_date_exceeded"
+	TriggerWIPLimitExceeded   TriggerType = "wip_limit_exceeded"
+	TriggerAgentExecStarted   TriggerType = "agent_execution_started"
+	TriggerAgentExecCompleted TriggerType = "agent_execution_completed"
+	TriggerAgentExecFailed    TriggerType = "agent_execution_failed"
+	TriggerScheduled          TriggerType = "scheduled"
+	TriggerWebhookReceived    TriggerType = "webhook_received"
+)
+
+func (t TriggerType) Valid() bool {
+	switch t {
+	case TriggerEntityCreated, TriggerEntityUpdated, TriggerEntityArchived,
+		TriggerTaskAssigned, TriggerWorkflowTransition, TriggerDueDateApproaching,
+		TriggerDueDateExceeded, TriggerWIPLimitExceeded, TriggerAgentExecStarted,
+		TriggerAgentExecCompleted, TriggerAgentExecFailed, TriggerScheduled,
+		TriggerWebhookReceived:
+		return true
+	}
+	return false
+}
+
+// TriggerSpec selects when an automation fires.
+type TriggerSpec struct {
+	Type   TriggerType     `json:"type"`
+	Config json.RawMessage `json:"config,omitempty"`
+}
+
+// ConditionOp enumerates field comparison operators.
+type ConditionOp string
+
+const (
+	OpEquals      ConditionOp = "equals"
+	OpNotEquals   ConditionOp = "not_equals"
+	OpGreaterThan ConditionOp = "greater_than"
+	OpLessThan    ConditionOp = "less_than"
+	OpContains    ConditionOp = "contains"
+	OpEmpty       ConditionOp = "empty"
+	OpNotEmpty    ConditionOp = "not_empty"
+	OpIn          ConditionOp = "in"
+)
+
+// Condition is a declarative condition; groups support nested AND/OR (PRD 22.3).
+type Condition struct {
+	Type     string          `json:"type"` // "field" | "tag_present" | "assignee_is" | "state_in" | "and" | "or" | "not"
+	Field    string          `json:"field,omitempty"`
+	Op       ConditionOp     `json:"op,omitempty"`
+	Value    json.RawMessage `json:"value,omitempty"`
+	Children []Condition     `json:"children,omitempty"`
+}
+
+// ActionType enumerates declarative actions (PRD 22.4).
+type ActionType string
+
+const (
+	ActionUpdateEntity     ActionType = "update_entity"
+	ActionChangeState      ActionType = "change_status"
+	ActionAssignUser       ActionType = "assign_user"
+	ActionAssignAgent      ActionType = "assign_agent"
+	ActionAddTag           ActionType = "add_tag"
+	ActionRemoveTag        ActionType = "remove_tag"
+	ActionCreateTask       ActionType = "create_task"
+	ActionCreateComment    ActionType = "create_comment"
+	ActionSendNotification ActionType = "send_notification"
+	ActionTriggerWebhook   ActionType = "trigger_webhook"
+	ActionStartAgentExec   ActionType = "start_agent_execution"
+	ActionRequestApproval  ActionType = "request_approval"
+	ActionMoveEntity       ActionType = "move_entity"
+)
+
+func (a ActionType) Valid() bool {
+	switch a {
+	case ActionUpdateEntity, ActionChangeState, ActionAssignUser, ActionAssignAgent,
+		ActionAddTag, ActionRemoveTag, ActionCreateTask, ActionCreateComment,
+		ActionSendNotification, ActionTriggerWebhook, ActionStartAgentExec,
+		ActionRequestApproval, ActionMoveEntity:
+		return true
+	}
+	return false
+}
+
+// Action is one declarative side effect.
+type Action struct {
+	Type   ActionType      `json:"type"`
+	Config json.RawMessage `json:"config,omitempty"`
+}
+
+// ExecutionPolicy guards automation execution.
+type ExecutionPolicy struct {
+	MaxRunsPerHour    int    `json:"max_runs_per_hour,omitempty"`
+	Debounce          string `json:"debounce,omitempty"`
+	StopOnActionError bool   `json:"stop_on_action_error"`
+}
+
+// Definition is an automation rule (PRD 22.1).
+type Definition struct {
+	ID          string          `json:"id"`
+	TenantID    string          `json:"tenant_id"`
+	WorkspaceID *string         `json:"workspace_id,omitempty"`
+	Key         string          `json:"key"`
+	Name        string          `json:"name"`
+	Description string          `json:"description,omitempty"`
+	Enabled     bool            `json:"enabled"`
+	Trigger     TriggerSpec     `json:"trigger"`
+	Conditions  []Condition     `json:"conditions,omitempty"`
+	Actions     []Action        `json:"actions"`
+	Policy      ExecutionPolicy `json:"execution_policy,omitempty"`
+	CreatedBy   string          `json:"created_by"`
+	CreatedAt   time.Time       `json:"created_at"`
+	UpdatedAt   time.Time       `json:"updated_at"`
+}
+
+// Run is one execution of an automation (auditable, PRD 22.5).
+type Run struct {
+	ID           string     `json:"id"`
+	TenantID     string     `json:"tenant_id"`
+	AutomationID string     `json:"automation_id"`
+	TriggerEvent string     `json:"trigger_event"`
+	Status       string     `json:"status"` // running | completed | failed | skipped
+	ActionsRun   int        `json:"actions_run"`
+	Error        string     `json:"error,omitempty"`
+	StartedAt    time.Time  `json:"started_at"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+}

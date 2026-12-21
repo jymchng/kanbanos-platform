@@ -1,0 +1,305 @@
+package http
+
+import (
+	"encoding/json"
+	"log/slog"
+	"net/http"
+
+	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appaudit "github.com/kanbanos/platform/internal/application/audit"
+	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	appboard "github.com/kanbanos/platform/internal/application/board"
+	appconfig "github.com/kanbanos/platform/internal/application/configuration"
+	appentity "github.com/kanbanos/platform/internal/application/entity"
+	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
+	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	appsearch "github.com/kanbanos/platform/internal/application/search"
+	apptag "github.com/kanbanos/platform/internal/application/tag"
+	apptask "github.com/kanbanos/platform/internal/application/task"
+	apptenant "github.com/kanbanos/platform/internal/application/tenant"
+	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
+	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/transport/websocket"
+)
+
+// Config carries transport settings.
+type Config struct {
+	AuthSecret string
+}
+
+// Server is the REST transport adapter. It holds application services
+// composed by the composition root; handlers delegate to them exclusively
+// (anti-pattern 34.11: no transport-layer business logic).
+type Server struct {
+	config        Config
+	logger        *slog.Logger
+	tenants       *apptenant.Service
+	identities    *appidentity.Service
+	configs       *appconfig.Service
+	hierarchy     *apphierarchy.Service
+	workflows     *appworkflow.Service
+	taskTypes     *apptask.TaskTypeService
+	tasks         *apptask.Service
+	boards        *appboard.Service
+	tags          *apptag.Service
+	entities      *appentity.Service
+	agents        *appagent.Service
+	automations   *appautomation.Service
+	notifications *appnotification.Service
+	audit         *appaudit.Service
+	search        *appsearch.Service
+	policies      *apppolicy.Service
+	store         *postgres.Store
+	hub           *websocket.Hub
+}
+
+// ServerDeps is the injected dependency set.
+type ServerDeps struct {
+	Logger        *slog.Logger
+	Tenants       *apptenant.Service
+	Identities    *appidentity.Service
+	Configs       *appconfig.Service
+	Hierarchy     *apphierarchy.Service
+	Workflows     *appworkflow.Service
+	TaskTypes     *apptask.TaskTypeService
+	Tasks         *apptask.Service
+	Boards        *appboard.Service
+	Tags          *apptag.Service
+	Entities      *appentity.Service
+	Agents        *appagent.Service
+	Automations   *appautomation.Service
+	Notifications *appnotification.Service
+	Audit         *appaudit.Service
+	Search        *appsearch.Service
+	Policies      *apppolicy.Service
+	Store         *postgres.Store
+	Hub           *websocket.Hub
+}
+
+func NewServer(config Config, deps ServerDeps) *Server {
+	return &Server{
+		config: config, logger: deps.Logger,
+		tenants: deps.Tenants, identities: deps.Identities, configs: deps.Configs,
+		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
+		tasks: deps.Tasks, boards: deps.Boards, tags: deps.Tags, entities: deps.Entities,
+		agents: deps.Agents, automations: deps.Automations, notifications: deps.Notifications,
+		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
+		store: deps.Store, hub: deps.Hub,
+	}
+}
+
+// Handler builds the fully-wired HTTP handler chain.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+
+	// Health (public).
+	mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+
+	// Authentication (public).
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+
+	// Authenticated API routes (mounted with prefix stripping so route
+	// patterns are relative to /api/v1).
+	api := http.NewServeMux()
+
+	// Tenants and workspaces.
+	api.HandleFunc("GET /tenants", s.handleListTenants)
+	api.HandleFunc("POST /tenants", s.handleCreateTenant)
+	api.HandleFunc("GET /tenants/{id}", s.handleGetTenant)
+	api.HandleFunc("PUT /tenants/{id}", s.handleUpdateTenant)
+	api.HandleFunc("GET /workspaces", s.handleListWorkspaces)
+	api.HandleFunc("POST /workspaces", s.handleCreateWorkspace)
+	api.HandleFunc("GET /workspaces/{id}", s.handleGetWorkspace)
+
+	// Me.
+	api.HandleFunc("GET /me", s.handleMe)
+
+	// Identities and memberships.
+	api.HandleFunc("GET /identities", s.handleListIdentities)
+	api.HandleFunc("POST /identities", s.handleCreateIdentity)
+	api.HandleFunc("GET /identities/{id}", s.handleGetIdentity)
+	api.HandleFunc("PUT /identities/{id}", s.handleUpdateIdentity)
+	api.HandleFunc("POST /identities/{id}/credentials", s.handleCreateCredential)
+	api.HandleFunc("GET /identities/{id}/credentials", s.handleListCredentials)
+	api.HandleFunc("DELETE /credentials/{id}", s.handleRevokeCredential)
+	api.HandleFunc("GET /memberships", s.handleListMemberships)
+	api.HandleFunc("POST /memberships", s.handleGrantMembership)
+	api.HandleFunc("DELETE /memberships/{id}", s.handleRevokeMembership)
+
+	// Configuration engine.
+	api.HandleFunc("GET /configurations", s.handleListConfigurations)
+	api.HandleFunc("POST /configurations", s.handleCreateConfiguration)
+	api.HandleFunc("GET /configurations/{id}", s.handleGetConfiguration)
+	api.HandleFunc("PUT /configurations/{id}/draft", s.handleUpdateDraft)
+	api.HandleFunc("POST /configurations/{id}/publish", s.handlePublishConfiguration)
+	api.HandleFunc("GET /configurations/{id}/versions", s.handleListConfigurationVersions)
+	api.HandleFunc("GET /configurations/{id}/versions/{version}", s.handleGetConfigurationVersion)
+	api.HandleFunc("GET /configurations/{id}/effective", s.handleEffectiveConfiguration)
+	api.HandleFunc("GET /configurations/{id}/validate", s.handleValidateConfiguration)
+	api.HandleFunc("GET /configurations/{id}/diff", s.handleDiffConfiguration)
+	api.HandleFunc("POST /configurations/import", s.handleImportConfigurations)
+	api.HandleFunc("GET /configurations/export", s.handleExportConfigurations)
+
+	// Hierarchy engine.
+	api.HandleFunc("GET /hierarchy-schemas/{schemaID}/node-types", s.handleListNodeTypes)
+	api.HandleFunc("GET /hierarchy-schemas/{schemaID}/rules", s.handleListRelationshipRules)
+	api.HandleFunc("GET /hierarchy/search", s.handleSearchNodes)
+	api.HandleFunc("POST /hierarchy-nodes", s.handleCreateNode)
+	api.HandleFunc("GET /hierarchy-nodes/{id}", s.handleGetNode)
+	api.HandleFunc("PUT /hierarchy-nodes/{id}", s.handleUpdateNode)
+	api.HandleFunc("DELETE /hierarchy-nodes/{id}", s.handleArchiveNode)
+	api.HandleFunc("POST /hierarchy-nodes/{id}/restore", s.handleRestoreNode)
+	api.HandleFunc("POST /hierarchy-nodes/{id}/move", s.handleMoveNode)
+	api.HandleFunc("GET /hierarchy-nodes/{id}/children", s.handleNodeChildren)
+	api.HandleFunc("GET /hierarchy-nodes/{id}/ancestors", s.handleNodeAncestors)
+	api.HandleFunc("GET /hierarchy-nodes/{id}/descendants", s.handleNodeDescendants)
+	api.HandleFunc("GET /hierarchy-nodes/{id}/relationships", s.handleNodeRelationships)
+	api.HandleFunc("POST /hierarchy-node-relationships", s.handleCreateNodeRelationship)
+
+	// Boards.
+	api.HandleFunc("GET /boards", s.handleListBoards)
+	api.HandleFunc("POST /boards", s.handleCreateBoard)
+	api.HandleFunc("GET /boards/{id}", s.handleGetBoard)
+	api.HandleFunc("PUT /boards/{id}", s.handleUpdateBoard)
+	api.HandleFunc("DELETE /boards/{id}", s.handleArchiveBoard)
+	api.HandleFunc("GET /boards/{id}/snapshot", s.handleBoardSnapshot)
+	api.HandleFunc("GET /views", s.handleListViews)
+	api.HandleFunc("POST /views", s.handleSaveView)
+	api.HandleFunc("DELETE /views/{id}", s.handleDeleteView)
+
+	// Workflows.
+	api.HandleFunc("GET /workflows", s.handleListWorkflows)
+	api.HandleFunc("GET /workflows/{key}", s.handleGetWorkflow)
+	api.HandleFunc("GET /tasks/{id}/transitions", s.handleTaskTransitions)
+	api.HandleFunc("GET /tasks/{id}/history", s.handleTaskHistory)
+
+	// Task types and tasks.
+	api.HandleFunc("GET /task-types", s.handleListTaskTypes)
+	api.HandleFunc("POST /task-types", s.handleCreateTaskType)
+	api.HandleFunc("GET /tasks", s.handleListTasks)
+	api.HandleFunc("POST /tasks", s.handleCreateTask)
+	api.HandleFunc("GET /tasks/{id}", s.handleGetTask)
+	api.HandleFunc("PUT /tasks/{id}", s.handleUpdateTask)
+	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
+	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
+	api.HandleFunc("GET /tasks/{id}/comments", s.handleListComments)
+	api.HandleFunc("POST /tasks/{id}/comments", s.handleAddComment)
+	api.HandleFunc("GET /tasks/{id}/relationships", s.handleListTaskRelationships)
+	api.HandleFunc("POST /tasks/{id}/relationships", s.handleCreateTaskRelationship)
+	api.HandleFunc("DELETE /task-relationships/{id}", s.handleDeleteTaskRelationship)
+	api.HandleFunc("GET /tasks/{id}/attachments", s.handleListAttachments)
+	api.HandleFunc("POST /tasks/{id}/attachments", s.handleAddAttachment)
+
+	// Tags.
+	api.HandleFunc("GET /tag-categories", s.handleListTagCategories)
+	api.HandleFunc("POST /tag-categories", s.handleCreateTagCategory)
+	api.HandleFunc("GET /tags", s.handleListTags)
+	api.HandleFunc("POST /tags", s.handleUpsertTag)
+	api.HandleFunc("POST /tags/bind", s.handleTagTarget)
+	api.HandleFunc("POST /tags/unbind", s.handleUntagTarget)
+	api.HandleFunc("GET /tags/for-target", s.handleTagsForTarget)
+
+	// Entities.
+	api.HandleFunc("GET /entity-types", s.handleListEntityTypes)
+	api.HandleFunc("POST /entity-types", s.handleUpsertEntityType)
+	api.HandleFunc("GET /entities", s.handleListEntities)
+	api.HandleFunc("POST /entities", s.handleCreateEntity)
+	api.HandleFunc("GET /entities/{id}", s.handleGetEntity)
+	api.HandleFunc("PUT /entities/{id}", s.handleUpdateEntity)
+	api.HandleFunc("DELETE /entities/{id}", s.handleArchiveEntity)
+	api.HandleFunc("GET /entities/{id}/relationships", s.handleListEntityRelationships)
+	api.HandleFunc("POST /entity-relationships", s.handleCreateEntityRelationship)
+
+	// Agents (administration) and the agent-facing API (PRD 20.3).
+	api.HandleFunc("GET /agents", s.handleListAgents)
+	api.HandleFunc("POST /agents", s.handleRegisterAgent)
+	api.HandleFunc("GET /agents/{id}", s.handleGetAgent)
+	api.HandleFunc("PUT /agents/{id}", s.handleUpdateAgent)
+	api.HandleFunc("GET /agent/capabilities", s.handleAgentCapabilities)
+	api.HandleFunc("GET /agent/me", s.handleAgentMe)
+	api.HandleFunc("GET /agent/tasks", s.handleAgentDiscoverTasks)
+	api.HandleFunc("POST /agent/tasks/{id}/claim", s.handleAgentClaimTask)
+	api.HandleFunc("POST /agent/tasks/{id}/release", s.handleAgentReleaseTask)
+	api.HandleFunc("POST /agent/tasks/{id}/complete", s.handleAgentCompleteTask)
+	api.HandleFunc("POST /agent/tasks/{id}/comments", s.handleAgentAddComment)
+	api.HandleFunc("GET /agent/tasks/{id}/transitions", s.handleTaskTransitions)
+	api.HandleFunc("POST /agent/tasks/{id}/delegate", s.handleAgentDelegate)
+	api.HandleFunc("GET /agent/executions", s.handleListAgentExecutions)
+	api.HandleFunc("POST /agent/executions/{id}/progress", s.handleAgentExecutionProgress)
+	api.HandleFunc("POST /agent/executions/{id}/complete", s.handleAgentExecutionComplete)
+	api.HandleFunc("POST /agent/executions/{id}/fail", s.handleAgentExecutionFail)
+
+	// Automations.
+	api.HandleFunc("GET /automations", s.handleListAutomations)
+	api.HandleFunc("POST /automations", s.handleCreateAutomation)
+	api.HandleFunc("GET /automations/{id}", s.handleGetAutomation)
+	api.HandleFunc("PUT /automations/{id}", s.handleUpdateAutomation)
+	api.HandleFunc("DELETE /automations/{id}", s.handleDeleteAutomation)
+	api.HandleFunc("GET /automations/{id}/runs", s.handleListAutomationRuns)
+
+	// Notifications.
+	api.HandleFunc("GET /notifications", s.handleListNotifications)
+	api.HandleFunc("POST /notifications/{id}/read", s.handleMarkNotificationRead)
+	api.HandleFunc("GET /notification-rules", s.handleListNotificationRules)
+	api.HandleFunc("POST /notification-rules", s.handleUpsertNotificationRule)
+
+	// Audit / activity.
+	api.HandleFunc("GET /activity", s.handleListActivity)
+	api.HandleFunc("GET /roles", s.handleListRoles)
+	api.HandleFunc("GET /policies/rules", s.handleListPolicyRules)
+
+	// Search.
+	api.HandleFunc("GET /search", s.handleSearch)
+
+	// WebSocket endpoint (token via query param, see hub).
+	if s.hub != nil {
+		mux.HandleFunc("GET /api/v1/ws", s.hub.HandleWS)
+	}
+
+	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", s.requireAuth(api)))
+
+	// Wrap: request id -> recover -> log -> cors -> auth.
+	handler := requestIDMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
+		corsMiddleware(s.authMiddleware(mux)))))
+	return handler
+}
+
+// handleHealth reports service and database status.
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := contextWithTimeout(r)
+	defer cancel()
+	status := "ok"
+	if err := s.store.Ping(ctx); err != nil {
+		status = "degraded"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.0.0"})
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	memberships, err := s.identities.ListMemberships(r.Context(), idn.TenantID, idn.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	identity, err := s.identities.GetIdentity(r.Context(), idn.TenantID, idn.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"identity": identity, "memberships": memberships})
+}
+
+func jsonMarshal(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}

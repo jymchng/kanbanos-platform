@@ -1,0 +1,108 @@
+# Database
+
+PostgreSQL 16 is the single system of record: domain data, configuration
+documents, the event outbox, and MCP audit records. One schema, defined in
+`migrations/000001_init.up.sql` (demo data in `000002_seed_demo.up.sql`),
+managed by `cmd/migrate`.
+
+## Schema overview by area
+
+| Area | Tables | Notes |
+|------|--------|-------|
+| Tenancy | `tenants`, `workspaces` | tenant `config` jsonb carries terminology/locale |
+| Identity | `identities`, `credentials`, `memberships` | credentials hold PBKDF2 hashes + status (revocation); memberships carry `resource_type/resource_id/role_keys` |
+| Configuration | `configuration_definitions`, `configuration_versions` | immutable versions, `document` jsonb |
+| Hierarchy | `hierarchy_node_types`, `hierarchy_relationship_rules`, `hierarchy_nodes`, `hierarchy_node_relationships` | materialized `path` + `depth` on nodes |
+| Entities | `entity_type_definitions`, `entities`, `entity_relationships` | `attributes` jsonb validated against type schemas |
+| Boards | `board_types`, `board_definitions`, `board_views` | `columns/swimlanes/wip/allowed_views/card_fields` jsonb |
+| Workflow | `workflow_definitions` (published snapshots), `workflow_instances`, `workflow_transition_history` | history append-only |
+| Tasks | `workspace_sequences` (per-workspace numbering), `tasks`, `task_relationships`, `task_comments`, `task_attachments` | `attributes/tags/assignee_ids` jsonb, optimistic `version` |
+| Tags | `tag_categories`, `tags`, `tag_bindings` | polymorphic bind to any target type |
+| Policy | `roles`, `policy_rules` | role permissions jsonb; ABAC rules |
+| Agents | `agent_profiles`, `agent_capabilities`, `agent_executions`, `agent_delegations` | executions carry `logs/token_usage/cost_info` jsonb |
+| Automation | `automation_definitions`, `automation_runs` | `trigger/conditions/actions/execution_policy` jsonb |
+| Events | `domain_events`, `event_subscriptions` | outbox with `seq` + `published_at` |
+| Notifications | `notifications`, `notification_rules` | in-app inbox |
+| Integrations | `webhook_endpoints` | stored but delivery not implemented (COVERAGE 24) |
+| Audit / MCP | `audit_events`, `mcp_sessions`, `mcp_tool_invocations`, `mcp_resource_access` | full MCP call audit |
+| Migrations | `schema_migrations` | runner bookkeeping |
+
+## JSONB usage rules
+
+1. **Schemas are JSONB documents; operational attribute bags are JSONB.**
+   Configuration `document`, board `columns`, task `attributes`, node
+   `metadata`, automation definitions, and agent `token_usage` are jsonb --
+   the price of full configurability.
+2. **Fixed columns for anything filtered, joined, or audited.** `state_key`,
+   `type_key`, `workflow_key`, `priority`, `version`, `tenant_id` are real
+   columns. JSONB holds what varies per tenant; identity and access paths
+   never hide in JSONB.
+3. **Partial and GIN indexes** cover jsonb access (below); unindexed jsonb
+   queries are avoided in hot paths.
+4. **No jsonb for money or legal audit trails** -- history/audit rows keep
+   discrete columns (`from_state`, `to_state`, actor fields).
+5. Payloads are validated in Go (attribute schemas, validators) before
+   storage; the database trusts the application.
+
+## Indexing strategy
+
+Representative indexes from `000001_init.up.sql`:
+
+- **Tenant-first composites** on every major table, e.g.
+  `tasks(tenant_id, workspace_id, state_key)`, `tasks(tenant_id, board_id,
+  archived_at)`, `identities(tenant_id, type)`,
+  `memberships(tenant_id, resource_type, resource_id)`.
+- **GIN on jsonb** (`jsonb_path_ops`): `tasks_assignee_gin` +
+  `tasks_tags_gin` (assignee/tag filters), `entities_attributes_gin`
+  (attribute queries).
+- **Trigram fuzzy text**: extension `pg_trgm` created at migration time;
+  `tasks_title_trgm USING GIN (title gin_trgm_ops)` powers `q=` task search;
+  hierarchy node search uses the name columns with ILIKE + composites.
+- **Materialized path**: `hierarchy_nodes(tenant_id, path
+  text_pattern_ops)` makes `path LIKE '/prefix/%'` subtree queries
+  index-range scans (see [hierarchy engine](../architecture/hierarchy-engine.md)).
+- **Outbox**: partial index `domain_events(seq) WHERE published_at IS NULL`
+  keeps the consumer's fetch cheap as the table grows.
+- **Uniqueness**: `identities(tenant_id, username)` / `(tenant_id, email)`
+  are partial unique indexes (ignoring empty values); configuration keys are
+  unique per `(tenant_id, domain, key)`.
+- **Hot lookups**: `workflow_definitions(tenant_id, key, version DESC)`,
+  `wf_history(tenant_id, task_id, at DESC)`, `credentials(identity_id)`,
+  audit indexes on `(tenant_id, at DESC)` and resource/actor.
+
+## Tenant isolation approach
+
+- **Application-level scoping is the primary mechanism**: every repository
+  query filters `tenant_id` taken from the authenticated context, never from
+  request data. Services pass `tenantID` explicitly and handlers cannot
+  bypass it.
+- Identity rows are unique per tenant; numbers (`tasks.number`) are
+  per-workspace via `workspace_sequences`.
+- **Optional RLS note**: PostgreSQL row-level security (`tenant_id =
+  current_setting('app.tenant_id')`) is a viable defense-in-depth layer and
+  a natural fit for the pgx connection-pool setup (set the setting per
+  transaction). It is **not enabled today**; the honest current guarantee is
+  the application-scoping discipline plus audit trails. Adding RLS later
+  requires no schema changes.
+
+## Materialized path (recap)
+
+`hierarchy_nodes.path` = `/rootId/.../ownId/`, `depth` = segment count - 1.
+Subtrees via prefix match, ancestors by parsing the path, moves rewrite the
+subtree in one transaction. Rationale and trade-offs:
+[hierarchy engine](../architecture/hierarchy-engine.md).
+
+## Migration workflow
+
+```bash
+make migrate         # apply pending
+make migrate-down    # step back one
+make seed            # apply 000002 demo seed (idempotent)
+```
+
+- New migrations: `migrations/000NNN_name.up.sql` + `.down.sql`, applied in
+  lexical order, tracked in `schema_migrations`.
+- Never edit `000001`/`000002`; they ship as the verified baseline
+  ([AGENTS.md](../../AGENTS.md)).
+- The runner is a small Go binary (`cmd/migrate`), not a third-party tool --
+  no external dependency, same connection semantics as the app.

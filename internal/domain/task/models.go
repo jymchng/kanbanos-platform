@@ -1,0 +1,168 @@
+// Package task implements the task engine (PRD 13). Tasks are the primary
+// units of work; their types, fields, and relationships are configuration.
+package task
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/kanbanos/platform/internal/domain/entity"
+)
+
+// Builtin relationship type keys (PRD 13.3). Custom types are additive.
+const (
+	RelParentChild = "parent_child"
+	RelBlocks      = "blocks"
+	RelDependsOn   = "depends_on"
+	RelRelated     = "related_to"
+	RelDuplicates  = "duplicates"
+	RelImplements  = "implements"
+	RelTests       = "tests"
+	RelReferences  = "references"
+)
+
+// Priority is presentation-level ordering metadata, not workflow state.
+type Priority string
+
+const (
+	PriorityCritical Priority = "critical"
+	PriorityHigh     Priority = "high"
+	PriorityMedium   Priority = "medium"
+	PriorityLow      Priority = "low"
+)
+
+func (p Priority) Valid() bool {
+	switch p {
+	case PriorityCritical, PriorityHigh, PriorityMedium, PriorityLow, "":
+		return true
+	}
+	return false
+}
+
+// TaskType is a configurable task type definition (PRD 13.1).
+type TaskType struct {
+	ID                   string                       `json:"id"`
+	TenantID             string                       `json:"tenant_id"`
+	WorkspaceID          *string                      `json:"workspace_id,omitempty"`
+	Key                  string                       `json:"key"`
+	Name                 string                       `json:"name"`
+	Description          string                       `json:"description,omitempty"`
+	Icon                 string                       `json:"icon,omitempty"`
+	Color                string                       `json:"color,omitempty"`
+	WorkflowKey          string                       `json:"workflow_key"`
+	RequiredCapabilities []string                     `json:"required_capabilities,omitempty"`
+	AllowChildren        bool                         `json:"allow_children"`
+	AttributeSchema      []entity.AttributeDefinition `json:"attribute_schema,omitempty"`
+	DefaultPermissions   []string                     `json:"default_permissions,omitempty"`
+	SortOrder            int                          `json:"sort_order"`
+	Active               bool                         `json:"active"`
+}
+
+// Task is an operational task record (PRD 2.2 distinction).
+type Task struct {
+	ID              string          `json:"id"`
+	TenantID        string          `json:"tenant_id"`
+	WorkspaceID     string          `json:"workspace_id"`
+	Number          int64           `json:"number"`
+	TypeKey         string          `json:"type_key"`
+	Title           string          `json:"title"`
+	Description     string          `json:"description,omitempty"`
+	WorkflowKey     string          `json:"workflow_key"`
+	WorkflowVersion int             `json:"workflow_version"`
+	StateKey        string          `json:"state_key"`
+	Priority        Priority        `json:"priority,omitempty"`
+	AssigneeIDs     []string        `json:"assignee_ids,omitempty"`
+	ReporterID      string          `json:"reporter_id,omitempty"`
+	CreatorID       string          `json:"creator_id"`
+	BoardID         *string         `json:"board_id,omitempty"`
+	NodeID          *string         `json:"node_id,omitempty"`
+	ParentID        *string         `json:"parent_id,omitempty"`
+	StartDate       *time.Time      `json:"start_date,omitempty"`
+	DueDate         *time.Time      `json:"due_date,omitempty"`
+	EstimateMinutes *int            `json:"estimate_minutes,omitempty"`
+	ActualMinutes   *int            `json:"actual_minutes,omitempty"`
+	Attributes      json.RawMessage `json:"attributes,omitempty"`
+	Tags            []string        `json:"tags,omitempty"`
+	Version         int             `json:"version"` // optimistic concurrency
+	CreatedAt       time.Time       `json:"created_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+	ArchivedAt      *time.Time      `json:"archived_at,omitempty"`
+}
+
+// TaskRelationship is a directed typed link between two tasks.
+type TaskRelationship struct {
+	ID         string    `json:"id"`
+	TenantID   string    `json:"tenant_id"`
+	FromTaskID string    `json:"from_task_id"`
+	ToTaskID   string    `json:"to_task_id"`
+	TypeKey    string    `json:"type_key"`
+	CreatedBy  string    `json:"created_by"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Comment is a threaded discussion entry on a task (PRD 13.6).
+type Comment struct {
+	ID         string    `json:"id"`
+	TenantID   string    `json:"tenant_id"`
+	TaskID     string    `json:"task_id"`
+	ParentID   *string   `json:"parent_id,omitempty"`
+	AuthorID   string    `json:"author_id"`
+	AuthorType string    `json:"author_type"` // human | agent | system
+	Body       string    `json:"body"`
+	Internal   bool      `json:"internal"`
+	Mentions   []string  `json:"mentions,omitempty"`
+	CreatedAt  time.Time `json:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// Attachment references stored file content (PRD 29.5).
+type Attachment struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	TaskID      string    `json:"task_id"`
+	FileName    string    `json:"file_name"`
+	ContentType string    `json:"content_type"`
+	SizeBytes   int64     `json:"size_bytes"`
+	StorageKey  string    `json:"storage_key"`
+	UploadedBy  string    `json:"uploaded_by"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Filter is the query filter for task search/listing (PRD 11.6 subset).
+type Filter struct {
+	WorkspaceID string          `json:"workspace_id,omitempty"`
+	BoardID     *string         `json:"board_id,omitempty"`
+	NodeID      *string         `json:"node_id,omitempty"`
+	NodeIDs     []string        `json:"node_ids,omitempty"` // scope-restricted node set
+	TypeKeys    []string        `json:"type_keys,omitempty"`
+	StateKeys   []string        `json:"state_keys,omitempty"`
+	Priorities  []string        `json:"priorities,omitempty"`
+	AssigneeIDs []string        `json:"assignee_ids,omitempty"`
+	Unassigned  bool            `json:"unassigned,omitempty"`
+	CreatorID   string          `json:"creator_id,omitempty"`
+	ParentID    *string         `json:"parent_id,omitempty"`
+	Tags        []string        `json:"tags,omitempty"`
+	Search      string          `json:"search,omitempty"`
+	DueBefore   *time.Time      `json:"due_before,omitempty"`
+	DueAfter    *time.Time      `json:"due_after,omitempty"`
+	Attributes  json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
+}
+
+// UpdateInput is an optimistic-concurrency task update.
+type UpdateInput struct {
+	Title           *string         `json:"title,omitempty"`
+	Description     *string         `json:"description,omitempty"`
+	Priority        *Priority       `json:"priority,omitempty"`
+	AssigneeIDs     *[]string       `json:"assignee_ids,omitempty"`
+	DueDate         *time.Time      `json:"due_date,omitempty"`
+	ClearDueDate    bool            `json:"clear_due_date,omitempty"`
+	StartDate       *time.Time      `json:"start_date,omitempty"`
+	ClearStartDate  bool            `json:"clear_start_date,omitempty"`
+	EstimateMinutes *int            `json:"estimate_minutes,omitempty"`
+	ActualMinutes   *int            `json:"actual_minutes,omitempty"`
+	Attributes      json.RawMessage `json:"attributes,omitempty"`
+	BoardID         *string         `json:"board_id,omitempty"`
+	ParentID        *string         `json:"parent_id,omitempty"`
+	Tags            *[]string       `json:"tags,omitempty"`
+	ExpectedVersion int             `json:"expected_version"`
+}

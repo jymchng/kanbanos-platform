@@ -1,0 +1,817 @@
+// Package task implements the task engine (PRD 13): configurable task
+// types, optimistic-concurrency updates, atomic claims, workflow-guarded
+// transitions, comments, relationships, and attachments.
+package task
+
+import (
+	"context"
+	"encoding/json"
+	"regexp"
+	"time"
+
+	dentity "github.com/kanbanos/platform/internal/domain/entity"
+	devent "github.com/kanbanos/platform/internal/domain/event"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
+	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
+	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// Repository abstracts task persistence.
+type Repository interface {
+	Create(ctx context.Context, t *dtask.Task) error
+	Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error)
+	Update(ctx context.Context, t *dtask.Task, expectedVersion int) error
+	Archive(ctx context.Context, tenantID, taskID string, at time.Time) error
+	Restore(ctx context.Context, tenantID, taskID string) error
+	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error)
+	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
+	SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error)
+
+	CreateRelationship(ctx context.Context, r *dtask.TaskRelationship) error
+	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
+	DeleteRelationship(ctx context.Context, tenantID, relID string) error
+
+	AddComment(ctx context.Context, c *dtask.Comment) error
+	ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error)
+
+	AddAttachment(ctx context.Context, a *dtask.Attachment) error
+	ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error)
+
+	// ClaimAtomic atomically claims an unclaimed task for the given
+	// assignees using an optimistic version check; returns
+	// ErrConcurrencyConflict when the claim races with another actor.
+	ClaimAtomic(ctx context.Context, tenantID, taskID string, assigneeIDs []string, expectedVersion int) (*dtask.Task, error)
+}
+
+// WorkflowCoordinator is the subset of the workflow engine the task engine
+// needs (implemented by application/workflow.Service).
+type WorkflowCoordinator interface {
+	GetPublished(ctx context.Context, tenantID, key string) (*dworkflow.Definition, error)
+	ValidateTransition(def *dworkflow.Definition, currentState, transitionKey string, gc dworkflow.GuardContext) (*dworkflow.Transition, error)
+	RecordTransition(ctx context.Context, tenantID, taskID string, def *dworkflow.Definition, from, to, transitionKey, actorType, actorID, note string) error
+	CreateInstance(ctx context.Context, tenantID string, def *dworkflow.Definition, taskID string) error
+}
+
+// TaskTypeReader resolves task types (implemented by application/task
+// TaskTypeService).
+type TaskTypeReader interface {
+	Get(ctx context.Context, tenantID, key string) (*dtask.TaskType, error)
+}
+
+// Enforcer is the authorization boundary.
+type Enforcer interface {
+	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
+}
+
+// Events publishes domain events (transactional outbox).
+type Events interface {
+	Publish(ctx context.Context, evt devent.Event) error
+}
+
+// TxRunner runs fn in a database transaction.
+type TxRunner interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
+// Service implements task use cases.
+type Service struct {
+	repo      Repository
+	workflows WorkflowCoordinator
+	types     TaskTypeReader
+	enforcer  Enforcer
+	events    Events
+	tx        TxRunner
+}
+
+func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner) *Service {
+	return &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx}
+}
+
+// require converts an authorization decision into an application error.
+// The enforcer returns explainable decisions (PRD 17.4); a denial becomes
+// a Forbidden error carrying its reason.
+func (s *Service) require(ctx context.Context, action string, res dpolicy.Resource) error {
+	dec := s.enforcer.Authorize(ctx, action, "task", res)
+	if dec.Allowed {
+		return nil
+	}
+	return apperrors.Forbidden("forbidden: %s", dec.Reason)
+}
+
+// CreateInput is the validated input for task creation.
+type CreateInput struct {
+	WorkspaceID string          `json:"workspace_id"`
+	TypeKey     string          `json:"type_key"`
+	Title       string          `json:"title"`
+	Description string          `json:"description"`
+	Priority    dtask.Priority  `json:"priority"`
+	AssigneeIDs []string        `json:"assignee_ids"`
+	ReporterID  string          `json:"reporter_id"`
+	BoardID     *string         `json:"board_id"`
+	NodeID      *string         `json:"node_id"`
+	ParentID    *string         `json:"parent_id"`
+	StartDate   *time.Time      `json:"start_date"`
+	DueDate     *time.Time      `json:"due_date"`
+	Attributes  json.RawMessage `json:"attributes"`
+	Tags        []string        `json:"tags"`
+}
+
+var titlePattern = regexp.MustCompile(`^\S[\s\S]{1,298}\S$|^\S$`)
+
+// Create creates a task and initializes its workflow instance atomically
+// (transaction requirement, PRD 27.6).
+func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := validateTitle(in.Title); err != nil {
+		return nil, err
+	}
+	if !in.Priority.Valid() {
+		return nil, apperrors.Validation("invalid priority %q", string(in.Priority))
+	}
+	tt, err := s.types.Get(ctx, idn.TenantID, in.TypeKey)
+	if err != nil {
+		return nil, err
+	}
+	if !tt.Active {
+		return nil, apperrors.ConfigurationInvalid("task type %q is not active", in.TypeKey)
+	}
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionCreate, "task", dpolicy.Resource{
+		Type: "task", ID: "", TenantID: idn.TenantID, NodeID: in.NodeID, BoardID: in.BoardID,
+		Attributes: map[string]any{"workspace_id": in.WorkspaceID},
+	}); !dec.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+
+	if in.ParentID != nil && !tt.AllowChildren {
+		return nil, apperrors.ConfigurationInvalid("task type %q does not allow nesting", in.TypeKey)
+	}
+	if err := validateAttributes(tt.AttributeSchema, in.Attributes); err != nil {
+		return nil, err
+	}
+
+	wf, err := s.workflows.GetPublished(ctx, idn.TenantID, tt.WorkflowKey)
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("task type %q references unpublished workflow %q", in.TypeKey, tt.WorkflowKey)
+	}
+
+	actorID := idn.ID
+	now := clock.Now()
+	t := &dtask.Task{
+		ID:              id.NewID(),
+		TenantID:        idn.TenantID,
+		WorkspaceID:     in.WorkspaceID,
+		TypeKey:         in.TypeKey,
+		Title:           in.Title,
+		Description:     in.Description,
+		WorkflowKey:     tt.WorkflowKey,
+		WorkflowVersion: wf.Version,
+		StateKey:        wf.Document.InitialState,
+		Priority:        in.Priority,
+		AssigneeIDs:     in.AssigneeIDs,
+		ReporterID:      orDefault(in.ReporterID, actorID),
+		CreatorID:       actorID,
+		BoardID:         in.BoardID,
+		NodeID:          in.NodeID,
+		ParentID:        in.ParentID,
+		StartDate:       in.StartDate,
+		DueDate:         in.DueDate,
+		Attributes:      in.Attributes,
+		Tags:            in.Tags,
+		Version:         1,
+		CreatedAt:       now,
+		UpdatedAt:       now,
+	}
+	if t.Tags == nil {
+		t.Tags = []string{}
+	}
+	if t.AssigneeIDs == nil {
+		t.AssigneeIDs = []string{}
+	}
+
+	var created *dtask.Task
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.Create(tx, t); err != nil {
+			return err
+		}
+		if err := s.workflows.CreateInstance(tx, idn.TenantID, wf, t.ID); err != nil {
+			return err
+		}
+		if err := s.events.Publish(tx, devent.New(idn.TenantID, devent.TypeTaskCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "type_key": t.TypeKey, "state_key": t.StateKey}))); err != nil {
+			return err
+		}
+		created = t
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func nilDenied(err error) bool {
+	return err == nil
+}
+
+// Get returns one task.
+func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
+	return s.repo.Get(ctx, tenantID, taskID)
+}
+
+// List returns a filtered page of tasks.
+func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error) {
+	items, total, err := s.repo.List(ctx, tenantID, f, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtask.Task]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+// Update applies an optimistic-concurrency update (PRD 20.4).
+func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.UpdateInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+		return nil, err
+	}
+	tt, err := s.types.Get(ctx, tenantID, t.TypeKey)
+	if err != nil {
+		return nil, err
+	}
+	if in.Attributes != nil {
+		if err := validateAttributes(tt.AttributeSchema, in.Attributes); err != nil {
+			return nil, err
+		}
+	}
+	assigneesChanged := false
+	if in.Title != nil {
+		if err := validateTitle(*in.Title); err != nil {
+			return nil, err
+		}
+		t.Title = *in.Title
+	}
+	if in.Description != nil {
+		t.Description = *in.Description
+	}
+	if in.Priority != nil {
+		if !in.Priority.Valid() {
+			return nil, apperrors.Validation("invalid priority %q", string(*in.Priority))
+		}
+		t.Priority = *in.Priority
+	}
+	if in.AssigneeIDs != nil {
+		t.AssigneeIDs = *in.AssigneeIDs
+		assigneesChanged = true
+	}
+	if in.DueDate != nil {
+		t.DueDate = in.DueDate
+	}
+	if in.ClearDueDate {
+		t.DueDate = nil
+	}
+	if in.StartDate != nil {
+		t.StartDate = in.StartDate
+	}
+	if in.ClearStartDate {
+		t.StartDate = nil
+	}
+	if in.EstimateMinutes != nil {
+		t.EstimateMinutes = in.EstimateMinutes
+	}
+	if in.ActualMinutes != nil {
+		t.ActualMinutes = in.ActualMinutes
+	}
+	if in.Attributes != nil {
+		t.Attributes = in.Attributes
+	}
+	if in.ParentID != nil {
+		if !tt.AllowChildren && *in.ParentID == "" {
+			t.ParentID = nil
+		} else {
+			t.ParentID = in.ParentID
+		}
+	}
+	if in.BoardID != nil {
+		t.BoardID = in.BoardID
+	}
+	if in.Tags != nil {
+		t.Tags = *in.Tags
+	}
+	t.UpdatedAt = clock.Now()
+
+	if err := s.repo.Update(ctx, t, in.ExpectedVersion); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskUpdated, "task", t.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"version": t.Version}))); err != nil {
+		return nil, err
+	}
+	if assigneesChanged && len(t.AssigneeIDs) > 0 {
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": t.AssigneeIDs}))); err != nil {
+			return nil, err
+		}
+	}
+	return t, nil
+}
+
+// TransitionInput requests a workflow transition.
+type TransitionInput struct {
+	TransitionKey string `json:"transition_key"`
+	Note          string `json:"note"`
+}
+
+// Transition executes a guarded workflow transition atomically: guard
+// evaluation, task state update, instance update, history, and event all
+// share one transaction (PRD 27.6).
+func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in TransitionInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
+		return nil, err
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	gc, err := s.buildGuardContext(ctx, tenantID, t)
+	if err != nil {
+		return nil, err
+	}
+	tr, err := s.workflows.ValidateTransition(wf, t.StateKey, in.TransitionKey, gc)
+	if err != nil {
+		return nil, err
+	}
+
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		t.StateKey = tr.ToKey
+		t.Version++
+		t.UpdatedAt = clock.Now()
+		if err := s.repo.Update(tx, t, t.Version-1); err != nil {
+			return err
+		}
+		if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, tr.FromKey, tr.ToKey, tr.Key, string(idn.Type), idn.ID, in.Note); err != nil {
+			return err
+		}
+		payload := map[string]any{"from_state": tr.FromKey, "to_state": tr.ToKey, "transition_key": tr.Key}
+		if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskTransitioned, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
+			return err
+		}
+		if isTerminal(wf, tr.ToKey) {
+			return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskCompleted, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"state_key": tr.ToKey})))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func isTerminal(wf *dworkflow.Definition, stateKey string) bool {
+	for _, st := range wf.Document.States {
+		if st.Key == stateKey && st.IsTerminal {
+			return true
+		}
+	}
+	return false
+}
+
+// allowedTransitions returns transitions available from a state.
+func allowedTransitions(wf *dworkflow.Definition, currentState string) []dworkflow.Transition {
+	out := []dworkflow.Transition{}
+	for _, t := range wf.Document.Transitions {
+		if t.FromKey == currentState {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// buildGuardContext assembles the data declarative guards evaluate.
+func (s *Service) buildGuardContext(ctx context.Context, tenantID string, t *dtask.Task) (dworkflow.GuardContext, error) {
+	attrs := map[string]any{}
+	if len(t.Attributes) > 0 {
+		if err := json.Unmarshal(t.Attributes, &attrs); err != nil {
+			attrs = map[string]any{}
+		}
+	}
+	subtasks, _ := s.repo.SubtaskStates(ctx, tenantID, t.ID)
+	atts, _ := s.repo.ListAttachments(ctx, tenantID, t.ID)
+	artifacts := make([]string, 0, len(atts))
+	for _, a := range atts {
+		artifacts = append(artifacts, a.FileName)
+	}
+	idn, _ := appctx.IdentityFrom(ctx)
+	isAssignee := false
+	for _, a := range t.AssigneeIDs {
+		if a == idn.ID {
+			isAssignee = true
+		}
+	}
+	return dworkflow.GuardContext{
+		TaskAttributes:  attrs,
+		Tags:            t.Tags,
+		ActorID:         idn.ID,
+		ActorIsAssignee: isAssignee,
+		SubtaskStates:   subtasks,
+		Artifacts:       artifacts,
+	}, nil
+}
+
+// ClaimForAgent atomically claims a task for an agent (PRD 18.3, 18.7).
+func (s *Service) ClaimForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionClaim, taskResource(t)); err != nil {
+		return nil, err
+	}
+	for _, a := range t.AssigneeIDs {
+		if a == agentID {
+			return t, nil // already claimed by this agent (idempotent)
+		}
+	}
+	claimed, err := s.repo.ClaimAtomic(ctx, tenantID, taskID, []string{agentID}, expectedVersion)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskClaimed, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"agent_id": agentID}))); err != nil {
+		return nil, err
+	}
+	return claimed, nil
+}
+
+// ReleaseForAgent returns a claimed task to the pool (idempotent).
+func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
+	if _, ok := appctx.IdentityFrom(ctx); !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionAssign, taskResource(t)); err != nil {
+		return nil, err
+	}
+	found := false
+	remaining := make([]string, 0, len(t.AssigneeIDs))
+	for _, a := range t.AssigneeIDs {
+		if a == agentID {
+			found = true
+			continue
+		}
+		remaining = append(remaining, a)
+	}
+	if !found {
+		return t, nil
+	}
+	t.AssigneeIDs = remaining
+	t.Version++
+	t.UpdatedAt = clock.Now()
+	if err := s.repo.Update(ctx, t, expectedVersion); err != nil {
+		// Retry semantics: caller may reload and retry; surface conflict.
+		return nil, err
+	}
+	return t, nil
+}
+
+// CompleteTask moves a task to its terminal state via the first available
+// transition (convenience for agent completion flows).
+func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note string) (*dtask.Task, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	key := ""
+	for _, tr := range allowedTransitions(wf, t.StateKey) {
+		if isTerminal(wf, tr.ToKey) {
+			key = tr.Key
+			break
+		}
+	}
+	if key == "" {
+		return nil, apperrors.InvalidTransition("no transition to a terminal state from %q", t.StateKey)
+	}
+	return s.Transition(ctx, tenantID, taskID, TransitionInput{TransitionKey: key, Note: note})
+}
+
+// Comments, relationships, attachments.
+
+func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body string, internal bool, mentions []string) (*dtask.Comment, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if len(body) == 0 || len(body) > 10000 {
+		return nil, apperrors.Validation("comment body must be 1-10000 characters")
+	}
+	c := &dtask.Comment{
+		ID:         id.NewID(),
+		TenantID:   tenantID,
+		TaskID:     taskID,
+		AuthorID:   idn.ID,
+		AuthorType: string(idn.Type),
+		Body:       body,
+		Internal:   internal,
+		Mentions:   mentions,
+		CreatedAt:  clock.Now(),
+		UpdatedAt:  clock.Now(),
+	}
+	if err := s.repo.AddComment(ctx, c); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "mentions": mentions}))); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+func (s *Service) ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error) {
+	return s.repo.ListComments(ctx, tenantID, taskID)
+}
+
+type CreateRelationshipInput struct {
+	FromTaskID string `json:"from_task_id"`
+	ToTaskID   string `json:"to_task_id"`
+	TypeKey    string `json:"type_key"`
+}
+
+var knownRelTypes = map[string]bool{
+	dtask.RelParentChild: true, dtask.RelBlocks: true, dtask.RelDependsOn: true,
+	dtask.RelRelated: true, dtask.RelDuplicates: true, dtask.RelImplements: true,
+	dtask.RelTests: true, dtask.RelReferences: true,
+}
+
+func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in CreateRelationshipInput) (*dtask.TaskRelationship, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if in.FromTaskID == in.ToTaskID {
+		return nil, apperrors.Validation("a task cannot relate to itself")
+	}
+	if !knownRelTypes[in.TypeKey] {
+		// Custom relationship types must be declared by configuration.
+		return nil, apperrors.Validation("unknown relationship type %q; custom types must be registered in configuration", in.TypeKey)
+	}
+	from, err := s.repo.Get(ctx, tenantID, in.FromTaskID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := s.repo.Get(ctx, tenantID, in.ToTaskID); err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(from)); err != nil {
+		return nil, err
+	}
+	rel := &dtask.TaskRelationship{
+		ID:         id.NewID(),
+		TenantID:   tenantID,
+		FromTaskID: in.FromTaskID,
+		ToTaskID:   in.ToTaskID,
+		TypeKey:    in.TypeKey,
+		CreatedBy:  idn.ID,
+		CreatedAt:  clock.Now(),
+	}
+	if in.TypeKey == dtask.RelParentChild {
+		from.ParentID = &in.ToTaskID
+		if err := s.repo.Update(ctx, from, from.Version); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.repo.CreateRelationship(ctx, rel); err != nil {
+		return nil, err
+	}
+	return rel, nil
+}
+
+func (s *Service) ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error) {
+	return s.repo.ListRelationships(ctx, tenantID, taskID)
+}
+
+func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
+	return s.repo.DeleteRelationship(ctx, tenantID, relID)
+}
+
+type AddAttachmentInput struct {
+	TaskID      string `json:"task_id"`
+	FileName    string `json:"file_name"`
+	ContentType string `json:"content_type"`
+	SizeBytes   int64  `json:"size_bytes"`
+	StorageKey  string `json:"storage_key"`
+}
+
+func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAttachmentInput) (*dtask.Attachment, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, in.TaskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionAttach, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if err := validateRequired("file_name", in.FileName); err != nil {
+		return nil, err
+	}
+	a := &dtask.Attachment{
+		ID:          id.NewID(),
+		TenantID:    tenantID,
+		TaskID:      in.TaskID,
+		FileName:    in.FileName,
+		ContentType: orDefault(in.ContentType, "application/octet-stream"),
+		SizeBytes:   in.SizeBytes,
+		StorageKey:  in.StorageKey,
+		UploadedBy:  idn.ID,
+		CreatedAt:   clock.Now(),
+	}
+	if err := s.repo.AddAttachment(ctx, a); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAttachmentCreated, "task", in.TaskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"attachment_id": a.ID, "file_name": a.FileName}))); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
+	return s.repo.ListAttachments(ctx, tenantID, taskID)
+}
+
+// Board snapshot support.
+
+func (s *Service) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
+	return s.repo.CountByStates(ctx, tenantID, boardID, stateKeys)
+}
+
+func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
+	return s.repo.Archive(ctx, tenantID, taskID, clock.Now())
+}
+
+func (s *Service) Restore(ctx context.Context, tenantID, taskID string) error {
+	return s.repo.Restore(ctx, tenantID, taskID)
+}
+
+func taskResource(t *dtask.Task) dpolicy.Resource {
+	return dpolicy.Resource{
+		Type:     "task",
+		ID:       t.ID,
+		TenantID: t.TenantID,
+		NodeID:   t.NodeID,
+		BoardID:  t.BoardID,
+		Attributes: map[string]any{
+			"assignee_ids": toAnySlice(t.AssigneeIDs),
+			"creator_id":   t.CreatorID,
+			"state_key":    t.StateKey,
+			"type_key":     t.TypeKey,
+			"workspace_id": t.WorkspaceID,
+		},
+	}
+}
+
+// validateAttributes checks a task/entity attributes object against its
+// declared schema (required, types, select options, patterns).
+func validateAttributes(schema []dentity.AttributeDefinition, attributes json.RawMessage) error {
+	attrs := map[string]any{}
+	if len(attributes) > 0 {
+		if err := json.Unmarshal(attributes, &attrs); err != nil {
+			return apperrors.Validation("attributes must be a JSON object")
+		}
+	}
+	allowed := map[string]dentity.AttributeDefinition{}
+	for _, a := range schema {
+		allowed[a.Key] = a
+		if a.Required {
+			v, ok := attrs[a.Key]
+			if !ok || v == nil || v == "" {
+				return apperrors.Validation("attributes.%s is required", a.Key)
+			}
+		}
+	}
+	for k, v := range attrs {
+		a, ok := allowed[k]
+		if !ok {
+			return apperrors.Validation("attributes.%s is not defined in the type schema", k)
+		}
+		if err := checkAttributeType(a, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func checkAttributeType(a dentity.AttributeDefinition, v any) error {
+	ok := false
+	switch a.Type {
+	case dentity.TypeText, dentity.TypeLongText, dentity.TypeRichText, dentity.TypeURL,
+		dentity.TypeEmail, dentity.TypePhone, dentity.TypeDuration:
+		_, ok = v.(string)
+	case dentity.TypeInteger, dentity.TypeDecimal, dentity.TypeCurrency, dentity.TypeRating:
+		_, ok = v.(float64)
+	case dentity.TypeBoolean:
+		_, ok = v.(bool)
+	case dentity.TypeDate, dentity.TypeDateTime:
+		s, isStr := v.(string)
+		ok = isStr && len(s) >= 8
+	case dentity.TypeSingleSel:
+		s, isStr := v.(string)
+		if !isStr {
+			return apperrors.Validation("attributes.%s must be a string", a.Key)
+		}
+		for _, opt := range a.Options {
+			if opt.Value == s {
+				return nil
+			}
+		}
+		return apperrors.Validation("attributes.%s value %q is not one of the allowed options", a.Key, s)
+	case dentity.TypeMultiSel, dentity.TypeUserRef, dentity.TypeAgentRef, dentity.TypeEntityRef:
+		_, ok = v.([]any)
+	case dentity.TypeFile, dentity.TypeJSON, dentity.TypeFormula:
+		ok = true
+	}
+	if !ok {
+		return apperrors.Validation("attributes.%s does not match declared type %s", a.Key, string(a.Type))
+	}
+	return nil
+}
+
+func validateTitle(title string) error {
+	if !titlePattern.MatchString(title) {
+		return apperrors.Validation("title is required (1-300 characters)")
+	}
+	return nil
+}
+
+func validateRequired(path, v string) error {
+	if v == "" {
+		return apperrors.Validation("%s is required", path)
+	}
+	return nil
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+func toAnySlice(in []string) []any {
+	out := make([]any, 0, len(in))
+	for _, s := range in {
+		out = append(out, s)
+	}
+	return out
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage("{}")
+	}
+	return b
+}
