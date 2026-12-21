@@ -4,19 +4,23 @@
 
 import type { Card } from "@/lib/api";
 
+export type CancelledFilter = "any" | "only" | "exclude";
+
 export interface BoardFilters {
   text: string;
   typeKeys: string[];
   priorities: string[];
   assigneeIds: string[];
   tags: string[];
+  /** Cancelled-card filter: any keeps everything, only/exclude narrow it. */
+  cancelled: CancelledFilter;
 }
 
 /** Sentinel used by the assignee filter to mean "cards with no assignee". */
 export const UNASSIGNED = "__unassigned__";
 
 export function emptyFilters(): BoardFilters {
-  return { text: "", typeKeys: [], priorities: [], assigneeIds: [], tags: [] };
+  return { text: "", typeKeys: [], priorities: [], assigneeIds: [], tags: [], cancelled: "any" };
 }
 
 export function countActiveFilters(filters: BoardFilters): number {
@@ -25,7 +29,8 @@ export function countActiveFilters(filters: BoardFilters): number {
     filters.typeKeys.length +
     filters.priorities.length +
     filters.assigneeIds.length +
-    filters.tags.length
+    filters.tags.length +
+    (filters.cancelled !== "any" ? 1 : 0)
   );
 }
 
@@ -43,6 +48,9 @@ export interface CardMatchContext {
  */
 export function matchesFilters(card: Card, filters: BoardFilters, context: CardMatchContext = {}): boolean {
   if (filters.typeKeys.length > 0 && !filters.typeKeys.includes(card.type_key)) return false;
+
+  if (filters.cancelled === "only" && !card.cancelled_at) return false;
+  if (filters.cancelled === "exclude" && card.cancelled_at) return false;
 
   const priority = (card.priority ?? "").toLowerCase();
   if (filters.priorities.length > 0 && !filters.priorities.includes(priority)) return false;
@@ -65,6 +73,7 @@ export function matchesFilters(card: Card, filters: BoardFilters, context: CardM
     card.type_key,
     priority,
     card.state_key,
+    card.cancelled_at ? "cancelled" : "",
     ...(card.tags ?? []),
     ...(card.assignee_ids ?? []).map((id) => context.assigneeName?.(id) ?? id),
   ]
@@ -90,12 +99,15 @@ function stringList(value: unknown): string[] {
 export function sanitizeFilters(value: unknown): BoardFilters {
   if (!value || typeof value !== "object") return emptyFilters();
   const raw = value as Record<string, unknown>;
+  const cancelled =
+    raw.cancelled === "only" || raw.cancelled === "exclude" ? (raw.cancelled as CancelledFilter) : "any";
   return {
     text: typeof raw.text === "string" ? raw.text : "",
     typeKeys: stringList(raw.typeKeys),
     priorities: stringList(raw.priorities),
     assigneeIds: stringList(raw.assigneeIds),
     tags: stringList(raw.tags),
+    cancelled,
   };
 }
 
@@ -103,7 +115,7 @@ export function parseViewConfig(config: unknown): BoardFilters | null {
   if (!config || typeof config !== "object") return null;
   const raw = config as Record<string, unknown>;
   if ("filters" in raw) return sanitizeFilters(raw.filters);
-  if ("text" in raw || "typeKeys" in raw || "assigneeIds" in raw) return sanitizeFilters(raw);
+  if ("text" in raw || "typeKeys" in raw || "assigneeIds" in raw || "cancelled" in raw) return sanitizeFilters(raw);
   return null;
 }
 
@@ -112,15 +124,17 @@ export function parseViewConfig(config: unknown): BoardFilters | null {
 // shared. Lists use repeated params (type=a&type=b) to stay unambiguous.
 // ---------------------------------------------------------------------------
 
-const FILTER_PARAM_KEYS = ["q", "type", "priority", "assignee", "tag"] as const;
+const FILTER_PARAM_KEYS = ["q", "type", "priority", "assignee", "tag", "cancelled"] as const;
 
 export function filtersFromSearchParams(params: URLSearchParams): BoardFilters {
+  const cancelledParam = params.get("cancelled");
   return {
     text: params.get("q") ?? "",
     typeKeys: params.getAll("type").filter(Boolean),
     priorities: params.getAll("priority").filter(Boolean),
     assigneeIds: params.getAll("assignee").filter(Boolean),
     tags: params.getAll("tag").filter(Boolean),
+    cancelled: cancelledParam === "only" ? "only" : cancelledParam === "active" ? "exclude" : "any",
   };
 }
 
@@ -136,6 +150,8 @@ export function filtersToSearchParams(filters: BoardFilters, viewId: string | nu
   for (const value of filters.priorities) params.append("priority", value);
   for (const value of filters.assigneeIds) params.append("assignee", value);
   for (const value of filters.tags) params.append("tag", value);
+  if (filters.cancelled === "only") params.set("cancelled", "only");
+  else if (filters.cancelled === "exclude") params.set("cancelled", "active");
   return params;
 }
 

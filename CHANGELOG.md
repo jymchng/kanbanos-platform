@@ -18,6 +18,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   retained for 7 days / 2000 per subscription and expired subscriptions are
   dropped. Migration `000011_agent_event_subscriptions`; the agent console
   gets a live stream view with pause/resume and event details.
+- Cancellation follow-up (KOS-NEXT-3): agent-facing MCP tools `cancel_task`
+  and `reopen_task` (thin adapters over the same task service as REST); the
+  `task.cancelled` event now carries the reporter/assignee audience so the
+  notification engine delivers in-app notifications (and records
+  `notify_skipped_reason` when nobody can be notified), and cancellations
+  appear in the board activity feed; a note-required `POST /tasks/{id}/reopen`
+  transition leaves the cancelled state, keeps the original reason/actor in
+  workflow history and comments, and emits `task.reopened` plus an audit
+  event; the board filter, saved views and shareable URL support
+  `cancelled`, and board snapshots keep cancelled cards selectable
+  (`include_cancelled`). `GET /tasks` accepts `cancelled` and
+  `include_cancelled_archived`.
 - Card cancellation with a mandatory reason: `POST /tasks/{id}/cancel`
   persists the trimmed reason (3-2000 chars), actor and timestamp, moves the
   card to a terminal `cancelled` workflow state when one exists (archiving

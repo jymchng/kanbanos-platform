@@ -324,13 +324,19 @@ export default function BoardPage() {
       await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
       const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
       if (previous) {
+        // The snapshot keeps cancelled cards (include_cancelled), so mark the
+        // card in place instead of removing it: the cancelled filter decides
+        // whether it stays visible.
         queryClient.setQueryData<BoardSnapshot>(snapshotKey(boardId), {
           ...previous,
           columns: previous.columns.map((column) => ({
             ...column,
-            cards: column.cards.filter((card) => card.id !== input.taskId),
+            cards: column.cards.map((card) =>
+              card.id === input.taskId
+                ? { ...card, cancelled_at: new Date().toISOString(), cancel_reason: input.reason }
+                : card,
+            ),
           })),
-          total: Math.max(0, previous.total - 1),
         });
       }
       return { previous };
@@ -477,7 +483,11 @@ export default function BoardPage() {
       showToast("error", message);
       return;
     }
-    const candidates = transitions.filter((transition) => column.column.state_keys.includes(transition.to));
+    // Reopening needs a note, so it is driven from the task drawer instead of
+    // the drag/keyboard move paths.
+    const candidates = transitions.filter(
+      (transition) => transition.key !== "reopen" && column.column.state_keys.includes(transition.to),
+    );
     if (candidates.length === 0) {
       showToast("info", `No workflow move from ${card.state_key} to ${column.column.label}.`);
       return;
@@ -506,9 +516,11 @@ export default function BoardPage() {
     }
     const columns = snapshotQuery.data?.columns ?? [];
     const boardStates = new Set(columns.flatMap((column) => column.column.state_keys));
-    // Only offer moves that land in a board column; otherwise the card
-    // would leave the board view entirely.
-    const boardTransitions = transitions.filter((transition) => boardStates.has(transition.to));
+    // Only offer moves that land in a board column and do not need a note;
+    // reopening is handled by the task drawer.
+    const boardTransitions = transitions.filter(
+      (transition) => transition.key !== "reopen" && boardStates.has(transition.to),
+    );
     if (boardTransitions.length === 0) {
       showToast("info", `No workflow moves available on this board for #${card.number}.`);
       return;
