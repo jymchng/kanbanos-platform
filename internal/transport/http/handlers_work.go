@@ -8,6 +8,7 @@ import (
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
+	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
@@ -305,6 +306,15 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	writeCreated(w, task)
 }
 
+// taskPayload is the single-task representation: the task fields stay flat
+// (embedded) and the collaboration aggregates are additive keys, so existing
+// clients keep working.
+type taskPayload struct {
+	*dtask.Task
+	Reviews  dtask.ReviewSummary `json:"reviews"`
+	Handoffs []dagent.Handoff    `json:"handoffs"`
+}
+
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -316,7 +326,17 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, task)
+	summary, err := s.tasks.ReviewSummary(r.Context(), tenantID, task.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	handoffs, err := s.agents.ListHandoffs(r.Context(), tenantID, task.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, taskPayload{Task: task, Reviews: summary, Handoffs: handoffs})
 }
 
 func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
@@ -428,21 +448,55 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	var in struct {
-		Body     string   `json:"body"`
-		Internal bool     `json:"internal"`
-		Mentions []string `json:"mentions"`
-	}
+	var in apptask.CommentInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	comment, err := s.tasks.AddComment(r.Context(), tenantID, pathValue(r, "id"), in.Body, in.Internal, in.Mentions)
+	comment, err := s.tasks.AddComment(r.Context(), tenantID, pathValue(r, "id"), in)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeCreated(w, comment)
+}
+
+func (s *Server) handleResolveComment(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in struct {
+		Note string `json:"note"`
+	}
+	// An empty body is allowed for a plain resolve.
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	comment, err := s.tasks.ResolveComment(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "commentId"), in.Note)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, comment)
+}
+
+func (s *Server) handleUnresolveComment(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	comment, err := s.tasks.UnresolveComment(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "commentId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, comment)
 }
 
 func (s *Server) handleListTaskRelationships(w http.ResponseWriter, r *http.Request) {

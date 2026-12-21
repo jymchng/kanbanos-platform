@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"regexp"
+	"strings"
 	"time"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
@@ -37,7 +38,10 @@ type Repository interface {
 	DeleteRelationship(ctx context.Context, tenantID, relID string) error
 
 	AddComment(ctx context.Context, c *dtask.Comment) error
+	GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error)
 	ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error)
+	UpdateCommentResolution(ctx context.Context, c *dtask.Comment) error
+	CountComments(ctx context.Context, tenantID, taskID string) (dtask.CommentStats, error)
 
 	AddAttachment(ctx context.Context, a *dtask.Attachment) error
 	ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error)
@@ -46,6 +50,13 @@ type Repository interface {
 	// assignees using an optimistic version check; returns
 	// ErrConcurrencyConflict when the claim races with another actor.
 	ClaimAtomic(ctx context.Context, tenantID, taskID string, assigneeIDs []string, expectedVersion int) (*dtask.Task, error)
+
+	// Review workflow (KOS-IMP-04). SaveReview upserts the single row per
+	// (task, reviewer); the event stream carries the verdict history.
+	SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error
+	GetPendingReview(ctx context.Context, tenantID, taskID, reviewerID string) (*dtask.ReviewRequest, error)
+	ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error)
+	ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error)
 }
 
 // WorkflowCoordinator is the subset of the workflow engine the task engine
@@ -78,6 +89,13 @@ type TxRunner interface {
 	InTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
+// MentionResolver resolves @usernames against the tenant identity
+// directory (implemented by application/identity.Service). Unknown names
+// are skipped by the implementation; the task engine only needs IDs.
+type MentionResolver interface {
+	ResolveUsernames(ctx context.Context, tenantID string, usernames []string) ([]string, error)
+}
+
 // Service implements task use cases.
 type Service struct {
 	repo      Repository
@@ -86,10 +104,11 @@ type Service struct {
 	enforcer  Enforcer
 	events    Events
 	tx        TxRunner
+	mentions  MentionResolver
 }
 
-func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner) *Service {
-	return &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx}
+func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner, mentions MentionResolver) *Service {
+	return &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx, mentions: mentions}
 }
 
 // require converts an authorization decision into an application error.
@@ -223,7 +242,18 @@ func nilDenied(err error) bool {
 
 // Get returns one task.
 func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
-	return s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	// The task payload carries the discussion summary so clients can show
+	// unresolved counts without a second request.
+	stats, err := s.repo.CountComments(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	t.CommentStats = &stats
+	return t, nil
 }
 
 // List returns a filtered page of tasks.
@@ -378,7 +408,18 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
 			return err
 		}
-		if isTerminal(wf, tr.ToKey) {
+		terminal := isTerminal(wf, tr.ToKey)
+		// Entering a state whose exits need approval turns into a review
+		// request for the current assignees (delivered by the notification
+		// engine as approval.requested -> inbox review_requested).
+		if !terminal && len(t.AssigneeIDs) > 0 &&
+			dworkflow.RequiresApproval(wf, tr.ToKey, dpolicy.ActionApprove) {
+			if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeApprovalRequested, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"approvers": t.AssigneeIDs, "title": t.Title}))); err != nil {
+				return err
+			}
+		}
+		if terminal {
 			return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskCompleted, "task", t.ID,
 				string(idn.Type), idn.ID, mustJSON(map[string]any{"state_key": tr.ToKey})))
 		}
@@ -431,11 +472,20 @@ func (s *Service) buildGuardContext(ctx context.Context, tenantID string, t *dta
 			isAssignee = true
 		}
 	}
+	// Approval-based guards read recorded review verdicts. A repository
+	// failure must fail the transition closed rather than count zero.
+	approvals := 0
+	if reviews, err := s.repo.ListReviews(ctx, tenantID, t.ID); err != nil {
+		return dworkflow.GuardContext{}, err
+	} else {
+		approvals = dtask.SummarizeReviews(reviews).Approved
+	}
 	return dworkflow.GuardContext{
 		TaskAttributes:  attrs,
 		Tags:            t.Tags,
 		ActorID:         idn.ID,
 		ActorIsAssignee: isAssignee,
+		ApprovalsDone:   approvals,
 		SubtaskStates:   subtasks,
 		Artifacts:       artifacts,
 	}, nil
@@ -530,7 +580,22 @@ func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note strin
 
 // Comments, relationships, attachments.
 
-func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body string, internal bool, mentions []string) (*dtask.Comment, error) {
+// CommentInput creates a comment or a reply. ParentCommentID is optional:
+// empty keeps the flat (pre-threading) shape.
+type CommentInput struct {
+	Body            string   `json:"body"`
+	Internal        bool     `json:"internal"`
+	Mentions        []string `json:"mentions"`
+	ParentCommentID string   `json:"parent_comment_id"`
+}
+
+// AddComment appends a comment or reply and resolves @username mentions in
+// its body to tenant identities. Explicit mention IDs are merged with the
+// resolved names; duplicates and self-mentions are dropped. The resulting
+// mention list is persisted on the comment and carried by the
+// comment.created event so the notification engine can deliver one
+// notification per mentioned identity.
+func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, in CommentInput) (*dtask.Comment, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
@@ -542,33 +607,165 @@ func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body 
 	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
 		return nil, err
 	}
-	if len(body) == 0 || len(body) > 10000 {
+	if len(in.Body) == 0 || len(in.Body) > 10000 {
 		return nil, apperrors.Validation("comment body must be 1-10000 characters")
 	}
+	resolved := []string(nil)
+	if usernames := dtask.ParseMentions(in.Body); len(usernames) > 0 && s.mentions != nil {
+		ids, err := s.mentions.ResolveUsernames(ctx, tenantID, usernames)
+		if err != nil {
+			return nil, err
+		}
+		resolved = ids
+	}
+	in.Mentions = dtask.MergeMentions(in.Mentions, resolved, idn.ID)
+	var parentID *string
+	if in.ParentCommentID != "" {
+		// Replies must point at a comment on the same task.
+		if _, err := s.repo.GetComment(ctx, tenantID, taskID, in.ParentCommentID); err != nil {
+			return nil, err
+		}
+		pid := in.ParentCommentID
+		parentID = &pid
+	}
+	now := clock.Now()
 	c := &dtask.Comment{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
 		TaskID:     taskID,
+		ParentID:   parentID,
 		AuthorID:   idn.ID,
 		AuthorType: string(idn.Type),
-		Body:       body,
-		Internal:   internal,
-		Mentions:   mentions,
-		CreatedAt:  clock.Now(),
-		UpdatedAt:  clock.Now(),
+		Body:       in.Body,
+		Internal:   in.Internal,
+		Mentions:   in.Mentions,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 	if err := s.repo.AddComment(ctx, c); err != nil {
 		return nil, err
 	}
 	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "mentions": mentions}))); err != nil {
+		string(idn.Type), idn.ID, mustJSON(map[string]any{
+			"comment_id": c.ID, "parent_comment_id": in.ParentCommentID,
+			"mentions": c.Mentions, "body": c.Body,
+		}))); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
+// ResolveComment marks a comment resolved, recording who and when. It is
+// idempotent: resolving an already-resolved comment refreshes the note.
+func (s *Service) ResolveComment(ctx context.Context, tenantID, taskID, commentID, note string) (*dtask.Comment, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetComment(ctx, tenantID, taskID, commentID)
+	if err != nil {
+		return nil, err
+	}
+	now := clock.Now()
+	c.ResolvedAt = &now
+	c.ResolvedBy = idn.ID
+	c.ResolutionNote = note
+	c.UpdatedAt = now
+	if err := s.repo.UpdateCommentResolution(ctx, c); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentResolved, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "note": note}))); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// UnresolveComment reopens a resolved comment.
+func (s *Service) UnresolveComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetComment(ctx, tenantID, taskID, commentID)
+	if err != nil {
+		return nil, err
+	}
+	c.ResolvedAt = nil
+	c.ResolvedBy = ""
+	c.ResolutionNote = ""
+	c.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateCommentResolution(ctx, c); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentUnresolved, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID}))); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// ListComments returns the discussion as threads: top-level comments in
+// chronological order with replies nested under their parents. Comments
+// without a parent are unchanged from the flat listing.
 func (s *Service) ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error) {
-	return s.repo.ListComments(ctx, tenantID, taskID)
+	flat, err := s.repo.ListComments(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	return ThreadComments(flat), nil
+}
+
+// ThreadComments nests replies under their parents, preserving chronological
+// order at every level. Orphaned replies (parent missing) are promoted to
+// top-level entries so no content is lost. It is pure and safe for any depth.
+func ThreadComments(flat []dtask.Comment) []dtask.Comment {
+	byID := make(map[string]dtask.Comment, len(flat))
+	children := make(map[string][]string, len(flat))
+	for _, c := range flat {
+		c.Replies = nil
+		c.ReplyCount = 0
+		byID[c.ID] = c
+	}
+	var roots []string
+	for _, c := range flat {
+		if c.ParentID != nil {
+			if _, ok := byID[*c.ParentID]; ok {
+				children[*c.ParentID] = append(children[*c.ParentID], c.ID)
+				continue
+			}
+		}
+		roots = append(roots, c.ID)
+	}
+	var build func(string) dtask.Comment
+	build = func(id string) dtask.Comment {
+		c := byID[id]
+		kids := children[id]
+		c.ReplyCount = len(kids)
+		for _, kid := range kids {
+			c.Replies = append(c.Replies, build(kid))
+		}
+		return c
+	}
+	out := make([]dtask.Comment, 0, len(roots))
+	for _, id := range roots {
+		out = append(out, build(id))
+	}
+	return out
 }
 
 type CreateRelationshipInput struct {
@@ -680,6 +877,152 @@ func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAtta
 
 func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
 	return s.repo.ListAttachments(ctx, tenantID, taskID)
+}
+
+// Review workflow (KOS-IMP-04).
+
+// RequestReviewInput asks one or more identities to review a task.
+type RequestReviewInput struct {
+	ReviewerIDs []string `json:"reviewer_ids"`
+	Note        string   `json:"note"`
+}
+
+// RequestReview opens (or reopens) a review request per reviewer. Re-asking
+// the same reviewer starts a new round on the same row.
+func (s *Service) RequestReview(ctx context.Context, tenantID, taskID string, in RequestReviewInput) ([]dtask.ReviewRequest, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+		return nil, err
+	}
+	now := clock.Now()
+	seen := map[string]bool{}
+	normalized := []string{}
+	for _, reviewerID := range in.ReviewerIDs {
+		reviewerID = strings.TrimSpace(reviewerID)
+		if reviewerID == "" || seen[reviewerID] {
+			continue
+		}
+		seen[reviewerID] = true
+		normalized = append(normalized, reviewerID)
+		if err := s.repo.SaveReview(ctx, &dtask.ReviewRequest{
+			ID:          id.NewID(),
+			TenantID:    tenantID,
+			TaskID:      taskID,
+			RequestedBy: idn.ID,
+			ReviewerID:  reviewerID,
+			Status:      dtask.ReviewPending,
+			Note:        in.Note,
+			RequestedAt: now,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	if len(seen) == 0 {
+		return nil, apperrors.Validation("reviewer_ids must contain at least one identity id")
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewRequested, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"reviewer_ids": normalized}))); err != nil {
+		return nil, err
+	}
+	return s.repo.ListReviews(ctx, tenantID, taskID)
+}
+
+// RecordVerdictInput is one reviewer's structured outcome.
+type RecordVerdictInput struct {
+	Verdict dtask.ReviewVerdict `json:"verdict"`
+	Summary string              `json:"summary"`
+}
+
+// RecordReviewVerdict records approve / request_changes for the calling
+// identity, deciding their pending request when one exists. A summary is
+// mandatory when requesting changes and capped for storage sanity.
+func (s *Service) RecordReviewVerdict(ctx context.Context, tenantID, taskID string, in RecordVerdictInput) (*dtask.ReviewRequest, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if !in.Verdict.Valid() {
+		return nil, apperrors.Validation("verdict must be %q or %q", dtask.VerdictApprove, dtask.VerdictRequestChanges)
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if len(summary) > 5000 {
+		return nil, apperrors.Validation("summary must be at most 5000 characters")
+	}
+	if in.Verdict == dtask.VerdictRequestChanges && summary == "" {
+		return nil, apperrors.Validation("summary is required when requesting changes")
+	}
+	now := clock.Now()
+	rr, err := s.repo.GetPendingReview(ctx, tenantID, taskID, idn.ID)
+	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, err
+	}
+	if rr == nil {
+		// A verdict without a prior request is still a valid review record.
+		rr = &dtask.ReviewRequest{
+			ID:          id.NewID(),
+			TenantID:    tenantID,
+			TaskID:      taskID,
+			RequestedBy: idn.ID,
+			ReviewerID:  idn.ID,
+			RequestedAt: now,
+		}
+	}
+	rr.ReviewerType = string(idn.Type)
+	rr.Verdict = in.Verdict
+	rr.Summary = summary
+	rr.DecidedAt = &now
+	if in.Verdict == dtask.VerdictApprove {
+		rr.Status = dtask.ReviewApproved
+	} else {
+		rr.Status = dtask.ReviewChangesRequested
+	}
+	if err := s.repo.SaveReview(ctx, rr); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewVerdict, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{
+			"review_id": rr.ID, "reviewer_id": rr.ReviewerID, "verdict": rr.Verdict,
+		}))); err != nil {
+		return nil, err
+	}
+	return rr, nil
+}
+
+// ListReviews returns every review request on a task.
+func (s *Service) ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error) {
+	return s.repo.ListReviews(ctx, tenantID, taskID)
+}
+
+// ReviewSummary aggregates review verdict counts for a task.
+func (s *Service) ReviewSummary(ctx context.Context, tenantID, taskID string) (dtask.ReviewSummary, error) {
+	reviews, err := s.repo.ListReviews(ctx, tenantID, taskID)
+	if err != nil {
+		return dtask.ReviewSummary{}, err
+	}
+	return dtask.SummarizeReviews(reviews), nil
+}
+
+// ReviewQueue returns pending review requests addressed to one identity.
+func (s *Service) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) (pagination.Page[dtask.ReviewQueueItem], error) {
+	items, total, err := s.repo.ReviewQueue(ctx, tenantID, reviewerID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtask.ReviewQueueItem]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
 }
 
 // Board snapshot support.

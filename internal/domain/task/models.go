@@ -83,6 +83,7 @@ type Task struct {
 	ActualMinutes   *int            `json:"actual_minutes,omitempty"`
 	Attributes      json.RawMessage `json:"attributes,omitempty"`
 	Tags            []string        `json:"tags,omitempty"`
+	CommentStats    *CommentStats   `json:"comment_stats,omitempty"`
 	Version         int             `json:"version"` // optimistic concurrency
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
@@ -100,19 +101,37 @@ type TaskRelationship struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// Comment is a threaded discussion entry on a task (PRD 13.6).
+// Comment is a threaded discussion entry on a task (PRD 13.6). ParentID is
+// empty for top-level comments, so pre-threading (flat) comments stay valid.
 type Comment struct {
-	ID         string    `json:"id"`
-	TenantID   string    `json:"tenant_id"`
-	TaskID     string    `json:"task_id"`
-	ParentID   *string   `json:"parent_id,omitempty"`
-	AuthorID   string    `json:"author_id"`
-	AuthorType string    `json:"author_type"` // human | agent | system
-	Body       string    `json:"body"`
-	Internal   bool      `json:"internal"`
-	Mentions   []string  `json:"mentions,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID             string     `json:"id"`
+	TenantID       string     `json:"tenant_id"`
+	TaskID         string     `json:"task_id"`
+	ParentID       *string    `json:"parent_comment_id,omitempty"`
+	AuthorID       string     `json:"author_id"`
+	AuthorType     string     `json:"author_type"` // human | agent | system
+	Body           string     `json:"body"`
+	Internal       bool       `json:"internal"`
+	Mentions       []string   `json:"mentions,omitempty"`
+	ResolvedAt     *time.Time `json:"resolved_at,omitempty"`
+	ResolvedBy     string     `json:"resolved_by,omitempty"`
+	ResolutionNote string     `json:"resolution_note,omitempty"`
+	Replies        []Comment  `json:"replies,omitempty"`
+	ReplyCount     int        `json:"reply_count"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// Resolved reports whether the comment thread entry was resolved.
+func (c Comment) Resolved() bool { return c.ResolvedAt != nil }
+
+// CommentStats summarizes the discussion on a task. Unresolved counts every
+// comment (replies included) that has not been resolved.
+type CommentStats struct {
+	Total      int `json:"total"`
+	Resolved   int `json:"resolved"`
+	Unresolved int `json:"unresolved"`
+	Replies    int `json:"replies"`
 }
 
 // Attachment references stored file content (PRD 29.5).
@@ -126,6 +145,86 @@ type Attachment struct {
 	StorageKey  string    `json:"storage_key"`
 	UploadedBy  string    `json:"uploaded_by"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+// ReviewStatus is the lifecycle of one reviewer's request on a task.
+type ReviewStatus string
+
+const (
+	ReviewPending          ReviewStatus = "pending"
+	ReviewApproved         ReviewStatus = "approved"
+	ReviewChangesRequested ReviewStatus = "changes_requested"
+	ReviewDismissed        ReviewStatus = "dismissed"
+)
+
+// ReviewVerdict is the outcome a reviewer records.
+type ReviewVerdict string
+
+const (
+	VerdictApprove        ReviewVerdict = "approve"
+	VerdictRequestChanges ReviewVerdict = "request_changes"
+)
+
+// Valid reports whether the verdict is one the workflow engine understands.
+func (v ReviewVerdict) Valid() bool {
+	return v == VerdictApprove || v == VerdictRequestChanges
+}
+
+// ReviewRequest asks one identity to review a task and stores their verdict.
+// There is at most one row per (task, reviewer); a new review round reopens
+// the row and the event stream keeps the history.
+type ReviewRequest struct {
+	ID           string        `json:"id"`
+	TenantID     string        `json:"tenant_id"`
+	TaskID       string        `json:"task_id"`
+	RequestedBy  string        `json:"requested_by,omitempty"`
+	ReviewerID   string        `json:"reviewer_id"`
+	ReviewerType string        `json:"reviewer_type,omitempty"` // human | agent | service_account
+	Status       ReviewStatus  `json:"status"`
+	Verdict      ReviewVerdict `json:"verdict,omitempty"`
+	Summary      string        `json:"summary,omitempty"`
+	Note         string        `json:"note,omitempty"`
+	RequestedAt  time.Time     `json:"requested_at"`
+	DecidedAt    *time.Time    `json:"decided_at,omitempty"`
+}
+
+// ReviewSummary aggregates review state for a task payload and for workflow
+// guards (approval_count_met reads Approved).
+type ReviewSummary struct {
+	Pending          int `json:"pending"`
+	Approved         int `json:"approved"`
+	ChangesRequested int `json:"changes_requested"`
+	Dismissed        int `json:"dismissed"`
+	Total            int `json:"total"`
+}
+
+// SummarizeReviews counts reviews by status.
+func SummarizeReviews(reviews []ReviewRequest) ReviewSummary {
+	sum := ReviewSummary{Total: len(reviews)}
+	for _, r := range reviews {
+		switch r.Status {
+		case ReviewPending:
+			sum.Pending++
+		case ReviewApproved:
+			sum.Approved++
+		case ReviewChangesRequested:
+			sum.ChangesRequested++
+		case ReviewDismissed:
+			sum.Dismissed++
+		}
+	}
+	return sum
+}
+
+// ReviewQueueItem is a pending review with task context for the reviewer
+// queue (one row per open request addressed to the identity).
+type ReviewQueueItem struct {
+	ReviewRequest
+	TaskTitle    string   `json:"task_title"`
+	TaskTypeKey  string   `json:"task_type_key"`
+	TaskStateKey string   `json:"task_state_key"`
+	TaskPriority Priority `json:"task_priority,omitempty"`
+	BoardID      *string  `json:"board_id,omitempty"`
 }
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
