@@ -670,15 +670,17 @@ export interface TaskHistoryEntry {
 }
 
 /**
- * Review verdicts and handoff notes are optional backend surfaces: the current
- * API does not expose them, so the drawer renders them only when the endpoints
- * answer. Fields stay optional so newer payload shapes do not break the UI.
+ * Review verdicts and handoff notes are rendered from optional payload fields:
+ * the drawer hides a section when its endpoint is unavailable, and newer
+ * payload shapes do not break the UI.
  */
 export interface TaskReview {
   id: string;
   verdict?: string;
   reviewer_id?: string;
   note?: string;
+  summary?: string;
+  status?: string;
   created_at?: string;
 }
 
@@ -700,6 +702,33 @@ export interface TaskAttachment {
   checksum: string;
   uploaded_by: string;
   created_at: string;
+}
+
+export type ReviewVerdict = "approve" | "request_changes";
+
+/** One reviewer's request/verdict on a task (`/tasks/{id}/reviews`). */
+export interface ReviewRequestRecord {
+  id: string;
+  tenant_id: string;
+  task_id: string;
+  requested_by?: string;
+  reviewer_id: string;
+  reviewer_type?: string;
+  status: string;
+  verdict?: ReviewVerdict | string;
+  summary?: string;
+  note?: string;
+  requested_at: string;
+  decided_at?: string | null;
+}
+
+/** A pending request addressed to the caller (`/review-queue`). */
+export interface ReviewQueueItem extends ReviewRequestRecord {
+  task_title: string;
+  task_type_key: string;
+  task_state_key: string;
+  task_priority?: string;
+  board_id?: string | null;
 }
 
 export interface SearchHit {
@@ -868,6 +897,26 @@ export async function listWorkflows(): Promise<Page<WorkflowDefinition>> {
 export async function getTaskTransitions(taskId: string): Promise<WorkflowTransition[]> {
   const page = await list<WorkflowTransition>(`/tasks/${taskId}/transitions`);
   return Array.from(page);
+}
+
+/** Pending review requests addressed to the authenticated identity. */
+export async function listReviewQueue(limit = 100): Promise<Page<ReviewQueueItem>> {
+  return list<ReviewQueueItem>("/review-queue", { query: { limit } });
+}
+
+/**
+ * Records this reviewer's verdict. A summary is mandatory on the server when
+ * requesting changes; it is stored on the review row either way.
+ */
+export async function recordReviewVerdict(
+  taskId: string,
+  verdict: ReviewVerdict,
+  summary?: string,
+): Promise<ReviewRequestRecord> {
+  return request<ReviewRequestRecord>(`/tasks/${taskId}/review-verdicts`, {
+    method: "POST",
+    body: { verdict, summary: summary ?? "" },
+  });
 }
 
 export async function listHierarchyChildren(nodeId: string): Promise<HierarchyNode[]> {
