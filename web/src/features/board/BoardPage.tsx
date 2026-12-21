@@ -3,7 +3,8 @@ import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
-  Card as BoardCard,
+  BoardSnapshot,
+  Card as CardData,
   ColumnWithCards,
   getBoardSnapshot,
   getTaskTransitions,
@@ -16,101 +17,61 @@ import { DomainEvent, wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
-import { Badge, priorityVariant } from "@/components/ui/Badge";
-import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Skeleton } from "@/components/ui/Skeleton";
-import { cn } from "@/components/ui/cn";
+import { Spinner } from "@/components/ui/Spinner";
+import { Toast, ToastKind } from "@/components/ui/Toast";
+import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
+import { BoardColumn } from "./BoardColumn";
+import { BoardToolbar } from "./BoardToolbar";
+import { CardMoveMenu } from "./CardMoveMenu";
+import { BoardFilters, UNASSIGNED, emptyFilters, matchesFilters } from "./boardFilters";
+import { useBoardSavedViews } from "./useBoardSavedViews";
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+const PRIORITIES = ["critical", "high", "medium", "low"];
+
+const snapshotKey = (boardId: string) => ["board-snapshot", boardId];
+
+/**
+ * Moves a card to `toState` in a snapshot copy, keeping WIP counters coherent.
+ * Used for the optimistic update; the transition API remains the source of
+ * truth and the previous snapshot is restored if it rejects.
+ */
+function moveCardInSnapshot(snapshot: BoardSnapshot, cardId: string, toState: string): BoardSnapshot {
+  const columns = snapshot.columns.map((column) => ({ ...column, cards: [...column.cards] }));
+  const source = columns.find((column) => column.cards.some((card) => card.id === cardId));
+  const moved = source?.cards.find((card) => card.id === cardId);
+  if (!source || !moved || moved.state_key === toState) return snapshot;
+  const target = columns.find((column) => column.column.state_keys.includes(toState));
+  if (!target) return snapshot;
+
+  source.cards = source.cards.filter((card) => card.id !== cardId);
+  target.cards.push({ ...moved, state_key: toState });
+
+  for (const column of new Set([source, target])) {
+    column.wip_usage = column.cards.length;
+    column.over_limit =
+      column.wip_limit !== null && column.wip_limit !== undefined && column.cards.length > column.wip_limit;
+  }
+  return { ...snapshot, columns };
 }
 
-function isOverdue(iso?: string | null): boolean {
-  if (!iso) return false;
-  const date = new Date(iso).getTime();
-  return !Number.isNaN(date) && date < Date.now();
+interface MoveMenuState {
+  card: CardData;
+  options: WorkflowTransition[];
 }
 
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  return (
-    parts
-      .slice(0, 2)
-      .map((part) => part.charAt(0).toUpperCase())
-      .join("") || "?"
-  );
+interface ToastState {
+  id: number;
+  kind: ToastKind;
+  message: string;
 }
 
-interface BoardColumnCardProps {
-  card: BoardCard;
-  assigneeNames: string[];
-  onDragStart: (event: DragEvent<HTMLDivElement>, cardId: string) => void;
-  onOpen: (cardId: string) => void;
-  dragging: boolean;
-}
-
-function BoardColumnCard({ card, assigneeNames, onDragStart, onOpen, dragging }: BoardColumnCardProps) {
-  return (
-    <div
-      draggable
-      onDragStart={(event) => onDragStart(event, card.id)}
-      onClick={() => onOpen(card.id)}
-      className={cn(
-        "cursor-grab rounded-lg border border-slate-800 bg-slate-900 p-3 transition-colors hover:border-indigo-700/60 active:cursor-grabbing",
-        dragging && "opacity-40",
-      )}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-slate-500">#{card.number}</span>
-        <div className="flex items-center gap-1">
-          <Badge variant="indigo">{card.type_key}</Badge>
-          {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
-        </div>
-      </div>
-      <p className="mt-2 line-clamp-3 text-sm text-slate-100">{card.title}</p>
-      {(card.tags ?? []).length > 0 ? (
-        <div className="mt-2 flex flex-wrap gap-1">
-          {(card.tags ?? []).map((tag) => (
-            <Badge key={tag} variant="slate">
-              {tag}
-            </Badge>
-          ))}
-        </div>
-      ) : null}
-      <div className="mt-2.5 flex items-center justify-between">
-        <div className="flex -space-x-1.5">
-          {assigneeNames.map((name, index) => (
-            <span
-              key={`${card.id}-${index}`}
-              title={name}
-              className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-[10px] font-semibold text-slate-300"
-            >
-              {initialsOf(name)}
-            </span>
-          ))}
-          {card.agent_id ? (
-            <span
-              title={`Agent: ${card.agent_id}`}
-              className="flex h-6 w-6 items-center justify-center rounded-full border border-purple-800/60 bg-purple-500/20 text-[10px] font-semibold text-purple-300"
-            >
-              A
-            </span>
-          ) : null}
-        </div>
-        {card.due_date ? (
-          <span className={cn("text-xs", isOverdue(card.due_date) ? "text-red-400" : "text-slate-500")}>
-            {formatDate(card.due_date)}
-          </span>
-        ) : null}
-      </div>
-    </div>
-  );
+interface TransitionInput {
+  taskId: string;
+  cardNumber: number;
+  transitionKey: string;
+  toState: string;
+  targetLabel: string;
 }
 
 export default function BoardPage() {
@@ -120,46 +81,82 @@ export default function BoardPage() {
   const queryClient = useQueryClient();
   const terms = useTerminology();
 
-  const [search, setSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState("all");
+  const [filters, setFilters] = useState<BoardFilters>(emptyFilters);
+  const [filterPanelOpen, setFilterPanelOpen] = useState(false);
+  const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
-  const [dragCardId, setDragCardId] = useState<string | null>(null);
-  const [dropChoice, setDropChoice] = useState<{
-    taskId: string;
-    column: ColumnWithCards;
-    options: WorkflowTransition[];
-  } | null>(null);
+  const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
+  const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
+  const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
+  const [toast, setToast] = useState<ToastState | null>(null);
+  const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
+
+  const announce = (message: string) => setAnnouncement(message);
+  const showToast = (kind: ToastKind, message: string) => setToast({ id: Date.now(), kind, message });
+  const focusCard = (cardId: string) => {
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`)?.focus();
+    }, 0);
+  };
 
   const snapshotQuery = useQuery({
-    queryKey: ["board-snapshot", boardId],
+    queryKey: snapshotKey(boardId),
     queryFn: () => getBoardSnapshot(boardId),
     enabled: boardId !== "",
   });
   const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
   const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
+  const savedViews = useBoardSavedViews(boardId);
+
   useEffect(() => {
     // "all" matches every tenant event so transitions done elsewhere still
     // refresh this board; the handler filters by event type.
     wsClient.subscribe(["board", "task", "all"], boardId ? [boardId] : []);
     const off = wsClient.onEvent((event: DomainEvent) => {
       if (event.type.startsWith("task.") || event.type.startsWith("board.")) {
-        void queryClient.invalidateQueries({ queryKey: ["board-snapshot", boardId] });
+        void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       }
     });
     return off;
   }, [boardId, queryClient]);
 
+  // Switching boards starts from an unfiltered view.
+  useEffect(() => {
+    setFilters(emptyFilters());
+    setActiveViewId(null);
+  }, [boardId]);
+
+  // Drop a stale selection when a view is deleted or refreshed away.
+  useEffect(() => {
+    if (activeViewId && !savedViews.views.some((view) => view.id === activeViewId)) setActiveViewId(null);
+  }, [savedViews.views, activeViewId]);
+
   const transitionMutation = useMutation({
-    mutationFn: (input: { taskId: string; key: string }) => transitionTask(input.taskId, input.key),
-    onSuccess: () => {
-      setDropChoice(null);
-      void queryClient.invalidateQueries({ queryKey: ["board-snapshot", boardId] });
+    mutationFn: (input: TransitionInput) => transitionTask(input.taskId, input.transitionKey),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
+      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
+      if (previous) {
+        queryClient.setQueryData(snapshotKey(boardId), moveCardInSnapshot(previous, input.taskId, input.toState));
+      }
+      return { previous };
     },
-    onError: (error: unknown) => {
-      setDropChoice(null);
-      setActionError(error instanceof ApiError ? error.message : "Transition failed");
+    onSuccess: (_task, input) => {
+      setMoveMenu(null);
+      announce(`Moved #${input.cardNumber} to ${input.targetLabel}.`);
+      focusCard(input.taskId);
+    },
+    onError: (error, input, context) => {
+      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
+      setMoveMenu(null);
+      const reason = error instanceof ApiError ? error.message : "Could not move the card";
+      showToast("error", `Move of #${input.cardNumber} reverted: ${reason}`);
+      focusCard(input.taskId);
+    },
+    onSettled: (_task, _error, input) => {
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions", input.taskId] });
     },
   });
 
@@ -175,116 +172,259 @@ export default function BoardPage() {
     const allowed = snapshotQuery.data?.definition.task_types;
     const all = taskTypesQuery.data ?? [];
     const selected = allowed && allowed.length > 0 ? all.filter((type) => allowed.includes(type.key)) : all;
-    return selected.map((type) => ({ key: type.key, name: type.name }));
-  }, [snapshotQuery.data, taskTypesQuery.data]);
+    const options = selected.map((type) => ({ key: type.key, name: type.name }));
+    // Keep saved-view selections visible even when the type is no longer allowed.
+    const known = new Set(options.map((option) => option.key));
+    for (const key of filters.typeKeys) if (!known.has(key)) options.push({ key, name: key });
+    return options;
+  }, [snapshotQuery.data, taskTypesQuery.data, filters.typeKeys]);
+
+  const allCards = useMemo(
+    () => snapshotQuery.data?.columns.flatMap((column) => column.cards) ?? [],
+    [snapshotQuery.data],
+  );
+
+  const priorityOptions = useMemo(() => {
+    const values = new Set<string>(PRIORITIES);
+    for (const card of allCards) if (card.priority) values.add(card.priority.toLowerCase());
+    for (const priority of filters.priorities) values.add(priority);
+    return Array.from(values);
+  }, [allCards, filters.priorities]);
+
+  const assigneeOptions = useMemo(() => {
+    const ids = new Set<string>();
+    for (const card of allCards) for (const id of card.assignee_ids ?? []) ids.add(id);
+    for (const id of filters.assigneeIds) if (id !== UNASSIGNED) ids.add(id);
+    return Array.from(ids)
+      .map((id) => ({ id, name: nameById.get(id) ?? id }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [allCards, nameById, filters.assigneeIds]);
+
+  const tagOptions = useMemo(() => {
+    const tags = new Set<string>(allCards.flatMap((card) => card.tags ?? []));
+    for (const tag of filters.tags) tags.add(tag);
+    return Array.from(tags).sort();
+  }, [allCards, filters.tags]);
 
   const filteredColumns = useMemo(() => {
     const snapshot = snapshotQuery.data;
     if (!snapshot) return [];
-    const needle = search.trim().toLowerCase();
+    const nameOf = (id: string) => nameById.get(id) ?? id;
     return snapshot.columns.map((column) => ({
       ...column,
-      cards: column.cards.filter((card) => {
-        if (typeFilter !== "all" && card.type_key !== typeFilter) return false;
-        if (!needle) return true;
-        return (
-          card.title.toLowerCase().includes(needle) ||
-          String(card.number).includes(needle) ||
-          (card.tags ?? []).some((tag) => tag.toLowerCase().includes(needle))
-        );
-      }),
+      cards: column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf })),
     }));
-  }, [snapshotQuery.data, search, typeFilter]);
+  }, [snapshotQuery.data, filters, nameById]);
+
+  const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
+  const totalCount = snapshotQuery.data?.total ?? 0;
+
+  const columnLabelByState = (state: string) =>
+    snapshotQuery.data?.columns.find((column) => column.column.state_keys.includes(state))?.column.label;
+
+  const loadTransitions = (taskId: string) =>
+    queryClient.fetchQuery({
+      queryKey: ["task-transitions", taskId],
+      queryFn: () => getTaskTransitions(taskId),
+      staleTime: 10_000,
+    });
+
+  const requestMoveToColumn = async (card: CardData, column: ColumnWithCards) => {
+    let transitions: WorkflowTransition[];
+    try {
+      transitions = await loadTransitions(card.id);
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : "Could not load workflow transitions";
+      showToast("error", message);
+      return;
+    }
+    const candidates = transitions.filter((transition) => column.column.state_keys.includes(transition.to));
+    if (candidates.length === 0) {
+      showToast("info", `No workflow move from ${card.state_key} to ${column.column.label}.`);
+      return;
+    }
+    if (candidates.length === 1) {
+      transitionMutation.mutate({
+        taskId: card.id,
+        cardNumber: card.number,
+        transitionKey: candidates[0].key,
+        toState: candidates[0].to,
+        targetLabel: column.column.label,
+      });
+      return;
+    }
+    setMoveMenu({ card, options: candidates });
+  };
+
+  const handleKeyboardMove = async (card: CardData, direction: KeyboardMoveDirection) => {
+    let transitions: WorkflowTransition[];
+    try {
+      transitions = await loadTransitions(card.id);
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : "Could not load workflow transitions";
+      showToast("error", message);
+      return;
+    }
+    const columns = snapshotQuery.data?.columns ?? [];
+    const boardStates = new Set(columns.flatMap((column) => column.column.state_keys));
+    // Only offer moves that land in a board column; otherwise the card
+    // would leave the board view entirely.
+    const boardTransitions = transitions.filter((transition) => boardStates.has(transition.to));
+    if (boardTransitions.length === 0) {
+      showToast("info", `No workflow moves available on this board for #${card.number}.`);
+      return;
+    }
+    if (direction === "menu") {
+      setMoveMenu({ card, options: boardTransitions });
+      return;
+    }
+
+    const currentIndex = columns.findIndex((column) => column.column.state_keys.includes(card.state_key));
+    if (currentIndex === -1) {
+      setMoveMenu({ card, options: boardTransitions });
+      return;
+    }
+    const step = direction === "next" ? 1 : -1;
+    for (let offset = 1; offset <= columns.length; offset += 1) {
+      const index = (((currentIndex + step * offset) % columns.length) + columns.length) % columns.length;
+      if (index === currentIndex) continue;
+      const column = columns[index];
+      const candidates = boardTransitions.filter((transition) => column.column.state_keys.includes(transition.to));
+      if (candidates.length === 1) {
+        transitionMutation.mutate({
+          taskId: card.id,
+          cardNumber: card.number,
+          transitionKey: candidates[0].key,
+          toState: candidates[0].to,
+          targetLabel: column.column.label,
+        });
+        return;
+      }
+      if (candidates.length > 1) {
+        setMoveMenu({ card, options: candidates });
+        return;
+      }
+    }
+    showToast("info", `No adjacent column can receive #${card.number}.`);
+  };
 
   const handleDragStart = (event: DragEvent<HTMLDivElement>, cardId: string) => {
-    setDragCardId(cardId);
+    setDraggingCardId(cardId);
     event.dataTransfer.setData("text/plain", cardId);
     event.dataTransfer.effectAllowed = "move";
   };
 
-  const handleDrop = async (target: ColumnWithCards) => {
-    const taskId = dragCardId;
-    setDragCardId(null);
-    if (!taskId) return;
-    const card = snapshotQuery.data?.columns.flatMap((column) => column.cards).find((item) => item.id === taskId);
+  const handleDragOverColumn = (event: DragEvent<HTMLElement>, column: ColumnWithCards) => {
+    if (!draggingCardId) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    if (dragOverColumn !== column.column.key) setDragOverColumn(column.column.key);
+  };
+
+  const handleDragLeaveColumn = (event: DragEvent<HTMLElement>) => {
+    const related = event.relatedTarget as Node | null;
+    if (related && event.currentTarget.contains(related)) return;
+    setDragOverColumn(null);
+  };
+
+  const handleDrop = (column: ColumnWithCards) => {
+    const cardId = draggingCardId;
+    setDraggingCardId(null);
+    setDragOverColumn(null);
+    if (!cardId) return;
+    const card = allCards.find((item) => item.id === cardId);
     if (!card) return;
-    if (target.column.state_keys.includes(card.state_key)) return;
+    if (column.column.state_keys.includes(card.state_key)) return;
+    void requestMoveToColumn(card, column);
+  };
+
+  const changeFilters = (next: BoardFilters) => {
+    setFilters(next);
+    setActiveViewId(null);
+  };
+
+  const handleSelectView = (viewId: string | null) => {
+    setActiveViewId(viewId);
+    if (!viewId) return;
+    const view = savedViews.views.find((item) => item.id === viewId);
+    if (view) setFilters(view.filters);
+  };
+
+  const handleSaveView = async (name: string): Promise<boolean> => {
     try {
-      const transitions = await queryClient.fetchQuery({
-        queryKey: ["task-transitions", taskId],
-        queryFn: () => getTaskTransitions(taskId),
-        staleTime: 10_000,
-      });
-      const candidates = transitions.filter((transition) => target.column.state_keys.includes(transition.to));
-      if (candidates.length === 1) {
-        transitionMutation.mutate({ taskId, key: candidates[0].key });
-      } else if (candidates.length > 1) {
-        setDropChoice({ taskId, column: target, options: candidates });
-      }
+      await savedViews.save({ name, filters });
+      showToast("success", `View "${name}" saved.`);
+      return true;
     } catch (error) {
-      setActionError(error instanceof ApiError ? error.message : "Could not load workflow transitions");
+      showToast("error", error instanceof ApiError ? error.message : "Could not save view");
+      return false;
     }
   };
 
+  const handleDeleteView = async (viewId: string) => {
+    const view = savedViews.views.find((item) => item.id === viewId);
+    try {
+      await savedViews.remove(viewId);
+      if (activeViewId === viewId) setActiveViewId(null);
+      showToast("success", `View "${view?.name ?? "view"}" deleted.`);
+    } catch (error) {
+      showToast("error", error instanceof ApiError ? error.message : "Could not delete view");
+    }
+  };
+
+  const closeMoveMenu = () => {
+    const cardId = moveMenu?.card.id;
+    setMoveMenu(null);
+    if (cardId) focusCard(cardId);
+  };
+
+  const handleChooseMove = (transition: WorkflowTransition) => {
+    if (!moveMenu) return;
+    transitionMutation.mutate({
+      taskId: moveMenu.card.id,
+      cardNumber: moveMenu.card.number,
+      transitionKey: transition.key,
+      toState: transition.to,
+      targetLabel: columnLabelByState(transition.to) ?? transition.to,
+    });
+  };
+
   return (
-    <div className="flex h-full flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-4 py-3">
-        <h1 className="text-base font-semibold text-slate-100">
-          {snapshotQuery.data?.definition.name ?? terms.board}
-        </h1>
-        {snapshotQuery.data ? (
-          <Badge variant="slate">
-            {snapshotQuery.data.total} {snapshotQuery.data.total === 1 ? "card" : "cards"}
-          </Badge>
-        ) : null}
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Input
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Filter cards..."
-            className="w-56"
-          />
-          <Select
-            value={typeFilter}
-            onChange={(event) => setTypeFilter(event.target.value)}
-            className="w-40"
-            aria-label="Filter by type"
-          >
-            <option value="all">All types</option>
-            {typeOptions.map((type) => (
-              <option key={type.key} value={type.key}>
-                {type.name}
-              </option>
-            ))}
-          </Select>
-          <Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>
-        </div>
+    <div className="flex h-full flex-col" aria-busy={transitionMutation.isPending}>
+      <p id="board-card-help" className="sr-only">
+        Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
+        columns.
+      </p>
+      <BoardToolbar
+        title={snapshotQuery.data?.definition.name ?? terms.board}
+        cardCount={visibleCount}
+        totalCount={totalCount}
+        createLabel={`New ${terms.task}`}
+        onCreateTask={() => setCreateOpen(true)}
+        filters={filters}
+        onChangeFilters={changeFilters}
+        typeOptions={typeOptions}
+        priorityOptions={priorityOptions}
+        assigneeOptions={assigneeOptions}
+        tagOptions={tagOptions}
+        panelOpen={filterPanelOpen}
+        onTogglePanel={() => setFilterPanelOpen((open) => !open)}
+        savedViews={savedViews.views}
+        activeViewId={activeViewId}
+        onSelectView={handleSelectView}
+        onSaveView={handleSaveView}
+        onDeleteView={(viewId) => void handleDeleteView(viewId)}
+        viewsSource={savedViews.source}
+        viewsBusy={savedViews.saving || savedViews.removing}
+      />
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {announcement}
       </div>
 
-      {actionError ? (
-        <div className="flex items-center justify-between gap-3 border-b border-red-900/50 bg-red-950/40 px-4 py-2 text-xs text-red-300">
-          <span>{actionError}</span>
-          <button type="button" onClick={() => setActionError(null)} className="text-red-400 hover:text-red-200">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
       {snapshotQuery.isLoading ? (
-        <div className="flex flex-1 gap-4 overflow-hidden p-4">
-          {Array.from({ length: 3 }).map((_, index) => (
-            <div
-              key={index}
-              className="flex h-full w-72 flex-col rounded-lg border border-slate-800 bg-slate-900/40 p-2"
-            >
-              <Skeleton className="mb-3 h-4 w-1/2" />
-              <div className="space-y-2">
-                {Array.from({ length: 4 }).map((__, cardIndex) => (
-                  <Skeleton key={cardIndex} className="h-20 w-full" />
-                ))}
-              </div>
-            </div>
-          ))}
+        <div className="flex flex-1 items-center justify-center">
+          <Spinner />
         </div>
       ) : snapshotQuery.isError ? (
         <div className="flex flex-1 items-center justify-center p-6">
@@ -302,86 +442,44 @@ export default function BoardPage() {
           <div className="h-full overflow-x-auto p-4">
             <div className="flex h-full min-w-max gap-4">
               {filteredColumns.map((column) => (
-                <div
+                <BoardColumn
                   key={column.column.key}
-                  onDragOver={(event) => event.preventDefault()}
-                  onDrop={(event) => {
-                    event.preventDefault();
-                    void handleDrop(column);
-                  }}
-                  className="flex h-full w-72 flex-col rounded-lg border border-slate-800 bg-slate-900/40"
+                  column={column}
+                  dragOver={dragOverColumn === column.column.key}
+                  onDragOver={(event) => handleDragOverColumn(event, column)}
+                  onDragLeave={handleDragLeaveColumn}
+                  onDrop={() => handleDrop(column)}
                 >
-                  <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2.5">
-                    <span
-                      className="h-2.5 w-2.5 rounded-full"
-                      style={column.column.color ? { backgroundColor: column.column.color } : undefined}
+                  {column.cards.map((card) => (
+                    <BoardCard
+                      key={card.id}
+                      card={card}
+                      dragging={draggingCardId === card.id}
+                      assigneeNames={(card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id)}
+                      onOpen={(cardId) => setDrawerTaskId(cardId)}
+                      onDragStart={handleDragStart}
+                      onDragEnd={() => {
+                        setDraggingCardId(null);
+                        setDragOverColumn(null);
+                      }}
+                      onKeyboardMove={(cardItem, direction) => void handleKeyboardMove(cardItem, direction)}
                     />
-                    <span className="truncate text-sm font-medium text-slate-200">{column.column.label}</span>
-                    <span className="text-xs text-slate-500">{column.cards.length}</span>
-                    {column.wip_limit !== null && column.wip_limit !== undefined ? (
-                      <span
-                        className={cn(
-                          "ml-auto rounded border px-1.5 py-0.5 text-[10px] font-medium",
-                          column.over_limit
-                            ? "border-red-800 bg-red-500/20 text-red-300"
-                            : "border-slate-700 bg-slate-800 text-slate-400",
-                        )}
-                      >
-                        WIP {column.wip_usage}/{column.wip_limit}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex-1 space-y-2 overflow-y-auto p-2">
-                    {column.cards.map((card) => (
-                      <BoardColumnCard
-                        key={card.id}
-                        card={card}
-                        dragging={dragCardId === card.id}
-                        assigneeNames={(card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id)}
-                        onDragStart={handleDragStart}
-                        onOpen={(cardId) => setDrawerTaskId(cardId)}
-                      />
-                    ))}
-                    {column.cards.length === 0 ? (
-                      <p className="px-1 py-3 text-center text-xs text-slate-400">Drop cards here</p>
-                    ) : null}
-                  </div>
-                </div>
+                  ))}
+                </BoardColumn>
               ))}
             </div>
           </div>
         </div>
       )}
 
-      {dropChoice ? (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-24"
-          onClick={() => setDropChoice(null)}
-        >
-          <div
-            className="w-72 rounded-lg border border-slate-700 bg-slate-900 p-4 shadow-xl"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <p className="mb-3 text-sm font-medium text-slate-200">
-              Move to {dropChoice.column.column.label}
-            </p>
-            <div className="flex flex-col gap-2">
-              {dropChoice.options.map((transition) => (
-                <Button
-                  key={transition.key}
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    transitionMutation.mutate({ taskId: dropChoice.taskId, key: transition.key })
-                  }
-                >
-                  {transition.label || transition.key} &rarr; {transition.to}
-                </Button>
-              ))}
-            </div>
-          </div>
-        </div>
-      ) : null}
+      <CardMoveMenu
+        card={moveMenu?.card ?? null}
+        options={moveMenu?.options ?? []}
+        columnLabel={columnLabelByState}
+        pending={transitionMutation.isPending}
+        onChoose={handleChooseMove}
+        onClose={closeMoveMenu}
+      />
 
       <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
       <CreateTaskDialog
@@ -390,6 +488,10 @@ export default function BoardPage() {
         workspaceId={workspaceId}
         defaultBoardId={boardId}
       />
+
+      {toast ? (
+        <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
+      ) : null}
     </div>
   );
 }
