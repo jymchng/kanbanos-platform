@@ -170,6 +170,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /boards/{id}/snapshot", s.handleBoardSnapshot)
 	api.HandleFunc("GET /views", s.handleListViews)
 	api.HandleFunc("POST /views", s.handleSaveView)
+	api.HandleFunc("PUT /views/{id}", s.handleUpdateView)
 	api.HandleFunc("DELETE /views/{id}", s.handleDeleteView)
 
 	// Workflows.
