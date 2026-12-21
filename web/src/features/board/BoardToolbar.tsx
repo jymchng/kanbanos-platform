@@ -1,17 +1,8 @@
-import { ReactNode, useState } from "react";
+import { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
-import { cn } from "@/components/ui/cn";
-import {
-  BoardFilters,
-  UNASSIGNED,
-  countActiveFilters,
-  emptyFilters,
-  toggleValue,
-} from "./boardFilters";
-import type { BoardViewOption } from "./useBoardSavedViews";
+import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
 
 export interface BoardToolbarProps {
   title: string;
@@ -27,13 +18,8 @@ export interface BoardToolbarProps {
   tagOptions: string[];
   panelOpen: boolean;
   onTogglePanel: () => void;
-  savedViews: BoardViewOption[];
-  activeViewId: string | null;
-  onSelectView: (viewId: string | null) => void;
-  onSaveView: (name: string) => Promise<boolean>;
-  onDeleteView: (viewId: string) => void;
-  viewsSource: "api" | "local";
-  viewsBusy: boolean;
+  /** Saved-view switcher; owned by the board page so it can sync URL state. */
+  viewsMenu: ReactNode;
 }
 
 function FilterChip({
@@ -50,12 +36,12 @@ function FilterChip({
       type="button"
       aria-pressed={active}
       onClick={onClick}
-      className={cn(
-        "rounded-full border px-2 py-0.5 text-[11px] transition-colors",
-        active
+      className={
+        "rounded-full border px-2 py-0.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 " +
+        (active
           ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
-          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-200",
-      )}
+          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-600 hover:text-slate-200")
+      }
     >
       {children}
     </button>
@@ -89,24 +75,9 @@ export function BoardToolbar({
   tagOptions,
   panelOpen,
   onTogglePanel,
-  savedViews,
-  activeViewId,
-  onSelectView,
-  onSaveView,
-  onDeleteView,
-  viewsSource,
-  viewsBusy,
+  viewsMenu,
 }: BoardToolbarProps) {
-  const [viewName, setViewName] = useState("");
   const activeCount = countActiveFilters(filters);
-
-  const submitView = () => {
-    const name = viewName.trim();
-    if (!name) return;
-    void onSaveView(name).then((saved) => {
-      if (saved) setViewName("");
-    });
-  };
 
   return (
     <>
@@ -121,7 +92,7 @@ export function BoardToolbar({
             value={filters.text}
             onChange={(event) => onChangeFilters({ ...filters, text: event.target.value })}
             placeholder="Search cards..."
-            className="w-52 sm:w-56"
+            className="w-full sm:w-56"
             aria-label="Search cards"
           />
           <Button
@@ -135,33 +106,7 @@ export function BoardToolbar({
               <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{activeCount}</span>
             ) : null}
           </Button>
-          <Select
-            value={activeViewId ?? ""}
-            onChange={(event) => onSelectView(event.target.value || null)}
-            className="w-40"
-            aria-label="Saved views"
-          >
-            <option value="">No saved view</option>
-            {savedViews.map((view) => (
-              <option key={view.id} value={view.id}>
-                {view.name}
-              </option>
-            ))}
-          </Select>
-          {activeViewId ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Delete selected view"
-              title="Delete selected view"
-              onClick={() => onDeleteView(activeViewId)}
-              disabled={viewsBusy}
-            >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4">
-                <path d="M4 6h12M8 6V4h4v2M6 6l.7 10h6.6L14 6" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </Button>
-          ) : null}
+          {viewsMenu}
           <Button onClick={onCreateTask}>{createLabel}</Button>
         </div>
       </div>
@@ -244,35 +189,10 @@ export function BoardToolbar({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 pt-3">
-            <Input
-              value={viewName}
-              onChange={(event) => setViewName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  submitView();
-                }
-              }}
-              placeholder="Name this view..."
-              className="w-44"
-              aria-label="New saved view name"
-            />
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={submitView}
-              disabled={!viewName.trim() || viewsBusy}
-            >
-              Save view
-            </Button>
             <Button size="sm" variant="ghost" onClick={() => onChangeFilters(emptyFilters())} disabled={activeCount === 0}>
               Clear filters
             </Button>
-            <span className="text-[11px] text-slate-500">
-              {viewsSource === "local"
-                ? "Saved views are kept in this browser."
-                : "Saved views are stored on your account."}
-            </span>
+            <span className="text-[11px] text-slate-500">Save the current filters from the Views menu to reuse them.</span>
           </div>
         </div>
       ) : null}
