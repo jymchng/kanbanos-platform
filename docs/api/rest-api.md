@@ -132,6 +132,18 @@ owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
 collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
 allowed_views, card_fields}`.
 
+**Board authorization** goes through the policy service like every other
+resource: reads (`GET /boards`, `GET /boards/{id}`, snapshot) require `view`,
+while definition writes require `configure` (`POST`, `PUT`) or `archive`
+(`DELETE`). Human and agent identities are treated the same -- an agent with
+an admin role can create a board. A denied call returns `403 forbidden` with
+the policy reason in `details`.
+
+`POST /boards` validates `workspace_id`, `key` (lowercase snake_case),
+`name`, a published `workflow_key`, columns that project known workflow
+states, and `default_view`/`allowed_views`. A duplicate key in the workspace
+returns `409 conflict`.
+
 Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
 view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
 takes `board_id` and returns the caller's views plus views shared with
