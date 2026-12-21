@@ -284,18 +284,20 @@ func taskToCard(t dtask.Task) dboard.Card {
 		_ = json.Unmarshal(t.Attributes, &fields)
 	}
 	return dboard.Card{
-		ID:          t.ID,
-		Number:      t.Number,
-		Title:       t.Title,
-		TypeKey:     t.TypeKey,
-		StateKey:    t.StateKey,
-		Priority:    string(t.Priority),
-		AssigneeIDs: t.AssigneeIDs,
-		AgentID:     agentID,
-		Tags:        t.Tags,
-		DueDate:     t.DueDate,
-		Fields:      mustJSONFields(fields),
-		Version:     t.Version,
+		ID:           t.ID,
+		Number:       t.Number,
+		Title:        t.Title,
+		TypeKey:      t.TypeKey,
+		StateKey:     t.StateKey,
+		Priority:     string(t.Priority),
+		AssigneeIDs:  t.AssigneeIDs,
+		AgentID:      agentID,
+		Tags:         t.Tags,
+		DueDate:      t.DueDate,
+		Fields:       mustJSONFields(fields),
+		Version:      t.Version,
+		CancelledAt:  t.CancelledAt,
+		CancelReason: t.CancelReason,
 	}
 }
 

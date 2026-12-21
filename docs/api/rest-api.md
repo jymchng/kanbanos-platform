@@ -176,6 +176,8 @@ POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
 POST /tasks/{id}/transitions    {transition_key, note}
+POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
+POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
 GET|POST /tasks/{id}/attachments       (metadata only)
@@ -195,6 +197,10 @@ updated_at, archived_at}`.
 
 `comment_stats` is computed on every task read so clients can badge
 unresolved discussions without a second request.
+
+Cancelled cards additionally carry `cancelled_at`, `cancelled_by`,
+`cancel_reason` and `cancelled_from_state`; see
+[cancellation](cancellation.md).
 
 **Optimistic concurrency**: every `PUT` must pass the `version` you read as
 `expected_version`; stale writes fail:

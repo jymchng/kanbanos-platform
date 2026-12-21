@@ -7,6 +7,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card cancellation with a mandatory reason: `POST /tasks/{id}/cancel`
+  persists the trimmed reason (3-2000 chars), actor and timestamp, moves the
+  card to a terminal `cancelled` workflow state when one exists (archiving
+  otherwise), records a system comment, a `task.cancelled` outbox event and an
+  audit event; `POST /tasks/{id}/restore` undoes it. Migration
+  `000006_cancel_card`; the web board card menu and task drawer expose a
+  reason dialog with optimistic board updates and toasts.
 - Review workflow (KOS-IMP-04): request review from one or more identities,
   record `approve` / `request_changes` verdicts with a summary, list reviews
   per task, and a per-identity review queue (`GET /review-queue`). The task
