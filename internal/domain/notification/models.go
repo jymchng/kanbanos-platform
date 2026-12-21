@@ -105,3 +105,49 @@ type InboxCounts struct {
 	Assigned        int64 `json:"assigned"`
 	ReviewRequested int64 `json:"review_requested"`
 }
+
+// Preference is one per-identity delivery switch for a notification type on
+// a channel. Absence of a row means the default: deliver.
+type Preference struct {
+	EventType string    `json:"event_type"`
+	Channel   Channel   `json:"channel"`
+	Enabled   bool      `json:"enabled"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// ValidChannel reports whether c is a channel the preference API accepts.
+func ValidChannel(c Channel) bool {
+	switch c {
+	case ChannelInApp, ChannelEmail, ChannelWebhook, ChannelWebSocket:
+		return true
+	}
+	return false
+}
+
+// Mute suppresses notifications for one resource (a task or thread) owned by
+// one identity. A nil Until is an indefinite mute; a timestamp is a snooze.
+type Mute struct {
+	ID           string     `json:"id"`
+	TenantID     string     `json:"tenant_id"`
+	OwnerID      string     `json:"owner_id"`
+	ResourceType string     `json:"resource_type"`
+	ResourceID   string     `json:"resource_id"`
+	Until        *time.Time `json:"until,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+// Active reports whether the mute suppresses notifications at time at.
+func (m Mute) Active(at time.Time) bool {
+	return m.Until == nil || m.Until.After(at)
+}
+
+// InboxGroup aggregates the notifications that share one resource, so the
+// inbox can render a task/thread as one expandable row with its own unread
+// count.
+type InboxGroup struct {
+	ResourceType string    `json:"resource_type"`
+	ResourceID   string    `json:"resource_id"`
+	Total        int64     `json:"total"`
+	Unread       int64     `json:"unread"`
+	LatestAt     time.Time `json:"latest_at"`
+}
