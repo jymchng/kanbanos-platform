@@ -88,7 +88,7 @@ docker build --tag kanbanos:ci .
 # lint (advisory)
 golangci-lint migrate && golangci-lint run
 
-# govulncheck
+# govulncheck (CI scans with the latest stable Go, not the go.mod minimum)
 go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
 "$(go env GOPATH)/bin/govulncheck" ./...
 
@@ -105,6 +105,13 @@ are built by the action. For a local pre-check of dependency changes use
 Note on remotes: the integration test prepends a pinned toolchain directory to
 `PATH`. On a machine without that directory the entry is simply ignored and the
 ambient `go` is used, so the same command works locally and on runners.
+
+Note on Go versions: the build and test jobs use the version in `go.mod`
+(currently `1.25.0`), while `govulncheck` deliberately uses the latest stable
+Go. Standard-library advisories are fixed by upgrading the toolchain, so
+scanning with a pinned, possibly end-of-life patch version would report
+vulnerabilities this repository cannot fix. Dependency findings are unaffected
+by the toolchain choice.
 
 ## Adding a job safely
 
