@@ -205,6 +205,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /task-relationships/{id}", s.handleDeleteTaskRelationship)
 	api.HandleFunc("GET /tasks/{id}/attachments", s.handleListAttachments)
 	api.HandleFunc("POST /tasks/{id}/attachments", s.handleAddAttachment)
+	api.HandleFunc("GET /attachments/{id}/content", s.handleGetAttachmentContent)
+	api.HandleFunc("DELETE /attachments/{id}", s.handleDeleteAttachment)
 
 	// Tags.
 	api.HandleFunc("GET /tag-categories", s.handleListTagCategories)

@@ -24,6 +24,10 @@ first to know what exists versus what is scaffolded.
    ad-hoc checks in handlers.
 5. **Long-running work never runs in HTTP handlers.** Use the worker and the
    event outbox.
+6. **UI changes ship with screenshots.** Any change under `web/` (or another
+   user-visible surface) must include visual evidence in the PR's
+   Screenshots section -- before/after when fixing a bug. See "Screenshots
+   for UI changes" below.
 
 ## Layout map
 
@@ -111,6 +115,26 @@ Follow the existing engine packages exactly:
   return `[]dconfig.Issue` with precise JSON paths.
 - **Style**: `gofmt` clean, `go vet ./...` clean, tables in migrations mirror
   domain structs 1:1.
+
+### Screenshots for UI changes
+
+KanbanOS accepts screenshot attachments on tasks (`POST
+/tasks/{id}/attachments`, multipart field `file` or JSON `data_base64`;
+PNG/JPEG/WebP/GIF, max 10 MiB, magic-byte validated, content-addressed local
+storage). The web task drawer exposes paste, drag-and-drop and a file picker,
+a thumbnail strip, a lightbox and a copy-markdown action.
+
+When an agent changes the UI:
+
+1. Render the changed screen with headless Chromium and save the image
+   somewhere durable (for committed evidence: `web/docs/screenshots/`).
+2. Upload it to the task OR attach it to the PR's Screenshots section.
+3. Reference it in the PR body as
+   `![what changed](web/docs/screenshots/<file>.png)`.
+
+A UI change without a screenshot is incomplete; backend-only changes say
+"No UI change" in that section. Full contract:
+[docs/api/attachments.md](docs/api/attachments.md).
 
 ## Commands
 

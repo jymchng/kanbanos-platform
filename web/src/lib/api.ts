@@ -657,6 +657,18 @@ export interface TaskHandoff {
   created_at?: string;
 }
 
+export interface TaskAttachment {
+  id: string;
+  tenant_id: string;
+  task_id: string;
+  file_name: string;
+  content_type: string;
+  size_bytes: number;
+  checksum: string;
+  uploaded_by: string;
+  created_at: string;
+}
+
 export interface SearchHit {
   type: string;
   id: string;
@@ -963,6 +975,89 @@ export async function addTaskComment(
 
 export async function markNotificationRead(notificationId: string): Promise<{ read: boolean }> {
   return request<{ read: boolean }>(`/notifications/${notificationId}/read`, { method: "POST" });
+}
+
+// ---------------------------------------------------------------------------
+// Attachments (screenshots)
+// ---------------------------------------------------------------------------
+
+/** API path of an attachment's bytes (requires the bearer token). */
+export function attachmentContentPath(attachmentId: string): string {
+  return `${API_BASE}/attachments/${attachmentId}/content`;
+}
+
+/** Absolute, shareable URL for markdown links. */
+export function attachmentContentUrl(attachmentId: string): string {
+  return `${window.location.origin}${attachmentContentPath(attachmentId)}`;
+}
+
+export async function listTaskAttachments(taskId: string): Promise<Page<TaskAttachment>> {
+  return list<TaskAttachment>(`/tasks/${taskId}/attachments`);
+}
+
+/**
+ * Uploads one file as multipart/form-data with progress reporting
+ * (fetch cannot report upload progress, so this uses XMLHttpRequest).
+ */
+export function uploadTaskAttachment(
+  taskId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<TaskAttachment> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `${API_BASE}/tasks/${taskId}/attachments`);
+    const token = getToken();
+    if (token) xhr.setRequestHeader("Authorization", `Bearer ${token}`);
+    if (activeWorkspaceId) xhr.setRequestHeader(WORKSPACE_HEADER, activeWorkspaceId);
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && onProgress) onProgress(Math.round((event.loaded / event.total) * 100));
+    };
+    xhr.onload = () => {
+      let payload: Envelope<TaskAttachment> | null = null;
+      try {
+        payload = JSON.parse(xhr.responseText) as Envelope<TaskAttachment>;
+      } catch {
+        payload = null;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && payload?.data) {
+        resolve(payload.data);
+        return;
+      }
+      const err = payload?.error;
+      reject(
+        new ApiError(
+          err?.message ?? `Upload failed (${xhr.status})`,
+          err?.code ?? "internal_error",
+          xhr.status,
+          err?.details,
+        ),
+      );
+    };
+    xhr.onerror = () => reject(new ApiError("Upload failed: network error", "network_error", 0));
+    xhr.onabort = () => reject(new ApiError("Upload cancelled", "aborted", 0));
+
+    const form = new FormData();
+    form.append("file", file, file.name);
+    xhr.send(form);
+  });
+}
+
+export async function deleteTaskAttachment(attachmentId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/attachments/${attachmentId}`, { method: "DELETE" });
+}
+
+/** Fetches attachment bytes with the bearer token for object-URL previews. */
+export async function fetchAttachmentBlob(attachmentId: string): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const response = await fetch(attachmentContentPath(attachmentId), { headers });
+  if (!response.ok) {
+    throw new ApiError("Failed to load attachment", "attachment_fetch_failed", response.status);
+  }
+  return response.blob();
 }
 
 export interface Role {

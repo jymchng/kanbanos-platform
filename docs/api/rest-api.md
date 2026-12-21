@@ -192,13 +192,18 @@ POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
 POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
-GET|POST /tasks/{id}/attachments       (metadata only)
+GET|POST /tasks/{id}/attachments       (multipart file upload or base64 JSON)
+GET  /attachments/{id}/content          DELETE /attachments/{id}
 POST /tasks/{id}/review-requests       {reviewer_ids[], note}
 GET  /tasks/{id}/reviews
 POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summary}
 GET  /review-queue                     (pending reviews for the caller)
 GET|POST /tasks/{id}/handoffs
 ```
+
+Attachment uploads are limited to PNG/JPEG/WebP/GIF, 10 MiB, validated by
+magic bytes and stored content-addressed. See
+[attachments](attachments.md) for the full contract.
 
 Task shape: `{id, tenant_id, workspace_id, number, type_key, title,
 description, workflow_key, workflow_version, state_key, priority,

@@ -36,6 +36,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Migration `000004_review_handoff` adds `task_reviews` and `task_handoffs`.
 - New domain events `task.review.requested`, `task.review.verdict` and
   `task.handoff.created`.
+- Screenshot attachments for UI changes (KOS-IMP-17): multipart and base64
+  image uploads on task attachments (PNG/JPEG/WebP/GIF, 10 MiB, magic-byte
+  validated), content-addressed local storage, authenticated content
+  download, tenant-scoped delete with dedup reference counting, and a web
+  uploader with paste/drag-and-drop/file picker, thumbnail strip, lightbox
+  and copy-markdown. Migration `000008_screenshot_attachments` adds the
+  checksum column and lookup indexes.
 - `@username` mentions in task and agent comments are resolved against
   tenant identities, merged with explicit mention ids, stripped of
   duplicates and self-mentions, and delivered as `comment.mentioned`

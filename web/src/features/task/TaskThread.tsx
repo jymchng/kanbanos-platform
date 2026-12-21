@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { addTaskComment, TaskComment } from "@/lib/api";
+import { addTaskComment, attachmentContentUrl, TaskComment } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -10,6 +10,7 @@ import { Textarea } from "@/components/ui/Textarea";
 import { cn } from "@/components/ui/cn";
 import { useToast } from "@/components/feedback/Toast";
 import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
+import { useScreenshotUploads } from "./AttachmentUploader";
 import {
   buildCommentThreads,
   CommentThreadNode,
@@ -46,6 +47,7 @@ export function TaskThread({ taskId, comments, isLoading, error, onRetry, nameOf
   const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
   const [resolved, setResolved] = useState<Set<string>>(() => readResolvedComments(taskId));
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const screenshotUploads = useScreenshotUploads(taskId);
 
   useEffect(() => {
     setResolved(readResolvedComments(taskId));
@@ -165,7 +167,23 @@ export function TaskThread({ taskId, comments, isLoading, error, onRetry, nameOf
           onKeyDown={(event) => {
             if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit();
           }}
-          placeholder={replyTo ? `Reply to ${replyTo.authorName}...` : "Write a comment..."}
+          onPaste={(event) =>
+            screenshotUploads.handlePaste(event, (attachment) => {
+              const markdown = `![${attachment.file_name}](${attachmentContentUrl(attachment.id)})`;
+              setDraft((current) => `${current}${current && !current.endsWith("\n") ? "\n" : ""}${markdown}\n`);
+            })
+          }
+          onDragOver={(event) => event.preventDefault()}
+          onDrop={(event) => {
+            event.preventDefault();
+            const files = Array.from(event.dataTransfer.files);
+            if (files.length > 0) screenshotUploads.uploadFiles(files);
+          }}
+          placeholder={
+            replyTo
+              ? `Reply to ${replyTo.authorName}... (paste a screenshot to attach it)`
+              : "Write a comment... (paste a screenshot to attach it)"
+          }
         />
         <div className="mt-2 flex flex-wrap items-center gap-3">
           <label className="flex items-center gap-1.5 text-xs text-slate-400">

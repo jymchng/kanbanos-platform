@@ -569,7 +569,15 @@ paths:
   /api/v1/tasks/{taskId}/attachments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get: {tags: [tasks], summary: List task attachments, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Attachment metadata records.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Attachment'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    post: {tags: [tasks], summary: Register attachment, description: Attaches metadata for externally stored bytes; events fan out via attachment.created., requestBody: {content: {application/json: {schema: {type: object, required: [filename, content_type, size_bytes], properties: {filename: {type: string}, content_type: {type: string}, size_bytes: {type: integer, format: int64}, url: {type: string, description: "External storage URL or key."}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Attachment registered.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [tasks], summary: Upload an attachment, description: "Accepts multipart/form-data with a `file` part (preferred) or JSON with `data_base64`. PNG/JPEG/WebP/GIF only, max 10 MiB, magic-byte validated.", requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary, description: "Image file."}}}}, application/json: {schema: {type: object, properties: {file_name: {type: string}, content_type: {type: string}, data_base64: {type: string, description: "Base64 bytes or a data URL."}, size_bytes: {type: integer, format: int64}, storage_key: {type: string, description: "Legacy metadata-only registration for externally stored bytes."}, checksum: {type: string}}}}}}, responses: {'201': {description: "Attachment stored.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/attachments/{attachmentId}/content:
+    parameters: [{name: attachmentId, in: path, required: true, schema: {type: string, format: uuid}}]
+    get: {tags: [tasks], summary: Download attachment content, description: "Streams the stored bytes with the validated content type; tenant-scoped and policy-checked (view). Immutable, so privately cacheable.", responses: {'200': {description: "Attachment bytes.", content: {image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}, image/gif: {schema: {type: string, format: binary}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/attachments/{attachmentId}:
+    parameters: [{name: attachmentId, in: path, required: true, schema: {type: string, format: uuid}}]
+    delete: {tags: [tasks], summary: Delete attachment, description: "Deletes the metadata row and the stored bytes once no other attachment references the content-addressed key.", responses: {'200': {description: "Deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   # ------------------------------------------------- reviews and handoffs --
   /api/v1/tasks/{taskId}/review-requests:
@@ -1160,9 +1168,9 @@ components:
 
     Attachment:
       type: object
-      description: Attachment metadata; bytes live in external storage.
-      required: [id, tenant_id, task_id, filename]
-      properties: {id: {type: string, format: uuid, description: "Attachment identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Task the attachment belongs to."}, filename: {type: string, description: "Original file name."}, content_type: {type: string, description: "MIME type."}, size_bytes: {type: integer, format: int64, description: "Object size."}, url: {type: string, nullable: true, description: "External storage URL or key."}, uploaded_by: {type: string, format: uuid, nullable: true, description: "Uploading identity."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+      description: Attachment metadata for content-addressed stored bytes; the checksum doubles as an ETag.
+      required: [id, tenant_id, task_id, file_name, content_type, size_bytes, checksum]
+      properties: {id: {type: string, format: uuid, description: "Attachment identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Task the attachment belongs to."}, file_name: {type: string, description: "Sanitized original file name."}, content_type: {type: string, enum: [image/png, image/jpeg, image/webp, image/gif], description: "MIME type derived from magic bytes."}, size_bytes: {type: integer, format: int64, description: "Object size in bytes (max 10 MiB)."}, checksum: {type: string, description: "Lowercase sha256 hex digest of the bytes."}, uploaded_by: {type: string, format: uuid, nullable: true, description: "Uploading identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
 
     AgentProfile:
       type: object

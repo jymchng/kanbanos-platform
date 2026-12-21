@@ -14,6 +14,8 @@ Complete environment variable reference. Sources of truth:
 | `MCP_HTTP_ENABLED` | `false` | server | When `"true"`, serves MCP Streamable HTTP on `MCP_HTTP_ADDR`. Not set in compose. |
 | `MCP_HTTP_ADDR` | `:8081` | server | Listen address for the MCP HTTP endpoint (`POST /mcp`). |
 | `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
+| `STORAGE_DRIVER` | `local` | server | Attachment storage driver. Only `local` is implemented. |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | server | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. |
 | `METRICS_ADDR` | `:9090` | server, worker | Prometheus `/metrics` listen address. `off` disables it. Each process has its own registry; use distinct ports when both run on one host. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | server, worker, mcp-stdio | OTLP/HTTP collector base URL; empty disables tracing (no-op tracer). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | empty | server, worker, mcp-stdio | Traces-specific override of the OTLP endpoint. |
@@ -43,9 +45,7 @@ session):
 |----------|---------|-------------------|--------|
 | `REDIS_URL` | empty | caching / pubsub | Not used by current code (outbox + Postgres cover events). |
 | `WORKER_ENABLED` | `true` | process supervision | The worker is a separate binary; this flag has no effect today. |
-| `STORAGE_DRIVER` | `local` | attachment file storage | Attachments are metadata-only (COVERAGE 14). |
-| `STORAGE_LOCAL_DIR` | `./data/attachments` | local storage driver | Reserved. |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved; the local driver is the only implemented attachment backend. |
 | `LOG_FORMAT` | `json` | logger | slog JSON handler is hardcoded; the knob is reserved. |
 | `DEFAULT_PAGE_SIZE` | `50` | pagination | Pagination defaults are `50`/`200` in the shared pagination package. |
 | `MAX_PAGE_SIZE` | `200` | pagination | Reserved as an env knob. |
