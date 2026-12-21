@@ -71,6 +71,8 @@ func main() {
 
 	dueTicker := time.NewTicker(time.Minute)
 	defer dueTicker.Stop()
+	webhookTicker := time.NewTicker(pollInterval)
+	defer webhookTicker.Stop()
 
 	for {
 		select {
@@ -85,6 +87,8 @@ func main() {
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
+		case <-webhookTicker.C:
+			drainWebhooks(ctx, notificationSvc, logger)
 		default:
 			consumeStart := time.Now()
 			err := store.ConsumeBatch(ctx, 50, func(events []devent.Event) error {
@@ -114,6 +118,12 @@ func main() {
 						logger.Error("notification dispatch failed", "event", evt.Type, "error", err)
 						evtSpan.RecordError(err)
 					}
+					// Webhook fan-out (KOS-IMP-19): enqueue delivery records
+					// in the same outbox transaction, drain them outside it.
+					if err := notificationSvc.EnqueueWebhookEvent(evtCtx, evt); err != nil {
+						logger.Error("webhook enqueue failed", "event", evt.Type, "error", err)
+						evtSpan.RecordError(err)
+					}
 					evtSpan.End()
 				}
 				metrics.ObserveOutboxBatch("ok", len(events), time.Since(batchStart))
@@ -124,6 +134,23 @@ func main() {
 				logger.Error("consume batch failed", "error", err)
 				time.Sleep(pollInterval)
 			}
+		}
+	}
+}
+
+// drainWebhooks claims and sends due webhook deliveries outside any
+// transaction, bounded per tick so the worker stays responsive.
+func drainWebhooks(ctx context.Context, notifications *appnotification.Service, logger *slog.Logger) {
+	for i := 0; i < 5; i++ {
+		n, err := notifications.DeliverDueWebhooks(ctx, 20)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("webhook delivery failed", "error", err)
+			}
+			return
+		}
+		if n == 0 {
+			return
 		}
 	}
 }

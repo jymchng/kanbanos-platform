@@ -55,7 +55,8 @@ type Rule struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
-// WebhookEndpoint is an outgoing webhook subscription.
+// WebhookEndpoint is an outgoing webhook subscription. The HMAC secret is
+// never serialized: it is returned once when the endpoint is created.
 type WebhookEndpoint struct {
 	ID        string    `json:"id"`
 	TenantID  string    `json:"tenant_id"`
