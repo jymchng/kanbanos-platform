@@ -10,7 +10,6 @@ import (
 	dtenant "github.com/kanbanos/platform/internal/domain/tenant"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
-	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
 // Login issues an HS256 session token bound to a credential (PRD 29.1).
@@ -29,23 +28,12 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		writeError(w, apperrors.Unauthorized("invalid tenant, username, or password"))
 		return
 	}
-	identity, err := s.identities.Login(r.Context(), tenant.ID, in.Username, in.Password)
+	// The token is bound to the password credential that was just verified so
+	// revocation is immediate (PRD 29.2).
+	identity, credID, err := s.identities.Login(r.Context(), tenant.ID, in.Username, in.Password)
 	if err != nil {
 		writeError(w, err)
 		return
-	}
-	// Bind the token to the identity's active password credential so
-	// revocation is immediate (PRD 29.2).
-	credID := ""
-	credsPage, err := s.identities.ListCredentials(r.Context(), tenant.ID, identity.ID, pagination.PageRequest{Limit: 50})
-	creds := credsPage.Items
-	if err == nil {
-		for _, c := range creds {
-			if c.Type == "password" && c.Status == "active" {
-				credID = c.ID
-				break
-			}
-		}
 	}
 	token, err := authx.IssueToken([]byte(s.config.AuthSecret), map[string]any{
 		authx.ClaimSub:    identity.ID,
@@ -249,12 +237,18 @@ func (s *Server) handleGetIdentity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	body := map[string]any{"identity": identity}
+	// The directory entry is readable by every member; the memberships of
+	// another identity are not, so they are left out for those callers.
 	memberships, err := s.identities.ListMemberships(r.Context(), tenantID, identity.ID)
-	if err != nil {
+	switch {
+	case err == nil:
+		body["memberships"] = memberships
+	case !apperrors.Is(err, apperrors.CodeForbidden):
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"identity": identity, "memberships": memberships})
+	writeJSON(w, http.StatusOK, body)
 }
 
 func (s *Server) handleUpdateIdentity(w http.ResponseWriter, r *http.Request) {

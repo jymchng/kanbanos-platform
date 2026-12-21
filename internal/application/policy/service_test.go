@@ -3,12 +3,14 @@ package policy_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -396,4 +398,147 @@ func TestAgentIdentityWithoutAdminRoleDenied(t *testing.T) {
 
 func contains(s, sub string) bool {
 	return strings.Contains(s, sub)
+}
+
+// failingPolicyRepo fails selected lookups, as a database outage would.
+type failingPolicyRepo struct {
+	*fakePolicyRepo
+	rulesErr, rolesErr error
+}
+
+func (f failingPolicyRepo) ListRules(ctx context.Context, tenantID string) ([]dpolicy.Rule, error) {
+	if f.rulesErr != nil {
+		return nil, f.rulesErr
+	}
+	return f.fakePolicyRepo.ListRules(ctx, tenantID)
+}
+
+func (f failingPolicyRepo) RolesByKeys(ctx context.Context, tenantID string, keys []string) ([]dpolicy.Role, error) {
+	if f.rolesErr != nil {
+		return nil, f.rolesErr
+	}
+	return f.fakePolicyRepo.RolesByKeys(ctx, tenantID, keys)
+}
+
+func TestPolicyLookupErrorsDeny(t *testing.T) {
+	base := &fakePolicyRepo{
+		memberships: map[string][]apppolicy.MembershipRow{"u1": {tenantMembership("member")}},
+		roles:       map[string]dpolicy.Role{"member": roleMember()},
+		// Would allow edit on its own, so a role lookup error must not reach it.
+		rules: []dpolicy.Rule{{Key: "allow_humans", Effect: "allow", Actions: []string{"edit"},
+			Condition: dpolicy.CondIdentityTypeIs, ConditionValue: json.RawMessage(`"human"`)}},
+	}
+	if dec := apppolicy.NewService(failingPolicyRepo{fakePolicyRepo: base}).
+		Authorize(humanCtx("u1"), dpolicy.ActionEdit, "task", taskResource()); !dec.Allowed {
+		t.Fatalf("control: edit must be allowed while lookups work, got %+v", dec)
+	}
+	for name, repo := range map[string]failingPolicyRepo{
+		"rules": {fakePolicyRepo: base, rulesErr: errors.New("db down")},
+		"roles": {fakePolicyRepo: base, rolesErr: errors.New("db down")},
+	} {
+		dec := apppolicy.NewService(repo).Authorize(humanCtx("u1"), dpolicy.ActionEdit, "task", taskResource())
+		if dec.Allowed {
+			t.Errorf("%s lookup error must deny, got %+v", name, dec)
+		}
+	}
+}
+
+// adminRepo gives every identity below a tenant_admin role on a narrower
+// scope; "mixed" is also a tenant-wide viewer.
+func adminRepo() *fakePolicyRepo {
+	narrow := func(resourceType, id string) apppolicy.MembershipRow {
+		return apppolicy.MembershipRow{ResourceType: resourceType, ResourceID: id, RoleKeys: []string{"tenant_admin"}}
+	}
+	return &fakePolicyRepo{
+		memberships: map[string][]apppolicy.MembershipRow{
+			"admin":     {tenantMembership("tenant_admin")},
+			"node":      {narrow("hierarchy_node", "n1")},
+			"board":     {narrow("board", "b1")},
+			"workspace": {narrow("workspace", "w1")},
+			"mixed":     {tenantMembership("viewer"), narrow("hierarchy_node", "n1")},
+		},
+		roles: map[string]dpolicy.Role{
+			"tenant_admin": {Key: "tenant_admin", Permissions: []string{"view", "edit", "configure", "manage_permissions"}},
+			"viewer":       {Key: "viewer", Permissions: []string{"view"}},
+			"auditor":      {Key: "auditor", Permissions: []string{"view", "approve"}},
+			"root":         {Key: "root", Permissions: []string{"*"}},
+		},
+		subtrees: map[string][]string{"n1": {"n1", "n2"}},
+	}
+}
+
+func TestTenantLevelResourceNeedsTenantMembership(t *testing.T) {
+	svc := apppolicy.NewService(adminRepo())
+	if err := apppolicy.RequireTenant(humanCtx("admin"), svc, dpolicy.ActionConfigure, "tenant", "t1"); err != nil {
+		t.Fatalf("tenant-scoped admin must be allowed: %v", err)
+	}
+	for _, who := range []string{"node", "board", "workspace", "mixed"} {
+		err := apppolicy.RequireTenant(humanCtx(who), svc, dpolicy.ActionConfigure, "tenant", "t1")
+		if !apperrors.Is(err, apperrors.CodeForbidden) {
+			t.Errorf("%s-scoped admin role must not authorize a tenant-level action, got %v", who, err)
+		}
+	}
+	if err := apppolicy.RequireTenant(humanCtx("mixed"), svc, dpolicy.ActionView, "tenant", "t1"); err != nil {
+		t.Errorf("the tenant-wide viewer role must still count: %v", err)
+	}
+}
+
+// Decisions on scoped resources do not depend on the tenant-level rule.
+func TestScopedDecisionsUnchanged(t *testing.T) {
+	svc := apppolicy.NewService(adminRepo())
+	ptr := func(s string) *string { return &s }
+	cases := []struct {
+		who  string
+		res  dpolicy.Resource
+		want bool
+	}{
+		{"node", dpolicy.Resource{NodeID: ptr("n2")}, true},
+		{"node", dpolicy.Resource{NodeID: ptr("n9")}, false},
+		{"node", dpolicy.Resource{BoardID: ptr("b1")}, false},
+		{"node", dpolicy.Resource{NodeID: ptr("n9"), AnyMembership: true}, false},
+		{"board", dpolicy.Resource{BoardID: ptr("b1")}, true},
+		{"board", dpolicy.Resource{BoardID: ptr("b2")}, false},
+		{"workspace", dpolicy.Resource{BoardID: ptr("b1")}, false},
+		{"mixed", dpolicy.Resource{NodeID: ptr("n1")}, true},
+		// Resources such as boards that name neither a node nor a board.
+		{"node", dpolicy.Resource{AnyMembership: true}, true},
+		{"board", dpolicy.Resource{AnyMembership: true}, true},
+		{"workspace", dpolicy.Resource{AnyMembership: true}, true},
+		{"stranger", dpolicy.Resource{AnyMembership: true}, false},
+	}
+	for i, c := range cases {
+		c.res.Type, c.res.TenantID = "task", "t1"
+		if dec := svc.Authorize(humanCtx(c.who), dpolicy.ActionEdit, "task", c.res); dec.Allowed != c.want {
+			t.Errorf("case %d (%s): allowed = %v, want %v (%s)", i, c.who, dec.Allowed, c.want, dec.Reason)
+		}
+	}
+}
+
+func TestAuthorizeRoleGrant(t *testing.T) {
+	svc := apppolicy.NewService(adminRepo())
+	cases := []struct {
+		name string
+		ctx  context.Context
+		role string
+		want apperrors.Code // empty: allowed
+	}{
+		{"subset", humanCtx("admin"), "viewer", ""},
+		{"own role", humanCtx("admin"), "tenant_admin", ""},
+		{"extra permission", humanCtx("admin"), "auditor", apperrors.CodeForbidden},
+		{"wildcard", humanCtx("admin"), "root", apperrors.CodeForbidden},
+		{"unknown key", humanCtx("admin"), "nope", apperrors.CodeValidation},
+		{"node role does not count", humanCtx("mixed"), "tenant_admin", apperrors.CodeForbidden},
+		{"system", context.Background(), "root", ""},
+		{"system, unknown key", context.Background(), "nope", apperrors.CodeValidation},
+	}
+	for _, c := range cases {
+		err := svc.AuthorizeRoleGrant(c.ctx, "t1", []string{c.role})
+		if c.want == "" && err != nil || c.want != "" && !apperrors.Is(err, c.want) {
+			t.Errorf("%s: err = %v, want code %q", c.name, err, c.want)
+		}
+	}
+	broken := apppolicy.NewService(failingPolicyRepo{fakePolicyRepo: adminRepo(), rolesErr: errors.New("db down")})
+	if err := broken.AuthorizeRoleGrant(humanCtx("admin"), "t1", []string{"viewer"}); err == nil {
+		t.Error("a role lookup error must refuse the grant")
+	}
 }

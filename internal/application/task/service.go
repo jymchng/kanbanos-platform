@@ -204,7 +204,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	}
 	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionCreate, "task", dpolicy.Resource{
 		Type: "task", ID: "", TenantID: idn.TenantID, NodeID: in.NodeID, BoardID: in.BoardID,
-		Attributes: map[string]any{"workspace_id": in.WorkspaceID},
+		Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
+		AnyMembership: true,
 	}); !dec.Allowed {
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
@@ -1574,6 +1575,7 @@ func taskResource(t *dtask.Task) dpolicy.Resource {
 			"type_key":     t.TypeKey,
 			"workspace_id": t.WorkspaceID,
 		},
+		AnyMembership: true, // a task outside any board or node belongs to its workspace
 	}
 }
 

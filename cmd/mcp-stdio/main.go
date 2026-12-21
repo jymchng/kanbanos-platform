@@ -80,12 +80,12 @@ func main() {
 
 	// Services (same composition as the API server; PRD 19: shared
 	// application services, no duplicated business logic).
-	tenantSvc := apptenant.NewService(postgres.NewTenantRepo(store))
-	identitySvc := appidentity.NewService(postgres.NewIdentityRepo(store))
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	tenantSvc := apptenant.NewService(postgres.NewTenantRepo(store), policySvc)
+	identitySvc := appidentity.NewService(postgres.NewIdentityRepo(store), policySvc)
 	hierarchySvc := apphierarchy.NewService(postgres.NewHierarchyRepo(store))
 	workflowSvc := appworkflow.NewService(postgres.NewWorkflowRepo(store))
 	taskTypeSvc := apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store))
-	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	events := postgres.NewOutboxPublisher(store)
 	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc)
 	boardSvc := appboard.NewService(postgres.NewBoardRepo(store), taskSvc, workflowSvc, policySvc)
