@@ -237,6 +237,14 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /agent/executions/{id}/complete", s.handleAgentExecutionComplete)
 	api.HandleFunc("POST /agent/executions/{id}/fail", s.handleAgentExecutionFail)
 
+	// Review workflow and agent handoffs (KOS-IMP-04, KOS-IMP-05).
+	api.HandleFunc("POST /tasks/{id}/review-requests", s.handleRequestReview)
+	api.HandleFunc("GET /tasks/{id}/reviews", s.handleListReviews)
+	api.HandleFunc("POST /tasks/{id}/review-verdicts", s.handleRecordReviewVerdict)
+	api.HandleFunc("GET /review-queue", s.handleReviewQueue)
+	api.HandleFunc("POST /tasks/{id}/handoffs", s.handleCreateHandoff)
+	api.HandleFunc("GET /tasks/{id}/handoffs", s.handleListHandoffs)
+
 	// --- Agent presence and board activity feed (KOS-IMP-07) ---
 	api.HandleFunc("POST /agent/presence", s.handleAgentHeartbeat)
 	api.HandleFunc("GET /agent/presence", s.handleListAgentPresence)

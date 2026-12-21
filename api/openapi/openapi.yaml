@@ -52,6 +52,7 @@ tags:
   - {name: workflows, description: "Declarative workflow documents and transition affordances."}
   - {name: task-types, description: "Task type catalog."}
   - {name: tasks, description: "Work items, guarded transitions, comments, relationships and attachments."}
+  - {name: reviews, description: "Review requests, approve / request-changes verdicts and the reviewer queue."}
   - {name: tags, description: "Tag categories, tags and bindings to arbitrary targets."}
   - {name: entities, description: "Entity types, entity instances and entity relationships."}
   - {name: agents, description: "Agent administration and the agent-facing work API."}
@@ -408,7 +409,26 @@ paths:
 
   /api/v1/tasks/{taskId}:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [tasks], summary: Get task, responses: {'200': {description: "The task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get:
+      tags: [tasks]
+      summary: Get task
+      description: Single-task reads keep the flat task shape and add the review summary and handoff notes for the task.
+      responses:
+        '200':
+          description: The task with review summary and handoffs.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    allOf:
+                      - $ref: '#/components/schemas/Task'
+                      - type: object
+                        properties:
+                          reviews: {$ref: '#/components/schemas/ReviewSummary'}
+                          handoffs: {type: array, items: {$ref: '#/components/schemas/Handoff'}}
+        '404': {$ref: '#/components/responses/NotFound'}
     put:
       tags: [tasks]
       summary: Update task (optimistic concurrency)
@@ -498,6 +518,90 @@ paths:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get: {tags: [tasks], summary: List task attachments, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Attachment metadata records.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Attachment'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
     post: {tags: [tasks], summary: Register attachment, description: Attaches metadata for externally stored bytes; events fan out via attachment.created., requestBody: {content: {application/json: {schema: {type: object, required: [filename, content_type, size_bytes], properties: {filename: {type: string}, content_type: {type: string}, size_bytes: {type: integer, format: int64}, url: {type: string, description: "External storage URL or key."}, metadata: {type: object, additionalProperties: true}}}}}}, responses: {'201': {description: "Attachment registered.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ------------------------------------------------- reviews and handoffs --
+  /api/v1/tasks/{taskId}/review-requests:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [reviews]
+      summary: Request review from one or more identities
+      description: Opens (or reopens) one pending review request per reviewer. Re-requesting the same reviewer starts a new round on the same record and clears the previous verdict; verdict history stays in the event stream.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewer_ids]
+              properties:
+                reviewer_ids: {type: array, items: {type: string, format: uuid}, description: "Identities asked to review."}
+                note: {type: string, description: "Optional context shown to reviewers."}
+      responses:
+        '201': {description: "All review requests on the task after the call.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/ReviewRequest'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/reviews:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      tags: [reviews]
+      summary: List reviews on a task
+      responses:
+        '200': {description: "Every review record on the task, oldest request first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/ReviewRequest'}}}}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/review-verdicts:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [reviews]
+      summary: Record an approve / request-changes verdict
+      description: Records the calling identity's verdict, deciding their pending request when one exists. The caller needs the comment permission on the task. A summary is required when requesting changes.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verdict]
+              properties:
+                verdict: {type: string, enum: [approve, request_changes]}
+                summary: {type: string, maxLength: 5000, description: "Reviewer summary stored on the record."}
+      responses:
+        '201': {description: "The decided review record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/ReviewRequest'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/review-queue:
+    get:
+      tags: [reviews]
+      summary: The caller's review queue
+      description: Pending review requests addressed to the authenticated identity, with task context, oldest request first.
+      parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}]
+      responses:
+        '200': {description: "Paginated pending reviews for the caller.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/ReviewQueueItem'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+
+  /api/v1/tasks/{taskId}/handoffs:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      tags: [agents]
+      summary: List handoff notes on a task
+      responses:
+        '200': {description: "Handoff notes oldest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Handoff'}}}}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [agents]
+      summary: Write a structured handoff note
+      description: Manual baton-pass note between roles or identities. The task's current state is captured on the record; delegation also creates these automatically with source=delegation.
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/HandoffInput'}
+      responses:
+        '201': {description: "Handoff note created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Handoff'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
 
   # ------------------------------------------------------------------- tags --
   /api/v1/tag-categories:
@@ -622,7 +726,7 @@ paths:
 
   /api/v1/agent/tasks/{taskId}/delegate:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    post: {tags: [agents], summary: Delegate task to another agent, description: Creates a delegation record bounded by the delegating agent max_active_delegations; target agent limits also apply., requestBody: {content: {application/json: {schema: {type: object, required: [delegate_agent_id], properties: {delegate_agent_id: {type: string, format: uuid}, note: {type: string}}}}}}, responses: {'200': {description: "Delegation created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Delegation'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Delegation limits exhausted.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
+    post: {tags: [agents], summary: Delegate task to another agent, description: "Creates a delegation record bounded by the delegating agent max_active_delegations and, atomically with it, a structured handoff note (source=delegation) carrying the optional handoff fields.", requestBody: {content: {application/json: {schema: {type: object, required: [delegate_agent_id], properties: {delegate_agent_id: {type: string, format: uuid}, note: {type: string, description: "Handoff summary when summary is absent."}, from_role: {type: string, description: "Role handing off; defaults to coordinator."}, to_role: {type: string, description: "Role receiving the task; defaults to delegate."}, summary: {type: string, description: "Structured handoff summary."}, decisions: {type: array, items: {type: string}}, artifact_links: {type: array, items: {type: string}}, open_questions: {type: array, items: {type: string}}}}}}}, responses: {'200': {description: "Delegation created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Delegation'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Delegation limits exhausted.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
 
   /api/v1/agent/executions:
     get: {tags: [agents], summary: List agent executions, parameters: [{name: agent_id, in: query, schema: {type: string, format: uuid}, description: "Filter by agent."}, {name: task_id, in: query, schema: {type: string, format: uuid}, description: "Filter by task."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated executions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentExecution'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -1079,3 +1183,34 @@ components:
       type: object
       description: Task type catalog entry; demo tenants ship task, bug, feature, agent_execution and research-oriented types.
       properties: {key: {type: string, description: "Type key such as task, bug or agent_execution."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, workflow_key: {type: string, nullable: true, description: "Default workflow for tasks of this type."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    ReviewRequest:
+      type: object
+      description: One reviewer's request and verdict on a task; at most one record per (task, reviewer), reopened by a new review round.
+      required: [id, tenant_id, task_id, reviewer_id, status, requested_at]
+      properties: {id: {type: string, format: uuid, description: "Review record identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Reviewed task."}, requested_by: {type: string, format: uuid, nullable: true, description: "Identity that asked for the review."}, reviewer_id: {type: string, format: uuid, description: "Identity asked to review."}, reviewer_type: {type: string, nullable: true, enum: [human, agent, service_account], description: "Reviewer kind recorded with the verdict."}, status: {type: string, enum: [pending, approved, changes_requested, dismissed], description: "Review lifecycle."}, verdict: {type: string, nullable: true, enum: [approve, request_changes], description: "Recorded verdict, empty while pending."}, summary: {type: string, nullable: true, description: "Reviewer summary."}, note: {type: string, nullable: true, description: "Requester context."}, requested_at: {type: string, format: date-time, description: "Request timestamp."}, decided_at: {type: string, format: date-time, nullable: true, description: "Verdict timestamp."}}
+
+    ReviewSummary:
+      type: object
+      description: Aggregate review counts on a task; approval_count_met guards read approved.
+      properties: {pending: {type: integer}, approved: {type: integer}, changes_requested: {type: integer}, dismissed: {type: integer}, total: {type: integer}}
+
+    ReviewQueueItem:
+      type: object
+      description: A pending review request addressed to the caller with task context.
+      allOf:
+        - $ref: '#/components/schemas/ReviewRequest'
+        - type: object
+          properties: {task_title: {type: string}, task_type_key: {type: string}, task_state_key: {type: string}, task_priority: {type: string, nullable: true}, board_id: {type: string, format: uuid, nullable: true}}
+
+    Handoff:
+      type: object
+      description: Structured baton-pass note between roles/identities, written manually or by delegation.
+      required: [id, tenant_id, task_id, summary, source, created_at]
+      properties: {id: {type: string, format: uuid, description: "Handoff identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Task handed off."}, from_identity_id: {type: string, format: uuid, nullable: true, description: "Handing-off identity."}, from_role: {type: string, nullable: true, description: "Role handing off."}, to_identity_id: {type: string, format: uuid, nullable: true, description: "Receiving identity."}, to_role: {type: string, nullable: true, description: "Role receiving the work."}, summary: {type: string, description: "What was done and what the receiver must know."}, decisions: {type: array, items: {type: string}, description: "Decisions taken that shape the remaining work."}, artifact_links: {type: array, items: {type: string}, description: "Links to PRs, documents, runs."}, open_questions: {type: array, items: {type: string}, description: "Questions the receiver must resolve."}, task_state: {type: string, nullable: true, description: "Workflow state at handoff time."}, source: {type: string, enum: [manual, delegation], description: "How the note was created."}, created_by: {type: string, format: uuid, nullable: true, description: "Authoring identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    HandoffInput:
+      type: object
+      description: Manual handoff note input; from_identity_id defaults to the caller.
+      required: [summary]
+      properties: {from_identity_id: {type: string, format: uuid, description: "Defaults to the caller."}, from_role: {type: string}, to_identity_id: {type: string, format: uuid}, to_role: {type: string}, summary: {type: string, maxLength: 5000}, decisions: {type: array, items: {type: string}}, artifact_links: {type: array, items: {type: string}}, open_questions: {type: array, items: {type: string}}}

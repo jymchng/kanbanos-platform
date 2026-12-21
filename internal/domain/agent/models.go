@@ -129,6 +129,48 @@ type Delegation struct {
 	CreatedAt          time.Time       `json:"created_at"`
 }
 
+// Handoff sources: written by a person/agent, or created automatically when
+// an agent delegates a task.
+const (
+	HandoffSourceManual     = "manual"
+	HandoffSourceDelegation = "delegation"
+)
+
+// Handoff is a structured baton-pass note on a task (KOS-IMP-05): who hands
+// off to whom, what was decided, where the artifacts are, and what is still
+// open. It records the task state at handoff time so the receiving role can
+// resume without re-reading the whole thread.
+type Handoff struct {
+	ID             string    `json:"id"`
+	TenantID       string    `json:"tenant_id"`
+	TaskID         string    `json:"task_id"`
+	FromIdentityID string    `json:"from_identity_id,omitempty"`
+	FromRole       string    `json:"from_role,omitempty"`
+	ToIdentityID   string    `json:"to_identity_id,omitempty"`
+	ToRole         string    `json:"to_role,omitempty"`
+	Summary        string    `json:"summary"`
+	Decisions      []string  `json:"decisions"`
+	ArtifactLinks  []string  `json:"artifact_links"`
+	OpenQuestions  []string  `json:"open_questions"`
+	TaskState      string    `json:"task_state,omitempty"`
+	Source         string    `json:"source"` // manual | delegation
+	CreatedBy      string    `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// HandoffInput is the validated input for a manual handoff note. From and
+// to identities default to the caller and the receiving role respectively.
+type HandoffInput struct {
+	FromIdentityID string   `json:"from_identity_id"`
+	FromRole       string   `json:"from_role"`
+	ToIdentityID   string   `json:"to_identity_id"`
+	ToRole         string   `json:"to_role"`
+	Summary        string   `json:"summary"`
+	Decisions      []string `json:"decisions"`
+	ArtifactLinks  []string `json:"artifact_links"`
+	OpenQuestions  []string `json:"open_questions"`
+}
+
 // DiscoveryQuery is the input for capability-matched work discovery (PRD 18.2).
 type DiscoveryQuery struct {
 	WorkspaceID     string   `json:"workspace_id,omitempty"`

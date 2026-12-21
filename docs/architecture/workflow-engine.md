@@ -84,6 +84,21 @@ In addition to guards, a transition may declare `required_fields` (must be
 present to transition) and `required_permissions` (checked against the
 policy engine before guard evaluation).
 
+`approval_count_met` is fed by the review workflow (KOS-IMP-04): the task
+engine fills `ApprovalsDone` with the number of recorded `approve` verdicts
+(`task_reviews.status = 'approved'`) at guard-evaluation time. A repository
+failure while counting fails the transition closed rather than counting
+zero. Configure a guarded transition as:
+
+```json
+{"key": "complete", "from": "review", "to": "completed",
+ "guards": [{"type": "approval_count_met", "config": 2}]}
+```
+
+Reviewers are asked via `POST /tasks/{id}/review-requests` and answer via
+`POST /tasks/{id}/review-verdicts` (`approve` / `request_changes` with a
+summary); `GET /tasks/{id}/reviews` and `GET /review-queue` expose the state.
+
 Unknown guard types fail closed (`unknown guard type ...`), which is also
 how validators catch typos at publish time.
 

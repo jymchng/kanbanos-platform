@@ -240,8 +240,14 @@ func (s *Server) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		DelegateAgentID string `json:"delegate_agent_id"`
-		Note            string `json:"note"`
+		DelegateAgentID string   `json:"delegate_agent_id"`
+		Note            string   `json:"note"`
+		FromRole        string   `json:"from_role"`
+		ToRole          string   `json:"to_role"`
+		Summary         string   `json:"summary"`
+		Decisions       []string `json:"decisions"`
+		ArtifactLinks   []string `json:"artifact_links"`
+		OpenQuestions   []string `json:"open_questions"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
@@ -249,6 +255,8 @@ func (s *Server) handleAgentDelegate(w http.ResponseWriter, r *http.Request) {
 	}
 	delegation, err := s.agents.Delegate(r.Context(), idn.TenantID, appagent.DelegationInput{
 		TaskID: pathValue(r, "id"), CoordinatorID: idn.ID, DelegateAgentID: in.DelegateAgentID, Note: in.Note,
+		FromRole: in.FromRole, ToRole: in.ToRole, Summary: in.Summary,
+		Decisions: in.Decisions, ArtifactLinks: in.ArtifactLinks, OpenQuestions: in.OpenQuestions,
 	})
 	if err != nil {
 		writeError(w, err)

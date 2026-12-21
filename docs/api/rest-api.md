@@ -171,6 +171,11 @@ POST /tasks/{id}/transitions    {transition_key, note}
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
 GET|POST /tasks/{id}/attachments       (metadata only)
+POST /tasks/{id}/review-requests       {reviewer_ids[], note}
+GET  /tasks/{id}/reviews
+POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summary}
+GET  /review-queue                     (pending reviews for the caller)
+GET|POST /tasks/{id}/handoffs
 ```
 
 Task shape: `{id, tenant_id, workspace_id, number, type_key, title,
@@ -215,6 +220,32 @@ mentions[]}`. `@username` tokens in `body` are resolved against tenant
 identities and merged with explicit `mentions` identity ids; duplicates and
 self-mentions are dropped, unknown usernames are ignored, and each mentioned
 identity receives an in-app `comment.mentioned` notification.
+
+**Reviews** (KOS-IMP-04): `POST /tasks/{id}/review-requests` opens one
+pending request per reviewer (re-requesting reopens the same record and
+clears the old verdict; history stays in the event stream). A reviewer
+records `approve` or `request_changes` -- with a `summary`, mandatory when
+requesting changes -- via `POST /tasks/{id}/review-verdicts`; the caller's
+pending request is decided when one exists, otherwise a decided record is
+created directly. Review record: `{id, tenant_id, task_id, requested_by,
+reviewer_id, reviewer_type, status: pending|approved|changes_requested|
+dismissed, verdict, summary, note, requested_at, decided_at}`. `GET
+/review-queue` returns the caller's pending reviews with task context
+(`task_title`, `task_type_key`, `task_state_key`, `task_priority`,
+`board_id`). `GET /tasks/{id}` keeps the flat task shape and adds
+`reviews` (aggregate counts) and `handoffs`. Workflow guards read the counts:
+`approval_count_met` passes when the number of `approved` reviewers meets
+its configured value, so a transition can require sign-off without new
+guard code.
+
+**Handoffs** (KOS-IMP-05): `POST /tasks/{id}/handoffs` writes a structured
+baton-pass note `{from_identity_id (defaults to caller), from_role,
+to_identity_id, to_role, summary (required), decisions[], artifact_links[],
+open_questions[]}`; the task's current state is captured as `task_state`.
+`GET /tasks/{id}/handoffs` lists them oldest first. Agent delegation
+(`POST /agent/tasks/{id}/delegate`) creates the same record automatically
+with `source: delegation` and accepts the optional handoff fields, so the
+delegation and its note commit together.
 
 **Threaded comments.** `POST /tasks/{id}/comments` takes `{body, internal,
 mentions[], parent_comment_id}`; `parent_comment_id` is optional, so flat
