@@ -1,7 +1,8 @@
-import { DragEvent, KeyboardEvent, useState } from "react";
+import { DragEvent, KeyboardEvent, memo, useMemo, useState } from "react";
 import { Card } from "@/lib/api";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
+import { recordCardRender } from "@/lib/renderStats";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
@@ -30,7 +31,8 @@ function initialsOf(name: string): string {
 
 export interface BoardCardProps {
   card: Card;
-  assigneeNames: string[];
+  /** Stable id → display name map; kept as a map so card props stay referentially stable. */
+  nameById: ReadonlyMap<string, string>;
   dragging: boolean;
   onOpen: (cardId: string) => void;
   onDragStart: (event: DragEvent<HTMLDivElement>, cardId: string) => void;
@@ -39,9 +41,9 @@ export interface BoardCardProps {
   onCancel: (card: Card) => void;
 }
 
-export function BoardCard({
+function BoardCardComponent({
   card,
-  assigneeNames,
+  nameById,
   dragging,
   onOpen,
   onDragStart,
@@ -51,6 +53,12 @@ export function BoardCard({
 }: BoardCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const isCancelled = Boolean(card.cancelled_at);
+  const assigneeNames = useMemo(
+    () => (card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id),
+    [card.assignee_ids, nameById],
+  );
+
+  if (import.meta.env.DEV) recordCardRender(card.id);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget) return;
@@ -203,3 +211,11 @@ export function BoardCard({
     </div>
   );
 }
+
+/**
+ * Memoized so a board update that touches one task does not re-render the
+ * other cards. All props are referentially stable: the card object comes from
+ * React Query's structural sharing, `nameById` is memoized by the board, and
+ * the callbacks are wrapped in `useEvent`/`useCallback`.
+ */
+export const BoardCard = memo(BoardCardComponent);
