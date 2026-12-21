@@ -31,6 +31,12 @@ import {
   Input,
   Select,
   Spinner,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
   Textarea,
 } from "@/components/ui";
 
@@ -286,25 +292,35 @@ export default function AgentConsolePage() {
 
   return (
     <div className="space-y-4 px-4 py-6 md:px-6">
-      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Agent Console</h1>
         {identity ? (
-          <span className="text-sm text-slate-400">
-            Signed in as <span className="text-slate-200">{identity.display_name || identity.username}</span>
+          <span className="min-w-0 text-sm text-slate-400">
+            Signed in as{" "}
+            <span className="break-words text-slate-200">{identity.display_name || identity.username}</span>
             <Badge className="ml-2">{identity.type}</Badge>
           </span>
         ) : null}
-        <div className="ml-auto flex items-center gap-2">
-          <Link to="/agents/events" className="text-sm text-indigo-400 hover:text-indigo-300">
+        <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
+          <Link
+            to="/agents/events"
+            className="whitespace-nowrap text-sm text-indigo-400 hover:text-indigo-300"
+          >
             Event stream
           </Link>
-          <span className="text-sm text-slate-400">Workspace</span>
-          <Select className="w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
-            {workspaces.map((w) => (
-              <option key={w.id} value={w.id}>{w.name}</option>
-            ))}
-          </Select>
-          <label className="flex items-center gap-1.5 text-sm text-slate-300">
+          <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+            <span className="whitespace-nowrap text-sm text-slate-400">Workspace</span>
+            <Select
+              className="min-w-0 flex-1 sm:w-52"
+              value={workspaceId}
+              onChange={(e) => setWorkspaceId(e.target.value)}
+            >
+              {workspaces.map((w) => (
+                <option key={w.id} value={w.id}>{w.name}</option>
+              ))}
+            </Select>
+          </div>
+          <label className="flex items-center gap-1.5 whitespace-nowrap text-sm text-slate-300">
             <input type="checkbox" checked={includeAssigned} onChange={(e) => setIncludeAssigned(e.target.checked)} />
             include assigned
           </label>
@@ -338,7 +354,7 @@ export default function AgentConsolePage() {
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {/* discover work */}
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           <h2 className="mb-2 text-sm font-semibold text-slate-100">
             Discover work ({tasks.length})
           </h2>
@@ -356,38 +372,60 @@ export default function AgentConsolePage() {
               }
             />
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-                  <th className="py-1 pr-2 font-medium">#</th>
-                  <th className="py-1 pr-2 font-medium">Title</th>
-                  <th className="py-1 pr-2 font-medium">Type</th>
-                  <th className="py-1 pr-2 font-medium">State</th>
-                  <th className="py-1 pr-2 font-medium">Ver</th>
-                  <th className="py-1 font-medium" />
-                </tr>
-              </thead>
-              <tbody>
+            <>
+              <ul className="divide-y divide-slate-800 md:hidden">
                 {tasks.map((t) => (
-                  <tr key={t.id} className="border-b border-slate-900">
-                    <td className="py-1.5 pr-2 font-mono text-xs text-slate-400">{t.number}</td>
-                    <td className="max-w-[220px] truncate py-1.5 pr-2 text-slate-200">{t.title}</td>
-                    <td className="py-1.5 pr-2 text-slate-400">{t.type_key}</td>
-                    <td className="py-1.5 pr-2 text-slate-400">{t.state_key}</td>
-                    <td className="py-1.5 pr-2 font-mono text-xs text-slate-500">v{t.version}</td>
-                    <td className="py-1.5 text-right">
-                      <Button size="sm" onClick={() => void claim(t)} disabled={busy}>
+                  <li key={t.id} className="flex flex-col gap-1.5 py-2.5 first:pt-0 last:pb-0">
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="min-w-0 text-sm leading-5 text-slate-200">{t.title}</span>
+                      <Button size="sm" className="shrink-0" onClick={() => void claim(t)} disabled={busy}>
                         Claim
                       </Button>
-                    </td>
-                  </tr>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-500">
+                      <span>#{t.number}</span>
+                      <span>{t.type_key}</span>
+                      <span>{t.state_key}</span>
+                      <span>v{t.version}</span>
+                    </div>
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead className="w-10">#</TableHead>
+                      <TableHead>Title</TableHead>
+                      <TableHead>Type</TableHead>
+                      <TableHead>State</TableHead>
+                      <TableHead className="w-12">Ver</TableHead>
+                      <TableHead className="w-px" />
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {tasks.map((t) => (
+                      <TableRow key={t.id}>
+                        <TableCell className="font-mono text-xs text-slate-400">{t.number}</TableCell>
+                        <TableCell className="max-w-[220px] truncate text-slate-200">{t.title}</TableCell>
+                        <TableCell className="text-slate-400">{t.type_key}</TableCell>
+                        <TableCell className="text-slate-400">{t.state_key}</TableCell>
+                        <TableCell className="font-mono text-xs text-slate-500">v{t.version}</TableCell>
+                        <TableCell className="text-right">
+                          <Button size="sm" onClick={() => void claim(t)} disabled={busy}>
+                            Claim
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            </>
           )}
         </Card>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {/* active task actions */}
           <Card className="p-4">
             <h2 className="mb-2 text-sm font-semibold text-slate-100">Delegated task actions</h2>
@@ -419,41 +457,64 @@ export default function AgentConsolePage() {
           </Card>
 
           {/* executions */}
-          <Card className="p-4">
+          <Card className="min-w-0 p-4">
             <h2 className="mb-2 text-sm font-semibold text-slate-100">
               My executions ({executions.length})
             </h2>
             {executions.length === 0 ? (
               <p className="text-sm text-slate-500">No executions recorded yet.</p>
             ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-                    <th className="py-1 pr-2 font-medium">Execution</th>
-                    <th className="py-1 pr-2 font-medium">Task</th>
-                    <th className="py-1 pr-2 font-medium">Status</th>
-                    <th className="py-1 pr-2 font-medium">Started</th>
-                    <th className="py-1 font-medium" />
-                  </tr>
-                </thead>
-                <tbody>
+              <>
+                <ul className="divide-y divide-slate-800 md:hidden">
                   {executions.map((x) => (
-                    <tr key={x.id} className="border-b border-slate-900">
-                      <td className="py-1.5 pr-2 font-mono text-xs text-slate-400">{shortId(x.id)}</td>
-                      <td className="py-1.5 pr-2 font-mono text-xs text-slate-400">{shortId(x.task_id)}</td>
-                      <td className="py-1.5 pr-2">
-                        <Badge className={executionBadge(x.status)}>{x.status}</Badge>
-                      </td>
-                      <td className="py-1.5 pr-2 text-xs text-slate-500">
-                        {x.started_at ? String(x.started_at).slice(0, 19).replace("T", " ") : "-"}
-                      </td>
-                      <td className="py-1.5 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => setOpenExec(x)}>Detail</Button>
-                      </td>
-                    </tr>
+                    <li key={x.id} className="flex flex-col gap-1.5 py-2.5 first:pt-0 last:pb-0">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
+                          <Badge className={executionBadge(x.status)}>{x.status}</Badge>
+                          <span className="font-mono text-xs text-slate-400">{shortId(x.id)}</span>
+                        </div>
+                        <Button size="sm" variant="ghost" className="shrink-0" onClick={() => setOpenExec(x)}>
+                          Detail
+                        </Button>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-500">
+                        <span>task {shortId(x.task_id)}</span>
+                        <span>{x.started_at ? String(x.started_at).slice(0, 19).replace("T", " ") : "-"}</span>
+                      </div>
+                    </li>
                   ))}
-                </tbody>
-              </table>
+                </ul>
+                <div className="hidden md:block">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>Execution</TableHead>
+                        <TableHead>Task</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead>Started</TableHead>
+                        <TableHead className="w-px" />
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {executions.map((x) => (
+                        <TableRow key={x.id}>
+                          <TableCell className="font-mono text-xs text-slate-400">{shortId(x.id)}</TableCell>
+                          <TableCell className="font-mono text-xs text-slate-400">{shortId(x.task_id)}</TableCell>
+                          <TableCell>
+                            <Badge className={executionBadge(x.status)}>{x.status}</Badge>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap text-xs text-slate-500">
+                            {x.started_at ? String(x.started_at).slice(0, 19).replace("T", " ") : "-"}
+                          </TableCell>
+                          <TableCell className="text-right">
+                            <Button size="sm" variant="ghost" onClick={() => setOpenExec(x)}>Detail</Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </>
             )}
           </Card>
         </div>
