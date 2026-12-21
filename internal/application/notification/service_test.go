@@ -158,6 +158,55 @@ func agentCtx(id string) context.Context {
 	})
 }
 
+func TestDispatchEventCancelNotifiesReporterAndAssignees(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	err := svc.DispatchEvent(context.Background(), map[string]any{
+		"recipient_ids": []any{"u1", "u2"},
+		"reporter_id":   "u1",
+		"assignee_ids":  []any{"u2", "u1"},
+	}, "t1", "task.cancelled", "task", "task-1")
+	if err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 2 {
+		t.Fatalf("created %d notifications, want 2: %+v", len(repo.created), repo.created)
+	}
+	for _, n := range repo.created {
+		if n.Type != dnotification.EventCancelled {
+			t.Errorf("type = %q, want %q", n.Type, dnotification.EventCancelled)
+		}
+	}
+}
+
+func TestDispatchEventCancelFallsBackToPayloadAudience(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	err := svc.DispatchEvent(context.Background(), map[string]any{
+		"reporter_id":  "u-reporter",
+		"assignee_ids": []any{"u-a1", "u-reporter"},
+	}, "t1", "task.cancelled", "task", "task-1")
+	if err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 2 || repo.created[0].RecipientID != "u-reporter" || repo.created[1].RecipientID != "u-a1" {
+		t.Fatalf("unexpected recipients: %+v", repo.created)
+	}
+}
+
+func TestDispatchEventReopenNotifiesAudience(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"recipient_ids": []any{"u1"},
+	}, "t1", "task.reopened", "task", "task-1"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 1 || repo.created[0].Type != dnotification.EventReopened {
+		t.Fatalf("unexpected notifications: %+v", repo.created)
+	}
+}
+
 func TestDispatchEventMentionNotification(t *testing.T) {
 	repo := &fakeRepo{}
 	svc := appnotification.NewService(repo)

@@ -197,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
 	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
 	api.HandleFunc("POST /tasks/{id}/cancel", s.handleCancelTask)
+	api.HandleFunc("POST /tasks/{id}/reopen", s.handleReopenTask)
 	api.HandleFunc("POST /tasks/{id}/restore", s.handleRestoreTask)
 	api.HandleFunc("GET /tasks/{id}/comments", s.handleListComments)
 	api.HandleFunc("POST /tasks/{id}/comments", s.handleAddComment)

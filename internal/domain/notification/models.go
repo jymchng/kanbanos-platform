@@ -35,6 +35,8 @@ const (
 	EventMentioned         = "comment.mentioned"
 	EventCommentCreated    = "comment.created"
 	EventTransitioned      = "task.transitioned"
+	EventCancelled         = "task.cancelled"
+	EventReopened          = "task.reopened"
 	EventApprovalReq       = "approval.requested"
 	EventDueApproaching    = "task.due_date_approaching"
 	EventDueExceeded       = "task.due_date_exceeded"
