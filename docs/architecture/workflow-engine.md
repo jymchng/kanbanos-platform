@@ -142,7 +142,7 @@ states. Consequences:
 - A workflow can be republished without touching board definitions.
 - "Dragging a card to a column" is, precisely, executing a transition whose
   target state maps to that column -- guards still apply (see
-  [frontend](frontend.md#board-interactions) concept notes).
+  [frontend](frontend.md#board-interactions)).
 
 ## REST surface
 

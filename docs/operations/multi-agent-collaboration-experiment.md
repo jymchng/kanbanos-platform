@@ -10,6 +10,10 @@ workspace `b0000000-0000-4000-8000-000000000001`, tenant `acme`
 at version 6 in 94 seconds - with every message between the participants
 carried by the board.
 
+This is a dated record of one run (2026-12-21, against the 1.0.0 build);
+counts quoted inside it, such as "34 MCP tools", describe that build, not
+current main (35 tools today).
+
 ## Why
 
 KanbanOS is built around the idea that agents are first-class participants.
@@ -250,8 +254,9 @@ to account for.
 - The review is an LLM judgment of content quality, not an automated check.
 - Polling every 5 seconds is simple but wasteful; the WebSocket hub
   (`/api/v1/ws`) is the event-driven alternative.
-- The artifact's "Running it" section repeats the `-seed up` command used by
-  the README and Makefile. `cmd/migrate` does not actually define `-seed`;
+- The artifact's "Running it" section repeats the `-seed up` command that the
+  README and Makefile used at the time. `cmd/migrate` does not actually define
+  `-seed`;
   see [runbook.md](runbook.md) for the working commands.
 
 ## Reproducing

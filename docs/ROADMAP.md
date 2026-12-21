@@ -36,8 +36,9 @@ The initial implementation covers:
 - **Events and automation** -- transactional outbox, worker consumption,
   WebSocket hub with replay, automations with loop protection, in-app
   notifications, due-date scan, audit.
-- **MCP** -- 34 tools, resources under `platform://`, 6 prompts, stdio and
-  Streamable HTTP transports, per-invocation audit.
+- **MCP** -- 34 tools at release (35 on current main), resources under
+  `platform://`, 6 prompts, stdio and Streamable HTTP transports,
+  per-invocation audit.
 - **Observability** -- Prometheus `/metrics` (HTTP, MCP, outbox/worker, pgx
   pool, Go runtime) and OTLP/HTTP tracing with W3C propagation, both
   no-ops when unconfigured.
@@ -46,9 +47,41 @@ The initial implementation covers:
 - **Documentation** -- README, AGENTS.md, architecture/API/MCP/development/
   deployment docs, COVERAGE, changelog and OpenAPI.
 
-## Known gaps at 1.0.0
+## Merged since 1.0.0 (unreleased on main)
 
-These are the Partial/Scaffolded areas documented in
+- **Agent communication** (PR #1): `@username` mentions resolved to tenant
+  identities with in-app delivery, and the recipient-scoped inbox API
+  (`GET /inbox`, counts, mark-read / mark-all-read).
+- **Board UX** (PR #2): drag-and-drop card moves, keyboard move menu, board
+  filters and saved views in the web app.
+- **Threaded comments and presence** (PR #3): comment replies, resolution,
+  `comment_stats`, agent presence heartbeats and the merged board activity
+  feed.
+- **Review and handoff** (PR #4): review requests, approve/request-changes
+  verdicts, the per-identity review queue, structured handoff notes, and
+  `approval_count_met` reading recorded approvals.
+- **Task detail and operations UI** (PR #6): task detail drawer (Details /
+  Thread / Activity), notification center, agent dashboard, review queue and
+  shared loading/error/empty states.
+- **Reading Room redesign** (PR #5): visual redesign of the web app.
+- **Card cancellation** (PR #7): cancel a card with a mandatory reason,
+  cancelled-state handling, system comment, audit and restore.
+- **Saved-view switcher** (PR #14): rename, sharing, per-board default and
+  shareable URL state on top of the board saved views.
+- **Observability** (PR #17): Prometheus metrics and OTLP tracing on the
+  server and worker (see [operations/observability.md](operations/observability.md)).
+- **Calendar view** (PR #15): board tasks in a calendar with
+  drag-to-reschedule.
+- **Webhook delivery and MCP push** (PR #32): outbox-driven webhook fan-out
+  with durable delivery records, plus server-initiated MCP notifications.
+- **Board administration and performance** (PR #8, #35): admin-gated board
+  creation in the web UI and policy-authorized board CRUD on the API;
+  virtualized board columns with memoized cards and a Vitest web suite.
+- The MCP catalogue grew to 35 tools with `resolve_task_comment`.
+
+## Known gaps
+
+These are the Partial areas documented in
 [COVERAGE.md](COVERAGE.md). They are gaps, not mysteries.
 
 | Area | Status | What is missing |
@@ -58,7 +91,7 @@ These are the Partial/Scaffolded areas documented in
 | MCP (19) | Implemented (partial) | Notification push (list-changed, progress, logging) is in; `subscribe` is still false. |
 | Notifications (23) | Implemented (email pending) | In-app + webhook delivery; the email channel is modeled, never dispatched. |
 | Events/integrations (24) | Implemented | Outbox, WebSocket hub and webhook fan-out with durable delivery records. |
-| Views/search (26) | Partial | Calendar and saved-view UIs are not wired; the APIs exist. |
+| Views/search (26) | Partial | Saved views and board/list/calendar rendering with switching are wired; see COVERAGE 26 for what remains. |
 | Performance (33) | Partial | Pooling and indexes exist; no benchmarks or load harness. |
 | MCP rate limiting (29) | Not wired | `rate_limited` error class is reserved; no per-identity limiter. |
 | Terminology/localization (3) | Partial | Map stored and served; no locale plumbing beyond that. |
@@ -81,8 +114,8 @@ and each would need design review before implementation.
   delivered; dashboards, alert rules and a ratio sampler remain follow-ups.
 - **MCP rate limiting.** A per-identity limiter using the existing
   `rate_limited` error class.
-- **UI completions.** Calendar and saved-view rendering for the APIs that
-  already exist.
+- **UI completions.** A component test runner for the web app, plus the
+  remaining view/search polish tracked in COVERAGE 26.
 - **Terminology plumbing.** Make the tenant terminology map drive labels
   throughout the UI and locale-aware formatting.
 - **Row-level security as defense in depth.** The database notes describe RLS
