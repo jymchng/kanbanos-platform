@@ -129,7 +129,7 @@ func main() {
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
 	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc)
-	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc)
+	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
