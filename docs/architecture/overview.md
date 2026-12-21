@@ -64,14 +64,14 @@ same services as the API server and serves JSON-RPC on stdin/stdout.
 | 3 | Entity | `application/entity` | `domain/entity` | entity types with attribute schemas |
 | 4 | Workflow | `application/workflow` | `domain/workflow` | guards interpreted in `EvaluateGuard` |
 | 5 | Task types | `application/task` (`TaskTypeService`) | `domain/task` | attribute schemas, capabilities |
-| 6 | Task | `application/task` (`Service`) | `domain/task` | concurrency, claims, relationships |
+| 6 | Task | `application/task` (`Service`) | `domain/task` | concurrency, claims, relationships, threads, reviews, handoffs |
 | 7 | Board | `application/board` | `domain/board` | definitions, snapshots |
-| 8 | View | `application/board` (views endpoints) | `domain/board` | saved views API (no UI, see COVERAGE 26) |
+| 8 | View | `application/board` (views endpoints) | `domain/board` | saved views API + board/list/calendar UI (see COVERAGE 26) |
 | 9 | Tag | `application/tag` | `domain/tag` | categories, bindings |
 | 10 | Policy | `application/policy` | `domain/policy` | roles, ABAC rules, decisions |
-| 11 | Agent orchestration | `application/agent` | `domain/agent` | profiles, executions, delegation |
+| 11 | Agent orchestration | `application/agent` | `domain/agent` | profiles, executions, delegation, presence |
 | 12 | Automation | `application/automation` | `domain/automation` | triggers, conditions, actions |
-| 13 | Notification | `application/notification` | `domain/notification` | in-app inbox, rules |
+| 13 | Notification | `application/notification` | `domain/notification` | in-app inbox, mention delivery, rules |
 | 14 | Event | `infrastructure/postgres` (outbox) | `domain/event` | outbox + websocket hub |
 | 15 | Search | `application/search` | -- | fan-out over authorized sources |
 | 16 | Audit | `application/audit` | `domain/audit` | actor/action/resource trail |
@@ -130,7 +130,12 @@ More flows: [docs/api/rest-api.md](../api/rest-api.md),
   due-date scan every minute. Multiple workers are safe (SKIP LOCKED).
 - `kanbanos-mcp-stdio`: one process per client session, talks to the same
   database directly (no network hop to the API).
-- `kanbanos-migrate`: one-shot runner; apply schema then `-seed`.
+- `kanbanos-migrate`: one-shot runner; applies pending migrations (`up`, the
+  default) or steps back with `-dir down`.
+
+The React/TypeScript SPA under `web/` is a separate deployable frontend that
+talks to this API (REST + WebSocket); see [frontend](frontend.md) for its
+architecture.
 
 See also: [backend conventions](backend.md),
 [domain model](domain-model.md), [event architecture](event-architecture.md),

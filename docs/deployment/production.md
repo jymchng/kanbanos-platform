@@ -9,7 +9,7 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
             Internet
                |
         TLS termination (reverse proxy)
-        /api/v1 -> server fleet   /mcp -> server fleet (MCP_HTTP_ADDR)
+        / -> web SPA (static)   /api/v1 -> server fleet   /mcp -> server fleet (MCP_HTTP_ADDR)
                |
    +-----------+------------+
    |                        |
@@ -34,6 +34,10 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
 - Pass `X-Request-ID` through if your edge assigns one; the audit model has
   a `correlation_id` field for joinery.
 - Do not cache `/api/v1/*`; responses are tenant-scoped and bearer-authed.
+- **Web SPA**: `web/` builds to static assets (`npm run build`). Serve them
+  from a static host or the shipped nginx image, with SPA fallback to
+  `index.html` and `/api` + `/api/v1/ws` proxied to the server fleet
+  ([web/nginx.conf](../../web/nginx.conf)).
 
 ## Horizontal scaling
 
@@ -74,7 +78,8 @@ PostgreSQL is the only state. Requirements:
   needed.
 - Demo seed credentials (`password123`, agent token prefixes) are for
   development only -- do not apply `000002_seed_demo` to production; run
-  migrations without `-seed`.
+  migrations from a directory without it (`-migrations`, or initialize from
+  `000001_init` and record version 1).
 
 ## Observability
 
@@ -103,8 +108,8 @@ Current reality (honest):
 
 ## Release procedure
 
-1. CI: `gofmt`, `go vet`, `go test -race` (see
-   [testing](../development/testing.md) as suites land).
+1. CI: `gofmt`, `go vet`, `go test` and the web build
+   (see [testing](../development/testing.md)).
 2. Build and push images (multi-stage Dockerfile, static binaries).
 3. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
 4. Rolling-restart servers, then workers (both tolerate old/new mix; the
