@@ -141,6 +141,7 @@ func wireConfigurationEngine(configSvc *appconfig.Service, hierarchySvc *apphier
 	configSvc.RegisterValidator(dconfig.DomainHierarchySchema, apphierarchy.ValidateSchemaDocument)
 	configSvc.RegisterValidator(dconfig.DomainWorkflow, appworkflow.ValidateDefinitionDocument)
 	configSvc.RegisterValidator(dconfig.DomainTaskType, apptask.ValidateTaskTypeDocument)
+	configSvc.RegisterValidator(dconfig.DomainEntityType, appentity.ValidateTypeDocument)
 
 	configSvc.RegisterHook(dconfig.DomainHierarchySchema, func(ctx context.Context, def *dconfig.Definition, version int, document json.RawMessage) error {
 		return hierarchySvc.SyncSchema(ctx, def.TenantID, def.ID, document)

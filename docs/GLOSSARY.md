@@ -33,8 +33,9 @@ maps to a concrete type or table it is noted; deep dives live in
   `{"data":{"error":{...}}}`; MCP maps it to JSON-RPC error data.
 - **Attribute schema** -- the task-type or entity-type document defining
   attributes: key, type, required, default, validation, options and display
-  hints. There are 23 attribute types; `formula` is accepted but never
-  evaluated.
+  hints. There are 23 attribute types; `formula` attributes carry an
+  `expression` that the entity engine interprets (typed AST, whitelisted
+  functions, dependency-cycle rejection) and evaluates on write and read.
 - **Audit event** -- a row in `audit_events`: actor, action, resource,
   before/after snapshots, correlation id, source (`rest`, `mcp`,
   `websocket`, `worker`) and IP. Exposed through `GET /api/v1/activity`.

@@ -57,10 +57,17 @@ documented gap (COVERAGE 3).
 
 Task and entity attribute schemas drive the forms: the task drawer renders the
 task's `attributes` generically, and the entity/task designers edit the
-schema documents themselves. Validation stays server-side -- `validation_failed`
-responses are surfaced inline rather than re-implemented in the client.
-`formula` attributes are displayed as configuration but never computed
-client-side (evaluation is not implemented anywhere yet).
+schema documents themselves. One renderer exists per attribute type (text,
+long_text, rich_text, integer, decimal, boolean, date, datetime, duration,
+url, email, phone, single_select, multi_select, user_reference,
+agent_reference, entity_reference, file_attachment, json, formula, rating,
+currency); `required` + `validation` produce client-side checks, and sections
+map to form panels with `read_only`/`sensitivity` controlling rendering.
+Validation stays server-side -- `validation_failed` responses are surfaced
+inline rather than re-implemented in the client. `formula` attributes are
+computed by the server (typed AST with whitelisted functions,
+dependency-checked); the client renders the computed value read-only and
+never evaluates expressions itself.
 
 ## Board interactions
 

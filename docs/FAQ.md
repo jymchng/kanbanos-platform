@@ -162,13 +162,12 @@ Compose is a development/staging convenience. Start with
 
 ## What is not implemented yet?
 
-Documented gaps: formula attribute evaluation (accepted, never computed),
-the email notification channel, MCP resource subscribe, and an explicit MCP
-rate limiter. Metrics/tracing, webhook delivery, server-initiated MCP
-notifications, the calendar view, saved views and attachment storage are
-implemented (Prometheus `/metrics` and OTLP tracing, see
-[operations/observability.md](operations/observability.md)). The automated
-suite exists, but PRD acceptance scenarios A-H are still manual.
+Documented gaps: the email notification channel and MCP resource subscribe.
+Metrics/tracing, webhook delivery, server-initiated MCP notifications, the
+calendar view, saved views, attachment storage, formula attribute evaluation
+and the explicit MCP rate limiter are implemented (Prometheus `/metrics` and
+OTLP tracing, see [operations/observability.md](operations/observability.md)).
+The automated suite exists, but PRD acceptance scenarios A-H are still manual.
 [COVERAGE.md](COVERAGE.md) is the honest, section-by-section verdict.
 
 ## Can I extend it with a new engine or tool?

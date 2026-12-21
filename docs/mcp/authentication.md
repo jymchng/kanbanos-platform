@@ -56,18 +56,21 @@ credential referenced by `jti`:
 - Tokens themselves expire after 24h (`exp`) even if their credential stays
   active.
 
-## Rate limiting: current reality
+## Rate limiting
 
-- The error class `rate_limited` exists in the shared error model, and
-  automation-level run limits (`max_runs_per_hour`) are enforced for
-  automations -- but an **explicit per-identity MCP request limiter is not
-  wired yet**. This is a known gap ([docs/COVERAGE.md](../COVERAGE.md),
-  section 29).
-- What exists today: **per-request audit**. Every `tools/call` is recorded
-  in `mcp_tool_invocations` (tool name, arguments, status, error, duration)
-  and every `resources/read` in `mcp_resource_access` (uri, result status),
-  giving operators a complete, queryable trail for abuse detection and
-  post-hoc throttling decisions.
+- `tools/call` is bounded by an in-process token bucket per authenticated
+  identity and transport session, shared by stdio and Streamable HTTP.
+  Defaults: enabled, 50 tokens/s, burst 100; configure with
+  `MCP_RATE_LIMIT_ENABLED`, `MCP_RATE_LIMIT_RPS`, `MCP_RATE_LIMIT_BURST`.
+- Denied calls return JSON-RPC error `-32000` with
+  `data.code = "rate_limited"`, `retry_after_ms`, `limit` and `remaining`;
+  HTTP responses also carry `429` and `Retry-After`. Counters are exposed on
+  `METRICS_ADDR` when configured.
+- Automation-level run limits (`max_runs_per_hour`) are enforced separately.
+- Every `tools/call` is also recorded in `mcp_tool_invocations` (tool name,
+  arguments, status, error, duration) and every `resources/read` in
+  `mcp_resource_access` (uri, result status), giving operators a complete,
+  queryable trail independent of the limiter.
 
 ## Never trust tool arguments (PRD 19.4)
 

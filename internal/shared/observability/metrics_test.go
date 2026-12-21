@@ -62,6 +62,9 @@ func TestMetricsMCPWorkerOutbox(t *testing.T) {
 	m.ObserveMCPTool("get_task", "ok", 5*time.Millisecond)
 	m.ObserveMCPTool("get_task", "error", 7*time.Millisecond)
 	m.ObserveMCPTool("update_task", "ok", time.Millisecond)
+	m.ObserveMCPRateLimit("get_task", "allowed")
+	m.ObserveMCPRateLimit("get_task", "limited")
+	m.ObserveMCPRateLimit("get_task", "limited")
 	m.ObserveOutboxBatch("ok", 3, 20*time.Millisecond)
 	m.ObserveOutboxBatch("error", 0, 40*time.Millisecond)
 	m.IncDueScan()
@@ -73,6 +76,8 @@ func TestMetricsMCPWorkerOutbox(t *testing.T) {
 		`kanbanos_mcp_tool_calls_total{tool="get_task",status="error"} 1`,
 		`kanbanos_mcp_tool_calls_total{tool="update_task",status="ok"} 1`,
 		`kanbanos_mcp_tool_duration_seconds_count{tool="get_task"} 2`,
+		`kanbanos_mcp_rate_limit_decisions_total{tool="get_task",status="allowed"} 1`,
+		`kanbanos_mcp_rate_limit_decisions_total{tool="get_task",status="limited"} 2`,
 		`kanbanos_outbox_batches_total{status="ok"} 1`,
 		`kanbanos_outbox_batches_total{status="error"} 1`,
 		"kanbanos_outbox_events_consumed_total 3",

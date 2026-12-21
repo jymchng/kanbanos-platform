@@ -13,6 +13,9 @@ Complete environment variable reference. Sources of truth:
 | `AUTH_SECRET` | **required** (server exits if empty) | server, worker, mcp-stdio (flag `-auth-secret`) | HS256 signing secret for all platform JWTs. Must be identical across processes; changing it invalidates all tokens. |
 | `MCP_HTTP_ENABLED` | `false` | server | When `"true"`, serves MCP Streamable HTTP on `MCP_HTTP_ADDR`. Not set in compose. |
 | `MCP_HTTP_ADDR` | `:8081` | server | Listen address for the MCP HTTP endpoint (`POST /mcp`). |
+| `MCP_RATE_LIMIT_ENABLED` | `true` | server, mcp-stdio | Token-bucket limiter around MCP `tools/call`, keyed per identity/session. Set `false` to disable. |
+| `MCP_RATE_LIMIT_RPS` | `50` | server, mcp-stdio | Tokens refilled per second per identity/session. |
+| `MCP_RATE_LIMIT_BURST` | `100` | server, mcp-stdio | Maximum burst size of the bucket. |
 | `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
 | `STORAGE_DRIVER` | `local` | server | Attachment storage driver. Only `local` is implemented. |
 | `STORAGE_LOCAL_DIR` | `./data/attachments` | server | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. |

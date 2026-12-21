@@ -49,6 +49,7 @@ type Metrics struct {
 	httpDuration   *histogramVec
 	mcpToolCalls   *counterVec
 	mcpToolLatency *histogramVec
+	mcpRateLimits  *counterVec
 	outboxBatches  *counterVec
 	outboxEvents   *counter
 	outboxLatency  *histogram
@@ -79,6 +80,10 @@ func NewMetrics() *Metrics {
 			"kanbanos_mcp_tool_duration_seconds",
 			"MCP tool invocation latency in seconds, by tool name.",
 			[]string{"tool"}),
+		mcpRateLimits: newCounterVec(
+			"kanbanos_mcp_rate_limit_decisions_total",
+			"MCP rate limiter decisions, by tool name and outcome.",
+			"tool", "status"),
 		outboxBatches: newCounterVec(
 			"kanbanos_outbox_batches_total",
 			"Outbox consume batches, by result status.",
@@ -129,6 +134,14 @@ func (m *Metrics) ObserveMCPTool(tool, status string, d time.Duration) {
 	m.mcpToolLatency.With(tool).Observe(d.Seconds())
 }
 
+// ObserveMCPRateLimit records one rate limiter decision for an MCP tool call.
+func (m *Metrics) ObserveMCPRateLimit(tool, status string) {
+	if m == nil {
+		return
+	}
+	m.mcpRateLimits.With(tool, status).Inc()
+}
+
 // ObserveOutboxBatch records one outbox consume batch.
 func (m *Metrics) ObserveOutboxBatch(status string, events int, d time.Duration) {
 	if m == nil {
@@ -166,6 +179,7 @@ func (m *Metrics) Gather() string {
 	m.httpDuration.write(&b)
 	m.mcpToolCalls.write(&b)
 	m.mcpToolLatency.write(&b)
+	m.mcpRateLimits.write(&b)
 	m.outboxBatches.write(&b)
 	m.outboxEvents.write(&b)
 	m.outboxLatency.write(&b)
