@@ -13,6 +13,7 @@ import (
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
 // Repository abstracts workflow persistence.
@@ -27,6 +28,7 @@ type Repository interface {
 	UpdateInstanceState(ctx context.Context, tenantID, instanceID, toState string) error
 	InsertHistory(ctx context.Context, h *dworkflow.History) error
 	ListHistory(ctx context.Context, tenantID, taskID string) ([]dworkflow.History, error)
+	ListHistoryPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dworkflow.History], error)
 }
 
 // Service implements workflow use cases.
@@ -245,6 +247,11 @@ func (s *Service) GetInstanceByTask(ctx context.Context, tenantID, taskID string
 
 func (s *Service) ListHistory(ctx context.Context, tenantID, taskID string) ([]dworkflow.History, error) {
 	return s.repo.ListHistory(ctx, tenantID, taskID)
+}
+
+// ListHistoryPage returns one keyset page of transition history, newest first.
+func (s *Service) ListHistoryPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dworkflow.History], error) {
+	return s.repo.ListHistoryPage(ctx, tenantID, taskID, req)
 }
 
 func requireNonEmpty(path, v string) string {

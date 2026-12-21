@@ -1,30 +1,33 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { addTaskComment, attachmentContentUrl, TaskComment } from "@/lib/api";
+import {
+  addTaskComment,
+  attachmentContentUrl,
+  getSessionIdentity,
+  resolveTaskComment,
+  TaskComment,
+  unresolveTaskComment,
+} from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { Textarea } from "@/components/ui/Textarea";
+import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
 import { useToast } from "@/components/feedback/Toast";
 import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
+import { recordCommentRender } from "@/lib/renderStats";
 import { useScreenshotUploads } from "./AttachmentUploader";
 import {
+  appendCommentToPages,
   buildCommentThreads,
-  CommentThreadNode,
-  countThreadComments,
-  readResolvedComments,
-  writeResolvedComments,
+  CommentPages,
+  flattenThreadRows,
+  ThreadRow,
+  updateCommentPages,
 } from "./taskDetailHelpers";
-
-interface ReplyTarget {
-  commentId: string;
-  authorId: string;
-  authorName: string;
-  excerpt: string;
-}
 
 export interface TaskThreadProps {
   taskId: string;
@@ -33,26 +36,42 @@ export interface TaskThreadProps {
   error?: unknown;
   onRetry: () => void;
   nameOf: (identityId: string) => string;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  onLoadMore: () => void;
 }
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Failed to load comments";
 }
 
-export function TaskThread({ taskId, comments, isLoading, error, onRetry, nameOf }: TaskThreadProps) {
+let optimisticSeq = 0;
+
+export function TaskThread({
+  taskId,
+  comments,
+  isLoading,
+  error,
+  onRetry,
+  nameOf,
+  hasMore,
+  isLoadingMore,
+  onLoadMore,
+}: TaskThreadProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState("");
   const [internal, setInternal] = useState(false);
-  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
-  const [resolved, setResolved] = useState<Set<string>>(() => readResolvedComments(taskId));
+  const [replyTo, setReplyTo] = useState<TaskComment | null>(null);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const screenshotUploads = useScreenshotUploads(taskId);
+  const commentsKey = ["task-comments", taskId];
 
   useEffect(() => {
-    setResolved(readResolvedComments(taskId));
     setReplyTo(null);
     setDraft("");
+    setExpanded(new Set());
   }, [taskId]);
 
   useEffect(() => {
@@ -61,93 +80,188 @@ export function TaskThread({ taskId, comments, isLoading, error, onRetry, nameOf
   }, [replyTo]);
 
   const threads = useMemo(() => buildCommentThreads(comments), [comments]);
+  const rows = useMemo(() => flattenThreadRows(threads, expanded), [threads, expanded]);
 
+  // Replies are optimistic: the new comment appears immediately and the
+  // snapshot is restored if the API rejects it.
   const commentMutation = useMutation({
-    mutationFn: (input: { body: string; mentions?: string[] }) =>
-      addTaskComment(taskId, input.body, { internal, mentions: input.mentions }),
-    onSuccess: () => {
-      setDraft("");
-      setReplyTo(null);
-      setInternal(false);
-      toast({ variant: "success", title: "Comment posted" });
-      void queryClient.invalidateQueries({ queryKey: ["task-comments", taskId] });
-      void queryClient.invalidateQueries({ queryKey: ["task-history", taskId] });
+    mutationFn: (input: { body: string; parentId: string | null; mentions?: string[]; internal: boolean }) =>
+      addTaskComment(taskId, input.body, {
+        internal: input.internal,
+        mentions: input.mentions,
+        parentCommentId: input.parentId,
+      }),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: commentsKey });
+      const previous = queryClient.getQueryData<CommentPages>(commentsKey);
+      const identity = getSessionIdentity();
+      const now = new Date().toISOString();
+      optimisticSeq += 1;
+      const optimistic: TaskComment = {
+        id: `optimistic-${optimisticSeq}`,
+        tenant_id: identity?.tenant_id ?? "",
+        task_id: taskId,
+        parent_id: input.parentId,
+        author_id: identity?.id ?? "you",
+        author_type: "human",
+        body: input.body,
+        internal: input.internal,
+        mentions: input.mentions ?? [],
+        created_at: now,
+        updated_at: now,
+      };
+      queryClient.setQueryData<CommentPages | undefined>(commentsKey, (old) =>
+        appendCommentToPages(old, optimistic),
+      );
+      return { previous, optimisticId: optimistic.id };
     },
-    onError: (mutationError: unknown) => {
+    onError: (mutationError: unknown, _input, context) => {
+      if (context?.previous !== undefined) {
+        queryClient.setQueryData(commentsKey, context.previous);
+      } else {
+        queryClient.setQueryData<CommentPages | undefined>(commentsKey, (old) =>
+          updateCommentPages(old, (comment) => (comment.id === context?.optimisticId ? null : comment)),
+        );
+      }
       toast({ variant: "error", title: "Comment failed", description: errorMessage(mutationError) });
+    },
+    onSuccess: (saved, _input, context) => {
+      queryClient.setQueryData<CommentPages | undefined>(commentsKey, (old) =>
+        updateCommentPages(old, (comment) => (comment.id === context?.optimisticId ? saved : comment)),
+      );
     },
   });
 
-  const toggleResolved = (commentId: string) => {
-    const next = new Set(resolved);
-    if (next.has(commentId)) next.delete(commentId);
-    else next.add(commentId);
-    setResolved(next);
-    writeResolvedComments(taskId, next);
-  };
+  // Resolution is optimistic too: toggling flips the badge instantly and the
+  // previous thread shape is restored when the server rejects the change.
+  const resolveMutation = useMutation({
+    mutationFn: (input: { commentId: string; resolved: boolean }) =>
+      input.resolved
+        ? resolveTaskComment(taskId, input.commentId)
+        : unresolveTaskComment(taskId, input.commentId),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: commentsKey });
+      const previous = queryClient.getQueryData<CommentPages>(commentsKey);
+      queryClient.setQueryData<CommentPages | undefined>(commentsKey, (old) =>
+        updateCommentPages(old, (comment) =>
+          comment.id === input.commentId
+            ? {
+                ...comment,
+                resolved_at: input.resolved ? new Date().toISOString() : null,
+                resolved_by: input.resolved ? "pending" : "",
+              }
+            : comment,
+        ),
+      );
+      return { previous };
+    },
+    onError: (mutationError: unknown, _input, context) => {
+      if (context?.previous !== undefined) queryClient.setQueryData(commentsKey, context.previous);
+      toast({
+        variant: "error",
+        title: "Could not update resolution",
+        description: errorMessage(mutationError),
+      });
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData<CommentPages | undefined>(commentsKey, (old) =>
+        updateCommentPages(old, (comment) => (comment.id === saved.id ? saved : comment)),
+      );
+    },
+  });
+
+  const resolveMutate = resolveMutation.mutate;
+  const toggleResolve = useCallback(
+    (comment: TaskComment) => resolveMutate({ commentId: comment.id, resolved: !comment.resolved_at }),
+    [resolveMutate],
+  );
+  const toggleExpand = useCallback((commentId: string) => {
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(commentId)) next.delete(commentId);
+      else next.add(commentId);
+      return next;
+    });
+  }, []);
+  const startReply = useCallback((comment: TaskComment) => setReplyTo(comment), []);
 
   const submit = () => {
     const trimmed = draft.trim();
     if (!trimmed || commentMutation.isPending) return;
     const quote = replyTo
-      ? `> ${replyTo.excerpt
+      ? `> ${replyTo.body
           .split("\n")
           .slice(0, 3)
           .join("\n> ")}\n\n`
       : "";
-    commentMutation.mutate({
+    const input = {
       body: `${quote}${trimmed}`,
-      mentions: replyTo ? [replyTo.authorId] : undefined,
+      parentId: replyTo?.id ?? null,
+      mentions: replyTo ? [replyTo.author_id] : undefined,
+      internal,
+    };
+    commentMutation.mutate(input, {
+      onSuccess: () => {
+        setDraft("");
+        setReplyTo(null);
+        setInternal(false);
+        toast({ variant: "success", title: "Comment posted" });
+      },
     });
   };
+
+  const getRowKey = useCallback((row: ThreadRow) => row.comment.id, []);
+  const renderRow = useCallback(
+    (row: ThreadRow) => (
+      <CommentRow
+        row={row}
+        nameOf={nameOf}
+        expanded={expanded.has(row.comment.id)}
+        onToggleExpand={toggleExpand}
+        onToggleResolve={toggleResolve}
+        onReply={startReply}
+      />
+    ),
+    [nameOf, expanded, toggleExpand, toggleResolve, startReply],
+  );
 
   if (isLoading) return <SkeletonList rows={3} />;
   if (error) {
     return (
-      <ErrorState
-        title="Could not load the thread"
-        description={errorMessage(error)}
-        onRetry={onRetry}
-      />
+      <ErrorState title="Could not load the thread" description={errorMessage(error)} onRetry={onRetry} />
     );
   }
 
   return (
-    <div className="space-y-4">
-      {threads.length === 0 ? (
+    <div className="space-y-3">
+      {rows.length === 0 ? (
         <EmptyState
           title="No comments yet"
           description="Start the thread with a question, a decision or a handoff note."
         />
       ) : (
-        <div className="space-y-3">
-          {threads.map((node) => (
-            <CommentNode
-              key={node.comment.id}
-              node={node}
-              depth={0}
-              nameOf={nameOf}
-              resolved={resolved}
-              onToggleResolve={toggleResolved}
-              onReply={(target) =>
-                setReplyTo({
-                  commentId: target.comment.id,
-                  authorId: target.comment.author_id,
-                  authorName: nameOf(target.comment.author_id),
-                  excerpt: target.comment.body,
-                })
-              }
-            />
-          ))}
-        </div>
+        <VirtualList
+          items={rows}
+          getKey={getRowKey}
+          renderItem={renderRow}
+          estimateSize={96}
+          className="max-h-[55vh] min-h-24 pr-1"
+          hasMore={hasMore}
+          onEndReached={onLoadMore}
+          footer={
+            isLoadingMore ? (
+              <p className="py-2 text-center text-xs text-slate-500">Loading more comments…</p>
+            ) : hasMore ? (
+              <p className="py-2 text-center text-xs text-slate-600">Scroll for more comments</p>
+            ) : null
+          }
+        />
       )}
 
       <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
         {replyTo ? (
           <div className="mb-2 flex items-center gap-2 rounded border border-indigo-900/60 bg-indigo-950/40 px-2 py-1 text-[11px] text-indigo-200">
-            <span className="truncate">
-              Replying to {replyTo.authorName}
-            </span>
+            <span className="truncate">Replying to {nameOf(replyTo.author_id)}</span>
             <button
               type="button"
               onClick={() => setReplyTo(null)}
@@ -181,7 +295,7 @@ export function TaskThread({ taskId, comments, isLoading, error, onRetry, nameOf
           }}
           placeholder={
             replyTo
-              ? `Reply to ${replyTo.authorName}... (paste a screenshot to attach it)`
+              ? `Reply to ${nameOf(replyTo.author_id)}... (paste a screenshot to attach it)`
               : "Write a comment... (paste a screenshot to attach it)"
           }
         />
@@ -210,24 +324,30 @@ export function TaskThread({ taskId, comments, isLoading, error, onRetry, nameOf
   );
 }
 
-interface CommentNodeProps {
-  node: CommentThreadNode;
-  depth: number;
+interface CommentRowProps {
+  row: ThreadRow;
   nameOf: (identityId: string) => string;
-  resolved: Set<string>;
-  onToggleResolve: (commentId: string) => void;
-  onReply: (node: CommentThreadNode) => void;
+  expanded: boolean;
+  onToggleExpand: (commentId: string) => void;
+  onToggleResolve: (comment: TaskComment) => void;
+  onReply: (comment: TaskComment) => void;
 }
 
-function CommentNode({ node, depth, nameOf, resolved, onToggleResolve, onReply }: CommentNodeProps) {
-  const { comment, children } = node;
-  const [showResolved, setShowResolved] = useState(false);
-  const isResolved = resolved.has(comment.id);
+function CommentRowInner({
+  row,
+  nameOf,
+  expanded,
+  onToggleExpand,
+  onToggleResolve,
+  onReply,
+}: CommentRowProps) {
+  const { comment, depth, hiddenReplies } = row;
+  if (import.meta.env.DEV) recordCommentRender(comment.id);
+  const isResolved = !!comment.resolved_at;
   const authorName = nameOf(comment.author_id);
-  const hiddenReplies = countThreadComments(children);
 
   return (
-    <div className={cn(depth > 0 && "ml-3 border-l border-slate-800 pl-3")}>
+    <div className={cn("pb-2", depth > 0 && "ml-3 border-l border-slate-800 pl-3")} data-comment-id={comment.id}>
       <div
         className={cn(
           "rounded-md border px-3 py-2",
@@ -250,34 +370,36 @@ function CommentNode({ node, depth, nameOf, resolved, onToggleResolve, onReply }
         {isResolved ? (
           <button
             type="button"
-            onClick={() => setShowResolved((value) => !value)}
+            onClick={() => onToggleExpand(comment.id)}
             className="mt-1 text-xs text-slate-400 underline-offset-2 hover:text-slate-200 hover:underline"
           >
-            {showResolved ? "Hide resolved comment" : "Show resolved comment"}
+            {expanded ? "Hide resolved comment" : "Show resolved comment"}
           </button>
         ) : (
           <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{comment.body}</p>
         )}
+        {expanded && isResolved ? (
+          <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{comment.body}</p>
+        ) : null}
         <div className="mt-1.5 flex items-center gap-3">
           <button
             type="button"
-            onClick={() => onReply(node)}
+            onClick={() => onReply(comment)}
             className="text-[11px] text-indigo-300 hover:text-indigo-200"
           >
             Reply
           </button>
           <button
             type="button"
-            onClick={() => onToggleResolve(comment.id)}
-            title="Resolution is stored in this browser until the API supports it."
+            onClick={() => onToggleResolve(comment)}
             className="text-[11px] text-slate-400 hover:text-slate-200"
           >
             {isResolved ? "Reopen" : "Resolve"}
           </button>
-          {isResolved && hiddenReplies > 0 && !showResolved ? (
+          {isResolved && hiddenReplies > 0 && !expanded ? (
             <button
               type="button"
-              onClick={() => setShowResolved(true)}
+              onClick={() => onToggleExpand(comment.id)}
               className="text-[11px] text-slate-500 hover:text-slate-300"
             >
               Show {hiddenReplies} {hiddenReplies === 1 ? "reply" : "replies"}
@@ -285,21 +407,23 @@ function CommentNode({ node, depth, nameOf, resolved, onToggleResolve, onReply }
           ) : null}
         </div>
       </div>
-      {children.length > 0 && (!isResolved || showResolved) ? (
-        <div className="mt-2 space-y-2">
-          {children.map((child) => (
-            <CommentNode
-              key={child.comment.id}
-              node={child}
-              depth={Math.min(depth + 1, 4)}
-              nameOf={nameOf}
-              resolved={resolved}
-              onToggleResolve={onToggleResolve}
-              onReply={onReply}
-            />
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }
+
+/**
+ * A single reply re-renders only its own row: the comparator keys on the
+ * comment object identity, so untouched comments keep their memoized render.
+ */
+export const CommentRow = memo(CommentRowInner, (prev, next) => {
+  return (
+    prev.row.comment === next.row.comment &&
+    prev.row.depth === next.row.depth &&
+    prev.row.hiddenReplies === next.row.hiddenReplies &&
+    prev.expanded === next.expanded &&
+    prev.nameOf === next.nameOf &&
+    prev.onToggleExpand === next.onToggleExpand &&
+    prev.onToggleResolve === next.onToggleResolve &&
+    prev.onReply === next.onReply
+  );
+});

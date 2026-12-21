@@ -526,12 +526,17 @@ func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	history, err := s.workflows.ListHistory(r.Context(), tenantID, pathValue(r, "id"))
+	req, err := cursorFromRequest(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, history)
+	history, err := s.workflows.ListHistoryPage(r.Context(), tenantID, pathValue(r, "id"), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCursorPage(w, history)
 }
 
 func (s *Server) handleListComments(w http.ResponseWriter, r *http.Request) {
@@ -540,12 +545,17 @@ func (s *Server) handleListComments(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	comments, err := s.tasks.ListComments(r.Context(), tenantID, pathValue(r, "id"))
+	req, err := cursorFromRequest(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, comments)
+	comments, err := s.tasks.ListCommentsPage(r.Context(), tenantID, pathValue(r, "id"), req)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCursorPage(w, comments)
 }
 
 func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {

@@ -93,6 +93,14 @@ export interface Page<T> extends Array<T> {
   offset: number;
 }
 
+/** One keyset-paginated page: `nextCursor` is null on the last page. */
+export interface CursorPage<T> {
+  items: T[];
+  nextCursor: string | null;
+  hasMore: boolean;
+  limit: number;
+}
+
 type QueryValue = string | number | boolean | null | undefined | string[];
 
 interface RequestOptions {
@@ -216,6 +224,19 @@ async function list<T>(path: string, options: RequestOptions = {}): Promise<Page
     offset,
     items: items as T[],
   });
+}
+
+async function cursorList<T>(path: string, options: RequestOptions = {}): Promise<CursorPage<T>> {
+  const payload = (await requestEnvelope(path, options)) as Envelope<unknown> | null;
+  const data = payload?.data;
+  const meta = (payload?.meta ?? {}) as Record<string, unknown>;
+  const items = Array.isArray(data) ? (data as T[]) : [];
+  return {
+    items,
+    nextCursor: typeof meta.next_cursor === "string" && meta.next_cursor ? meta.next_cursor : null,
+    hasMore: meta.has_more === true,
+    limit: typeof meta.limit === "number" ? meta.limit : items.length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -649,6 +670,11 @@ export interface TaskComment {
   body: string;
   internal?: boolean;
   mentions?: string[];
+  resolved_at?: string | null;
+  resolved_by?: string;
+  resolution_note?: string;
+  replies?: TaskComment[];
+  reply_count?: number;
   created_at: string;
   updated_at: string;
 }
@@ -1048,23 +1074,58 @@ export async function completeTask(taskId: string, note?: string): Promise<Task>
   });
 }
 
-export async function listTaskComments(taskId: string): Promise<Page<TaskComment>> {
-  return list<TaskComment>(`/tasks/${taskId}/comments`);
+export interface CursorParams {
+  limit?: number;
+  cursor?: string | null;
 }
 
-export async function listTaskHistory(taskId: string): Promise<Page<TaskHistoryEntry>> {
-  return list<TaskHistoryEntry>(`/tasks/${taskId}/history`);
+export async function listTaskComments(
+  taskId: string,
+  params: CursorParams = {},
+): Promise<CursorPage<TaskComment>> {
+  return cursorList<TaskComment>(`/tasks/${taskId}/comments`, {
+    query: { limit: params.limit, cursor: params.cursor ?? undefined },
+  });
+}
+
+export async function listTaskHistory(
+  taskId: string,
+  params: CursorParams = {},
+): Promise<CursorPage<TaskHistoryEntry>> {
+  return cursorList<TaskHistoryEntry>(`/tasks/${taskId}/history`, {
+    query: { limit: params.limit, cursor: params.cursor ?? undefined },
+  });
 }
 
 export async function addTaskComment(
   taskId: string,
   body: string,
-  options: { internal?: boolean; mentions?: string[] } = {},
+  options: { internal?: boolean; mentions?: string[]; parentCommentId?: string | null } = {},
 ): Promise<TaskComment> {
   return request<TaskComment>(`/tasks/${taskId}/comments`, {
     method: "POST",
-    body: { body, internal: options.internal, mentions: options.mentions },
+    body: {
+      body,
+      internal: options.internal,
+      mentions: options.mentions,
+      parent_comment_id: options.parentCommentId ?? undefined,
+    },
   });
+}
+
+export async function resolveTaskComment(
+  taskId: string,
+  commentId: string,
+  note?: string,
+): Promise<TaskComment> {
+  return request<TaskComment>(`/tasks/${taskId}/comments/${commentId}/resolve`, {
+    method: "POST",
+    body: { note: note ?? "" },
+  });
+}
+
+export async function unresolveTaskComment(taskId: string, commentId: string): Promise<TaskComment> {
+  return request<TaskComment>(`/tasks/${taskId}/comments/${commentId}/unresolve`, { method: "POST" });
 }
 
 export async function markNotificationRead(notificationId: string): Promise<{ read: boolean }> {

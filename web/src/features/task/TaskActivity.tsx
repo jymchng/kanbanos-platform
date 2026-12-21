@@ -1,7 +1,9 @@
+import { memo, useCallback, useMemo } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
+import { VirtualList } from "@/components/ui/VirtualList";
 import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
 import type { TaskComment, TaskHistoryEntry } from "@/lib/api";
 import { buildTimeline, TimelineEntry } from "./taskDetailHelpers";
@@ -13,6 +15,9 @@ export interface TaskActivityProps {
   error?: unknown;
   onRetry: () => void;
   nameOf: (identityId: string) => string;
+  hasMore: boolean;
+  isLoadingMore: boolean;
+  onLoadMore: () => void;
 }
 
 function errorMessage(error: unknown): string {
@@ -24,47 +29,105 @@ function dotClass(entry: TimelineEntry): string {
   return "bg-indigo-400 ring-indigo-950";
 }
 
-export function TaskActivity({ history, comments, isLoading, error, onRetry, nameOf }: TaskActivityProps) {
+export function TaskActivity({
+  history,
+  comments,
+  isLoading,
+  error,
+  onRetry,
+  nameOf,
+  hasMore,
+  isLoadingMore,
+  onLoadMore,
+}: TaskActivityProps) {
+  const entries = useMemo(() => buildTimeline(history, comments), [history, comments]);
+  const getKey = useCallback((entry: TimelineEntry) => entry.id, []);
+  const renderEntry = useCallback(
+    (entry: TimelineEntry, index: number) => (
+      <TimelineRow entry={entry} isLast={index === entries.length - 1} nameOf={nameOf} />
+    ),
+    [entries.length, nameOf],
+  );
+
   if (isLoading) return <SkeletonList rows={4} />;
   if (error) {
     return <ErrorState title="Could not load activity" description={errorMessage(error)} onRetry={onRetry} />;
   }
-  const entries = buildTimeline(history, comments);
   if (entries.length === 0) {
     return <EmptyState title="No activity yet" description="Transitions and comments will show up here." />;
   }
 
   return (
-    <ol className="space-y-0">
-      {entries.map((entry, index) => {
-        const actor = entry.actorId ? nameOf(entry.actorId) : "system";
-        return (
-          <li key={entry.id} className="relative flex gap-3 pb-4">
-            {index < entries.length - 1 ? (
-              <span className="absolute left-[5px] top-4 h-full w-px bg-slate-800" aria-hidden="true" />
-            ) : null}
-            <span className={`relative mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ring-4 ${dotClass(entry)}`} />
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-xs font-medium text-slate-200">{entry.title}</span>
-                {entry.badge ? <Badge variant={entry.kind === "comment" ? "blue" : "indigo"}>{entry.badge}</Badge> : null}
-                <span className="ml-auto text-[10px] text-slate-500" title={formatDateTime(entry.at)}>
-                  {formatRelative(entry.at)}
-                </span>
-              </div>
-              {entry.detail ? (
-                <p className="mt-0.5 whitespace-pre-wrap text-xs text-slate-400">{entry.detail}</p>
-              ) : null}
-              <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
-                <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-[8px] font-semibold text-slate-300">
-                  {initialsOf(actor)}
-                </span>
-                {actor}
-              </div>
-            </div>
-          </li>
-        );
-      })}
-    </ol>
+    <VirtualList
+      items={entries}
+      getKey={getKey}
+      renderItem={renderEntry}
+      estimateSize={76}
+      className="max-h-[60vh] min-h-24 pr-1"
+      hasMore={hasMore}
+      onEndReached={onLoadMore}
+      footer={
+        isLoadingMore ? (
+          <p className="py-2 text-center text-xs text-slate-500">Loading older activity…</p>
+        ) : hasMore ? (
+          <p className="py-2 text-center text-xs text-slate-600">Scroll for older activity</p>
+        ) : null
+      }
+    />
   );
 }
+
+interface TimelineRowProps {
+  entry: TimelineEntry;
+  isLast: boolean;
+  nameOf: (identityId: string) => string;
+}
+
+function TimelineRowInner({ entry, isLast, nameOf }: TimelineRowProps) {
+  const actor = entry.actorId ? nameOf(entry.actorId) : "system";
+  return (
+    <div className="relative flex gap-3 pb-4">
+      {!isLast ? (
+        <span className="absolute left-[5px] top-4 h-full w-px bg-slate-800" aria-hidden="true" />
+      ) : null}
+      <span className={`relative mt-1.5 h-2.5 w-2.5 shrink-0 rounded-full ring-4 ${dotClass(entry)}`} />
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-200">{entry.title}</span>
+          {entry.badge ? (
+            <Badge variant={entry.kind === "comment" ? "blue" : "indigo"}>{entry.badge}</Badge>
+          ) : null}
+          <span className="ml-auto text-[10px] text-slate-500" title={formatDateTime(entry.at)}>
+            {formatRelative(entry.at)}
+          </span>
+        </div>
+        {entry.detail ? (
+          <p className="mt-0.5 whitespace-pre-wrap text-xs text-slate-400">{entry.detail}</p>
+        ) : null}
+        <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
+          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-[8px] font-semibold text-slate-300">
+            {initialsOf(actor)}
+          </span>
+          {actor}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const sameEntry = (a: TimelineEntry, b: TimelineEntry) =>
+  a.id === b.id &&
+  a.kind === b.kind &&
+  a.at === b.at &&
+  a.actorId === b.actorId &&
+  a.title === b.title &&
+  a.detail === b.detail &&
+  a.badge === b.badge;
+
+export const TimelineRow = memo(TimelineRowInner, (prev, next) => {
+  return (
+    sameEntry(prev.entry, next.entry) &&
+    prev.isLast === next.isLast &&
+    prev.nameOf === next.nameOf
+  );
+});
