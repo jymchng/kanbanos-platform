@@ -1,8 +1,9 @@
 # Board UX: drag-and-drop, keyboard moves, filters and saved views
 
 The web app has no automated test runner, so this file is the manual test
-checklist for the board UX work (KOS-IMP-08 and KOS-IMP-09). The CI `Web build`
-job runs `npm ci && npm run build` (tsc + vite) as the type gate.
+checklist for the board UX work (KOS-IMP-08, KOS-IMP-09 and KOS-IMP-23). The CI
+`Web build` job runs `npm ci && npm run build` (tsc + vite) as the type gate.
+The saved-view scenarios live in [saved-views.md](saved-views.md).
 
 ## Setup
 
@@ -46,30 +47,23 @@ job runs `npm ci && npm run build` (tsc + vite) as the type gate.
 - [ ] The header count shows `visible / total` while filters are active.
 - [ ] Clearing all filters restores every card; "Clear filters" is disabled when nothing is active.
 - [ ] Columns stay visible when they have no matching cards (they show "Drop cards here").
+- [ ] When no card matches at all, the board area shows an empty state with a Clear filters action.
 
-## Saved views (KOS-IMP-09)
+## Saved views (KOS-IMP-09, KOS-IMP-23)
 
-- [ ] With filters set, type a name and press Enter (or Save view): a success toast appears and the view shows in the saved-view select.
-- [ ] Selecting a saved view applies its filters exactly (including text, type, priority, assignee, tag).
-- [ ] Changing any filter after loading a view clears the selection (the view itself is unchanged).
-- [ ] The delete button next to the select removes the selected view after confirmation-free deletion and a success toast.
-- [ ] Saved views survive a page reload (stored through `GET/POST/DELETE /views` on the account).
-- [ ] With the views API unavailable (e.g. block `/api/v1/views` in devtools), the same save/load/delete flow works from `localStorage` and the panel says views are kept in this browser.
-- [ ] Views are scoped per board: a view saved on one board does not appear on another.
-- [ ] A malformed/legacy view config does not crash the board (filters fall back to empty).
+Saved views have their own checklist in [saved-views.md](saved-views.md): save,
+apply, rename, delete, share, default view, URL state and the
+browser-storage fallback. In short: filtering the board and saving a named
+view must restore the exact filter set later, and the Views menu must stay
+usable and accessible in every state.
 
 ## Known gaps
 
 - No focus trap in the move dialog (the existing Dialog primitive does not trap focus).
 - Card order inside a column is not user-sortable; the API projection order is kept.
-- Saved views are per identity and board (owner-scoped), not shareable from this UI.
 
 ## Data notes
 
-- The saved-view API is `GET/POST /api/v1/views` and `DELETE /api/v1/views/{id}`.
-  The server's `SaveViewInput` stores the filter payload in `config`
-  (`{version: 1, filters: {...}}`); `filters` in the OpenAPI document is stale.
-  `view_type` is sent as `board` and `sharing` as `private`.
-- The localStorage fallback uses the key `kanbanos_board_views:<boardId>` and
-  is only used when the views API request fails.
+- The saved-view API is `GET/POST /api/v1/views`, `PUT/DELETE /api/v1/views/{id}`
+  (see saved-views.md for the payload).
 - Filter groups are AND-ed; values within a group are OR-ed.
