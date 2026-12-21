@@ -143,8 +143,13 @@ func (f *fakeTaskRepo) ClaimAtomic(_ context.Context, _, _ string, _ []string, _
 	return nil, apperrors.ConcurrencyConflict("not used in this test")
 }
 
+type recordedTransition struct {
+	from, to, key, note string
+}
+
 type fakeWorkflows struct {
-	def *dworkflow.Definition
+	def      *dworkflow.Definition
+	recorded []recordedTransition
 }
 
 func (f *fakeWorkflows) GetPublished(_ context.Context, _, _ string) (*dworkflow.Definition, error) {
@@ -156,7 +161,8 @@ func (f *fakeWorkflows) GetPublished(_ context.Context, _, _ string) (*dworkflow
 func (f *fakeWorkflows) ValidateTransition(def *dworkflow.Definition, state, key string, gc dworkflow.GuardContext) (*dworkflow.Transition, error) {
 	return appworkflow.ValidateTransition(def, state, key, gc)
 }
-func (f *fakeWorkflows) RecordTransition(context.Context, string, string, *dworkflow.Definition, string, string, string, string, string, string) error {
+func (f *fakeWorkflows) RecordTransition(_ context.Context, _, _ string, _ *dworkflow.Definition, from, to, key, _, _, note string) error {
+	f.recorded = append(f.recorded, recordedTransition{from: from, to: to, key: key, note: note})
 	return nil
 }
 func (f *fakeWorkflows) CreateInstance(context.Context, string, *dworkflow.Definition, string) error {

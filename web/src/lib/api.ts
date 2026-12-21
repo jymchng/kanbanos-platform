@@ -756,7 +756,9 @@ export async function listBoards(workspaceId?: string): Promise<Page<BoardDefini
 }
 
 export async function getBoardSnapshot(boardId: string): Promise<BoardSnapshot> {
-  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`);
+  // Cancelled cards are kept in the snapshot (even when cancellation archived
+  // them) so the board's cancelled filter can select them.
+  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, { query: { include_cancelled: true } });
 }
 
 export type TaskListParams = {
@@ -770,6 +772,8 @@ export type TaskListParams = {
   tag?: string[];
   q?: string;
   unassigned?: boolean;
+  cancelled?: boolean;
+  include_cancelled_archived?: boolean;
   due_before?: string;
   due_after?: string;
   limit?: number;
@@ -842,6 +846,14 @@ export async function restoreTask(taskId: string): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/restore`, {
     method: "POST",
     body: {},
+  });
+}
+
+/** Reopen a cancelled card with a mandatory note; the cancellation record stays in history. */
+export async function reopenTask(taskId: string, note: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/reopen`, {
+    method: "POST",
+    body: { note },
   });
 }
 

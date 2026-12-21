@@ -43,6 +43,7 @@ const (
 	ActionArchive          = "archive"
 	ActionRestore          = "restore"
 	ActionCancel           = "cancel"
+	ActionReopen           = "reopen"
 	ActionDelete           = "delete"
 	ActionTransition       = "transition"
 	ActionAssign           = "assign"

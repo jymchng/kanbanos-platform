@@ -1,6 +1,6 @@
 # MCP Tool Reference
 
-The 35 tools registered by `BuildTools`
+The 37 tools registered by `BuildTools`
 (`internal/transport/mcp/tools.go`), grouped by capability (PRD 19.5).
 
 Conventions for all tools:
@@ -52,7 +52,7 @@ out-of-tenant ids yield `not_found`.
 | Tool | Inputs | Summary |
 |------|--------|---------|
 | `list_workflows` | -- | Published workflow definitions (states/transitions vary per tenant). |
-| `get_available_transitions` | `task_id` | Transitions currently available on a task. Call before `transition_task`. |
+| `get_available_transitions` | `task_id` | Transitions currently available on a task, including a synthetic `reopen` for cancelled cards. Call before `transition_task` or `reopen_task`. |
 | `transition_task` | `task_id`, `transition_key` | Execute a guarded transition. Backend validates guards; errors explain failures (e.g. missing `pr_url`). |
 
 Error semantics for `transition_task`:
@@ -74,6 +74,8 @@ Error semantics for `transition_task`:
 | `claim_task` | `task_id`, `expected_version` | Atomically claim an unassigned task for the authenticated agent + start an execution record. Lost race -> `concurrency_conflict`. Capability/concurrency-limit violations -> `forbidden`. |
 | `release_task` | `task_id`, `expected_version` | Release a claimed task back to the pool. |
 | `complete_task` | `task_id`, `note?` | Move the task to its terminal state via the full guard-checked flow (`invalid_transition` possible). |
+| `cancel_task` | `task_id`, `reason` | Cancel with a mandatory 3-2000 char reason. Stores reason/actor/time, writes a system comment + `task.cancelled` event, notifies reporter/assignees. Same service path as `POST /tasks/{id}/cancel`. |
+| `reopen_task` | `task_id`, `note` | Reopen a cancelled card with a mandatory 3-2000 char note. Returns it to the pre-cancellation (or initial) state, keeping the old reason/actor in history, and emits `task.reopened`. Same service path as `POST /tasks/{id}/reopen`. |
 | `add_task_comment` | `task_id`, `body` (required), `internal?`, `parent_comment_id?` | Add a comment or reply; `@username` mentions are resolved to tenant identities and notify them (self-mentions are skipped). |
 | `list_task_comments` | `task_id` | Threaded comments, replies nested under parents. |
 | `resolve_task_comment` | `task_id`, `comment_id`, `resolved?`, `note?` | Resolve (default) or reopen a comment; records who and when. |

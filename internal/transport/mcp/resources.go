@@ -225,13 +225,12 @@ func BuildPrompts() []Prompt {
 	}
 }
 
-// transitionsFor lists transitions available from a state (tool projection).
-func transitionsFor(wf *dworkflow.Definition, currentState string) []map[string]any {
+// transitionsToMaps projects workflow transitions into the JSON shape MCP
+// tools return.
+func transitionsToMaps(transitions []dworkflow.Transition) []map[string]any {
 	out := []map[string]any{}
-	for _, t := range wf.Document.Transitions {
-		if t.FromKey == currentState {
-			out = append(out, map[string]any{"key": t.Key, "label": t.Label, "from": t.FromKey, "to": t.ToKey})
-		}
+	for _, t := range transitions {
+		out = append(out, map[string]any{"key": t.Key, "label": t.Label, "from": t.FromKey, "to": t.ToKey})
 	}
 	return out
 }
