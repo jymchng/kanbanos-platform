@@ -7,6 +7,7 @@ import (
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -52,6 +53,7 @@ type Server struct {
 	tags          *apptag.Service
 	entities      *appentity.Service
 	agents        *appagent.Service
+	agentEvents   *appagentevents.Service
 	activity      *appactivity.Service
 	automations   *appautomation.Service
 	notifications *appnotification.Service
@@ -76,6 +78,7 @@ type ServerDeps struct {
 	Tags          *apptag.Service
 	Entities      *appentity.Service
 	Agents        *appagent.Service
+	AgentEvents   *appagentevents.Service
 	Activity      *appactivity.Service
 	Automations   *appautomation.Service
 	Notifications *appnotification.Service
@@ -92,7 +95,7 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		tenants: deps.Tenants, identities: deps.Identities, configs: deps.Configs,
 		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
 		tasks: deps.Tasks, boards: deps.Boards, tags: deps.Tags, entities: deps.Entities,
-		agents: deps.Agents, activity: deps.Activity, automations: deps.Automations, notifications: deps.Notifications,
+		agents: deps.Agents, agentEvents: deps.AgentEvents, activity: deps.Activity, automations: deps.Automations, notifications: deps.Notifications,
 		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
 	}
@@ -257,6 +260,16 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /agent/presence", s.handleAgentHeartbeat)
 	api.HandleFunc("GET /agent/presence", s.handleListAgentPresence)
 	api.HandleFunc("GET /boards/{id}/activity", s.handleBoardActivity)
+
+	// --- Agent event subscriptions and stream (KOS-IMP-28) ---
+	api.HandleFunc("POST /agent/subscriptions", s.handleCreateAgentSubscription)
+	api.HandleFunc("GET /agent/subscriptions", s.handleListAgentSubscriptions)
+	api.HandleFunc("GET /agent/subscriptions/{id}", s.handleGetAgentSubscription)
+	api.HandleFunc("PATCH /agent/subscriptions/{id}", s.handleUpdateAgentSubscription)
+	api.HandleFunc("DELETE /agent/subscriptions/{id}", s.handleDeleteAgentSubscription)
+	api.HandleFunc("GET /agent/events", s.handleListAgentEvents)
+	api.HandleFunc("GET /agent/events/stream", s.handleAgentEventStream)
+	api.HandleFunc("POST /agent/events/{id}/ack", s.handleAckAgentEvent)
 
 	// Automations.
 	api.HandleFunc("GET /automations", s.handleListAutomations)
