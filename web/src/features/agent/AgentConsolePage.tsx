@@ -19,6 +19,7 @@
  * to tolerate payload-or-envelope client shapes.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, getMe, listWorkspaces } from "@/lib/api";
 import type { AgentExecution, Identity, Task } from "@/lib/api";
 import {
@@ -294,6 +295,9 @@ export default function AgentConsolePage() {
           </span>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
+          <Link to="/agents/events" className="text-sm text-indigo-400 hover:text-indigo-300">
+            Event stream
+          </Link>
           <span className="text-sm text-slate-400">Workspace</span>
           <Select className="w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
             {workspaces.map((w) => (
