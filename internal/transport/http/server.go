@@ -307,6 +307,18 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /webhooks/deliveries", s.handleListWebhookDeliveries)
 	api.HandleFunc("GET /webhooks/deliveries/{id}", s.handleGetWebhookDelivery)
 
+	// Inbox follow-up (KOS-NEXT-6): grouping by task/thread, live SSE
+	// stream, per-identity preferences and mute/snooze.
+	api.HandleFunc("GET /inbox/groups", s.handleInboxGroups)
+	api.HandleFunc("POST /inbox/groups/{resourceType}/{resourceId}/read", s.handleMarkInboxGroupRead)
+	api.HandleFunc("GET /inbox/stream", s.handleInboxStream)
+	api.HandleFunc("GET /notification-preferences", s.handleListNotificationPreferences)
+	api.HandleFunc("PUT /notification-preferences", s.handleUpdateNotificationPreferences)
+	api.HandleFunc("DELETE /notification-preferences/{eventType}/{channel}", s.handleDeleteNotificationPreference)
+	api.HandleFunc("GET /notification-mutes", s.handleListNotificationMutes)
+	api.HandleFunc("POST /notification-mutes", s.handleCreateNotificationMute)
+	api.HandleFunc("DELETE /notification-mutes/{id}", s.handleDeleteNotificationMute)
+
 	// Audit / activity.
 	api.HandleFunc("GET /activity", s.handleListActivity)
 	api.HandleFunc("GET /roles", s.handleListRoles)
