@@ -168,16 +168,25 @@ POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
 POST /tasks/{id}/transitions    {transition_key, note}
-GET|POST /tasks/{id}/comments
+GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
 GET|POST /tasks/{id}/attachments       (metadata only)
+POST /tasks/{id}/review-requests       {reviewer_ids[], note}
+GET  /tasks/{id}/reviews
+POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summary}
+GET  /review-queue                     (pending reviews for the caller)
+GET|POST /tasks/{id}/handoffs
 ```
 
 Task shape: `{id, tenant_id, workspace_id, number, type_key, title,
 description, workflow_key, workflow_version, state_key, priority,
 assignee_ids[], reporter_id, creator_id, board_id, node_id, parent_id,
 start_date, due_date, estimate_minutes, actual_minutes, attributes{}, tags[],
-version, created_at, updated_at, archived_at}`.
+comment_stats{total, resolved, unresolved, replies}, version, created_at,
+updated_at, archived_at}`.
+
+`comment_stats` is computed on every task read so clients can badge
+unresolved discussions without a second request.
 
 **Optimistic concurrency**: every `PUT` must pass the `version` you read as
 `expected_version`; stale writes fail:
@@ -211,6 +220,40 @@ mentions[]}`. `@username` tokens in `body` are resolved against tenant
 identities and merged with explicit `mentions` identity ids; duplicates and
 self-mentions are dropped, unknown usernames are ignored, and each mentioned
 identity receives an in-app `comment.mentioned` notification.
+
+**Reviews** (KOS-IMP-04): `POST /tasks/{id}/review-requests` opens one
+pending request per reviewer (re-requesting reopens the same record and
+clears the old verdict; history stays in the event stream). A reviewer
+records `approve` or `request_changes` -- with a `summary`, mandatory when
+requesting changes -- via `POST /tasks/{id}/review-verdicts`; the caller's
+pending request is decided when one exists, otherwise a decided record is
+created directly. Review record: `{id, tenant_id, task_id, requested_by,
+reviewer_id, reviewer_type, status: pending|approved|changes_requested|
+dismissed, verdict, summary, note, requested_at, decided_at}`. `GET
+/review-queue` returns the caller's pending reviews with task context
+(`task_title`, `task_type_key`, `task_state_key`, `task_priority`,
+`board_id`). `GET /tasks/{id}` keeps the flat task shape and adds
+`reviews` (aggregate counts) and `handoffs`. Workflow guards read the counts:
+`approval_count_met` passes when the number of `approved` reviewers meets
+its configured value, so a transition can require sign-off without new
+guard code.
+
+**Handoffs** (KOS-IMP-05): `POST /tasks/{id}/handoffs` writes a structured
+baton-pass note `{from_identity_id (defaults to caller), from_role,
+to_identity_id, to_role, summary (required), decisions[], artifact_links[],
+open_questions[]}`; the task's current state is captured as `task_state`.
+`GET /tasks/{id}/handoffs` lists them oldest first. Agent delegation
+(`POST /agent/tasks/{id}/delegate`) creates the same record automatically
+with `source: delegation` and accepts the optional handoff fields, so the
+delegation and its note commit together.
+
+**Threaded comments.** `POST /tasks/{id}/comments` takes `{body, internal,
+mentions[], parent_comment_id}`; `parent_comment_id` is optional, so flat
+comments keep working. `GET /tasks/{id}/comments` returns top-level comments
+oldest first with replies nested under their parent (`replies[]`,
+`reply_count`); orphans are promoted to top level rather than dropped.
+Resolve records who/when (`resolved_at`, `resolved_by`, `resolution_note`)
+and is idempotent; unresolve clears it.
 
 ## Tags
 
@@ -264,10 +307,18 @@ GET  /agent/executions?agent_id=&task_id=
 POST /agent/executions/{id}/progress {log}
 POST /agent/executions/{id}/complete {output_refs, token_usage, cost_info}
 POST /agent/executions/{id}/fail    {error}
+POST /agent/presence {status, active_task_count, task_ids, metadata}
+GET  /agent/presence?active_within_seconds=&status=
 ```
 
 A race-lost claim returns `concurrency_conflict` (another actor claimed the
 task first); capability/limit violations return `forbidden`.
+
+**Presence.** A heartbeat is self-only (the agent identity comes from the
+token). It records `last_seen_at`, status, active task count and task ids,
+appends a presence event and publishes `agent.presence`. Omitted fields
+default to the agent profile. `GET /agent/presence` lists agents seen within
+the active window (default 300s), most recent first.
 
 ## Automations, notifications, audit, search
 
@@ -280,6 +331,7 @@ GET      /inbox?filter=&unread=&limit=&offset=
 GET      /inbox/counts
 POST     /inbox/{id}/read         POST /inbox/read-all
 GET      /activity?actor_id=&resource_type=&resource_id=&action=
+GET      /boards/{id}/activity?limit=&offset=
 GET      /roles                  GET /policies/rules
 GET      /search?q=&workspace_id=
 ```
@@ -290,6 +342,13 @@ narrows any filter). `GET /inbox/counts` returns
 `{total, unread, mentioned, assigned, review_requested}`. Mark-read and
 mark-all-read only ever touch the authenticated identity's rows. See
 [agent-inbox.md](agent-inbox.md) for the full flow.
+
+`/activity` is the audit trail. `/boards/{id}/activity` is the board feed:
+one chronological (newest first), paginated stream merging task domain
+events, comment creation and resolution, workflow transitions and agent
+presence heartbeats that referenced a task on the board. Entries are
+`{id, kind: task_event|comment|transition|presence, action, task_id,
+task_title, actor_id, actor_type, actor_name, summary, payload, occurred_at}`.
 
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,

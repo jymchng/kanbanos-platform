@@ -7,6 +7,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Review workflow (KOS-IMP-04): request review from one or more identities,
+  record `approve` / `request_changes` verdicts with a summary, list reviews
+  per task, and a per-identity review queue (`GET /review-queue`). The task
+  payload carries aggregate review counts, and `approval_count_met` guards
+  now read recorded approvals so a workflow transition can require sign-off.
+- Structured handoff notes (KOS-IMP-05): `GET|POST /tasks/{id}/handoffs`
+  records from/to role and identity, summary, decisions, artifact links,
+  open questions and the task state at handoff time. Agent delegation writes
+  a handoff atomically with the delegation record and accepts the optional
+  handoff fields.
+- Migration `000004_review_handoff` adds `task_reviews` and `task_handoffs`.
+- New domain events `task.review.requested`, `task.review.verdict` and
+  `task.handoff.created`.
 - `@username` mentions in task and agent comments are resolved against
   tenant identities, merged with explicit mention ids, stripped of
   duplicates and self-mentions, and delivered as `comment.mentioned`

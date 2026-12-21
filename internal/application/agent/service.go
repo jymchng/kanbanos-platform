@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
+	"time"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
@@ -36,6 +38,13 @@ type Repository interface {
 	UpsertCapability(ctx context.Context, tenantID string, c *dagent.Capability) error
 	ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error)
 
+	// Presence is the heartbeat surface: last-seen, status and active work
+	// per agent identity, plus an append-only history for activity feeds.
+	UpsertPresence(ctx context.Context, p *dagent.Presence) error
+	BoardIDsForTasks(ctx context.Context, tenantID string, taskIDs []string) ([]string, error)
+	InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error
+	ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error)
+
 	CreateExecution(ctx context.Context, e *dagent.Execution) error
 	GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
 	UpdateExecution(ctx context.Context, e *dagent.Execution) error
@@ -44,6 +53,10 @@ type Repository interface {
 	CreateDelegation(ctx context.Context, d *dagent.Delegation) error
 	GetDelegation(ctx context.Context, tenantID, delegationID string) (*dagent.Delegation, error)
 	ListDelegations(ctx context.Context, tenantID string, coordinatorID *string, page pagination.PageRequest) ([]dagent.Delegation, int64, error)
+
+	// Structured handoff notes between roles/identities (KOS-IMP-05).
+	CreateHandoff(ctx context.Context, h *dagent.Handoff) error
+	ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error)
 }
 
 // TaskClaimer is the task-engine surface used for atomic claims.
@@ -77,6 +90,11 @@ type Events interface {
 	Publish(ctx context.Context, evt devent.Event) error
 }
 
+// TxRunner runs fn in a database transaction.
+type TxRunner interface {
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+}
+
 // Service implements agent use cases.
 type Service struct {
 	repo       Repository
@@ -85,10 +103,11 @@ type Service struct {
 	identities IdentityWriter
 	enforcer   Enforcer
 	events     Events
+	tx         TxRunner
 }
 
-func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events) *Service {
-	return &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events}
+func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events, tx TxRunner) *Service {
+	return &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events, tx: tx}
 }
 
 // RegisterInput creates an agent: identity + profile + credentials are
@@ -247,6 +266,92 @@ func (s *Service) RegisterCapability(ctx context.Context, tenantID, key, name, d
 
 func (s *Service) ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error) {
 	return s.repo.ListCapabilities(ctx, tenantID)
+}
+
+// HeartbeatInput is an agent presence report. Every field is optional: the
+// profile status and active-task counter are used when omitted.
+type HeartbeatInput struct {
+	Status          *dagent.Status  `json:"status"`
+	ActiveTaskCount *int            `json:"active_task_count"`
+	TaskIDs         []string        `json:"task_ids"`
+	Metadata        json.RawMessage `json:"metadata"`
+}
+
+// Heartbeat records that an agent is alive: it upserts the presence row,
+// appends a presence event for the activity feed, and publishes an
+// agent.presence domain event. Agents may only heartbeat themselves.
+func (s *Service) Heartbeat(ctx context.Context, tenantID string, in HeartbeatInput) (*dagent.Presence, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	// The identity must have an agent profile: presence is an agent feature.
+	profile, err := s.repo.GetProfile(ctx, tenantID, idn.ID)
+	if err != nil {
+		return nil, err
+	}
+	status := profile.Status
+	if in.Status != nil {
+		if !in.Status.Valid() {
+			return nil, apperrors.Validation("invalid agent status %q", string(*in.Status))
+		}
+		status = *in.Status
+	}
+	if status == "" {
+		status = dagent.StatusAvailable
+	}
+	active := profile.ActiveTasks
+	if in.ActiveTaskCount != nil {
+		if *in.ActiveTaskCount < 0 {
+			return nil, apperrors.Validation("active_task_count cannot be negative")
+		}
+		active = *in.ActiveTaskCount
+	}
+	taskIDs := in.TaskIDs
+	if taskIDs == nil {
+		taskIDs = []string{}
+	}
+	now := clock.Now()
+	p := &dagent.Presence{
+		AgentID: idn.ID, TenantID: tenantID, Status: status,
+		ActiveTaskCount: active, TaskIDs: taskIDs, Metadata: in.Metadata,
+		LastSeenAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.UpsertPresence(ctx, p); err != nil {
+		return nil, err
+	}
+	boardIDs, err := s.repo.BoardIDsForTasks(ctx, tenantID, taskIDs)
+	if err != nil {
+		return nil, err
+	}
+	evt := &dagent.PresenceEvent{
+		ID: id.NewID(), TenantID: tenantID, AgentID: idn.ID, Status: status,
+		ActiveTaskCount: active, TaskIDs: taskIDs, BoardIDs: boardIDs, At: now,
+	}
+	if err := s.repo.InsertPresenceEvent(ctx, evt); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentPresence, "agent", idn.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{
+			"status": status, "active_task_count": active, "task_ids": taskIDs,
+		}))); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// ListActivePresence lists agents seen within activeWithin (default five
+// minutes), most recently seen first.
+func (s *Service) ListActivePresence(ctx context.Context, tenantID string, activeWithin time.Duration, status *dagent.Status, page pagination.PageRequest) (pagination.Page[dagent.Presence], error) {
+	if activeWithin <= 0 {
+		activeWithin = 5 * time.Minute
+	}
+	req := page.Normalize()
+	items, total, err := s.repo.ListPresence(ctx, tenantID, clock.Now().Add(-activeWithin), status, req)
+	if err != nil {
+		return pagination.Page[dagent.Presence]{}, err
+	}
+	return pagination.NewPage(items, total, req), nil
 }
 
 // DiscoverWork returns tasks matching the agent's capabilities and
@@ -484,12 +589,20 @@ func (s *Service) FailExecution(ctx context.Context, tenantID string, in FailExe
 }
 
 // DelegationInput delegates a task from a coordinator agent to another
-// agent (PRD 18.6).
+// agent (PRD 18.6). The optional handoff fields populate the structured
+// handoff note created alongside the delegation; all are backward compatible.
 type DelegationInput struct {
 	TaskID          string `json:"task_id"`
 	CoordinatorID   string `json:"coordinator_agent_id"`
 	DelegateAgentID string `json:"delegate_agent_id"`
 	Note            string `json:"note"`
+
+	FromRole      string   `json:"from_role"`
+	ToRole        string   `json:"to_role"`
+	Summary       string   `json:"summary"`
+	Decisions     []string `json:"decisions"`
+	ArtifactLinks []string `json:"artifact_links"`
+	OpenQuestions []string `json:"open_questions"`
 }
 
 func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationInput) (*dagent.Delegation, error) {
@@ -512,6 +625,7 @@ func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationIn
 	} else if !ok {
 		return nil, apperrors.Forbidden("delegate agent lacks required capabilities for task type %q", t.TypeKey)
 	}
+	now := clock.Now()
 	d := &dagent.Delegation{
 		ID:                 id.NewID(),
 		TenantID:           tenantID,
@@ -520,12 +634,122 @@ func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationIn
 		TaskID:             in.TaskID,
 		Status:             dagent.ExecQueued,
 		Note:               in.Note,
-		CreatedAt:          clock.Now(),
+		CreatedAt:          now,
 	}
-	if err := s.repo.CreateDelegation(ctx, d); err != nil {
+	h := &dagent.Handoff{
+		ID:             id.NewID(),
+		TenantID:       tenantID,
+		TaskID:         in.TaskID,
+		FromIdentityID: in.CoordinatorID,
+		FromRole:       orDefault(in.FromRole, "coordinator"),
+		ToIdentityID:   in.DelegateAgentID,
+		ToRole:         orDefault(in.ToRole, "delegate"),
+		Summary:        orDefault(in.Summary, orDefault(in.Note, "Delegated task to agent "+in.DelegateAgentID)),
+		Decisions:      compactStrings(in.Decisions),
+		ArtifactLinks:  compactStrings(in.ArtifactLinks),
+		OpenQuestions:  compactStrings(in.OpenQuestions),
+		TaskState:      t.StateKey,
+		Source:         dagent.HandoffSourceDelegation,
+		CreatedBy:      in.CoordinatorID,
+		CreatedAt:      now,
+	}
+	// Delegation and its handoff note commit together so a retry cannot
+	// duplicate one without the other.
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.CreateDelegation(tx, d); err != nil {
+			return err
+		}
+		return s.recordHandoff(tx, h)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// HandoffInput is the API input for a manual handoff note (aliased from the
+// domain type in the transport layer).
+type HandoffInput = dagent.HandoffInput
+
+// CreateHandoff writes a structured handoff note on a task manually. The
+// task's current state is captured on the record.
+func (s *Service) CreateHandoff(ctx context.Context, tenantID, taskID string, in HandoffInput) (*dagent.Handoff, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.tasks.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionComment, "task", dpolicy.Resource{Type: "task", ID: taskID, TenantID: tenantID}); !dec.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+	summary := strings.TrimSpace(in.Summary)
+	if summary == "" {
+		return nil, apperrors.Validation("summary is required")
+	}
+	if len(summary) > 5000 {
+		return nil, apperrors.Validation("summary must be at most 5000 characters")
+	}
+	fromID := in.FromIdentityID
+	if fromID == "" {
+		fromID = idn.ID
+	}
+	h := &dagent.Handoff{
+		ID:             id.NewID(),
+		TenantID:       tenantID,
+		TaskID:         taskID,
+		FromIdentityID: fromID,
+		FromRole:       strings.TrimSpace(in.FromRole),
+		ToIdentityID:   strings.TrimSpace(in.ToIdentityID),
+		ToRole:         strings.TrimSpace(in.ToRole),
+		Summary:        summary,
+		Decisions:      compactStrings(in.Decisions),
+		ArtifactLinks:  compactStrings(in.ArtifactLinks),
+		OpenQuestions:  compactStrings(in.OpenQuestions),
+		TaskState:      t.StateKey,
+		Source:         dagent.HandoffSourceManual,
+		CreatedBy:      idn.ID,
+		CreatedAt:      clock.Now(),
+	}
+	if err := s.recordHandoff(ctx, h); err != nil {
+		return nil, err
+	}
+	return h, nil
+}
+
+// ListHandoffs returns the handoff notes on a task, newest last.
+func (s *Service) ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error) {
+	return s.repo.ListHandoffs(ctx, tenantID, taskID)
+}
+
+// recordHandoff persists a handoff and publishes its event. It must run
+// inside the caller's transaction.
+func (s *Service) recordHandoff(ctx context.Context, h *dagent.Handoff) error {
+	if err := s.repo.CreateHandoff(ctx, h); err != nil {
+		return err
+	}
+	actorType := "system"
+	if idn, ok := appctx.IdentityFrom(ctx); ok {
+		actorType = string(idn.Type)
+	}
+	return s.events.Publish(ctx, devent.New(h.TenantID, devent.TypeHandoffCreated, "task", h.TaskID,
+		actorType, h.CreatedBy, mustJSON(map[string]any{
+			"handoff_id": h.ID, "from_role": h.FromRole, "to_role": h.ToRole, "source": h.Source,
+		})))
+}
+
+// compactStrings trims entries and drops empties so stored JSONB arrays stay
+// clean.
+func compactStrings(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 func (s *Service) ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) (pagination.Page[dagent.Execution], error) {
@@ -556,6 +780,13 @@ func orLimit(n int) int {
 		return 50
 	}
 	return n
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
 }
 
 func mustJSON(v any) json.RawMessage {
