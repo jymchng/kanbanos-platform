@@ -20,8 +20,8 @@ import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
-import { Spinner } from "@/components/ui/Spinner";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { cn } from "@/components/ui/cn";
 
 function formatDate(iso?: string | null): string {
@@ -271,8 +271,20 @@ export default function BoardPage() {
       ) : null}
 
       {snapshotQuery.isLoading ? (
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner />
+        <div className="flex flex-1 gap-4 overflow-hidden p-4">
+          {Array.from({ length: 3 }).map((_, index) => (
+            <div
+              key={index}
+              className="flex h-full w-72 flex-col rounded-lg border border-slate-800 bg-slate-900/40 p-2"
+            >
+              <Skeleton className="mb-3 h-4 w-1/2" />
+              <div className="space-y-2">
+                {Array.from({ length: 4 }).map((__, cardIndex) => (
+                  <Skeleton key={cardIndex} className="h-20 w-full" />
+                ))}
+              </div>
+            </div>
+          ))}
         </div>
       ) : snapshotQuery.isError ? (
         <div className="flex flex-1 items-center justify-center p-6">
@@ -331,7 +343,7 @@ export default function BoardPage() {
                       />
                     ))}
                     {column.cards.length === 0 ? (
-                      <p className="px-1 py-3 text-center text-xs text-slate-600">Drop cards here</p>
+                      <p className="px-1 py-3 text-center text-xs text-slate-400">Drop cards here</p>
                     ) : null}
                   </div>
                 </div>
