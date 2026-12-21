@@ -54,7 +54,7 @@ These are the Partial/Scaffolded areas documented in
 | Area | Status | What is missing |
 |------|--------|-----------------|
 | Formula attributes (COVERAGE 11) | Partial | `formula` is accepted in schemas but never evaluated. |
-| Attachments (14) | Partial | Metadata records only; no file storage driver (`STORAGE_*` reserved). |
+| Attachments (14) | Implemented | Image uploads, local content-addressed storage, authenticated download, delete and the web uploader/lightbox. |
 | MCP (19) | Implemented (partial) | Notification push (list-changed, progress, logging) is in; `subscribe` is still false. |
 | Notifications (23) | Implemented (email pending) | In-app + webhook delivery; the email channel is modeled, never dispatched. |
 | Events/integrations (24) | Implemented | Outbox, WebSocket hub and webhook fan-out with durable delivery records. |
@@ -64,8 +64,7 @@ These are the Partial/Scaffolded areas documented in
 | Terminology/localization (3) | Partial | Map stored and served; no locale plumbing beyond that. |
 | Acceptance scenarios (36) | Implemented (partial) | Automated suite exists, but PRD scenarios A-H remain manual. |
 
-Attachment files are the most visible integration gap. The full
-section-by-section verdict is in COVERAGE.md.
+The full section-by-section verdict is in COVERAGE.md.
 
 ## Candidate directions
 

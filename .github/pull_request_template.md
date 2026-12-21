@@ -2,6 +2,16 @@
 
 <!-- What changed, and why? Keep it focused on one logical change. -->
 
+## Screenshots
+
+<!-- REQUIRED for any UI change. Drag images into this section (GitHub hosts them),
+     or attach them to the KanbanOS task and paste the markdown links.
+     Bug fixes: include before AND after. Backend-only changes: write "No UI change". -->
+
+| Before | After |
+|--------|-------|
+|        |       |
+
 ## Related issue
 
 <!-- Closes #123 -->
@@ -34,6 +44,9 @@ For the opt-in MCP stdio test: `KANBANOS_INTEGRATION=1 go test ./tests/integrati
 
 - [ ] `gofmt -l .` prints nothing and `go vet ./...` passes.
 - [ ] Tests cover the change (or the PR explains why no test is possible).
+- [ ] UI changes include screenshots in the PR's Screenshots section
+      (before/after for bug fixes); see "Screenshots for UI changes" in
+      [CONTRIBUTING.md](CONTRIBUTING.md).
 - [ ] Schema changes add a new `migrations/000NNN_*.up.sql` + `.down.sql`;
       `000001`/`000002` are untouched.
 - [ ] New repository queries are tenant-scoped.
