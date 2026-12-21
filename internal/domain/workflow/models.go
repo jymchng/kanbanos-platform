@@ -221,6 +221,32 @@ func EvaluateGuard(g Guard, gc GuardContext) (bool, string) {
 	}
 }
 
+// RequiresApproval reports whether leaving stateKey needs an approval: at
+// least one outgoing transition declares the given approval permission or an
+// approval-count guard. It is configuration-driven, so the inbox can flag a
+// task as awaiting review without hardcoding any state key.
+func RequiresApproval(def *Definition, stateKey, approvalPermission string) bool {
+	if def == nil {
+		return false
+	}
+	for _, tr := range def.Document.Transitions {
+		if tr.FromKey != stateKey {
+			continue
+		}
+		for _, p := range tr.RequiredPermissions {
+			if p == approvalPermission {
+				return true
+			}
+		}
+		for _, g := range tr.Guards {
+			if g.Type == GuardApprovalCount {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func fmtAny(v any) string {
 	switch t := v.(type) {
 	case nil:

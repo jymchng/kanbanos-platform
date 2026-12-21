@@ -86,6 +86,13 @@ type TxRunner interface {
 	InTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
+// MentionResolver resolves @usernames against the tenant identity
+// directory (implemented by application/identity.Service). Unknown names
+// are skipped by the implementation; the task engine only needs IDs.
+type MentionResolver interface {
+	ResolveUsernames(ctx context.Context, tenantID string, usernames []string) ([]string, error)
+}
+
 // Service implements task use cases.
 type Service struct {
 	repo      Repository
@@ -94,10 +101,11 @@ type Service struct {
 	enforcer  Enforcer
 	events    Events
 	tx        TxRunner
+	mentions  MentionResolver
 }
 
-func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner) *Service {
-	return &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx}
+func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner, mentions MentionResolver) *Service {
+	return &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx, mentions: mentions}
 }
 
 // require converts an authorization decision into an application error.
@@ -386,7 +394,18 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
 			return err
 		}
-		if isTerminal(wf, tr.ToKey) {
+		terminal := isTerminal(wf, tr.ToKey)
+		// Entering a state whose exits need approval turns into a review
+		// request for the current assignees (delivered by the notification
+		// engine as approval.requested -> inbox review_requested).
+		if !terminal && len(t.AssigneeIDs) > 0 &&
+			dworkflow.RequiresApproval(wf, tr.ToKey, dpolicy.ActionApprove) {
+			if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeApprovalRequested, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"approvers": t.AssigneeIDs, "title": t.Title}))); err != nil {
+				return err
+			}
+		}
+		if terminal {
 			return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskCompleted, "task", t.ID,
 				string(idn.Type), idn.ID, mustJSON(map[string]any{"state_key": tr.ToKey})))
 		}
@@ -547,6 +566,12 @@ func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note strin
 
 // Comments, relationships, attachments.
 
+// AddComment appends a comment and resolves @username mentions in its body
+// to tenant identities. Explicit mention IDs are merged with the resolved
+// names; duplicates and self-mentions are dropped. The resulting mention
+// list is persisted on the comment and carried by the comment.created event
+// so the notification engine can deliver one notification per mentioned
+// identity.
 func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body string, internal bool, mentions []string) (*dtask.Comment, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
@@ -562,6 +587,15 @@ func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body 
 	if len(body) == 0 || len(body) > 10000 {
 		return nil, apperrors.Validation("comment body must be 1-10000 characters")
 	}
+	resolved := []string(nil)
+	if usernames := dtask.ParseMentions(body); len(usernames) > 0 && s.mentions != nil {
+		ids, err := s.mentions.ResolveUsernames(ctx, tenantID, usernames)
+		if err != nil {
+			return nil, err
+		}
+		resolved = ids
+	}
+	mentions = dtask.MergeMentions(mentions, resolved, idn.ID)
 	c := &dtask.Comment{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
@@ -578,7 +612,7 @@ func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body 
 		return nil, err
 	}
 	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "mentions": mentions}))); err != nil {
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "mentions": mentions, "body": c.Body}))); err != nil {
 		return nil, err
 	}
 	return c, nil

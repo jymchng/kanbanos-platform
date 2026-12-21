@@ -743,6 +743,20 @@ paths:
     get: {tags: [notifications], summary: List notification rules, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Rules mapping domain events to channels.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NotificationRule'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
     post: {tags: [notifications], summary: Upsert notification rule, requestBody: {content: {application/json: {schema: {type: object, required: [name, event_type], properties: {workspace_id: {type: string, format: uuid}, name: {type: string}, event_type: {type: string, description: "Domain event such as task.assigned or task.completed."}, filters: {type: object, additionalProperties: true}, channels: {type: array, items: {type: string, enum: [in_app, email, websocket]}}, enabled: {type: boolean}}}}}}, responses: {'201': {description: "Rule created or updated.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/NotificationRule'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
+  # ------------------------------------------------------------ agent inbox --
+  /api/v1/inbox:
+    get: {tags: [notifications], summary: "List the caller's inbox", description: "Recipient-scoped notifications. The recipient is always the authenticated identity.", parameters: [{name: filter, in: query, schema: {type: string, enum: [all, unread, mentioned, assigned, review_requested]}, description: "Inbox category; defaults to all."}, {name: unread, in: query, schema: {type: boolean}, description: "Only unread notifications when true."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated notifications for the authenticated identity, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Notification'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/inbox/counts:
+    get: {tags: [notifications], summary: "Unread and per-category inbox counts", responses: {'200': {description: "Counts for the authenticated identity.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/InboxCounts'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/inbox/{notificationId}/read:
+    parameters: [{$ref: '#/components/parameters/notificationId'}]
+    post: {tags: [notifications], summary: Mark one of the caller's notifications read, responses: {'200': {description: "Read flag set.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {read: {type: boolean}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/inbox/read-all:
+    post: {tags: [notifications], summary: Mark all of the caller's unread notifications read, responses: {'200': {description: "Number of rows marked read.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {marked_read: {type: integer}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
   # ------------------------------------------------------------------ audit --
   /api/v1/activity:
     get: {tags: [audit], summary: Query activity stream, parameters: [{name: actor_id, in: query, schema: {type: string, format: uuid}, description: "Filter by acting identity."}, {name: resource_type, in: query, schema: {type: string}, description: "Filter by resource type, e.g. task or board."}, {name: resource_id, in: query, schema: {type: string, format: uuid}, description: "Filter by resource id."}, {name: action, in: query, schema: {type: string}, description: "Filter by action, e.g. task.transitioned."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated audit events, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -1043,6 +1057,11 @@ components:
       description: In-app notification for a recipient produced by notification rules.
       required: [id, tenant_id, recipient_id]
       properties: {id: {type: string, format: uuid, description: "Notification identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, recipient_id: {type: string, format: uuid, description: "Receiving identity."}, type: {type: string, description: "Notification kind."}, title: {type: string, description: "Short title."}, body: {type: string, nullable: true, description: "Longer body."}, resource_type: {type: string, nullable: true, description: "Related resource kind."}, resource_id: {type: string, format: uuid, nullable: true, description: "Related resource id."}, read: {type: boolean, description: "Whether the recipient read it."}, read_at: {type: string, format: date-time, nullable: true, description: "Read timestamp."}, metadata: {type: object, additionalProperties: true, description: "Extensible JSONB metadata."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    InboxCounts:
+      type: object
+      description: Unread and per-category totals for one identity's inbox.
+      properties: {total: {type: integer, description: "All notifications."}, unread: {type: integer, description: "Unread notifications."}, mentioned: {type: integer, description: "comment.mentioned/comment.created notifications."}, assigned: {type: integer, description: "task.assigned notifications."}, review_requested: {type: integer, description: "approval.requested notifications."}}
 
     NotificationRule:
       type: object

@@ -18,8 +18,10 @@ import (
 // Repository abstracts notification persistence.
 type Repository interface {
 	CreateNotification(ctx context.Context, n *dnotification.Notification) error
-	ListNotifications(ctx context.Context, tenantID, recipientID string, unreadOnly bool, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
-	MarkRead(ctx context.Context, tenantID, notificationID string, at time.Time) error
+	ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
+	MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, at time.Time) error
+	MarkAllRead(ctx context.Context, tenantID, recipientID string, at time.Time) (int64, error)
+	CountInbox(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error)
 
 	UpsertRule(ctx context.Context, r *dnotification.Rule) error
 	DeleteRule(ctx context.Context, tenantID, ruleID string) error
@@ -41,12 +43,18 @@ func NewService(repo Repository) *Service { return &Service{repo: repo} }
 // notification rules (PRD 23). Only the well-known recipient-derivable
 // events are dispatched; other events are ignored.
 func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantID, eventType, resourceType, resourceID string) error {
-	recipients, title := deriveRecipients(eventType, evt)
+	recipients, notifType, title := deriveRecipients(eventType, evt)
 	if len(recipients) == 0 {
 		return nil
 	}
+	seen := make(map[string]bool, len(recipients))
 	for _, recipient := range recipients {
-		if !wantsEvent(ctx, s.repo, tenantID, recipient, eventType) {
+		if recipient == "" || seen[recipient] {
+			continue
+		}
+		seen[recipient] = true
+		if !wantsEvent(ctx, s.repo, tenantID, recipient, eventType) &&
+			!wantsEvent(ctx, s.repo, tenantID, recipient, notifType) {
 			continue
 		}
 		n := &dnotification.Notification{
@@ -54,7 +62,7 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 			TenantID:     tenantID,
 			RecipientID:  recipient,
 			Channel:      dnotification.ChannelInApp,
-			Type:         eventType,
+			Type:         notifType,
 			Title:        title,
 			Body:         bodyFor(eventType, evt),
 			ResourceType: resourceType,
@@ -68,22 +76,24 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 	return nil
 }
 
-func deriveRecipients(eventType string, evt map[string]any) ([]string, string) {
+// deriveRecipients maps an event to its recipients, the notification type
+// stored for them, and a human title. Mention notifications use the
+// dedicated comment.mentioned type so the inbox can filter them apart from
+// generic comment events.
+func deriveRecipients(eventType string, evt map[string]any) ([]string, string, string) {
 	switch eventType {
 	case "task.assigned":
-		ids := stringSlice(evt["assignee_ids"])
-		return ids, "Task assigned to you"
+		return stringSlice(evt["assignee_ids"]), dnotification.EventAssigned, "Task assigned to you"
 	case "comment.created", "comment.mentioned":
 		mentions := stringSlice(evt["mentions"])
 		if len(mentions) > 0 {
-			return mentions, "You were mentioned in a comment"
+			return mentions, dnotification.EventMentioned, "You were mentioned in a comment"
 		}
-		return nil, ""
+		return nil, "", ""
 	case "approval.requested":
-		ids := stringSlice(evt["approvers"])
-		return ids, "Approval requested"
+		return stringSlice(evt["approvers"]), dnotification.EventApprovalReq, "Approval requested"
 	default:
-		return nil, ""
+		return nil, "", ""
 	}
 }
 
@@ -145,16 +155,63 @@ func stringSlice(v any) []string {
 
 // API surface.
 
-func (s *Service) List(ctx context.Context, tenantID, recipientID string, unreadOnly bool, page pagination.PageRequest) (pagination.Page[dnotification.Notification], error) {
-	items, total, err := s.repo.ListNotifications(ctx, tenantID, recipientID, unreadOnly, page.Normalize())
+// requireRecipient enforces that inbox operations are performed by, and for,
+// the authenticated identity in its own tenant. Notifications are personal:
+// no policy role grants access to someone else's inbox.
+func requireRecipient(ctx context.Context, tenantID, recipientID string) error {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
+	if idn.TenantID != tenantID {
+		return apperrors.TenantMismatch("identity does not belong to tenant %s", tenantID)
+	}
+	if idn.ID != recipientID {
+		return apperrors.Forbidden("the inbox is scoped to the authenticated identity")
+	}
+	return nil
+}
+
+// List returns one page of an identity's notifications. The filter
+// categories are all|unread|mentioned|assigned|review_requested.
+func (s *Service) List(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) (pagination.Page[dnotification.Notification], error) {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return pagination.Page[dnotification.Notification]{}, err
+	}
+	if !filter.Valid() {
+		return pagination.Page[dnotification.Notification]{}, apperrors.Validation("unknown inbox filter %q", filter.Category)
+	}
+	items, total, err := s.repo.ListNotifications(ctx, tenantID, recipientID, filter, page.Normalize())
 	if err != nil {
 		return pagination.Page[dnotification.Notification]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
 }
 
-func (s *Service) MarkRead(ctx context.Context, tenantID, notificationID string) error {
-	return s.repo.MarkRead(ctx, tenantID, notificationID, clock.Now())
+// Counts returns the unread and per-category totals for the identity.
+func (s *Service) Counts(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error) {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return dnotification.InboxCounts{}, err
+	}
+	return s.repo.CountInbox(ctx, tenantID, recipientID)
+}
+
+// MarkRead marks one notification read. The recipient scope is part of the
+// update predicate, so a caller cannot touch another identity's inbox.
+func (s *Service) MarkRead(ctx context.Context, tenantID, recipientID, notificationID string) error {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return err
+	}
+	return s.repo.MarkRead(ctx, tenantID, recipientID, notificationID, clock.Now())
+}
+
+// MarkAllRead marks every unread notification of the identity read and
+// returns how many rows changed.
+func (s *Service) MarkAllRead(ctx context.Context, tenantID, recipientID string) (int64, error) {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return 0, err
+	}
+	return s.repo.MarkAllRead(ctx, tenantID, recipientID, clock.Now())
 }
 
 type UpsertRuleInput struct {

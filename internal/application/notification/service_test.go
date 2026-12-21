@@ -1,0 +1,198 @@
+package notification_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+// fakeRepo records every call so the service's recipient scoping and filter
+// plumbing can be asserted without a database.
+type fakeRepo struct {
+	created      []dnotification.Notification
+	lastFilter   dnotification.InboxFilter
+	lastListRecv string
+	lastReadRecv string
+	markedRead   []string
+	markAll      int64
+	counts       dnotification.InboxCounts
+	rules        []dnotification.Rule
+}
+
+func (r *fakeRepo) CreateNotification(_ context.Context, n *dnotification.Notification) error {
+	r.created = append(r.created, *n)
+	return nil
+}
+
+func (r *fakeRepo) ListNotifications(_ context.Context, _, recipientID string, filter dnotification.InboxFilter, _ pagination.PageRequest) ([]dnotification.Notification, int64, error) {
+	r.lastFilter = filter
+	r.lastListRecv = recipientID
+	return []dnotification.Notification{{ID: "n1", RecipientID: recipientID}}, 1, nil
+}
+
+func (r *fakeRepo) MarkRead(_ context.Context, _, recipientID, notificationID string, _ time.Time) error {
+	r.lastReadRecv = recipientID
+	r.markedRead = append(r.markedRead, notificationID)
+	return nil
+}
+
+func (r *fakeRepo) MarkAllRead(_ context.Context, _, _ string, _ time.Time) (int64, error) {
+	return r.markAll, nil
+}
+
+func (r *fakeRepo) CountInbox(_ context.Context, _, _ string) (dnotification.InboxCounts, error) {
+	return r.counts, nil
+}
+
+func (r *fakeRepo) UpsertRule(context.Context, *dnotification.Rule) error { return nil }
+func (r *fakeRepo) DeleteRule(context.Context, string, string) error      { return nil }
+func (r *fakeRepo) ListRules(_ context.Context, _, ownerID string) ([]dnotification.Rule, error) {
+	var out []dnotification.Rule
+	for _, rule := range r.rules {
+		if rule.OwnerID == ownerID {
+			out = append(out, rule)
+		}
+	}
+	return out, nil
+}
+func (r *fakeRepo) UpsertWebhook(context.Context, *dnotification.WebhookEndpoint) error { return nil }
+func (r *fakeRepo) DeleteWebhook(context.Context, string, string) error                 { return nil }
+func (r *fakeRepo) ListWebhooks(context.Context, string) ([]dnotification.WebhookEndpoint, error) {
+	return nil, nil
+}
+
+func agentCtx(id string) context.Context {
+	return appctx.WithIdentity(context.Background(), appctx.IdentityContext{
+		ID: id, TenantID: "t1", Type: appctx.ActorAgent,
+	})
+}
+
+func TestDispatchEventMentionNotification(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	err := svc.DispatchEvent(context.Background(), map[string]any{
+		"mentions": []any{"u1", "u2", "u1"},
+		"body":     "please look @u1",
+	}, "t1", "comment.created", "task", "task-1")
+	if err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 2 {
+		t.Fatalf("created %d notifications, want 2 (duplicates deduped): %+v", len(repo.created), repo.created)
+	}
+	if repo.created[0].RecipientID != "u1" || repo.created[1].RecipientID != "u2" {
+		t.Fatalf("unexpected recipients: %+v", repo.created)
+	}
+	for _, n := range repo.created {
+		if n.Type != dnotification.EventMentioned {
+			t.Errorf("type = %q, want %q", n.Type, dnotification.EventMentioned)
+		}
+		if n.Channel != dnotification.ChannelInApp {
+			t.Errorf("channel = %q, want in_app", n.Channel)
+		}
+		if n.ResourceType != "task" || n.ResourceID != "task-1" {
+			t.Errorf("resource = %s/%s, want task/task-1", n.ResourceType, n.ResourceID)
+		}
+	}
+}
+
+func TestDispatchEventRespectsRecipientRules(t *testing.T) {
+	repo := &fakeRepo{rules: []dnotification.Rule{{
+		ID: "rule-1", TenantID: "t1", OwnerID: "u1",
+		EventTypes: []string{dnotification.EventAssigned}, Enabled: true,
+	}}}
+	svc := appnotification.NewService(repo)
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"mentions": []any{"u1", "u2"},
+	}, "t1", "comment.created", "task", "task-1"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 1 || repo.created[0].RecipientID != "u2" {
+		t.Fatalf("rule filtering failed, created: %+v", repo.created)
+	}
+}
+
+func TestListRejectsForeignRecipient(t *testing.T) {
+	svc := appnotification.NewService(&fakeRepo{})
+	_, err := svc.List(agentCtx("u1"), "t1", "u2", dnotification.InboxFilter{}, pagination.PageRequest{})
+	if !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+}
+
+func TestListRejectsTenantMismatch(t *testing.T) {
+	svc := appnotification.NewService(&fakeRepo{})
+	_, err := svc.List(agentCtx("u1"), "t2", "u1", dnotification.InboxFilter{}, pagination.PageRequest{})
+	if !apperrors.Is(err, apperrors.CodeTenantMismatch) {
+		t.Fatalf("expected tenant mismatch, got %v", err)
+	}
+}
+
+func TestListRejectsUnknownFilter(t *testing.T) {
+	svc := appnotification.NewService(&fakeRepo{})
+	_, err := svc.List(agentCtx("u1"), "t1", "u1", dnotification.InboxFilter{Category: "everything"}, pagination.PageRequest{})
+	if !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("expected validation error, got %v", err)
+	}
+}
+
+func TestListPassesFilterToRepository(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	filter := dnotification.InboxFilter{Category: dnotification.InboxMentioned, UnreadOnly: true}
+	page, err := svc.List(agentCtx("u1"), "t1", "u1", filter, pagination.PageRequest{Limit: 10, Offset: 5})
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if repo.lastFilter != filter {
+		t.Fatalf("filter = %+v, want %+v", repo.lastFilter, filter)
+	}
+	if repo.lastListRecv != "u1" {
+		t.Fatalf("recipient = %q, want u1", repo.lastListRecv)
+	}
+	if page.Total != 1 || page.Limit != 10 || page.Offset != 5 {
+		t.Fatalf("unexpected page metadata: %+v", page)
+	}
+}
+
+func TestMarkReadIsRecipientScoped(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	if err := svc.MarkRead(agentCtx("u1"), "t1", "u1", "n1"); err != nil {
+		t.Fatalf("MarkRead: %v", err)
+	}
+	if repo.lastReadRecv != "u1" || len(repo.markedRead) != 1 || repo.markedRead[0] != "n1" {
+		t.Fatalf("unexpected mark-read call: recipient=%q ids=%v", repo.lastReadRecv, repo.markedRead)
+	}
+	if err := svc.MarkRead(agentCtx("u1"), "t1", "u2", "n1"); !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("expected forbidden for another identity's inbox, got %v", err)
+	}
+}
+
+func TestMarkAllReadAndCounts(t *testing.T) {
+	repo := &fakeRepo{
+		markAll: 4,
+		counts:  dnotification.InboxCounts{Total: 9, Unread: 4, Mentioned: 2, Assigned: 1, ReviewRequested: 1},
+	}
+	svc := appnotification.NewService(repo)
+	n, err := svc.MarkAllRead(agentCtx("u1"), "t1", "u1")
+	if err != nil || n != 4 {
+		t.Fatalf("MarkAllRead = %d, %v; want 4", n, err)
+	}
+	counts, err := svc.Counts(agentCtx("u1"), "t1", "u1")
+	if err != nil {
+		t.Fatalf("Counts: %v", err)
+	}
+	if counts.Unread != 4 || counts.Mentioned != 2 || counts.ReviewRequested != 1 {
+		t.Fatalf("unexpected counts: %+v", counts)
+	}
+	if _, err := svc.MarkAllRead(agentCtx("u1"), "t1", "u2"); !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("expected forbidden for another identity's inbox, got %v", err)
+	}
+}
