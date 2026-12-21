@@ -3,10 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   addTaskComment,
   ApiError,
+  cancelTask,
   getTask,
   getTaskTransitions,
   listIdentities,
   listTaskComments,
+  restoreTask,
   transitionTask,
   updateTask,
 } from "@/lib/api";
@@ -16,6 +18,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
+import { Toast } from "@/components/ui/Toast";
+import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 
 function formatDate(iso?: string | null): string {
   if (!iso) return "";
@@ -45,6 +49,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
   const [commentDraft, setCommentDraft] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
 
   const taskQuery = useQuery({
     queryKey: ["task", taskId],
@@ -127,6 +133,34 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     },
   });
 
+  const cancelMutation = useMutation({
+    mutationFn: (reason: string) => {
+      if (!task) throw new Error("Task is not loaded");
+      return cancelTask(task.id, reason);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      setCancelOpen(false);
+      setToast(`Card #${updated.number} cancelled`);
+      invalidateTaskViews();
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: () => {
+      if (!task) throw new Error("Task is not loaded");
+      return restoreTask(task.id);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      setToast(`Card #${updated.number} restored`);
+      invalidateTaskViews();
+    },
+    onError: (err: unknown) => {
+      setError(err instanceof ApiError ? `${err.message} (${err.code})` : "Failed to restore the card");
+    },
+  });
+
   const nameOf = (id: string) => {
     const items = identitiesQuery.data ?? [];
     const found = items.find((identity) => identity.id === id);
@@ -164,6 +198,29 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           {error ? (
             <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
               {error}
+            </div>
+          ) : null}
+
+          {task.cancelled_at ? (
+            <div className="rounded-md border border-red-900/60 bg-red-950/30 px-3 py-2.5 text-xs text-red-200">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium">Card cancelled</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={restoreMutation.isPending}
+                  onClick={() => restoreMutation.mutate()}
+                >
+                  {restoreMutation.isPending ? "Restoring..." : "Restore card"}
+                </Button>
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-red-200/90">{task.cancel_reason}</p>
+              <p className="mt-1 text-[10px] text-red-400/80">
+                {task.cancelled_by ? `${nameOf(task.cancelled_by)} · ` : ""}
+                {formatDate(task.cancelled_at)}
+                {task.cancelled_from_state ? ` · from ${task.cancelled_from_state}` : ""}
+                {task.archived_at ? " · archived" : ""}
+              </p>
             </div>
           ) : null}
 
@@ -316,6 +373,16 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     {transition.label || transition.key}
                   </Button>
                 ))}
+                {!task.cancelled_at ? (
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    disabled={cancelMutation.isPending}
+                    onClick={() => setCancelOpen(true)}
+                  >
+                    Cancel card
+                  </Button>
+                ) : null}
               </div>
             )}
           </div>
@@ -357,6 +424,27 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           <p className="text-[10px] text-slate-600">
             Last updated {formatDate(task.updated_at)} · {loadedTaskId}
           </p>
+
+          <CancelTaskDialog
+            open={cancelOpen}
+            cardLabel={`#${task.number} ${task.title}`}
+            pending={cancelMutation.isPending}
+            error={
+              cancelMutation.error instanceof ApiError
+                ? cancelMutation.error.message
+                : cancelMutation.error
+                  ? "Could not cancel the card"
+                  : null
+            }
+            onClose={() => {
+              if (!cancelMutation.isPending) {
+                setCancelOpen(false);
+                cancelMutation.reset();
+              }
+            }}
+            onConfirm={(reason) => cancelMutation.mutate(reason)}
+          />
+          {toast ? <Toast message={toast} onClose={() => setToast(null)} /> : null}
         </div>
       )}
     </Drawer>

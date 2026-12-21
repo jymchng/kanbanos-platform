@@ -3,6 +3,18 @@
 All notable changes to KanbanOS are documented here. Format based on
 Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
+## [Unreleased]
+
+### Added
+
+- Card cancellation with a mandatory reason: `POST /tasks/{id}/cancel`
+  persists the trimmed reason (3-2000 chars), actor and timestamp, moves the
+  card to a terminal `cancelled` workflow state when one exists (archiving
+  otherwise), records a system comment, a `task.cancelled` outbox event and an
+  audit event; `POST /tasks/{id}/restore` undoes it. Migration
+  `000006_cancel_card`; the web board card menu and task drawer expose a
+  reason dialog with optimistic board updates and toasts.
+
 ## [1.0.0] - 2026-12-01
 
 Initial implementation of the KanbanOS PRD: a fully configurable,

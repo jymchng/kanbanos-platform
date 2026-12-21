@@ -21,6 +21,8 @@ const (
 	TypeTaskCompleted       = "task.completed"
 	TypeTaskTransitioned    = "task.transitioned"
 	TypeTaskArchived        = "task.archived"
+	TypeTaskCancelled       = "task.cancelled"
+	TypeTaskRestored        = "task.restored"
 	TypeBoardCreated        = "board.created"
 	TypeBoardUpdated        = "board.updated"
 	TypeNodeCreated         = "hierarchy.node.created"

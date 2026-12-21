@@ -24,7 +24,7 @@ type TaskRepo struct {
 
 func NewTaskRepo(store *Store) *TaskRepo { return &TaskRepo{store: store} }
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at`
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state`
 
 func scanTask(row pgxRow) (*dtask.Task, error) {
 	var t dtask.Task
@@ -32,11 +32,12 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	var startDate, dueDate *time.Time
 	var estimate, actual *int
 	var assignees, tags []byte
-	var archivedAt *time.Time
+	var archivedAt, cancelledAt *time.Time
 	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &t.Number, &t.TypeKey, &t.Title, &t.Description,
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
-		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt); err != nil {
+		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
+		&t.CancelledFromState); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
 	t.BoardID = boardID
@@ -50,6 +51,7 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	t.Tags = scanStrings(tags)
 	t.Attributes = json.RawMessage(orDefaultJSON(t.Attributes))
 	t.ArchivedAt = archivedAt
+	t.CancelledAt = cancelledAt
 	return &t, nil
 }
 
@@ -99,12 +101,14 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
                 UPDATE tasks SET title=$3, description=$4, state_key=$5, priority=$6, assignee_ids=$7,
                         board_id=$8, node_id=$9, parent_id=$10, start_date=$11, due_date=$12,
                         estimate_minutes=$13, actual_minutes=$14, attributes=$15, tags=$16,
-                        version=$17, updated_at=$18
+                        version=$17, updated_at=$18,
+                        cancelled_at=$20, cancelled_by=$21, cancel_reason=$22, cancelled_from_state=$23
                 WHERE tenant_id=$1 AND id=$2 AND version=$19`,
 		t.TenantID, t.ID, t.Title, t.Description, t.StateKey, t.Priority,
 		jsonArray(mustJSON(t.AssigneeIDs)), interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID),
 		timePtr(t.StartDate), timePtr(t.DueDate), intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes),
-		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion)
+		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion,
+		timePtr(t.CancelledAt), t.CancelledBy, t.CancelReason, t.CancelledFromState)
 	if err != nil {
 		return wrapQuery(err, "update task")
 	}

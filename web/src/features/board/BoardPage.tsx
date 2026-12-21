@@ -3,7 +3,9 @@ import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
+  BoardSnapshot,
   Card as BoardCard,
+  cancelTask,
   ColumnWithCards,
   getBoardSnapshot,
   getTaskTransitions,
@@ -15,6 +17,7 @@ import {
 import { DomainEvent, wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
+import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -22,6 +25,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Toast } from "@/components/ui/Toast";
 import { cn } from "@/components/ui/cn";
 
 function formatDate(iso?: string | null): string {
@@ -52,17 +56,21 @@ interface BoardColumnCardProps {
   assigneeNames: string[];
   onDragStart: (event: DragEvent<HTMLDivElement>, cardId: string) => void;
   onOpen: (cardId: string) => void;
+  onCancel: (card: BoardCard) => void;
   dragging: boolean;
 }
 
-function BoardColumnCard({ card, assigneeNames, onDragStart, onOpen, dragging }: BoardColumnCardProps) {
+function BoardColumnCard({ card, assigneeNames, onDragStart, onOpen, onCancel, dragging }: BoardColumnCardProps) {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const isCancelled = Boolean(card.cancelled_at);
   return (
     <div
       draggable
       onDragStart={(event) => onDragStart(event, card.id)}
       onClick={() => onOpen(card.id)}
       className={cn(
-        "cursor-grab rounded-lg border border-slate-800 bg-slate-900 p-3 transition-colors hover:border-indigo-700/60 active:cursor-grabbing",
+        "cursor-grab rounded-lg border bg-slate-900 p-3 transition-colors hover:border-indigo-700/60 active:cursor-grabbing",
+        isCancelled ? "border-red-900/70 bg-red-950/20" : "border-slate-800",
         dragging && "opacity-40",
       )}
     >
@@ -71,9 +79,60 @@ function BoardColumnCard({ card, assigneeNames, onDragStart, onOpen, dragging }:
         <div className="flex items-center gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
           {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
+          {isCancelled ? (
+            <Badge variant="red" title={card.cancel_reason}>
+              cancelled
+            </Badge>
+          ) : null}
+          <div className="relative">
+            <button
+              type="button"
+              aria-label={`Actions for card #${card.number}`}
+              aria-expanded={menuOpen}
+              onClick={(event) => {
+                event.stopPropagation();
+                setMenuOpen((open) => !open);
+              }}
+              onMouseDown={(event) => event.stopPropagation()}
+              className="rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+            >
+              <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
+                <circle cx="4" cy="10" r="1.6" />
+                <circle cx="10" cy="10" r="1.6" />
+                <circle cx="16" cy="10" r="1.6" />
+              </svg>
+            </button>
+            {menuOpen ? (
+              <>
+                <div
+                  className="fixed inset-0 z-10"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setMenuOpen(false);
+                  }}
+                />
+                <div className="absolute right-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl">
+                  <button
+                    type="button"
+                    className="block w-full px-3 py-1.5 text-left text-xs text-red-300 hover:bg-slate-800"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setMenuOpen(false);
+                      onCancel(card);
+                    }}
+                  >
+                    Cancel card
+                  </button>
+                </div>
+              </>
+            ) : null}
+          </div>
         </div>
       </div>
       <p className="mt-2 line-clamp-3 text-sm text-slate-100">{card.title}</p>
+      {isCancelled && card.cancel_reason ? (
+        <p className="mt-1.5 line-clamp-2 text-[11px] italic text-red-300/80">{card.cancel_reason}</p>
+      ) : null}
       {(card.tags ?? []).length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1">
           {(card.tags ?? []).map((tag) => (
@@ -131,6 +190,8 @@ export default function BoardPage() {
   } | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [cancelCard, setCancelCard] = useState<BoardCard | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
 
   const snapshotQuery = useQuery({
     queryKey: ["board-snapshot", boardId],
@@ -162,6 +223,47 @@ export default function BoardPage() {
       setActionError(error instanceof ApiError ? error.message : "Transition failed");
     },
   });
+
+  // Cancellation removes the card from active work, so the board snapshot is
+  // updated optimistically and rolled back if the server rejects the call.
+  const cancelMutation = useMutation({
+    mutationFn: (input: { taskId: string; reason: string }) => cancelTask(input.taskId, input.reason),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: ["board-snapshot", boardId] });
+      const previous = queryClient.getQueryData<BoardSnapshot>(["board-snapshot", boardId]);
+      if (previous) {
+        queryClient.setQueryData<BoardSnapshot>(["board-snapshot", boardId], {
+          ...previous,
+          columns: previous.columns.map((column) => ({
+            ...column,
+            cards: column.cards.filter((card) => card.id !== input.taskId),
+          })),
+          total: Math.max(0, previous.total - 1),
+        });
+      }
+      return { previous };
+    },
+    onError: (error: unknown, _input, context) => {
+      if (context?.previous) queryClient.setQueryData(["board-snapshot", boardId], context.previous);
+      setActionError(error instanceof ApiError ? error.message : "Could not cancel the card");
+    },
+    onSuccess: (task) => {
+      setCancelCard(null);
+      setToast(`Card #${task.number} cancelled`);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["board-snapshot", boardId] });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+    },
+  });
+
+  const cancelError =
+    cancelMutation.error instanceof ApiError
+      ? cancelMutation.error.message
+      : cancelMutation.error
+        ? "Could not cancel the card"
+        : null;
 
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -328,6 +430,7 @@ export default function BoardPage() {
                         assigneeNames={(card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id)}
                         onDragStart={handleDragStart}
                         onOpen={(cardId) => setDrawerTaskId(cardId)}
+                        onCancel={(card) => setCancelCard(card)}
                       />
                     ))}
                     {column.cards.length === 0 ? (
@@ -372,6 +475,22 @@ export default function BoardPage() {
       ) : null}
 
       <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
+      <CancelTaskDialog
+        open={cancelCard !== null}
+        cardLabel={cancelCard ? `#${cancelCard.number} ${cancelCard.title}` : undefined}
+        pending={cancelMutation.isPending}
+        error={cancelError}
+        onClose={() => {
+          if (!cancelMutation.isPending) {
+            setCancelCard(null);
+            cancelMutation.reset();
+          }
+        }}
+        onConfirm={(reason) => {
+          if (cancelCard) cancelMutation.mutate({ taskId: cancelCard.id, reason });
+        }}
+      />
+      {toast ? <Toast message={toast} onClose={() => setToast(null)} /> : null}
       <CreateTaskDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
