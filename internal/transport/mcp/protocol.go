@@ -21,6 +21,7 @@ import (
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	appid "github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
 // JSON-RPC 2.0 wire types.
@@ -76,6 +77,9 @@ type Deps struct {
 	Prompts    []Prompt
 	Recorder   ToolRecorder
 	ToolsDeps  ToolDeps
+	// Metrics and Tracer are optional; nil disables instrumentation.
+	Metrics *observability.Metrics
+	Tracer  *observability.Tracer
 }
 
 // IdentityChecker verifies credentials (revocation support).
@@ -468,6 +472,10 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	}
 	tenantID := idn.TenantID
 	identityID := idn.ID
+	start := time.Now()
+	ctx, span := s.deps.Tracer.Start(ctx, "mcp.tools/call "+tool.Name, observability.SpanKindServer,
+		observability.String("mcp.method.name", "tools/call"),
+		observability.String("mcp.tool.name", tool.Name))
 
 	// Progress notifications are only legal when the client supplied a
 	// token in _meta; without one tools simply run without reporting.
@@ -478,20 +486,23 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	}
 	ReportProgress(ctx, 0, 1, "started "+tool.Name)
 
-	start := time.Now()
 	result, err := tool.Handler(ctx, params.Arguments)
-	duration := time.Since(start).Milliseconds()
+	duration := time.Since(start)
 	status, errMsg := "ok", ""
 	if err != nil {
 		status = "error"
 		errMsg = err.Error()
 		ReportProgress(ctx, 1, 1, "failed "+tool.Name)
 		s.Log(ctx, "error", map[string]any{"tool": tool.Name, "error": errMsg})
+		span.RecordError(err)
 	} else {
 		ReportProgress(ctx, 1, 1, "completed "+tool.Name)
 	}
+	span.SetAttribute("mcp.tool.status", status)
+	span.End()
+	s.deps.Metrics.ObserveMCPTool(tool.Name, status, duration)
 	if s.deps.Recorder != nil {
-		_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, params.Arguments, status, errMsg, int(duration))
+		_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, params.Arguments, status, errMsg, int(duration.Milliseconds()))
 	}
 	if err != nil {
 		return errorResponse(req.ID, codeInternalError, err.Error(), map[string]any{"tool": tool.Name})

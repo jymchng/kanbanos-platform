@@ -1,12 +1,14 @@
-import { DragEvent, useEffect, useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   BoardSnapshot,
   Card as CardData,
+  cancelTask,
   ColumnWithCards,
   getBoardSnapshot,
+  getSessionIdentity,
   getTaskTransitions,
   listIdentities,
   listTaskTypes,
@@ -16,7 +18,9 @@ import {
 import { DomainEvent, wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
+import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toast, ToastKind } from "@/components/ui/Toast";
@@ -24,8 +28,19 @@ import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
-import { BoardFilters, UNASSIGNED, emptyFilters, matchesFilters } from "./boardFilters";
-import { useBoardSavedViews } from "./useBoardSavedViews";
+import {
+  BoardFilters,
+  UNASSIGNED,
+  emptyFilters,
+  filtersFromSearchParams,
+  filtersToSearchParams,
+  hasFilterParams,
+  matchesFilters,
+  readDefaultView,
+  writeDefaultView,
+} from "./boardFilters";
+import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
+import { SavedViewsMenu } from "./SavedViewsMenu";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
@@ -74,20 +89,50 @@ interface TransitionInput {
   targetLabel: string;
 }
 
+/** Clipboard with a fallback for browsers without the async clipboard API. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // fall through to the legacy path
+  }
+  try {
+    const area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    const copied = document.execCommand("copy");
+    area.remove();
+    return copied;
+  } catch {
+    return false;
+  }
+}
+
 export default function BoardPage() {
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
   const boardId = params.boardId ?? "";
   const queryClient = useQueryClient();
   const terms = useTerminology();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const identityId = getSessionIdentity()?.id ?? "";
 
-  const [filters, setFilters] = useState<BoardFilters>(emptyFilters);
+  const [filters, setFilters] = useState<BoardFilters>(() => filtersFromSearchParams(searchParams));
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
-  const [activeViewId, setActiveViewId] = useState<string | null>(null);
+  const [activeViewId, setActiveViewId] = useState<string | null>(() => searchParams.get("view"));
+  const [defaultViewId, setDefaultViewId] = useState<string | null>(() => readDefaultView(boardId, identityId));
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
+  const [cancelCard, setCancelCard] = useState<CardData | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -121,16 +166,66 @@ export default function BoardPage() {
     return off;
   }, [boardId, queryClient]);
 
-  // Switching boards starts from an unfiltered view.
+  const writeUrl = (nextFilters: BoardFilters, viewId: string | null) => {
+    setSearchParams(filtersToSearchParams(nextFilters, viewId), { replace: true });
+  };
+
+  // Board switches and browser back/forward re-read the URL state.
+  const previousBoardRef = useRef(boardId);
+  const defaultAppliedRef = useRef(false);
+  const urlViewAppliedRef = useRef<string | null>(null);
   useEffect(() => {
-    setFilters(emptyFilters());
-    setActiveViewId(null);
-  }, [boardId]);
+    if (previousBoardRef.current === boardId) return;
+    previousBoardRef.current = boardId;
+    setFilters(filtersFromSearchParams(searchParams));
+    setActiveViewId(searchParams.get("view"));
+    setDefaultViewId(readDefaultView(boardId, identityId));
+    defaultAppliedRef.current = false;
+    urlViewAppliedRef.current = null;
+  }, [boardId, identityId, searchParams]);
+
+  // A view id in the URL applies its filters when the URL has none of its own.
+  useEffect(() => {
+    const viewParam = searchParams.get("view");
+    if (!viewParam || savedViews.isLoading || urlViewAppliedRef.current === viewParam) return;
+    urlViewAppliedRef.current = viewParam;
+    const view = savedViews.views.find((item) => item.id === viewParam);
+    if (view && !hasFilterParams(searchParams)) setFilters(view.filters);
+  }, [savedViews.views, savedViews.isLoading, searchParams]);
+
+  // The per-board default view only applies when the URL carries no state.
+  useEffect(() => {
+    if (defaultAppliedRef.current) return;
+    if (searchParams.get("view") || hasFilterParams(searchParams)) {
+      defaultAppliedRef.current = true;
+      return;
+    }
+    if (!defaultViewId) {
+      defaultAppliedRef.current = true;
+      return;
+    }
+    if (savedViews.isLoading) return;
+    const view = savedViews.views.find((item) => item.id === defaultViewId);
+    if (!view) return;
+    defaultAppliedRef.current = true;
+    setActiveViewId(view.id);
+    setFilters(view.filters);
+  }, [defaultViewId, savedViews.views, savedViews.isLoading, searchParams]);
 
   // Drop a stale selection when a view is deleted or refreshed away.
   useEffect(() => {
+    if (savedViews.isLoading) return;
     if (activeViewId && !savedViews.views.some((view) => view.id === activeViewId)) setActiveViewId(null);
-  }, [savedViews.views, activeViewId]);
+  }, [savedViews.views, savedViews.isLoading, activeViewId]);
+
+  // Forget a default that no longer exists once the account list has loaded.
+  useEffect(() => {
+    if (savedViews.isLoading || savedViews.source !== "api" || savedViews.isError) return;
+    if (defaultViewId && !savedViews.views.some((view) => view.id === defaultViewId)) {
+      setDefaultViewId(null);
+      writeDefaultView(boardId, identityId, null);
+    }
+  }, [savedViews.views, savedViews.isLoading, savedViews.source, savedViews.isError, defaultViewId, boardId, identityId]);
 
   const transitionMutation = useMutation({
     mutationFn: (input: TransitionInput) => transitionTask(input.taskId, input.transitionKey),
@@ -159,6 +254,49 @@ export default function BoardPage() {
       void queryClient.invalidateQueries({ queryKey: ["task-transitions", input.taskId] });
     },
   });
+
+  // Cancellation removes the card from active work, so the board snapshot is
+  // updated optimistically and rolled back if the server rejects the call.
+  const cancelMutation = useMutation({
+    mutationFn: (input: { taskId: string; reason: string }) => cancelTask(input.taskId, input.reason),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
+      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
+      if (previous) {
+        queryClient.setQueryData<BoardSnapshot>(snapshotKey(boardId), {
+          ...previous,
+          columns: previous.columns.map((column) => ({
+            ...column,
+            cards: column.cards.filter((card) => card.id !== input.taskId),
+          })),
+          total: Math.max(0, previous.total - 1),
+        });
+      }
+      return { previous };
+    },
+    onError: (error, input, context) => {
+      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
+      const reason = error instanceof ApiError ? error.message : "Could not cancel the card";
+      showToast("error", reason);
+      focusCard(input.taskId);
+    },
+    onSuccess: (task) => {
+      setCancelCard(null);
+      showToast("success", `Card #${task.number} cancelled`);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+    },
+  });
+
+  const cancelError =
+    cancelMutation.error instanceof ApiError
+      ? cancelMutation.error.message
+      : cancelMutation.error
+        ? "Could not cancel the card"
+        : null;
 
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -341,18 +479,24 @@ export default function BoardPage() {
   const changeFilters = (next: BoardFilters) => {
     setFilters(next);
     setActiveViewId(null);
+    writeUrl(next, null);
   };
 
-  const handleSelectView = (viewId: string | null) => {
-    setActiveViewId(viewId);
-    if (!viewId) return;
-    const view = savedViews.views.find((item) => item.id === viewId);
-    if (view) setFilters(view.filters);
+  const handleApplyView = (view: BoardViewOption) => {
+    if (activeViewId === view.id) {
+      // Clicking the applied view again detaches it but keeps the filters.
+      setActiveViewId(null);
+      writeUrl(filters, null);
+      return;
+    }
+    setActiveViewId(view.id);
+    setFilters(view.filters);
+    writeUrl(view.filters, view.id);
   };
 
-  const handleSaveView = async (name: string): Promise<boolean> => {
+  const handleSaveView = async (name: string, viewFilters: BoardFilters): Promise<boolean> => {
     try {
-      await savedViews.save({ name, filters });
+      await savedViews.save(name, viewFilters);
       showToast("success", `View "${name}" saved.`);
       return true;
     } catch (error) {
@@ -361,15 +505,64 @@ export default function BoardPage() {
     }
   };
 
-  const handleDeleteView = async (viewId: string) => {
+  const handleRenameView = async (viewId: string, name: string): Promise<boolean> => {
+    try {
+      await savedViews.rename(viewId, name);
+      showToast("success", `View renamed to "${name}".`);
+      return true;
+    } catch (error) {
+      showToast("error", error instanceof ApiError ? error.message : "Could not rename view");
+      return false;
+    }
+  };
+
+  const handleDeleteView = async (viewId: string): Promise<boolean> => {
     const view = savedViews.views.find((item) => item.id === viewId);
     try {
       await savedViews.remove(viewId);
-      if (activeViewId === viewId) setActiveViewId(null);
+      if (activeViewId === viewId) {
+        setActiveViewId(null);
+        writeUrl(filters, null);
+      }
+      if (defaultViewId === viewId) {
+        setDefaultViewId(null);
+        writeDefaultView(boardId, identityId, null);
+      }
       showToast("success", `View "${view?.name ?? "view"}" deleted.`);
+      return true;
     } catch (error) {
       showToast("error", error instanceof ApiError ? error.message : "Could not delete view");
+      return false;
     }
+  };
+
+  const handleSetSharing = async (viewId: string, sharing: string): Promise<boolean> => {
+    try {
+      await savedViews.setSharing(viewId, sharing);
+      showToast("success", sharing === "private" ? "View is private again." : "View shared with the workspace.");
+      return true;
+    } catch (error) {
+      showToast("error", error instanceof ApiError ? error.message : "Could not update sharing");
+      return false;
+    }
+  };
+
+  const handleSetDefault = (viewId: string | null) => {
+    setDefaultViewId(viewId);
+    writeDefaultView(boardId, identityId, viewId);
+    const view = savedViews.views.find((item) => item.id === viewId);
+    showToast(
+      "success",
+      viewId ? `"${view?.name ?? "View"}" opens by default on this board.` : "Default view cleared.",
+    );
+  };
+
+  const handleCopyLink = async (): Promise<boolean> => {
+    const url = new URL(window.location.href);
+    url.search = filtersToSearchParams(filters, activeViewId).toString();
+    const copied = await copyText(url.toString());
+    showToast(copied ? "success" : "error", copied ? "Link copied to clipboard." : "Could not copy the link.");
+    return copied;
   };
 
   const closeMoveMenu = () => {
@@ -390,7 +583,10 @@ export default function BoardPage() {
   };
 
   return (
-    <div className="flex h-full flex-col" aria-busy={transitionMutation.isPending}>
+    <div
+      className="flex h-full flex-col"
+      aria-busy={transitionMutation.isPending || cancelMutation.isPending}
+    >
       <p id="board-card-help" className="sr-only">
         Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
         columns.
@@ -409,13 +605,21 @@ export default function BoardPage() {
         tagOptions={tagOptions}
         panelOpen={filterPanelOpen}
         onTogglePanel={() => setFilterPanelOpen((open) => !open)}
-        savedViews={savedViews.views}
-        activeViewId={activeViewId}
-        onSelectView={handleSelectView}
-        onSaveView={handleSaveView}
-        onDeleteView={(viewId) => void handleDeleteView(viewId)}
-        viewsSource={savedViews.source}
-        viewsBusy={savedViews.saving || savedViews.removing}
+        viewsMenu={
+          <SavedViewsMenu
+            controller={savedViews}
+            filters={filters}
+            activeViewId={activeViewId}
+            defaultViewId={defaultViewId}
+            onApply={handleApplyView}
+            onSetDefault={handleSetDefault}
+            onSave={handleSaveView}
+            onRename={handleRenameView}
+            onDelete={handleDeleteView}
+            onSetSharing={handleSetSharing}
+            onCopyLink={handleCopyLink}
+          />
+        }
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -436,6 +640,18 @@ export default function BoardPage() {
       ) : filteredColumns.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState title="This board has no columns" description="Configure its columns in the Board Designer." />
+        </div>
+      ) : visibleCount === 0 && totalCount > 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <EmptyState
+            title="No cards match these filters"
+            description="Adjust the filters or clear them to see every card on this board."
+            action={
+              <Button variant="secondary" onClick={() => changeFilters(emptyFilters())}>
+                Clear filters
+              </Button>
+            }
+          />
         </div>
       ) : (
         <div className="min-h-0 flex-1">
@@ -463,6 +679,7 @@ export default function BoardPage() {
                         setDragOverColumn(null);
                       }}
                       onKeyboardMove={(cardItem, direction) => void handleKeyboardMove(cardItem, direction)}
+                      onCancel={(cardItem) => setCancelCard(cardItem)}
                     />
                   ))}
                 </BoardColumn>
@@ -479,6 +696,22 @@ export default function BoardPage() {
         pending={transitionMutation.isPending}
         onChoose={handleChooseMove}
         onClose={closeMoveMenu}
+      />
+
+      <CancelTaskDialog
+        open={cancelCard !== null}
+        cardLabel={cancelCard ? `#${cancelCard.number} ${cancelCard.title}` : undefined}
+        pending={cancelMutation.isPending}
+        error={cancelError}
+        onClose={() => {
+          if (!cancelMutation.isPending) {
+            setCancelCard(null);
+            cancelMutation.reset();
+          }
+        }}
+        onConfirm={(reason) => {
+          if (cancelCard) cancelMutation.mutate({ taskId: cancelCard.id, reason });
+        }}
       />
 
       <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />

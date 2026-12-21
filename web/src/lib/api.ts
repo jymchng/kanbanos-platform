@@ -256,6 +256,10 @@ export interface Task {
   created_at: string;
   updated_at: string;
   archived_at?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by?: string;
+  cancel_reason?: string;
+  cancelled_from_state?: string;
 }
 
 export interface Column {
@@ -283,6 +287,8 @@ export interface Card {
   fields?: Record<string, unknown>;
   position?: number;
   version: number;
+  cancelled_at?: string | null;
+  cancel_reason?: string;
 }
 
 export interface BoardDefinition {
@@ -609,8 +615,46 @@ export interface TaskComment {
   author_type: string;
   body: string;
   internal?: boolean;
+  mentions?: string[];
   created_at: string;
   updated_at: string;
+}
+
+export interface TaskHistoryEntry {
+  id?: string;
+  seq?: number;
+  tenant_id?: string;
+  task_id?: string;
+  workflow_key?: string;
+  workflow_version?: number;
+  transition_key?: string;
+  from_state?: string | null;
+  to_state?: string;
+  actor_id?: string;
+  actor_type?: string;
+  note?: string;
+  at: string;
+}
+
+/**
+ * Review verdicts and handoff notes are optional backend surfaces: the current
+ * API does not expose them, so the drawer renders them only when the endpoints
+ * answer. Fields stay optional so newer payload shapes do not break the UI.
+ */
+export interface TaskReview {
+  id: string;
+  verdict?: string;
+  reviewer_id?: string;
+  note?: string;
+  created_at?: string;
+}
+
+export interface TaskHandoff {
+  id: string;
+  from_id?: string;
+  to_id?: string;
+  note?: string;
+  created_at?: string;
 }
 
 export interface SearchHit {
@@ -737,6 +781,22 @@ export async function transitionTask(taskId: string, transitionKey: string, note
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
     body: { transition_key: transitionKey, note: note ?? "" },
+  });
+}
+
+/** Cancel a card with a mandatory reason (3-2000 characters). */
+export async function cancelTask(taskId: string, reason: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/cancel`, {
+    method: "POST",
+    body: { reason },
+  });
+}
+
+/** Undo a cancellation (or unarchive a plainly archived card). */
+export async function restoreTask(taskId: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/restore`, {
+    method: "POST",
+    body: {},
   });
 }
 
@@ -886,8 +946,23 @@ export async function listTaskComments(taskId: string): Promise<Page<TaskComment
   return list<TaskComment>(`/tasks/${taskId}/comments`);
 }
 
-export async function addTaskComment(taskId: string, body: string): Promise<TaskComment> {
-  return request<TaskComment>(`/tasks/${taskId}/comments`, { method: "POST", body: { body } });
+export async function listTaskHistory(taskId: string): Promise<Page<TaskHistoryEntry>> {
+  return list<TaskHistoryEntry>(`/tasks/${taskId}/history`);
+}
+
+export async function addTaskComment(
+  taskId: string,
+  body: string,
+  options: { internal?: boolean; mentions?: string[] } = {},
+): Promise<TaskComment> {
+  return request<TaskComment>(`/tasks/${taskId}/comments`, {
+    method: "POST",
+    body: { body, internal: options.internal, mentions: options.mentions },
+  });
+}
+
+export async function markNotificationRead(notificationId: string): Promise<{ read: boolean }> {
+  return request<{ read: boolean }>(`/notifications/${notificationId}/read`, { method: "POST" });
 }
 
 export interface Role {
@@ -947,6 +1022,18 @@ export async function listViews(boardId: string): Promise<Page<SavedView>> {
 
 export async function saveView(input: SaveViewInput): Promise<SavedView> {
   return request<SavedView>("/views", { method: "POST", body: input });
+}
+
+export interface UpdateViewInput {
+  name?: string;
+  view_type?: string;
+  config?: unknown;
+  sharing?: string;
+  shared_with?: string[];
+}
+
+export async function updateView(viewId: string, input: UpdateViewInput): Promise<SavedView> {
+  return request<SavedView>(`/views/${viewId}`, { method: "PUT", body: input });
 }
 
 export async function deleteView(viewId: string): Promise<void> {

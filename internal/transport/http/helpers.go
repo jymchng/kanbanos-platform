@@ -38,6 +38,18 @@ func auditEventFor(tenantID, action, resourceType, resourceID string) daudit.Eve
 	}
 }
 
+// auditEventWithAfter builds an audit event carrying a JSON "after" payload
+// (e.g. the cancellation reason) without leaking it into the URL or logs.
+func auditEventWithAfter(tenantID, action, resourceType, resourceID string, after map[string]any) daudit.Event {
+	evt := auditEventFor(tenantID, action, resourceType, resourceID)
+	if after != nil {
+		if b, err := json.Marshal(after); err == nil {
+			evt.After = b
+		}
+	}
+	return evt
+}
+
 func identityFrom(r *http.Request) (appctx.IdentityContext, bool) {
 	return appctx.IdentityFrom(r.Context())
 }

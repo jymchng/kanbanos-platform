@@ -23,6 +23,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
 func main() {
@@ -39,6 +40,22 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
+
+	// Observability: per-process metrics on METRICS_ADDR (compose gives the
+	// worker its own network namespace) and optional OTLP tracing.
+	metrics := observability.NewMetrics()
+	metrics.SetDBPoolCollector(func() observability.DBPoolStats { return store.PoolStat() })
+	tracer := observability.TracerFromEnv("kanbanos-worker")
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tracer.Shutdown(shutdownCtx)
+	}()
+	go func() {
+		if err := metrics.Serve(ctx, envOr("METRICS_ADDR", ":9090")); err != nil && ctx.Err() == nil {
+			logger.Error("metrics server failed", "error", err)
+		}
+	}()
 
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
@@ -63,31 +80,57 @@ func main() {
 			logger.Info("worker stopping")
 			return
 		case <-dueTicker.C:
-			runDueDateScan(ctx, store, notificationSvc, logger)
+			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
+			runDueDateScan(scanCtx, store, notificationSvc, logger)
+			scanSpan.End()
+			metrics.IncDueScan()
+			if backlog, err := store.OutboxBacklog(ctx); err == nil {
+				metrics.SetOutboxBacklog(backlog)
+			}
 		case <-webhookTicker.C:
 			drainWebhooks(ctx, notificationSvc, logger)
 		default:
+			consumeStart := time.Now()
 			err := store.ConsumeBatch(ctx, 50, func(events []devent.Event) error {
+				batchStart := time.Now()
+				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
+					observability.Int("outbox.batch_size", int64(len(events))))
+				defer batchSpan.End()
 				for _, evt := range events {
+					evtCtx, evtSpan := tracer.Start(batchCtx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
+						observability.String("event.id", evt.ID),
+						observability.String("event.type", evt.Type),
+						observability.String("event.aggregate_type", evt.AggregateType),
+						observability.String("event.aggregate_id", evt.AggregateID),
+						observability.String("tenant.id", evt.TenantID))
+					if evt.WorkspaceID != nil {
+						evtSpan.SetAttribute("workspace.id", *evt.WorkspaceID)
+					}
 					// Automation engine (PRD 22).
-					if err := automationSvc.HandleEvent(ctx, evt); err != nil {
+					if err := automationSvc.HandleEvent(evtCtx, evt); err != nil {
 						logger.Error("automation handling failed", "event", evt.Type, "error", err)
+						evtSpan.RecordError(err)
 					}
 					// Notification routing (PRD 23).
 					var payload map[string]any
 					_ = json.Unmarshal(evt.Payload, &payload)
-					if err := notificationSvc.DispatchEvent(ctx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
+					if err := notificationSvc.DispatchEvent(evtCtx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
 						logger.Error("notification dispatch failed", "event", evt.Type, "error", err)
+						evtSpan.RecordError(err)
 					}
 					// Webhook fan-out (KOS-IMP-19): enqueue delivery records
 					// in the same outbox transaction, drain them outside it.
-					if err := notificationSvc.EnqueueWebhookEvent(ctx, evt); err != nil {
+					if err := notificationSvc.EnqueueWebhookEvent(evtCtx, evt); err != nil {
 						logger.Error("webhook enqueue failed", "event", evt.Type, "error", err)
+						evtSpan.RecordError(err)
 					}
+					evtSpan.End()
 				}
+				metrics.ObserveOutboxBatch("ok", len(events), time.Since(batchStart))
 				return nil
 			})
 			if err != nil && ctx.Err() == nil {
+				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
 				logger.Error("consume batch failed", "error", err)
 				time.Sleep(pollInterval)
 			}

@@ -124,13 +124,21 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot
-GET|POST /views                     DELETE /views/{id}
+GET|POST /views                     PUT|DELETE /views/{id}
 ```
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
 collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
 allowed_views, card_fields}`.
+
+Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
+view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
+takes `board_id` and returns the caller's views plus views shared with
+`workspace`/`tenant`. `POST /views` creates one (owner = caller). `PUT
+/views/{id}` is a partial update (`name`, `view_type`, `config`, `sharing`,
+`shared_with`) allowed only for the owner. `DELETE /views/{id}` removes it,
+also owner-only.
 
 Snapshot:
 
@@ -168,6 +176,8 @@ POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
 POST /tasks/{id}/transitions    {transition_key, note}
+POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
+POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
 GET|POST /tasks/{id}/attachments       (metadata only)
@@ -187,6 +197,10 @@ updated_at, archived_at}`.
 
 `comment_stats` is computed on every task read so clients can badge
 unresolved discussions without a second request.
+
+Cancelled cards additionally carry `cancelled_at`, `cancelled_by`,
+`cancel_reason` and `cancelled_from_state`; see
+[cancellation](cancellation.md).
 
 **Optimistic concurrency**: every `PUT` must pass the `version` you read as
 `expected_version`; stale writes fail:

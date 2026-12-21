@@ -14,7 +14,7 @@ export interface TabsProps {
 
 export function Tabs({ items, value, onChange, className }: TabsProps) {
   return (
-    <div className={cn("flex gap-1 border-b border-slate-800", className)} role="tablist">
+    <div className={cn("flex gap-1 overflow-x-auto border-b border-slate-800", className)} role="tablist">
       {items.map((item) => {
         const active = item.key === value;
         return (
@@ -25,10 +25,10 @@ export function Tabs({ items, value, onChange, className }: TabsProps) {
             aria-selected={active}
             onClick={() => onChange(item.key)}
             className={cn(
-              "-mb-px rounded-t-md border-b-2 px-3 py-2 text-sm transition-colors",
+              "-mb-px whitespace-nowrap rounded-t border border-transparent px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-label transition-colors",
               active
-                ? "border-indigo-500 text-indigo-300"
-                : "border-transparent text-slate-400 hover:text-slate-200",
+                ? "border-slate-800 border-b-slate-900 bg-slate-900 text-indigo-600"
+                : "text-slate-500 hover:bg-slate-900/60 hover:text-slate-200",
             )}
           >
             {item.label}

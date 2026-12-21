@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
@@ -17,7 +17,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
-import { Spinner } from "@/components/ui/Spinner";
+import { Skeleton } from "@/components/ui/Skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/Table";
 
 function formatDate(iso?: string | null): string {
@@ -49,13 +49,29 @@ export default function TaskListPage() {
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
   const terms = useTerminology();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const deepLinkedTaskId = searchParams.get("task");
 
   const [typeFilter, setTypeFilter] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
+
+  // Deep links from notifications open the drawer for ?task=<id>.
+  useEffect(() => {
+    if (deepLinkedTaskId) setDrawerTaskId(deepLinkedTaskId);
+  }, [deepLinkedTaskId]);
+
+  const closeDrawer = () => {
+    setDrawerTaskId(null);
+    if (deepLinkedTaskId) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("task");
+      setSearchParams(next, { replace: true });
+    }
+  };
 
   const tasksQuery = useQuery({
     queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, search],
@@ -97,21 +113,22 @@ export default function TaskListPage() {
   const openDrawer = (task: Task) => setDrawerTaskId(task.id);
 
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-6">
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-base font-semibold text-slate-100">{terms.task}s</h1>
+    <div className="mx-auto max-w-6xl space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
+        <h1 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">{terms.task}s</h1>
         <Badge variant="slate">{tasksQuery.data?.total ?? 0}</Badge>
-        <div className="ml-auto flex flex-wrap items-center gap-2">
+        <div className="ml-auto grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
             placeholder="Search tasks..."
-            className="w-52"
+            aria-label="Search tasks"
+            className="col-span-2 w-full sm:w-52"
           />
           <Select
             value={typeFilter}
             onChange={(event) => setTypeFilter(event.target.value)}
-            className="w-36"
+            className="w-full sm:w-36"
             aria-label="Filter by type"
           >
             <option value="">All types</option>
@@ -124,7 +141,7 @@ export default function TaskListPage() {
           <Select
             value={stateFilter}
             onChange={(event) => setStateFilter(event.target.value)}
-            className="w-36"
+            className="w-full sm:w-36"
             aria-label="Filter by state"
           >
             <option value="">All states</option>
@@ -137,7 +154,7 @@ export default function TaskListPage() {
           <Select
             value={priorityFilter}
             onChange={(event) => setPriorityFilter(event.target.value)}
-            className="w-32"
+            className="w-full sm:w-32"
             aria-label="Filter by priority"
           >
             <option value="">All priorities</option>
@@ -147,13 +164,17 @@ export default function TaskListPage() {
               </option>
             ))}
           </Select>
-          <Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>
+          <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
+            New {terms.task}
+          </Button>
         </div>
       </div>
 
       {tasksQuery.isLoading ? (
-        <div className="flex justify-center py-10">
-          <Spinner />
+        <div className="space-y-2">
+          {Array.from({ length: 6 }).map((_, index) => (
+            <Skeleton key={index} className="h-10 w-full" />
+          ))}
         </div>
       ) : tasksQuery.isError ? (
         <EmptyState
@@ -200,12 +221,17 @@ export default function TaskListPage() {
                 </TableCell>
                 <TableCell>
                   <Badge variant={stateVariant(task.state_key)}>{task.state_key}</Badge>
+                  {task.cancelled_at ? (
+                    <Badge variant="red" className="ml-1" title={task.cancel_reason}>
+                      cancelled
+                    </Badge>
+                  ) : null}
                 </TableCell>
                 <TableCell>
                   {task.priority ? (
                     <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge>
                   ) : (
-                    <span className="text-xs text-slate-600">-</span>
+                    <span className="text-xs text-slate-400">-</span>
                   )}
                 </TableCell>
                 <TableCell>
@@ -220,7 +246,7 @@ export default function TaskListPage() {
                       </span>
                     ))}
                     {(task.assignee_ids ?? []).length === 0 ? (
-                      <span className="text-xs text-slate-600">Unassigned</span>
+                      <span className="text-xs text-slate-400">Unassigned</span>
                     ) : null}
                   </div>
                 </TableCell>
@@ -234,12 +260,12 @@ export default function TaskListPage() {
       )}
 
       {boardsQuery.isSuccess && (boardsQuery.data?.length ?? 0) === 0 ? (
-        <p className="text-xs text-slate-600">
+        <p className="text-xs text-slate-400">
           No boards configured in this workspace; tasks are not placed on a board yet.
         </p>
       ) : null}
 
-      <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
+      <TaskDrawer taskId={drawerTaskId} onClose={closeDrawer} />
       <CreateTaskDialog open={createOpen} onClose={() => setCreateOpen(false)} workspaceId={workspaceId} />
     </div>
   );

@@ -22,12 +22,17 @@ import (
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/websocket"
 )
 
 // Config carries transport settings.
 type Config struct {
 	AuthSecret string
+	// Metrics and Tracer are optional observability hooks; nil disables
+	// instrumentation without changing behavior.
+	Metrics *observability.Metrics
+	Tracer  *observability.Tracer
 }
 
 // Server is the REST transport adapter. It holds application services
@@ -170,6 +175,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /boards/{id}/snapshot", s.handleBoardSnapshot)
 	api.HandleFunc("GET /views", s.handleListViews)
 	api.HandleFunc("POST /views", s.handleSaveView)
+	api.HandleFunc("PUT /views/{id}", s.handleUpdateView)
 	api.HandleFunc("DELETE /views/{id}", s.handleDeleteView)
 
 	// Workflows.
@@ -187,6 +193,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /tasks/{id}", s.handleUpdateTask)
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
 	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
+	api.HandleFunc("POST /tasks/{id}/cancel", s.handleCancelTask)
+	api.HandleFunc("POST /tasks/{id}/restore", s.handleRestoreTask)
 	api.HandleFunc("GET /tasks/{id}/comments", s.handleListComments)
 	api.HandleFunc("POST /tasks/{id}/comments", s.handleAddComment)
 	// --- Threaded comments (KOS-IMP-06) ---
@@ -302,6 +310,14 @@ func (s *Server) Handler() http.Handler {
 	// Wrap: request id -> recover -> log -> cors -> auth.
 	handler := requestIDMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
 		corsMiddleware(s.authMiddleware(mux)))))
+	// Observability wraps the whole chain: the span covers auth, routing and
+	// the handler; the metrics recorder sits just inside it.
+	if s.config.Metrics != nil {
+		handler = s.config.Metrics.Middleware(handler)
+	}
+	if s.config.Tracer != nil {
+		handler = s.config.Tracer.Middleware(handler)
+	}
 	return handler
 }
 

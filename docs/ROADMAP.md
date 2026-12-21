@@ -38,6 +38,9 @@ The initial implementation covers:
   notifications, due-date scan, audit.
 - **MCP** -- 34 tools, resources under `platform://`, 6 prompts, stdio and
   Streamable HTTP transports, per-invocation audit.
+- **Observability** -- Prometheus `/metrics` (HTTP, MCP, outbox/worker, pgx
+  pool, Go runtime) and OTLP/HTTP tracing with W3C propagation, both
+  no-ops when unconfigured.
 - **Web app** -- React 18 + TypeScript SPA under `web/` with the core views
   listed in COVERAGE row 21.
 - **Documentation** -- README, AGENTS.md, architecture/API/MCP/development/
@@ -56,7 +59,6 @@ These are the Partial/Scaffolded areas documented in
 | Notifications (23) | Implemented (email pending) | In-app + webhook delivery; the email channel is modeled, never dispatched. |
 | Events/integrations (24) | Implemented | Outbox, WebSocket hub and webhook fan-out with durable delivery records. |
 | Views/search (26) | Partial | Calendar and saved-view UIs are not wired; the APIs exist. |
-| Metrics/tracing (30) | Partial | `METRICS_ADDR`/`OTEL_EXPORTER_OTLP_ENDPOINT` reserved; JSON logs only. |
 | Performance (33) | Partial | Pooling and indexes exist; no benchmarks or load harness. |
 | MCP rate limiting (29) | Not wired | `rate_limited` error class is reserved; no per-identity limiter. |
 | Terminology/localization (3) | Partial | Map stored and served; no locale plumbing beyond that. |
@@ -76,8 +78,8 @@ and each would need design review before implementation.
   usability and safer provisioning.
 - **Attachment storage driver.** Wire the reserved local/S3 settings so
   attachments become real files, with quotas and access checks.
-- **Metrics and tracing.** Implement the reserved `METRICS_ADDR` and OTLP
-  settings; until then operators rely on logs, audit tables and outbox lag.
+- **Observability extensions.** The metrics and tracing endpoints are
+  delivered; dashboards, alert rules and a ratio sampler remain follow-ups.
 - **MCP rate limiting.** A per-identity limiter using the existing
   `rate_limited` error class.
 - **UI completions.** Calendar and saved-view rendering for the APIs that

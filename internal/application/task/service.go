@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
 	devent "github.com/kanbanos/platform/internal/domain/event"
@@ -578,6 +579,219 @@ func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note strin
 	return s.Transition(ctx, tenantID, taskID, TransitionInput{TransitionKey: key, Note: note})
 }
 
+// Cancellation bounds, in characters of the trimmed reason.
+const (
+	MinCancelReasonLength = 3
+	MaxCancelReasonLength = 2000
+)
+
+// CancelInput carries the mandatory reason for cancelling a card.
+type CancelInput struct {
+	Reason string `json:"reason"`
+}
+
+// Cancel performs a first-class card cancellation: it validates the
+// mandatory reason, authorizes through the policy service, rejects cards
+// that are already finished, persists the reason/actor/timestamp, records a
+// system comment and a domain event, and (when the workflow defines a
+// terminal "cancelled" state) moves the card there. Without such a state the
+// card is archived, which keeps older workflows working. Everything after
+// authorization runs in one transaction.
+func (s *Service) Cancel(ctx context.Context, tenantID, taskID string, in CancelInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if n := utf8.RuneCountInString(reason); n < MinCancelReasonLength || n > MaxCancelReasonLength {
+		return nil, apperrors.Validation("reason must be %d-%d characters (got %d)", MinCancelReasonLength, MaxCancelReasonLength, n)
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	// Cancelling removes a card from active work exactly like archiving, so
+	// it reuses the archive permission from the existing policy vocabulary.
+	if err := s.require(ctx, dpolicy.ActionArchive, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if t.IsCancelled() {
+		return nil, apperrors.Conflict("task is already cancelled")
+	}
+	if t.ArchivedAt != nil {
+		return nil, apperrors.Conflict("task is archived; restore it before cancelling")
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	if st := findWorkflowState(wf, t.StateKey); st != nil {
+		if st.Category == dworkflow.CategoryCancelled {
+			return nil, apperrors.Conflict("task is already in cancelled state %q", t.StateKey)
+		}
+		if st.Category == dworkflow.CategoryDone || st.IsTerminal {
+			return nil, apperrors.Conflict("task is completed (state %q) and cannot be cancelled", t.StateKey)
+		}
+	}
+	fromState := t.StateKey
+	target := terminalCancelledState(wf)
+	transitionKey := ""
+	if target != nil {
+		t.StateKey = target.Key
+		transitionKey = transitionKeyTo(wf, fromState, target.Key)
+		if transitionKey == "" {
+			transitionKey = "cancel"
+		}
+	}
+	now := clock.Now()
+	t.CancelledAt = &now
+	t.CancelledBy = idn.ID
+	t.CancelReason = reason
+	t.CancelledFromState = fromState
+	t.Version++
+	t.UpdatedAt = now
+
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.Update(tx, t, t.Version-1); err != nil {
+			return err
+		}
+		if target != nil {
+			if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, fromState, target.Key, transitionKey,
+				string(idn.Type), idn.ID, "Cancelled: "+reason); err != nil {
+				return err
+			}
+		} else {
+			// Backward-compatible fallback: no terminal cancelled state in
+			// the workflow, so archive the card and keep the metadata.
+			if err := s.repo.Archive(tx, tenantID, taskID, now); err != nil {
+				return err
+			}
+			t.ArchivedAt = &now
+		}
+		c := &dtask.Comment{
+			ID:         id.NewID(),
+			TenantID:   tenantID,
+			TaskID:     taskID,
+			AuthorID:   "system",
+			AuthorType: "system",
+			Body:       "Card cancelled.\n\nReason: " + reason,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
+		if err := s.repo.AddComment(tx, c); err != nil {
+			return err
+		}
+		if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID}))); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskCancelled, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"reason": reason, "from_state": fromState, "to_state": t.StateKey,
+				"archived": target == nil,
+			})))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// Restore undoes a cancellation (clearing metadata and returning the card to
+// the state it was cancelled from when the workflow had a cancelled state),
+// or unarchives a plainly archived card. Requires the restore permission.
+func (s *Service) Restore(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionRestore, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if !t.IsCancelled() && t.ArchivedAt == nil {
+		return nil, apperrors.Conflict("task is not cancelled or archived")
+	}
+	fromState := t.StateKey
+	restoreState := ""
+	if t.IsCancelled() {
+		restoreState = t.CancelledFromState
+	}
+	var wf *dworkflow.Definition
+	if restoreState != "" && restoreState != fromState {
+		wf, err = s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+		if err != nil {
+			return nil, err
+		}
+	}
+	now := clock.Now()
+	t.CancelledAt = nil
+	t.CancelledBy = ""
+	t.CancelReason = ""
+	t.CancelledFromState = ""
+	t.Version++
+	t.UpdatedAt = now
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if wf != nil {
+			if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, fromState, restoreState, "restore",
+				string(idn.Type), idn.ID, "Cancellation reverted"); err != nil {
+				return err
+			}
+			t.StateKey = restoreState
+		}
+		if t.ArchivedAt != nil {
+			if err := s.repo.Restore(tx, tenantID, taskID); err != nil {
+				return err
+			}
+			t.ArchivedAt = nil
+		}
+		if err := s.repo.Update(tx, t, t.Version-1); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskRestored, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"from_state": fromState, "to_state": t.StateKey})))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// findWorkflowState returns the state with the given key, or nil.
+func findWorkflowState(wf *dworkflow.Definition, key string) *dworkflow.State {
+	for i := range wf.Document.States {
+		if wf.Document.States[i].Key == key {
+			return &wf.Document.States[i]
+		}
+	}
+	return nil
+}
+
+// terminalCancelledState returns the first terminal state whose category is
+// "cancelled", or nil when the workflow has no such state.
+func terminalCancelledState(wf *dworkflow.Definition) *dworkflow.State {
+	for i := range wf.Document.States {
+		st := &wf.Document.States[i]
+		if st.Category == dworkflow.CategoryCancelled && st.IsTerminal {
+			return st
+		}
+	}
+	return nil
+}
+
+// transitionKeyTo finds a configured transition between two states.
+func transitionKeyTo(wf *dworkflow.Definition, from, to string) string {
+	for _, tr := range wf.Document.Transitions {
+		if tr.FromKey == from && tr.ToKey == to {
+			return tr.Key
+		}
+	}
+	return ""
+}
+
 // Comments, relationships, attachments.
 
 // CommentInput creates a comment or a reply. ParentCommentID is optional:
@@ -1033,10 +1247,6 @@ func (s *Service) CountByStates(ctx context.Context, tenantID, boardID string, s
 
 func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
 	return s.repo.Archive(ctx, tenantID, taskID, clock.Now())
-}
-
-func (s *Service) Restore(ctx context.Context, tenantID, taskID string) error {
-	return s.repo.Restore(ctx, tenantID, taskID)
 }
 
 func taskResource(t *dtask.Task) dpolicy.Resource {
