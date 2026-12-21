@@ -16,19 +16,46 @@ Protocol: JSON-RPC 2.0, `protocolVersion 2024-11-05`, server
 
 | Capability | Supported | Notes |
 |------------|-----------|-------|
-| `tools` | yes | 34 tools, `listChanged: false` |
-| `resources` | yes (read) | URIs under `platform://...`, `subscribe: false`, `listChanged: false` |
-| `prompts` | yes | 6 prompts, `listChanged: false` |
-| Server-initiated notifications | **not implemented** | the server never pushes notifications; GET/SSE is rejected with metadata (see honest note in [COVERAGE 19](../COVERAGE.md)) |
+| `tools` | yes | 34 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
+| `resources` | yes (read) | URIs under `platform://...`, `subscribe: false`, `listChanged: true` |
+| `prompts` | yes | 6 prompts, `listChanged: true` |
+| `logging` | yes | `logging/setLevel` sets the floor; messages arrive as `notifications/message` |
+| Server-initiated notifications | yes | list-changed, progress and logging over stdio and the HTTP SSE stream |
 
-Methods: `initialize`, `notifications/initialized`, `ping`, `tools/list`,
-`tools/call`, `resources/list`, `resources/templates/list`,
+Methods: `initialize`, `notifications/initialized`, `ping`, `logging/setLevel`,
+`tools/list`, `tools/call`, `resources/list`, `resources/templates/list`,
 `resources/read`, `prompts/list`, `prompts/get`. Batch request arrays are
 accepted on HTTP POST. Tool results return both `content` (text) and
 `structuredContent` (JSON).
 
-`initialize` returns a `sessionId` and server instructions telling agents to
-discover identity, hierarchy, boards, and tasks via tools.
+`initialize` negotiates capabilities (tools/resources/prompts list-changed and
+logging are advertised; the client's capabilities are recorded), returns a
+`sessionId` and server instructions telling agents to discover identity,
+hierarchy, boards, and tasks via tools. Streamable HTTP also returns the
+session as the `Mcp-Session-Id` header.
+
+## Server-initiated notifications (push)
+
+The server can push JSON-RPC notifications to a connected client instead of
+waiting for the next request:
+
+| Notification | When |
+|--------------|------|
+| `notifications/tools/list_changed` | the tool catalogue changed (`Server.NotifyToolsListChanged`) |
+| `notifications/resources/list_changed` | the resource catalogue changed |
+| `notifications/prompts/list_changed` | the prompt catalogue changed |
+| `notifications/progress` | a tool call supplied `_meta.progressToken`; tools report via `ReportProgress(ctx, ...)` |
+| `notifications/message` | `Server.Log(ctx, level, data)` or a tool failure, filtered by `logging/setLevel` |
+
+Delivery is safe under load: each session has a bounded queue that coalesces
+list-changed duplicates (a burst becomes one message), preserves
+progress/log ordering, and drops instead of blocking when a client is slow.
+Notifications are only sent after `notifications/initialized`, and progress
+only when the client supplied a token. On stdio, notifications and responses
+share one mutex-guarded encoder so frames never interleave. On Streamable
+HTTP they are delivered on the `GET /mcp` SSE stream (`Accept:
+text/event-stream` with `Mcp-Session-Id`); without an open stream they stay
+queued (bounded) until one connects.
 
 ## Tool catalogue (34 tools, capability groups)
 
@@ -71,16 +98,17 @@ Prompts: [prompts.md](prompts.md).
   Desktop). Authenticates once at startup with `KANBANOS_TOKEN`; logs go to
   stderr, JSON-RPC on stdout. Setup: [setup.md](setup.md).
 - **Streamable HTTP**: POST `/mcp` with bearer auth on `MCP_HTTP_ADDR`
-  (default `:8081`), enabled with `MCP_HTTP_ENABLED=true`. GET/SSE returns
-  405 with guidance; DELETE closes a session.
+  (default `:8081`), enabled with `MCP_HTTP_ENABLED=true`. `GET /mcp` with
+  `Accept: text/event-stream` and `Mcp-Session-Id` opens the notification
+  stream; DELETE closes a session.
 
 Session auth details: [authentication.md](authentication.md).
 Worked agent workflows (matching the smoke test): [examples.md](examples.md).
 
 ## What MCP does not do today
 
-- No push notifications to clients (no SSE channel; clients poll or
-  re-invoke).
+- No resource subscriptions (`resources/subscribe` is not implemented;
+  list-changed and progress/log push are).
 - No write tools for configuration/administration (tools are work-oriented:
   tasks, boards, hierarchy reads, agent operations); configuration management
   stays on REST.

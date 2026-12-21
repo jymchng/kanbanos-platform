@@ -320,13 +320,38 @@ func (r *NotificationRepo) ListRules(ctx context.Context, tenantID, ownerID stri
 	return out, rows.Err()
 }
 
-func (r *NotificationRepo) UpsertWebhook(ctx context.Context, w *dnotification.WebhookEndpoint) error {
+func (r *NotificationRepo) CreateWebhook(ctx context.Context, w *dnotification.WebhookEndpoint) error {
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
-		INSERT INTO webhook_endpoints (id, tenant_id, url, secret_hash, events, active, created_at, updated_at)
-		VALUES ($1,$2,$3,'',$4,$5,$6,$7)`,
-		w.ID, w.TenantID, w.URL, jsonArray(mustJSON(w.Events)), w.Active, w.CreatedAt, w.UpdatedAt)
-	return wrapQuery(err, "upsert webhook")
+		INSERT INTO webhook_endpoints (id, tenant_id, url, secret, secret_hash, events, active, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		w.ID, w.TenantID, w.URL, w.Secret, sha256Hex(w.Secret), jsonArray(mustJSON(w.Events)), w.Active, w.CreatedAt, w.UpdatedAt)
+	return wrapQuery(err, "create webhook")
+}
+
+func (r *NotificationRepo) GetWebhook(ctx context.Context, tenantID, webhookID string) (*dnotification.WebhookEndpoint, error) {
+	row := r.store.db(ctx).QueryRow(ctx, `
+		SELECT id, tenant_id, url, secret, events, active, created_at, updated_at
+		FROM webhook_endpoints WHERE tenant_id=$1 AND id=$2`, tenantID, webhookID)
+	var w dnotification.WebhookEndpoint
+	var events []byte
+	if err := row.Scan(&w.ID, &w.TenantID, &w.URL, &w.Secret, &events, &w.Active, &w.CreatedAt, &w.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "webhook")
+	}
+	w.Events = scanStrings(events)
+	return &w, nil
+}
+
+func (r *NotificationRepo) UpdateWebhook(ctx context.Context, w *dnotification.WebhookEndpoint) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+		UPDATE webhook_endpoints SET url=$3, events=$4, active=$5, updated_at=$6
+		WHERE tenant_id=$1 AND id=$2`,
+		w.TenantID, w.ID, w.URL, jsonArray(mustJSON(w.Events)), w.Active, w.UpdatedAt)
+	if ct.RowsAffected() == 0 {
+		return errNotFound("webhook")
+	}
+	return wrapQuery(err, "update webhook")
 }
 
 func (r *NotificationRepo) DeleteWebhook(ctx context.Context, tenantID, webhookID string) error {
