@@ -919,6 +919,40 @@ export async function getBoard(boardId: string): Promise<BoardDefinition> {
   return request<BoardDefinition>(`/boards/${boardId}`);
 }
 
+export interface SavedView {
+  id: string;
+  tenant_id: string;
+  board_id?: string | null;
+  owner_id: string;
+  name: string;
+  view_type: string;
+  config?: unknown;
+  sharing?: string;
+  shared_with?: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SaveViewInput {
+  board_id: string;
+  name: string;
+  view_type?: string;
+  config?: unknown;
+  sharing?: string;
+}
+
+export async function listViews(boardId: string): Promise<Page<SavedView>> {
+  return list<SavedView>("/views", { query: { board_id: boardId } });
+}
+
+export async function saveView(input: SaveViewInput): Promise<SavedView> {
+  return request<SavedView>("/views", { method: "POST", body: input });
+}
+
+export async function deleteView(viewId: string): Promise<void> {
+  await request<unknown>(`/views/${viewId}`, { method: "DELETE" });
+}
+
 export interface AutomationRun {
   id: string;
   tenant_id: string;
