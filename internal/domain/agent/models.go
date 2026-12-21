@@ -19,6 +19,42 @@ const (
 	StatusOffline   Status = "offline"
 )
 
+// Valid reports whether the status is a known agent status.
+func (s Status) Valid() bool {
+	switch s {
+	case StatusAvailable, StatusBusy, StatusDisabled, StatusOffline:
+		return true
+	}
+	return false
+}
+
+// Presence is the last-seen heartbeat of an agent identity. ActiveTaskCount
+// mirrors the agent profile counter unless the heartbeat overrides it.
+type Presence struct {
+	AgentID         string          `json:"agent_id"`
+	TenantID        string          `json:"tenant_id"`
+	AgentName       string          `json:"agent_name,omitempty"`
+	Username        string          `json:"username,omitempty"`
+	Status          Status          `json:"status"`
+	ActiveTaskCount int             `json:"active_task_count"`
+	TaskIDs         []string        `json:"task_ids"`
+	Metadata        json.RawMessage `json:"metadata,omitempty"`
+	LastSeenAt      time.Time       `json:"last_seen_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+// PresenceEvent is one append-only heartbeat record, used by activity feeds.
+type PresenceEvent struct {
+	ID              string    `json:"id"`
+	TenantID        string    `json:"tenant_id"`
+	AgentID         string    `json:"agent_id"`
+	Status          Status    `json:"status"`
+	ActiveTaskCount int       `json:"active_task_count"`
+	TaskIDs         []string  `json:"task_ids"`
+	BoardIDs        []string  `json:"board_ids"`
+	At              time.Time `json:"at"`
+}
+
 // Profile carries agent-specific attributes bound to an identity of type
 // "agent" (package identity).
 type Profile struct {

@@ -309,38 +309,88 @@ func (r *TaskRepo) DeleteRelationship(ctx context.Context, tenantID, relID strin
 	return wrapQuery(err, "delete task relationship")
 }
 
+const commentCols = `id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions,
+        resolved_at, resolved_by, resolution_note, created_at, updated_at`
+
+func scanComment(row pgxRow) (*dtask.Comment, error) {
+	var c dtask.Comment
+	var parentID *string
+	var mentions []byte
+	if err := row.Scan(&c.ID, &c.TenantID, &c.TaskID, &parentID, &c.AuthorID, &c.AuthorType, &c.Body,
+		&c.Internal, &mentions, &c.ResolvedAt, &c.ResolvedBy, &c.ResolutionNote,
+		&c.CreatedAt, &c.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "comment row")
+	}
+	c.ParentID = parentID
+	c.Mentions = scanStrings(mentions)
+	return &c, nil
+}
+
 func (r *TaskRepo) AddComment(ctx context.Context, c *dtask.Comment) error {
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
-                INSERT INTO task_comments (id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions, created_at, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+                INSERT INTO task_comments (id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions,
+                        resolved_at, resolved_by, resolution_note, created_at, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		c.ID, c.TenantID, c.TaskID, interfaceOrNil(c.ParentID), c.AuthorID, c.AuthorType, c.Body, c.Internal,
-		jsonArray(mustJSON(c.Mentions)), c.CreatedAt, c.UpdatedAt)
+		jsonArray(mustJSON(c.Mentions)), timePtr(c.ResolvedAt), c.ResolvedBy, c.ResolutionNote, c.CreatedAt, c.UpdatedAt)
 	return wrapQuery(err, "add comment")
+}
+
+func (r *TaskRepo) GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error) {
+	c, err := scanComment(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+commentCols+` FROM task_comments WHERE tenant_id=$1 AND task_id=$2 AND id=$3`,
+		tenantID, taskID, commentID))
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 func (r *TaskRepo) ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
-                SELECT id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions, created_at, updated_at
-                FROM task_comments WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC`, tenantID, taskID)
+                SELECT `+commentCols+`
+                FROM task_comments WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC, id ASC`, tenantID, taskID)
 	if err != nil {
 		return nil, wrapQuery(err, "list comments")
 	}
 	defer rows.Close()
 	out := []dtask.Comment{}
 	for rows.Next() {
-		var c dtask.Comment
-		var parentID *string
-		var mentions []byte
-		if err := rows.Scan(&c.ID, &c.TenantID, &c.TaskID, &parentID, &c.AuthorID, &c.AuthorType, &c.Body,
-			&c.Internal, &mentions, &c.CreatedAt, &c.UpdatedAt); err != nil {
-			return nil, wrapQuery(err, "comment row")
+		c, err := scanComment(rows)
+		if err != nil {
+			return nil, err
 		}
-		c.ParentID = parentID
-		c.Mentions = scanStrings(mentions)
-		out = append(out, c)
+		out = append(out, *c)
 	}
 	return out, rows.Err()
+}
+
+func (r *TaskRepo) UpdateCommentResolution(ctx context.Context, c *dtask.Comment) error {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+                UPDATE task_comments SET resolved_at=$4, resolved_by=$5, resolution_note=$6, updated_at=$7
+                WHERE tenant_id=$1 AND task_id=$2 AND id=$3`,
+		c.TenantID, c.TaskID, c.ID, timePtr(c.ResolvedAt), c.ResolvedBy, c.ResolutionNote, c.UpdatedAt)
+	if err != nil {
+		return wrapQuery(err, "update comment resolution")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("comment")
+	}
+	return nil
+}
+
+func (r *TaskRepo) CountComments(ctx context.Context, tenantID, taskID string) (dtask.CommentStats, error) {
+	var s dtask.CommentStats
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT count(*),
+                       count(*) FILTER (WHERE resolved_at IS NOT NULL),
+                       count(*) FILTER (WHERE resolved_at IS NULL),
+                       count(*) FILTER (WHERE parent_id IS NOT NULL)
+                FROM task_comments WHERE tenant_id=$1 AND task_id=$2`, tenantID, taskID).
+		Scan(&s.Total, &s.Resolved, &s.Unresolved, &s.Replies)
+	return s, wrapQuery(err, "count comments")
 }
 
 func (r *TaskRepo) AddAttachment(ctx context.Context, a *dtask.Attachment) error {

@@ -83,6 +83,7 @@ type Task struct {
 	ActualMinutes   *int            `json:"actual_minutes,omitempty"`
 	Attributes      json.RawMessage `json:"attributes,omitempty"`
 	Tags            []string        `json:"tags,omitempty"`
+	CommentStats    *CommentStats   `json:"comment_stats,omitempty"`
 	Version         int             `json:"version"` // optimistic concurrency
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
@@ -100,19 +101,37 @@ type TaskRelationship struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// Comment is a threaded discussion entry on a task (PRD 13.6).
+// Comment is a threaded discussion entry on a task (PRD 13.6). ParentID is
+// empty for top-level comments, so pre-threading (flat) comments stay valid.
 type Comment struct {
-	ID         string    `json:"id"`
-	TenantID   string    `json:"tenant_id"`
-	TaskID     string    `json:"task_id"`
-	ParentID   *string   `json:"parent_id,omitempty"`
-	AuthorID   string    `json:"author_id"`
-	AuthorType string    `json:"author_type"` // human | agent | system
-	Body       string    `json:"body"`
-	Internal   bool      `json:"internal"`
-	Mentions   []string  `json:"mentions,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	ID             string     `json:"id"`
+	TenantID       string     `json:"tenant_id"`
+	TaskID         string     `json:"task_id"`
+	ParentID       *string    `json:"parent_comment_id,omitempty"`
+	AuthorID       string     `json:"author_id"`
+	AuthorType     string     `json:"author_type"` // human | agent | system
+	Body           string     `json:"body"`
+	Internal       bool       `json:"internal"`
+	Mentions       []string   `json:"mentions,omitempty"`
+	ResolvedAt     *time.Time `json:"resolved_at,omitempty"`
+	ResolvedBy     string     `json:"resolved_by,omitempty"`
+	ResolutionNote string     `json:"resolution_note,omitempty"`
+	Replies        []Comment  `json:"replies,omitempty"`
+	ReplyCount     int        `json:"reply_count"`
+	CreatedAt      time.Time  `json:"created_at"`
+	UpdatedAt      time.Time  `json:"updated_at"`
+}
+
+// Resolved reports whether the comment thread entry was resolved.
+func (c Comment) Resolved() bool { return c.ResolvedAt != nil }
+
+// CommentStats summarizes the discussion on a task. Unresolved counts every
+// comment (replies included) that has not been resolved.
+type CommentStats struct {
+	Total      int `json:"total"`
+	Resolved   int `json:"resolved"`
+	Unresolved int `json:"unresolved"`
+	Replies    int `json:"replies"`
 }
 
 // Attachment references stored file content (PRD 29.5).
