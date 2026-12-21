@@ -21,3 +21,19 @@ export function totalCardRenders(): number {
 export function resetCardRenderCounts(): void {
   cardRenders.clear();
 }
+
+const commentRenders = new Map<string, number>();
+
+export function recordCommentRender(commentId: string): void {
+  commentRenders.set(commentId, (commentRenders.get(commentId) ?? 0) + 1);
+}
+
+export function totalCommentRenders(): number {
+  let total = 0;
+  for (const count of commentRenders.values()) total += count;
+  return total;
+}
+
+export function resetCommentRenderCounts(): void {
+  commentRenders.clear();
+}

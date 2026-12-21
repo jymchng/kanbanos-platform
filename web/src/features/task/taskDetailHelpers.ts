@@ -32,33 +32,111 @@ export function countThreadComments(nodes: CommentThreadNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countThreadComments(node.children), 0);
 }
 
-// ---------------------------------------------------------------------------
-// Local resolve state (no API support yet)
-// ---------------------------------------------------------------------------
-
-const RESOLVED_PREFIX = "kanbanos_resolved_comments:";
-
-function resolvedKey(taskId: string): string {
-  return `${RESOLVED_PREFIX}${taskId}`;
+/** Flattens nested `replies` from the API into one chronological list. */
+export function flattenCommentTrees(comments: TaskComment[]): TaskComment[] {
+  const out: TaskComment[] = [];
+  const seen = new Set<string>();
+  const walk = (list: TaskComment[]) => {
+    for (const comment of list) {
+      if (seen.has(comment.id)) continue;
+      seen.add(comment.id);
+      out.push(comment);
+      if (comment.replies?.length) walk(comment.replies);
+    }
+  };
+  walk(comments);
+  return out;
 }
 
-export function readResolvedComments(taskId: string): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(resolvedKey(taskId));
-    if (!raw) return new Set();
-    const parsed: unknown = JSON.parse(raw);
-    return new Set(Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === "string") : []);
-  } catch {
-    return new Set();
+/** Flattens every loaded cursor page and de-duplicates by comment id. */
+export function flattenCommentPages(pages: { items: TaskComment[] }[] | undefined): TaskComment[] {
+  if (!pages) return [];
+  const byId = new Map<string, TaskComment>();
+  for (const page of pages) {
+    for (const comment of flattenCommentTrees(page.items)) byId.set(comment.id, comment);
   }
+  return Array.from(byId.values()).sort(
+    (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime() || a.id.localeCompare(b.id),
+  );
 }
 
-export function writeResolvedComments(taskId: string, ids: Set<string>): void {
-  try {
-    window.localStorage.setItem(resolvedKey(taskId), JSON.stringify(Array.from(ids)));
-  } catch {
-    // storage unavailable; resolution stays in memory for this session
+export interface ThreadRow {
+  comment: TaskComment;
+  depth: number;
+  /** Replies hidden because a resolved node is collapsed. */
+  hiddenReplies: number;
+}
+
+/**
+ * Flattens the thread tree into the rows a virtualized list renders. Resolved
+ * comments collapse their subtree unless the user expanded them.
+ */
+export function flattenThreadRows(
+  threads: CommentThreadNode[],
+  expanded: ReadonlySet<string>,
+): ThreadRow[] {
+  const rows: ThreadRow[] = [];
+  const walk = (nodes: CommentThreadNode[], depth: number) => {
+    for (const node of nodes) {
+      const collapsed = !!node.comment.resolved_at && !expanded.has(node.comment.id);
+      rows.push({
+        comment: node.comment,
+        depth,
+        hiddenReplies: collapsed ? countThreadComments(node.children) : 0,
+      });
+      if (!collapsed) walk(node.children, Math.min(depth + 1, 4));
+    }
+  };
+  walk(threads, 0);
+  return rows;
+}
+
+// ---------------------------------------------------------------------------
+// Comment pages (React Query infinite cache)
+// ---------------------------------------------------------------------------
+
+export interface CommentPages {
+  pages: { items: TaskComment[]; nextCursor: string | null; hasMore: boolean; limit: number }[];
+  pageParams: unknown[];
+}
+
+/** Maps every comment in an infinite query cache; `null` removes it. */
+export function updateCommentPages(
+  data: CommentPages | undefined,
+  update: (comment: TaskComment) => TaskComment | null,
+): CommentPages | undefined {
+  if (!data) return data;
+  let changed = false;
+  const pages = data.pages.map((page) => {
+    let pageChanged = false;
+    const items: TaskComment[] = [];
+    for (const comment of page.items) {
+      const next = update(comment);
+      if (next !== comment) pageChanged = true;
+      if (next) items.push(next);
+    }
+    if (!pageChanged) return page;
+    changed = true;
+    return { ...page, items };
+  });
+  return changed ? { ...data, pages } : data;
+}
+
+/** Appends a comment to the newest loaded page, creating one if needed. */
+export function appendCommentToPages(
+  data: CommentPages | undefined,
+  comment: TaskComment,
+): CommentPages {
+  if (!data || data.pages.length === 0) {
+    return {
+      pages: [{ items: [comment], nextCursor: null, hasMore: false, limit: 0 }],
+      pageParams: [null],
+    };
   }
+  const pages = data.pages.slice();
+  const last = pages[pages.length - 1];
+  pages[pages.length - 1] = { ...last, items: [...last.items, comment] };
+  return { ...data, pages };
 }
 
 // ---------------------------------------------------------------------------

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"time"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
@@ -380,6 +381,90 @@ func (r *TaskRepo) ListComments(ctx context.Context, tenantID, taskID string) ([
 		out = append(out, *c)
 	}
 	return out, rows.Err()
+}
+
+// ListCommentPage returns one keyset page of the discussion. Pages are cut on
+// top-level comments so a page always carries complete reply subtrees; the
+// cursor is the (created_at, id) of the last root. The flat result is ordered
+// chronologically and can be threaded by the caller.
+func (r *TaskRepo) ListCommentPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dtask.Comment], error) {
+	req = req.Normalize()
+	db := r.store.db(ctx)
+
+	rootsQ := `SELECT c.id, c.created_at FROM task_comments c
+                WHERE c.tenant_id=$1 AND c.task_id=$2
+                  AND (c.parent_id IS NULL OR NOT EXISTS (SELECT 1 FROM task_comments p WHERE p.id=c.parent_id))`
+	args := []any{tenantID, taskID}
+	if cursor := req.Cursor; cursor != nil {
+		rootsQ += ` AND (c.created_at, c.id) > ($3, $4)`
+		args = append(args, cursor.At, cursor.ID)
+	}
+	rootsQ += ` ORDER BY c.created_at ASC, c.id ASC LIMIT $` + strconv.Itoa(len(args)+1)
+	args = append(args, req.Limit+1)
+
+	rows, err := db.Query(ctx, rootsQ, args...)
+	if err != nil {
+		return pagination.CursorPage[dtask.Comment]{}, wrapQuery(err, "page comments")
+	}
+	type root struct {
+		id string
+		at time.Time
+	}
+	var roots []root
+	for rows.Next() {
+		var item root
+		if err := rows.Scan(&item.id, &item.at); err != nil {
+			rows.Close()
+			return pagination.CursorPage[dtask.Comment]{}, wrapQuery(err, "comment page row")
+		}
+		roots = append(roots, item)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return pagination.CursorPage[dtask.Comment]{}, wrapQuery(err, "page comments")
+	}
+
+	hasMore := len(roots) > req.Limit
+	if hasMore {
+		roots = roots[:req.Limit]
+	}
+	if len(roots) == 0 {
+		return pagination.NewCursorPage([]dtask.Comment{}, false, nil, req.Limit), nil
+	}
+	rootIDs := make([]string, len(roots))
+	for i, item := range roots {
+		rootIDs[i] = item.id
+	}
+	last := roots[len(roots)-1]
+	next := pagination.Cursor{At: last.at, ID: last.id}
+
+	threadRows, err := db.Query(ctx, `
+                WITH RECURSIVE thread AS (
+                        SELECT c.id FROM task_comments c WHERE c.id = ANY($1::uuid[])
+                        UNION ALL
+                        SELECT c.id FROM task_comments c JOIN thread t ON c.parent_id = t.id
+                        WHERE c.tenant_id=$2 AND c.task_id=$3
+                )
+                SELECT `+commentCols+` FROM task_comments c
+                WHERE c.id IN (SELECT id FROM thread)
+                ORDER BY c.created_at ASC, c.id ASC`, rootIDs, tenantID, taskID)
+	if err != nil {
+		return pagination.CursorPage[dtask.Comment]{}, wrapQuery(err, "load comment threads")
+	}
+	defer threadRows.Close()
+	items := []dtask.Comment{}
+	for threadRows.Next() {
+		c, err := scanComment(threadRows)
+		if err != nil {
+			return pagination.CursorPage[dtask.Comment]{}, err
+		}
+		items = append(items, *c)
+	}
+	if err := threadRows.Err(); err != nil {
+		return pagination.CursorPage[dtask.Comment]{}, wrapQuery(err, "load comment threads")
+	}
+	return pagination.NewCursorPage(items, hasMore, &next, req.Limit), nil
 }
 
 func (r *TaskRepo) UpdateCommentResolution(ctx context.Context, c *dtask.Comment) error {

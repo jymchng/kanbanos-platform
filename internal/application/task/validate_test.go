@@ -75,6 +75,30 @@ func (f *fakeTaskRepo) ListComments(context.Context, string, string) ([]dtask.Co
 	copy(out, f.comments)
 	return out, nil
 }
+func (f *fakeTaskRepo) ListCommentPage(_ context.Context, _, _ string, req pagination.CursorRequest) (pagination.CursorPage[dtask.Comment], error) {
+	req = req.Normalize()
+	start := 0
+	if req.Cursor != nil {
+		for i, c := range f.comments {
+			if c.ID == req.Cursor.ID {
+				start = i + 1
+				break
+			}
+		}
+	}
+	end := start + req.Limit
+	if end > len(f.comments) {
+		end = len(f.comments)
+	}
+	out := make([]dtask.Comment, end-start)
+	copy(out, f.comments[start:end])
+	var next *pagination.Cursor
+	if end < len(f.comments) && end > start {
+		last := f.comments[end-1]
+		next = &pagination.Cursor{At: last.CreatedAt, ID: last.ID}
+	}
+	return pagination.NewCursorPage(out, end < len(f.comments), next, req.Limit), nil
+}
 func (f *fakeTaskRepo) UpdateCommentResolution(_ context.Context, c *dtask.Comment) error {
 	for i := range f.comments {
 		if f.comments[i].ID == c.ID {

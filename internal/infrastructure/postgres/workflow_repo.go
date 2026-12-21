@@ -2,10 +2,12 @@ package postgres
 
 import (
 	"context"
+	"strconv"
 
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
 // WorkflowRepo implements application/workflow.Repository.
@@ -130,4 +132,47 @@ func (r *WorkflowRepo) ListHistory(ctx context.Context, tenantID, taskID string)
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// ListHistoryPage returns one keyset page of the transition history, newest
+// first. The cursor is the (at, id) of the last entry on the page.
+func (r *WorkflowRepo) ListHistoryPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dworkflow.History], error) {
+	req = req.Normalize()
+	q := `SELECT id, tenant_id, task_id, workflow_key, workflow_version, from_state, to_state, transition_key, actor_type, actor_id, note, at
+		FROM workflow_transition_history WHERE tenant_id=$1 AND task_id=$2`
+	args := []any{tenantID, taskID}
+	if cursor := req.Cursor; cursor != nil {
+		q += ` AND (at, id) < ($3, $4::uuid)`
+		args = append(args, cursor.At, cursor.ID)
+	}
+	q += ` ORDER BY at DESC, id DESC LIMIT $` + strconv.Itoa(len(args)+1)
+	args = append(args, req.Limit+1)
+
+	rows, err := r.store.db(ctx).Query(ctx, q, args...)
+	if err != nil {
+		return pagination.CursorPage[dworkflow.History]{}, wrapQuery(err, "page transition history")
+	}
+	defer rows.Close()
+	out := []dworkflow.History{}
+	for rows.Next() {
+		var h dworkflow.History
+		if err := rows.Scan(&h.ID, &h.TenantID, &h.TaskID, &h.WorkflowKey, &h.WorkflowVersion,
+			&h.FromState, &h.ToState, &h.TransitionKey, &h.ActorType, &h.ActorID, &h.Note, &h.At); err != nil {
+			return pagination.CursorPage[dworkflow.History]{}, wrapQuery(err, "transition history row")
+		}
+		out = append(out, h)
+	}
+	if err := rows.Err(); err != nil {
+		return pagination.CursorPage[dworkflow.History]{}, wrapQuery(err, "page transition history")
+	}
+	hasMore := len(out) > req.Limit
+	if hasMore {
+		out = out[:req.Limit]
+	}
+	var next *pagination.Cursor
+	if hasMore {
+		last := out[len(out)-1]
+		next = &pagination.Cursor{At: last.At, ID: last.ID}
+	}
+	return pagination.NewCursorPage(out, hasMore, next, req.Limit), nil
 }

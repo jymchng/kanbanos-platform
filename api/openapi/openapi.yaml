@@ -542,11 +542,11 @@ paths:
 
   /api/v1/tasks/{taskId}/history:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [tasks], summary: Task transition history, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Chronological transition audit entries.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {seq: {type: integer, format: int64, description: "Global domain event sequence."}, transition_key: {type: string, description: "Executed transition, empty for creation."}, from_state: {type: string, nullable: true}, to_state: {type: string}, actor_id: {type: string, format: uuid}, actor_type: {type: string, enum: [human, agent, service_account, system]}, note: {type: string}, at: {type: string, format: date-time}}}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}}}
+    get: {tags: [tasks], summary: Task transition history, description: "Newest-first keyset-paginated transition history. Pass the previous response's meta.next_cursor as cursor; meta.has_more is false on the last page.", parameters: [{$ref: '#/components/parameters/cursorLimit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Chronological transition audit entries.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {seq: {type: integer, format: int64, description: "Global domain event sequence."}, transition_key: {type: string, description: "Executed transition, empty for creation."}, from_state: {type: string, nullable: true}, to_state: {type: string}, actor_id: {type: string, format: uuid}, actor_type: {type: string, enum: [human, agent, service_account, system]}, note: {type: string}, at: {type: string, format: date-time}}}}, meta: {$ref: '#/components/schemas/CursorMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
   /api/v1/tasks/{taskId}/comments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [tasks], summary: List task comment threads, description: "Top-level comments oldest first with replies nested under their parent (replies array, direct reply_count). Comments without a parent keep the pre-threading flat shape.", parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Comment threads oldest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Comment'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [tasks], summary: List task comment threads, description: "Keyset-paginated discussion, oldest first. Pages are cut on top-level comments so every reply subtree is complete in one page; data is a flat chronological list (parent_comment_id threads it client-side). Pass the previous response's meta.next_cursor as cursor.", parameters: [{$ref: '#/components/parameters/cursorLimit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Comment page oldest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Comment'}}, meta: {$ref: '#/components/schemas/CursorMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
     post: {tags: [tasks], summary: Add comment or reply, requestBody: {content: {application/json: {schema: {type: object, required: [body], properties: {body: {type: string, description: "Comment text (1-10000 chars)."}, internal: {type: boolean, description: "Internal note, hidden from external viewers."}, mentions: {type: array, items: {type: string, format: uuid}, description: "Identities to notify."}, parent_comment_id: {type: string, format: uuid, description: "Optional parent comment id; omit for a top-level comment (flat comments stay valid)."}}}}}}, responses: {'201': {description: "Comment added.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Comment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/tasks/{taskId}/comments/{commentId}/resolve:
@@ -1058,6 +1058,16 @@ components:
       in: query
       schema: {type: integer, minimum: 0, default: 0}
       description: Records to skip.
+    cursorLimit:
+      name: limit
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 200, default: 20}
+      description: Page size for cursor-paginated endpoints.
+    cursor:
+      name: cursor
+      in: query
+      schema: {type: string}
+      description: Opaque keyset cursor from the previous page's meta.next_cursor. Omit for the first page.
     id: {name: id, in: path, required: true, schema: {type: string, format: uuid}, description: "Resource identifier."}
     boardId: {name: boardId, in: path, required: true, schema: {type: string, format: uuid}, description: "Board definition id."}
     credentialId: {name: credentialId, in: path, required: true, schema: {type: string, format: uuid}, description: "Credential id."}
@@ -1102,6 +1112,12 @@ components:
       description: Pagination metadata attached to every list response via meta.
       required: [total, limit, offset]
       properties: {total: {type: integer, format: int64, description: "Total records matching the filters."}, limit: {type: integer, description: "Page size applied to this response."}, offset: {type: integer, description: "Records skipped before this page."}}
+
+    CursorMeta:
+      type: object
+      description: Keyset pagination metadata attached to cursor-paginated responses via meta.
+      required: [limit, has_more]
+      properties: {limit: {type: integer, description: "Page size applied to this response."}, has_more: {type: boolean, description: "Whether another page exists."}, next_cursor: {type: string, nullable: true, description: "Opaque cursor for the next page; null on the last page."}}
 
     Tenant:
       type: object

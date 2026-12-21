@@ -86,6 +86,9 @@ func (r *cancelRepo) ListComments(context.Context, string, string) ([]dtask.Comm
 	}
 	return out, nil
 }
+func (r *cancelRepo) ListCommentPage(context.Context, string, string, pagination.CursorRequest) (pagination.CursorPage[dtask.Comment], error) {
+	return pagination.NewCursorPage([]dtask.Comment{}, false, nil, 0), nil
+}
 func (r *cancelRepo) GetComment(_ context.Context, _, _, commentID string) (*dtask.Comment, error) {
 	for _, c := range r.comments {
 		if c.ID == commentID {
