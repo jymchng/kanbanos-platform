@@ -199,6 +199,7 @@ export const api = {
   get: (path: string) => requestEnvelope(path),
   post: (path: string, body?: unknown) => requestEnvelope(path, { method: "POST", body }),
   put: (path: string, body?: unknown) => requestEnvelope(path, { method: "PUT", body }),
+  patch: (path: string, body?: unknown) => requestEnvelope(path, { method: "PATCH", body }),
   del: (path: string) => requestEnvelope(path, { method: "DELETE" }),
 };
 

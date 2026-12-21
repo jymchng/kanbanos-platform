@@ -180,6 +180,7 @@ export default function AppShell() {
         ]
       : []),
     { to: "/agents", label: "Agent Console" },
+    { to: "/agents/events", label: "Event Stream" },
   ];
   const settingsEntries: NavEntry[] = workspaceId
     ? [{ to: `/workspaces/${workspaceId}/settings`, label: "Settings" }]

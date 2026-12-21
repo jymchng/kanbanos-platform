@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
@@ -60,6 +61,8 @@ func main() {
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
 	tagRepo := postgres.NewTagRepo(store)
+	agentEventRepo := postgres.NewAgentEventRepo(store)
+	agentEventDispatcher := appagentevents.NewDispatcher(agentEventRepo, logger, appagentevents.DispatcherOptions{})
 
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
@@ -122,6 +125,12 @@ func main() {
 					// in the same outbox transaction, drain them outside it.
 					if err := notificationSvc.EnqueueWebhookEvent(evtCtx, evt); err != nil {
 						logger.Error("webhook enqueue failed", "event", evt.Type, "error", err)
+						evtSpan.RecordError(err)
+					}
+					// Agent event subscriptions (KOS-IMP-28): fan out to
+					// matching subscriptions and bound delivery retention.
+					if err := agentEventDispatcher.Emit(evtCtx, evt); err != nil {
+						logger.Error("agent event fan-out failed", "event", evt.Type, "error", err)
 						evtSpan.RecordError(err)
 					}
 					evtSpan.End()
