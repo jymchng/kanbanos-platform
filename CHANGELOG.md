@@ -31,6 +31,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   require approval, feeding the inbox `review_requested` filter.
 - Migration `000003_agent_comms` (indexes for mention lookup and inbox
   queries).
+- Webhook delivery (KOS-IMP-19): outbox-driven fan-out to active
+  `webhook_endpoints`, per-endpoint HMAC secrets with
+  `X-KanbanOS-Signature`/`X-KanbanOS-Timestamp`/`X-KanbanOS-Delivery`/
+  `X-KanbanOS-Event` headers, exponential-backoff retries, durable delivery
+  records, dead-lettering, enable/disable, and a queued test delivery.
+  REST: `GET|POST /webhooks`, `GET|PATCH|DELETE /webhooks/{id}`,
+  `POST /webhooks/{id}/test`, `GET /webhooks/deliveries[/{id}]`.
+- Migration `000009_webhooks_mcp_push` adds the endpoint signing secret and
+  the `webhook_deliveries` queue.
+- MCP server-initiated notifications (KOS-IMP-20): tools/resources/prompts
+  list-changed, progress for tool calls (client `_meta.progressToken` plus
+  `ReportProgress`), logging messages with `logging/setLevel`, capability
+  negotiation in `initialize`, and bounded/coalescing per-session batching
+  over stdio and the Streamable HTTP SSE stream (`GET /mcp` with
+  `Mcp-Session-Id`).
 
 ### Changed
 

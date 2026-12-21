@@ -128,8 +128,9 @@ the UI is a separate SPA talking to `/api/v1`.
 34 tools in capability groups A (identity), C (hierarchy), E (boards),
 F (workflows), G (tasks), I (agents) and K (search/catalogue); read-only
 resources under `platform://...`; and 6 prompts. Transports are stdio and
-Streamable HTTP; server-initiated push is not implemented (`subscribe` is
-false). See [mcp/overview.md](mcp/overview.md).
+Streamable HTTP; the server can also push list-changed, progress and logging
+notifications (resource `subscribe` is still false). See
+[mcp/overview.md](mcp/overview.md).
 
 ## Does MCP duplicate the REST API?
 
@@ -164,12 +165,11 @@ Compose is a development/staging convenience. Start with
 
 ## What is not implemented at 1.0.0?
 
-Documented gaps: attachment file storage (metadata only), webhook delivery
-(table only), MCP server-initiated notifications, formula attribute evaluation
-(accepted, never computed), calendar and saved-view UI, an explicit MCP rate
-limiter, and metrics/tracing. The automated suite exists, but PRD acceptance
-scenarios A-H are still manual. [COVERAGE.md](COVERAGE.md) is the honest,
-section-by-section verdict.
+Documented gaps: attachment file storage (metadata only), formula attribute
+evaluation (accepted, never computed), calendar and saved-view UI, an explicit
+MCP rate limiter, and metrics/tracing. The automated suite exists, but PRD
+acceptance scenarios A-H are still manual. [COVERAGE.md](COVERAGE.md) is the
+honest, section-by-section verdict.
 
 ## Can I extend it with a new engine or tool?
 

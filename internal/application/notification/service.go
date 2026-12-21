@@ -5,6 +5,7 @@ package notification
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
@@ -27,17 +28,29 @@ type Repository interface {
 	DeleteRule(ctx context.Context, tenantID, ruleID string) error
 	ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error)
 
-	UpsertWebhook(ctx context.Context, w *dnotification.WebhookEndpoint) error
-	DeleteWebhook(ctx context.Context, tenantID, webhookID string) error
-	ListWebhooks(ctx context.Context, tenantID string) ([]dnotification.WebhookEndpoint, error)
+	WebhookRepository
 }
 
-// Service implements notification use cases.
+// Service implements notification use cases, including the webhook delivery
+// channel (see webhook.go).
 type Service struct {
-	repo Repository
+	repo       Repository
+	webhook    WebhookConfig
+	httpClient *http.Client
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+// NewService constructs the notification service. Options tune webhook
+// delivery; the defaults are production settings.
+func NewService(repo Repository, opts ...Option) *Service {
+	s := &Service{repo: repo, webhook: DefaultWebhookConfig()}
+	for _, opt := range opts {
+		opt(s)
+	}
+	if s.httpClient == nil {
+		s.httpClient = &http.Client{Timeout: s.webhook.HTTPTimeout}
+	}
+	return s
+}
 
 // DispatchEvent routes one domain event to recipients according to their
 // notification rules (PRD 23). Only the well-known recipient-derivable
@@ -259,48 +272,11 @@ func (s *Service) ListRules(ctx context.Context, tenantID, ownerID string) ([]dn
 	return s.repo.ListRules(ctx, tenantID, ownerID)
 }
 
-// Webhooks.
-
-type UpsertWebhookInput struct {
-	URL    string   `json:"url"`
-	Events []string `json:"events"`
-}
-
-func (s *Service) UpsertWebhook(ctx context.Context, tenantID string, in UpsertWebhookInput) (*dnotification.WebhookEndpoint, error) {
-	idn, ok := appctx.IdentityFrom(ctx)
-	if !ok {
-		return nil, apperrors.Unauthorized("authentication required")
-	}
-	if err := validateURL(in.URL); err != nil {
-		return nil, err
-	}
-	_ = idn
-	w := &dnotification.WebhookEndpoint{
-		ID:        appid.NewID(),
-		TenantID:  tenantID,
-		URL:       in.URL,
-		Events:    in.Events,
-		Active:    true,
-		CreatedAt: clock.Now(),
-		UpdatedAt: clock.Now(),
-	}
-	if err := s.repo.UpsertWebhook(ctx, w); err != nil {
-		return nil, err
-	}
-	return w, nil
-}
+// Webhooks are managed and delivered by the webhook channel in webhook.go.
 
 func validateURL(u string) error {
 	if len(u) < 8 || !(len(u) > 7 && (u[:7] == "http://" || u[:8] == "https://")) {
 		return apperrors.Validation("webhook URL must be an http(s) URL")
 	}
 	return nil
-}
-
-func (s *Service) ListWebhooks(ctx context.Context, tenantID string) ([]dnotification.WebhookEndpoint, error) {
-	return s.repo.ListWebhooks(ctx, tenantID)
-}
-
-func (s *Service) DeleteWebhook(ctx context.Context, tenantID, webhookID string) error {
-	return s.repo.DeleteWebhook(ctx, tenantID, webhookID)
 }

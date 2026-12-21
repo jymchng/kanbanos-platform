@@ -58,6 +58,7 @@ tags:
   - {name: agents, description: "Agent administration and the agent-facing work API."}
   - {name: automations, description: "Trigger/condition/action automations and their runs."}
   - {name: notifications, description: "User notifications and notification rules."}
+  - {name: webhooks, description: "Outgoing webhook endpoints and their delivery records."}
   - {name: audit, description: "Activity stream, RBAC roles and ABAC policy rules."}
   - {name: search, description: "Cross-resource search."}
 
@@ -819,6 +820,28 @@ paths:
   /api/v1/inbox/read-all:
     post: {tags: [notifications], summary: Mark all of the caller's unread notifications read, responses: {'200': {description: "Number of rows marked read.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {marked_read: {type: integer}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
 
+  # ------------------------------------------------------------- webhooks --
+  /api/v1/webhooks:
+    get: {tags: [webhooks], summary: List webhook endpoints, responses: {'200': {description: "The tenant's endpoints (secrets omitted).", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post: {tags: [webhooks], summary: Create a webhook endpoint, description: "The HMAC signing secret is generated server-side and returned exactly once in this response.", requestBody: {content: {application/json: {schema: {type: object, required: [url], properties: {url: {type: string, format: uri, description: "http(s) receiver URL."}, events: {type: array, items: {type: string}, description: "Subscribed event types; empty means all."}}}}}}, responses: {'201': {description: "Endpoint created; the secret is shown once.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {endpoint: {$ref: '#/components/schemas/WebhookEndpoint'}, secret: {type: string, description: "HMAC-SHA256 signing secret; store it, it is not retrievable later."}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  /api/v1/webhooks/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [webhooks], summary: Get a webhook endpoint, responses: {'200': {description: "The endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    patch: {tags: [webhooks], summary: Update or enable/disable a webhook endpoint, requestBody: {content: {application/json: {schema: {type: object, properties: {url: {type: string, format: uri}, events: {type: array, items: {type: string}}, active: {type: boolean, description: "false disables delivery for the endpoint."}}}}}}, responses: {'200': {description: "Updated endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    delete: {tags: [webhooks], summary: Delete a webhook endpoint, responses: {'200': {description: "Endpoint deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/webhooks/{id}/test:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post: {tags: [webhooks], summary: Queue a test delivery, description: "Enqueues a signed webhook.test delivery; the worker sends it and records the result.", responses: {'201': {description: "Queued delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/webhooks/deliveries:
+    get: {tags: [webhooks], summary: List webhook delivery records, parameters: [{name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "Filter by endpoint."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated delivery records, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookDelivery'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+
+  /api/v1/webhooks/deliveries/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get: {tags: [webhooks], summary: Get one delivery record, responses: {'200': {description: "The delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
   # ------------------------------------------------------------------ audit --
   /api/v1/activity:
     get: {tags: [audit], summary: Query activity stream, parameters: [{name: actor_id, in: query, schema: {type: string, format: uuid}, description: "Filter by acting identity."}, {name: resource_type, in: query, schema: {type: string}, description: "Filter by resource type, e.g. task or board."}, {name: resource_id, in: query, schema: {type: string, format: uuid}, description: "Filter by resource id."}, {name: action, in: query, schema: {type: string}, description: "Filter by action, e.g. task.transitioned."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated audit events, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -1147,6 +1170,18 @@ components:
       description: Rule mapping domain events to notification channels with optional filters.
       required: [id, tenant_id, name, event_type]
       properties: {id: {type: string, format: uuid, description: "Rule identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Scoped workspace."}, name: {type: string, description: "Display name."}, event_type: {type: string, description: "Domain event such as task.assigned or task.completed."}, filters: {type: object, additionalProperties: true, description: "Event filters (free-form JSONB)."}, channels: {type: array, items: {type: string, enum: [in_app, email, websocket]}, description: "Delivery channels."}, enabled: {type: boolean, description: "Whether the rule is active."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    WebhookEndpoint:
+      type: object
+      description: Outgoing webhook subscription. The HMAC signing secret is returned only once, at creation.
+      required: [id, tenant_id, url]
+      properties: {id: {type: string, format: uuid, description: "Endpoint identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, url: {type: string, format: uri, description: "http(s) receiver URL."}, events: {type: array, items: {type: string}, description: "Subscribed event types; empty means all."}, active: {type: boolean, description: "Disabled endpoints receive no deliveries."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    WebhookDelivery:
+      type: object
+      description: Stored delivery attempt of one domain event to one endpoint. Requests carry X-KanbanOS-Signature (HMAC-SHA256 of "timestamp.body"), X-KanbanOS-Timestamp, X-KanbanOS-Delivery and X-KanbanOS-Event.
+      required: [id, tenant_id, endpoint_id, event_type, status]
+      properties: {id: {type: string, format: uuid, description: "Delivery identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, endpoint_id: {type: string, format: uuid, description: "Target endpoint."}, event_id: {type: string, nullable: true, description: "Source domain event id."}, event_type: {type: string, description: "Domain event type or webhook.test."}, status: {type: string, enum: [pending, delivering, delivered, retrying, dead_letter, cancelled], description: "Delivery lifecycle; dead_letter means the retry budget is exhausted."}, attempts: {type: integer, description: "Attempts made so far."}, max_attempts: {type: integer, description: "Retry budget for this delivery."}, next_attempt_at: {type: string, format: date-time, description: "Earliest next attempt (exponential backoff)."}, last_attempt_at: {type: string, format: date-time, nullable: true, description: "Last attempt timestamp."}, response_status: {type: integer, description: "HTTP status of the last attempt (0 when no response)."}, response_body: {type: string, nullable: true, description: "Truncated response body of the last attempt."}, last_error: {type: string, nullable: true, description: "Transport or HTTP failure description."}, delivered_at: {type: string, format: date-time, nullable: true, description: "Successful delivery timestamp."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     AuditEvent:
       type: object
