@@ -56,8 +56,8 @@ func (f *fakeTaskRepo) ReviewQueue(_ context.Context, _, reviewerID string, _ pa
 	return out, int64(len(out)), nil
 }
 
-// seedTask stores a task so the repo's Get resolves it.
-func seedTask(f *taskFixture) *dtask.Task {
+// seedReviewTask stores a task so the repo's Get resolves it.
+func seedReviewTask(f *taskFixture) *dtask.Task {
 	t := &dtask.Task{
 		ID: "task-1", TenantID: "t1", WorkspaceID: "w1", TypeKey: "task",
 		Title: "Review me", WorkflowKey: "software_dev", StateKey: "backlog",
@@ -69,7 +69,7 @@ func seedTask(f *taskFixture) *dtask.Task {
 
 func TestRequestReviewCreatesPendingPerReviewer(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 
 	got, err := f.svc.RequestReview(identityCtx(), "t1", "task-1", apptask.RequestReviewInput{
 		ReviewerIDs: []string{"u2", "u3", "u2", " "},
@@ -102,7 +102,7 @@ func TestRequestReviewCreatesPendingPerReviewer(t *testing.T) {
 
 func TestRequestReviewRequiresReviewerIDs(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	_, err := f.svc.RequestReview(identityCtx(), "t1", "task-1", apptask.RequestReviewInput{ReviewerIDs: []string{" "}})
 	if !apperrors.Is(err, apperrors.CodeValidation) {
 		t.Fatalf("expected validation error, got %v", err)
@@ -111,7 +111,7 @@ func TestRequestReviewRequiresReviewerIDs(t *testing.T) {
 
 func TestRecordReviewVerdictApprovesPendingRequest(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	if _, err := f.svc.RequestReview(identityCtx(), "t1", "task-1", apptask.RequestReviewInput{ReviewerIDs: []string{"u1"}}); err != nil {
 		t.Fatalf("request review: %v", err)
 	}
@@ -138,7 +138,7 @@ func TestRecordReviewVerdictApprovesPendingRequest(t *testing.T) {
 
 func TestRecordReviewVerdictRequestChangesRequiresSummary(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	_, err := f.svc.RecordReviewVerdict(identityCtx(), "t1", "task-1", apptask.RecordVerdictInput{
 		Verdict: dtask.VerdictRequestChanges,
 	})
@@ -149,7 +149,7 @@ func TestRecordReviewVerdictRequestChangesRequiresSummary(t *testing.T) {
 
 func TestRecordReviewVerdictRejectsUnknownVerdict(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	_, err := f.svc.RecordReviewVerdict(identityCtx(), "t1", "task-1", apptask.RecordVerdictInput{Verdict: "lgtm"})
 	if !apperrors.Is(err, apperrors.CodeValidation) {
 		t.Fatalf("expected validation error, got %v", err)
@@ -158,7 +158,7 @@ func TestRecordReviewVerdictRejectsUnknownVerdict(t *testing.T) {
 
 func TestRecordReviewVerdictWithoutRequestCreatesRow(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	rr, err := f.svc.RecordReviewVerdict(identityCtx(), "t1", "task-1", apptask.RecordVerdictInput{
 		Verdict: dtask.VerdictRequestChanges, Summary: "missing migration down file",
 	})
@@ -172,7 +172,7 @@ func TestRecordReviewVerdictWithoutRequestCreatesRow(t *testing.T) {
 
 func TestReviewQueueListsPendingForIdentity(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	if _, err := f.svc.RequestReview(identityCtx(), "t1", "task-1", apptask.RequestReviewInput{ReviewerIDs: []string{"u2"}}); err != nil {
 		t.Fatalf("request review: %v", err)
 	}
@@ -193,7 +193,7 @@ func TestReviewQueueListsPendingForIdentity(t *testing.T) {
 // approval_count_met must see recorded review verdicts in the guard context.
 func TestTransitionGuardReadsApprovedReviews(t *testing.T) {
 	f := newTaskFixture()
-	seedTask(f)
+	seedReviewTask(f)
 	f.wf.def = &dworkflow.Definition{
 		ID: "cfg-guarded", TenantID: "t1", Key: "software_dev", Version: 1,
 		Document: dworkflow.DefinitionDocument{
