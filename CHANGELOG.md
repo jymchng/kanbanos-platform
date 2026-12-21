@@ -47,6 +47,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   require approval, feeding the inbox `review_requested` filter.
 - Migration `000003_agent_comms` (indexes for mention lookup and inbox
   queries).
+- Admin board creation in the web UI: a "New board" action in the sidebar and
+  Board Designer, shown only when the caller's memberships carry a role with
+  the `configure` permission (derived from `GET /me` and `GET /roles`). The
+  dialog covers name, key, description, icon/color, board type, workflow, task
+  types and owner node, shows field errors, updates the sidebar optimistically
+  and navigates to the new board with a toast.
 - Webhook delivery (KOS-IMP-19): outbox-driven fan-out to active
   `webhook_endpoints`, per-endpoint HMAC secrets with
   `X-KanbanOS-Signature`/`X-KanbanOS-Timestamp`/`X-KanbanOS-Delivery`/
@@ -75,6 +81,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Marking a notification read now requires it to belong to the caller;
   notification listing/counting is always recipient-scoped.
+
+### Fixed
+
+- `POST /boards` (and board update/archive) now authorize through the policy
+  service instead of being open to any authenticated identity; reads require
+  `view`, writes require `configure`/`archive`. Duplicate board keys and view
+  configuration are validated with actionable errors.
+- The shared `Select` no longer clips its label text: a fixed `h-9` combined
+  with the forms plugin's vertical padding left an 18px content box for a
+  20px line. It also respects caller widths such as `w-56` instead of always
+  stretching to `w-full` (`web/docs/board-ux.md`).
 
 ## [1.0.0] - 2026-12-01
 

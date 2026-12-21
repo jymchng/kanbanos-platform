@@ -67,3 +67,56 @@ usable and accessible in every state.
 - The saved-view API is `GET/POST /api/v1/views`, `PUT/DELETE /api/v1/views/{id}`
   (see saved-views.md for the payload).
 - Filter groups are AND-ed; values within a group are OR-ed.
+
+## Header workspace dropdown is not clipped
+
+**Symptom.** The workspace name in the header select (for example
+"Engineering") was cut off at the bottom.
+
+**How to check.** Sign in, open any workspace, and look at the workspace
+select in the header. The text must sit clear of the bottom border (watch
+the descender of the "g" in "Engineering") and the control must keep its
+design-system height (32px after the Reading Room redesign):
+
+```js
+const s = document.querySelector('select[aria-label="Workspace"]');
+const cs = getComputedStyle(s);
+const contentHeight = s.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+// must hold: contentHeight >= parseFloat(cs.lineHeight)
+```
+
+**Root cause.** `@tailwindcss/forms` gives native selects `8px` vertical
+padding, and `text-sm` sets a `20px` line box. The shared `Select` also set a
+fixed height (`h-9`, then `h-8` in the Reading Room redesign, border-box), so
+the usable content box was `32 - 2 border - 16 padding = 14px` for a 20px
+line -- the line box overflowed and descenders were clipped. The same base
+class list also had a `w-full` that beat caller widths such as `w-56`,
+because `cn()` concatenates classes and Tailwind emits `w-full` after the
+numeric width scale.
+
+**Fix.** `web/src/components/ui/Select.tsx` uses `min-h-[32px]` with explicit
+`py-1`, `leading-5` and `pr-8` (room for the forms-plugin chevron), and omits
+the default `w-full` when the caller passes a width utility. The control
+keeps the 32px design-system height with a 22px content box.
+
+**Evidence.** `docs/header-dropdown/`:
+
+| File | What it shows |
+|------|----------------|
+| `before-desktop-select.png` | 8x zoom before: text tight against the bottom border |
+| `after-desktop-select.png` | 8x zoom after: text clear of the border |
+| `after-desktop-header.png` | Header at 1440x900 after the fix |
+| `after-mobile-header.png` | Header at 390x844 after the fix (select shrinks, no overflow) |
+
+**Measured** (headless Chromium, 1440x900, after the Reading Room redesign).
+Before: content box 14px, line-height 20px, select width 224px. After:
+content box 22px, line-height 20px, select width 224px on desktop and 240px
+at 390x844 with no horizontal scroll.
+
+## New board dialog
+
+Visible only to identities whose memberships carry a role with the
+`configure` permission (derived from `GET /me` + `GET /roles`, matching the
+backend policy check on `POST /boards`). It opens from "Boards + New" in the
+sidebar and from the Board Designer. Creating a board adds it to the sidebar
+immediately and navigates to it with a confirmation toast.
