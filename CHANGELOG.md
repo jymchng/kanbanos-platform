@@ -94,11 +94,38 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - `PUT /views/{id}` partially updates a saved view (`name`, `view_type`,
   `config`, `sharing`, `shared_with`); `PUT` and `DELETE` are restricted to
   the view's owner.
+- Threaded comments (KOS-IMP-06): `POST /tasks/{id}/comments` accepts
+  `parent_comment_id`, listing nests replies under their parent
+  (`replies[]`, `reply_count`, orphans promoted), resolve/unresolve records
+  who/when/note, and task payloads carry `comment_stats`.
+- Agent presence and board activity feed (KOS-IMP-07): self-only presence
+  heartbeats (`POST /agent/presence`, `GET /agent/presence`),
+  `agent.presence` events, and `GET /boards/{id}/activity` merging task
+  events, comments, transitions and presence entries.
+- Migration `000005_threads_presence` adds comment threading/resolution
+  columns plus `agent_presence` and `agent_presence_events`.
+- Web board UX (KOS-IMP-08/09): drag-and-drop card moves with optimistic WIP
+  updates, a keyboard move menu, board filters and saved views.
+- Web task detail drawer, notification center, agent dashboard and review
+  queue (KOS-IMP-10..13), plus shared skeletons, error states, an error
+  boundary and toasts.
+- Web Reading Room visual redesign (typography, color tokens and layout
+  refresh across the app).
+- Calendar view for board tasks (KOS-IMP-22): board/list/calendar switching
+  with drag-to-reschedule on the calendar.
+- Web board performance (KOS-NEXT-4): virtualized card lists per column,
+  memoized cards, a toast queue and a Vitest suite for board rendering,
+  drag-and-drop and render performance (not yet run by CI).
+- MCP `resolve_task_comment` tool (the catalogue is now 35 tools).
 
 ### Changed
 
 - Marking a notification read now requires it to belong to the caller;
   notification listing/counting is always recipient-scoped.
+- Documentation refresh (KOS-IMP-26): README, the new docs index, COVERAGE
+  statuses, MCP tool counts, development/setup/deployment/testing pages and
+  AGENTS.md now describe the merged 1.x platform; every internal Markdown
+  link is checked.
 
 ### Fixed
 

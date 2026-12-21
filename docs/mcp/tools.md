@@ -1,6 +1,6 @@
 # MCP Tool Reference
 
-The 34 tools registered by `BuildTools`
+The 35 tools registered by `BuildTools`
 (`internal/transport/mcp/tools.go`), grouped by capability (PRD 19.5).
 
 Conventions for all tools:

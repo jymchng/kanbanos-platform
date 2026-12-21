@@ -42,10 +42,11 @@ Recommended order if adopted: hierarchy repo (most SQL surface), task repo
 
 - The complete route table lives in one file
   (`internal/transport/http/server.go`) with typed handlers and a single
-  envelope/error mapping (`respond.go`, `helpers.go`) -- a faithful
-  `api/openapi/openapi.yaml` can be written or generated from it.
-- The reserved `api/openapi/` directory is the intended home for the spec
-  and, if desired, generated client/server stubs.
+  envelope/error mapping (`respond.go`, `helpers.go`) -- the OpenAPI 3.0
+  contract at `api/openapi/openapi.yaml` mirrors it and can be regenerated
+  from it.
+- `api/openapi/` is the home for the spec and, if desired, generated
+  client/server stubs.
 - Response shapes are stable and documented in
   [docs/api/rest-api.md](../api/rest-api.md); the enveloped
   `{"data","meta"}` pattern and the error-code list make a schema mechanical.
@@ -55,7 +56,7 @@ Recommended order if adopted: hierarchy repo (most SQL surface), task repo
 Tool input schemas are constructed with small helpers (`strProp`,
 `numProp`, `strSliceProp`, `schema`) in `internal/transport/mcp/tools.go`.
 If the catalogue grows, a generation step could derive `tools/list` JSON
-Schemas from Go structs; today the helpers keep the 34 tools readable in one
+Schemas from Go structs; today the helpers keep the 35 tools readable in one
 file.
 
 ## Reproducibility notes

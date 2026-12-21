@@ -14,9 +14,8 @@ concurrency_conflict | rate_limited | internal_error`.
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
 [authentication](authentication.md)). Optional `X-Workspace-ID` header adds
-workspace context. List endpoints accept `page`/`page_size` (defaults:
-`DEFAULT_PAGE_SIZE=50`, max `MAX_PAGE_SIZE=200`) and return
-`meta: {page, page_size, total}`.
+workspace context. List endpoints accept `limit`/`offset` (default limit 50,
+max 200) and return `meta: {total, limit, offset}`.
 
 ## Auth and self
 

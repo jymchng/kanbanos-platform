@@ -79,7 +79,7 @@ session):
 
 | Binary | Flags |
 |--------|-------|
-| `kanbanos-migrate` | `-database` (required), `-seed up|down` (also applies `000002`) |
+| `kanbanos-migrate` | `-database` (env `DATABASE_URL`), `-migrations` (env `MIGRATIONS_DIR`, default `./migrations`), `-dir up\|down` (default `up`); there is no `-seed` flag -- plain `up` applies `000002_seed_demo` |
 | `kanbanos-mcp-stdio` | `-database`, `-auth-secret`, `-token` (env fallbacks: `DATABASE_URL`, `AUTH_SECRET`, `KANBANOS_TOKEN`) |
 | `kanbanos-server` | env only |
 | `kanbanos-worker` | env only |
