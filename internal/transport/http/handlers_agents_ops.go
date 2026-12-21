@@ -7,6 +7,7 @@ import (
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
+	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -219,15 +220,12 @@ func (s *Server) handleAgentAddComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errUnauthorized())
 		return
 	}
-	var in struct {
-		Body     string `json:"body"`
-		Internal bool   `json:"internal"`
-	}
+	var in apptask.CommentInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	comment, err := s.tasks.AddComment(r.Context(), idn.TenantID, pathValue(r, "id"), in.Body, in.Internal, nil)
+	comment, err := s.tasks.AddComment(r.Context(), idn.TenantID, pathValue(r, "id"), in)
 	if err != nil {
 		writeError(w, err)
 		return

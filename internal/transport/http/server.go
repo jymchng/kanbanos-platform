@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
@@ -46,6 +47,7 @@ type Server struct {
 	tags          *apptag.Service
 	entities      *appentity.Service
 	agents        *appagent.Service
+	activity      *appactivity.Service
 	automations   *appautomation.Service
 	notifications *appnotification.Service
 	audit         *appaudit.Service
@@ -69,6 +71,7 @@ type ServerDeps struct {
 	Tags          *apptag.Service
 	Entities      *appentity.Service
 	Agents        *appagent.Service
+	Activity      *appactivity.Service
 	Automations   *appautomation.Service
 	Notifications *appnotification.Service
 	Audit         *appaudit.Service
@@ -84,7 +87,7 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		tenants: deps.Tenants, identities: deps.Identities, configs: deps.Configs,
 		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
 		tasks: deps.Tasks, boards: deps.Boards, tags: deps.Tags, entities: deps.Entities,
-		agents: deps.Agents, automations: deps.Automations, notifications: deps.Notifications,
+		agents: deps.Agents, activity: deps.Activity, automations: deps.Automations, notifications: deps.Notifications,
 		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
 	}
@@ -186,6 +189,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
 	api.HandleFunc("GET /tasks/{id}/comments", s.handleListComments)
 	api.HandleFunc("POST /tasks/{id}/comments", s.handleAddComment)
+	// --- Threaded comments (KOS-IMP-06) ---
+	api.HandleFunc("POST /tasks/{id}/comments/{commentId}/resolve", s.handleResolveComment)
+	api.HandleFunc("POST /tasks/{id}/comments/{commentId}/unresolve", s.handleUnresolveComment)
 	api.HandleFunc("GET /tasks/{id}/relationships", s.handleListTaskRelationships)
 	api.HandleFunc("POST /tasks/{id}/relationships", s.handleCreateTaskRelationship)
 	api.HandleFunc("DELETE /task-relationships/{id}", s.handleDeleteTaskRelationship)
@@ -238,6 +244,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /review-queue", s.handleReviewQueue)
 	api.HandleFunc("POST /tasks/{id}/handoffs", s.handleCreateHandoff)
 	api.HandleFunc("GET /tasks/{id}/handoffs", s.handleListHandoffs)
+
+	// --- Agent presence and board activity feed (KOS-IMP-07) ---
+	api.HandleFunc("POST /agent/presence", s.handleAgentHeartbeat)
+	api.HandleFunc("GET /agent/presence", s.handleListAgentPresence)
+	api.HandleFunc("GET /boards/{id}/activity", s.handleBoardActivity)
 
 	// Automations.
 	api.HandleFunc("GET /automations", s.handleListAutomations)
