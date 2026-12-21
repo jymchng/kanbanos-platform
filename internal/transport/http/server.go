@@ -279,6 +279,19 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /inbox/{id}/read", s.handleMarkInboxRead)
 	api.HandleFunc("POST /inbox/read-all", s.handleMarkAllInboxRead)
 
+	// --- Webhook delivery (KOS-IMP-19) ---
+	// Outgoing webhooks: endpoint CRUD + enable/disable, a queued test
+	// delivery, and the delivery record log. HTTP delivery itself runs in
+	// the worker, never in a handler.
+	api.HandleFunc("GET /webhooks", s.handleListWebhooks)
+	api.HandleFunc("POST /webhooks", s.handleCreateWebhook)
+	api.HandleFunc("GET /webhooks/{id}", s.handleGetWebhook)
+	api.HandleFunc("PATCH /webhooks/{id}", s.handleUpdateWebhook)
+	api.HandleFunc("DELETE /webhooks/{id}", s.handleDeleteWebhook)
+	api.HandleFunc("POST /webhooks/{id}/test", s.handleTestWebhook)
+	api.HandleFunc("GET /webhooks/deliveries", s.handleListWebhookDeliveries)
+	api.HandleFunc("GET /webhooks/deliveries/{id}", s.handleGetWebhookDelivery)
+
 	// Audit / activity.
 	api.HandleFunc("GET /activity", s.handleListActivity)
 	api.HandleFunc("GET /roles", s.handleListRoles)

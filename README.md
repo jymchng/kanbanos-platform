@@ -265,11 +265,11 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
   claims, comments, relationships, attachment metadata), boards + snapshots +
   views API, entities, tags, agent orchestration (claim/complete/delegate/
   executions), policy engine, automations + notifications + audit, outbox +
-  WebSocket hub with replay, MCP (34 tools, resources, prompts) over stdio and
-  Streamable HTTP, Prometheus metrics and OTLP tracing.
+  WebSocket hub with replay, webhook delivery (signed, retried, dead-lettered),
+  MCP (34 tools, resources, prompts, server-initiated notifications) over
+  stdio and Streamable HTTP, Prometheus metrics and OTLP tracing.
 - Scaffolded or partial: file storage for attachments (metadata only),
-  webhook delivery (table + no delivery),
-  MCP notifications push, formula attribute evaluation, calendar view in the
+  formula attribute evaluation, calendar view in the
   web UI, saved-view web UI, explicit MCP rate limiter.
 - The full section-by-section verdict lives in
   [docs/COVERAGE.md](docs/COVERAGE.md); treat it as the delivery's honesty
