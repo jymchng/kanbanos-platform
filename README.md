@@ -7,16 +7,28 @@
 
 <h1 align="center">KanbanOS</h1>
 
-[![CI](https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/jymchng/kanbanos-platform?include_prereleases&sort=semver)](https://github.com/jymchng/kanbanos-platform/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Go 1.25](https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&logoColor=white)](go.mod)
-[![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)](docker-compose.yml)
-[![MCP: 34 tools](https://img.shields.io/badge/MCP-34%20tools-6E56CF)](docs/mcp/overview.md)
-[![Docs](https://img.shields.io/badge/docs-extensive-blue)](docs/)
-[![Stars](https://img.shields.io/github/stars/jymchng/kanbanos-platform?style=flat)](https://github.com/jymchng/kanbanos-platform/stargazers)
-[![Issues](https://img.shields.io/github/issues/jymchng/kanbanos-platform)](https://github.com/jymchng/kanbanos-platform/issues)
-[![Last commit](https://img.shields.io/github/last-commit/jymchng/kanbanos-platform)](https://github.com/jymchng/kanbanos-platform/commits/main)
+<p align="center">
+  <a href="https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/releases"><img alt="Release" src="https://img.shields.io/github/v/release/jymchng/kanbanos-platform?include_prereleases&amp;sort=semver"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
+  <a href="go.mod"><img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&amp;logoColor=white"></a>
+  <a href="docker-compose.yml"><img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&amp;logoColor=white"></a>
+  <a href="docs/mcp/overview.md"><img alt="MCP: 34 tools" src="https://img.shields.io/badge/MCP-34%20tools-6E56CF"></a>
+  <a href="api/openapi/openapi.yaml"><img alt="OpenAPI 3" src="https://img.shields.io/badge/OpenAPI-3.0-85EA2D?logo=openapiinitiative&amp;logoColor=black"></a>
+  <a href="docs/api/rest-api.md"><img alt="REST + WebSocket" src="https://img.shields.io/badge/API-REST%20%2B%20WebSocket-0EA5E9"></a>
+  <a href="docs/architecture/domain-model.md"><img alt="Multi-tenant" src="https://img.shields.io/badge/tenancy-multi--tenant-7C3AED"></a>
+  <a href="docs/architecture/policy-engine.md"><img alt="RBAC + ABAC" src="https://img.shields.io/badge/auth-RBAC%20%2B%20ABAC-10B981"></a>
+  <a href="docker-compose.yml"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&amp;logoColor=white"></a>
+  <a href="docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-extensive-blue"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/jymchng/kanbanos-platform?style=flat&amp;logo=github"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/jymchng/kanbanos-platform?style=flat&amp;logo=github"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/jymchng/kanbanos-platform?logo=github"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/pulls"><img alt="GitHub pull requests" src="https://img.shields.io/github/issues-pr/jymchng/kanbanos-platform?logo=github"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/graphs/contributors"><img alt="Contributors" src="https://img.shields.io/github/contributors/jymchng/kanbanos-platform?logo=github"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/jymchng/kanbanos-platform?logo=github"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform/graphs/commit-activity"><img alt="Commit activity" src="https://img.shields.io/github/commit-activity/m/jymchng/kanbanos-platform"></a>
+  <a href="https://github.com/jymchng/kanbanos-platform"><img alt="Repo size" src="https://img.shields.io/github/repo-size/jymchng/kanbanos-platform"></a>
+</p>
 
 KanbanOS is a fully configurable, AI-agent-first work orchestration platform: a
 modular-monolith Go backend with PostgreSQL, a transactional event backbone, a
