@@ -2,6 +2,7 @@ package task_test
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,8 @@ import (
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
+
+	devent "github.com/kanbanos/platform/internal/domain/event"
 )
 
 // ---- cancellation fakes ----
@@ -125,12 +128,13 @@ func (d *cancelDenyEnforcer) Authorize(context.Context, string, string, dpolicy.
 
 // cancelFixture wires a service around one stored task and a chosen workflow.
 type cancelFixture struct {
-	repo     *cancelRepo
-	enforcer *allowEnforcer
-	events   *fakeEvents
-	tx       *passthroughTx
-	wf       *dworkflow.Definition
-	svc      *apptask.Service
+	repo      *cancelRepo
+	enforcer  *allowEnforcer
+	events    *fakeEvents
+	tx        *passthroughTx
+	wf        *dworkflow.Definition
+	workflows *fakeWorkflows
+	svc       *apptask.Service
 }
 
 func newCancelFixture(state string, wf *dworkflow.Definition) *cancelFixture {
@@ -146,8 +150,9 @@ func newCancelFixture(state string, wf *dworkflow.Definition) *cancelFixture {
 	types := &fakeTaskTypes{types: map[string]*dtask.TaskType{
 		"task": {Key: "task", Name: "Task", WorkflowKey: "software_dev", Active: true},
 	}}
-	svc := apptask.NewService(repo, &fakeWorkflows{def: wf}, types, enforcer, events, tx, nil)
-	return &cancelFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, wf: wf, svc: svc}
+	workflows := &fakeWorkflows{def: wf}
+	svc := apptask.NewService(repo, workflows, types, enforcer, events, tx, nil)
+	return &cancelFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, wf: wf, workflows: workflows, svc: svc}
 }
 
 // archiveWorkflow has no cancelled state: cancellation falls back to archiving.
@@ -409,3 +414,203 @@ func TestRestoreRejectsTaskThatIsNotCancelled(t *testing.T) {
 		t.Fatalf("expected conflict, got %v", err)
 	}
 }
+
+// ---- reopen ----
+
+func eventPayload(t *testing.T, events []devent.Event, typeName string) map[string]any {
+	t.Helper()
+	for _, evt := range events {
+		if evt.Type != typeName {
+			continue
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(evt.Payload, &payload); err != nil {
+			t.Fatalf("unmarshal %s payload: %v", typeName, err)
+		}
+		return payload
+	}
+	t.Fatalf("event %s not published; got %+v", typeName, events)
+	return nil
+}
+
+func TestCancelEventCarriesNotificationAudience(t *testing.T) {
+	f := newCancelFixture("doing", archiveWorkflow())
+	f.repo.task.ReporterID = "u-reporter"
+	f.repo.task.AssigneeIDs = []string{"u-a1", "u-reporter"}
+
+	if _, err := f.svc.Cancel(identityCtx(), "t1", "task-1", apptask.CancelInput{Reason: "duplicate"}); err != nil {
+		t.Fatalf("Cancel failed: %v", err)
+	}
+	payload := eventPayload(t, f.events.published, "task.cancelled")
+	got, _ := payload["recipient_ids"].([]any)
+	if len(got) != 2 || got[0] != "u-reporter" || got[1] != "u-a1" {
+		t.Errorf("recipient_ids = %v, want the deduplicated reporter+assignee list", got)
+	}
+	if _, skipped := payload["notify_skipped_reason"]; skipped {
+		t.Errorf("a card with recipients must not record a skip reason: %v", payload)
+	}
+}
+
+func TestCancelEventRecordsWhyNobodyWasNotified(t *testing.T) {
+	f := newCancelFixture("doing", archiveWorkflow())
+	f.repo.task.ReporterID = ""
+	f.repo.task.AssigneeIDs = nil
+
+	if _, err := f.svc.Cancel(identityCtx(), "t1", "task-1", apptask.CancelInput{Reason: "duplicate"}); err != nil {
+		t.Fatalf("Cancel failed: %v", err)
+	}
+	payload := eventPayload(t, f.events.published, "task.cancelled")
+	if reason, _ := payload["notify_skipped_reason"].(string); reason == "" {
+		t.Errorf("an unassignable cancellation must record why nobody was notified: %v", payload)
+	}
+}
+
+func TestReopenRequiresNote(t *testing.T) {
+	cases := map[string]string{
+		"empty":      "",
+		"whitespace": "   ",
+		"too short":  "no",
+		"too long":   strings.Repeat("x", apptask.MaxReopenNoteLength+1),
+	}
+	for name, note := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := newCancelFixture("cancelled", cancelledWorkflow())
+			now := time.Unix(3, 0)
+			f.repo.task.CancelledAt = &now
+			_, err := f.svc.Reopen(identityCtx(), "t1", "task-1", apptask.ReopenInput{Note: note})
+			if !apperrors.Is(err, apperrors.CodeValidation) {
+				t.Fatalf("expected validation error, got %v", err)
+			}
+			if len(f.repo.updates) != 0 {
+				t.Errorf("nothing may be persisted on invalid input")
+			}
+		})
+	}
+}
+
+func TestReopenReturnsCancelledStateToOriginAndPreservesRecord(t *testing.T) {
+	f := newCancelFixture("cancelled", cancelledWorkflow())
+	now := time.Unix(3, 0)
+	f.repo.task.CancelledAt = &now
+	f.repo.task.CancelledBy = "u-canceller"
+	f.repo.task.CancelReason = "superseded by another card"
+	f.repo.task.CancelledFromState = "doing"
+
+	reopened, err := f.svc.Reopen(identityCtx(), "t1", "task-1", apptask.ReopenInput{Note: "still needed after all"})
+	if err != nil {
+		t.Fatalf("Reopen failed: %v", err)
+	}
+	if reopened.StateKey != "doing" {
+		t.Errorf("state = %q, want the pre-cancellation state doing", reopened.StateKey)
+	}
+	if reopened.IsCancelled() || reopened.CancelReason != "" || reopened.CancelledBy != "" {
+		t.Errorf("current cancellation metadata must be cleared: %+v", reopened)
+	}
+	if len(f.workflows.recorded) != 1 {
+		t.Fatalf("expected one workflow history entry, got %+v", f.workflows.recorded)
+	}
+	history := f.workflows.recorded[0]
+	if history.from != "cancelled" || history.to != "doing" || history.key != "reopen" {
+		t.Errorf("history = %+v, want cancelled -> doing via reopen", history)
+	}
+	if !strings.Contains(history.note, "still needed after all") ||
+		!strings.Contains(history.note, "superseded by another card") ||
+		!strings.Contains(history.note, "u-canceller") {
+		t.Errorf("history must keep the note and the original cancellation record, got %q", history.note)
+	}
+	if len(f.repo.comments) != 1 {
+		t.Fatalf("expected one system comment, got %+v", f.repo.comments)
+	}
+	body := f.repo.comments[0].Body
+	if !strings.Contains(body, "superseded by another card") || !strings.Contains(body, "u-canceller") {
+		t.Errorf("system comment must keep the cancellation record, got %q", body)
+	}
+	payload := eventPayload(t, f.events.published, "task.reopened")
+	if payload["to_state"] != "doing" || payload["cancel_reason"] != "superseded by another card" {
+		t.Errorf("task.reopened payload must carry the move and the old record: %v", payload)
+	}
+}
+
+func TestReopenUnarchivesArchiveFallback(t *testing.T) {
+	f := newCancelFixture("doing", archiveWorkflow())
+	now := time.Unix(3, 0)
+	f.repo.task.CancelledAt = &now
+	f.repo.task.CancelledBy = "u1"
+	f.repo.task.CancelReason = "duplicate"
+	f.repo.task.CancelledFromState = "doing"
+	f.repo.task.ArchivedAt = &now
+
+	reopened, err := f.svc.Reopen(identityCtx(), "t1", "task-1", apptask.ReopenInput{Note: "was a false alarm"})
+	if err != nil {
+		t.Fatalf("Reopen failed: %v", err)
+	}
+	if reopened.ArchivedAt != nil || f.repo.restored != 1 {
+		t.Errorf("the archive fallback must be unarchived")
+	}
+	if reopened.StateKey != "doing" || reopened.IsCancelled() {
+		t.Errorf("unexpected reopened task: %+v", reopened)
+	}
+	if len(f.workflows.recorded) != 0 {
+		t.Errorf("reopening in place must not fabricate a state change: %+v", f.workflows.recorded)
+	}
+}
+
+func TestReopenRejectsTaskThatIsNotCancelled(t *testing.T) {
+	f := newCancelFixture("doing", archiveWorkflow())
+	_, err := f.svc.Reopen(identityCtx(), "t1", "task-1", apptask.ReopenInput{Note: "not cancelled"})
+	if !apperrors.Is(err, apperrors.CodeConflict) {
+		t.Fatalf("expected conflict, got %v", err)
+	}
+}
+
+func TestReopenRequiresPermission(t *testing.T) {
+	f := newCancelFixture("cancelled", cancelledWorkflow())
+	now := time.Unix(3, 0)
+	f.repo.task.CancelledAt = &now
+	f.svc = apptask.NewService(f.repo, f.workflows,
+		&fakeTaskTypes{types: map[string]*dtask.TaskType{"task": {Key: "task", WorkflowKey: "software_dev", Active: true}}},
+		&cancelDenyEnforcer{reason: "no restore permission"}, f.events, f.tx, nil)
+
+	_, err := f.svc.Reopen(identityCtx(), "t1", "task-1", apptask.ReopenInput{Note: "please reopen"})
+	if !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("expected forbidden, got %v", err)
+	}
+}
+
+func TestTransitionFromCancelledRequiresNoteAndReopens(t *testing.T) {
+	f := newCancelFixture("cancelled", cancelledWorkflow())
+	now := time.Unix(3, 0)
+	f.repo.task.CancelledAt = &now
+	f.repo.task.CancelledFromState = "doing"
+
+	if _, err := f.svc.Transition(identityCtx(), "t1", "task-1", apptask.TransitionInput{TransitionKey: "reopen"}); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("a reopen without a note must be rejected, got %v", err)
+	}
+	reopened, err := f.svc.Transition(identityCtx(), "t1", "task-1", apptask.TransitionInput{TransitionKey: "reopen", Note: "back to work"})
+	if err != nil {
+		t.Fatalf("Transition failed: %v", err)
+	}
+	if reopened.StateKey != "doing" || reopened.IsCancelled() {
+		t.Errorf("transition should reopen to doing and clear metadata: %+v", reopened)
+	}
+}
+
+func TestAvailableTransitionsAddsReopen(t *testing.T) {
+	wf := cancelledWorkflow()
+	task := &dtask.Task{StateKey: "cancelled", CancelledAt: ptrTime(time.Unix(4, 0)), CancelledFromState: "doing"}
+	list := apptask.AvailableTransitions(wf, task)
+	found := false
+	for _, tr := range list {
+		if tr.Key == "reopen" {
+			found = true
+			if tr.ToKey != "doing" {
+				t.Errorf("reopen target = %q, want doing", tr.ToKey)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("cancelled task must expose a reopen transition: %+v", list)
+	}
+}
+
+func ptrTime(t time.Time) *time.Time { return &t }

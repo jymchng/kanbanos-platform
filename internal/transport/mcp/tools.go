@@ -359,7 +359,7 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				return transitionsFor(wf, task.StateKey), nil
+				return transitionsToMaps(apptask.AvailableTransitions(wf, task)), nil
 			},
 		},
 		Tool{
@@ -643,6 +643,56 @@ func BuildTools(d ToolDeps) []Tool {
 					return nil, err
 				}
 				return d.Tasks.CompleteTask(ctx, idn.TenantID, taskID, argStringOr(a, "note", ""))
+			},
+		},
+		Tool{
+			Name:        "cancel_task",
+			Description: "Cancel a task with a mandatory reason. The card leaves active work (cancelled workflow state, or archived when the workflow has none), the reason/actor/timestamp are stored, a system comment and task.cancelled event are written, and the reporter/assignees are notified. Reversible with reopen_task.",
+			InputSchema: schema(map[string]any{
+				"task_id": strProp("task id"),
+				"reason":  strProp("why the task is cancelled (3-2000 chars)"),
+			}, "task_id", "reason"),
+			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a map[string]any
+				_ = json.Unmarshal(args, &a)
+				taskID, err := argString(a, "task_id")
+				if err != nil {
+					return nil, err
+				}
+				reason, err := argString(a, "reason")
+				if err != nil {
+					return nil, err
+				}
+				idn, err := caller(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return d.Tasks.Cancel(ctx, idn.TenantID, taskID, apptask.CancelInput{Reason: reason})
+			},
+		},
+		Tool{
+			Name:        "reopen_task",
+			Description: "Reopen a cancelled task and return it to active work. A note is mandatory; the original cancellation reason/actor stay in workflow history, a system comment and the task.reopened event. Use get_available_transitions to see the target state first.",
+			InputSchema: schema(map[string]any{
+				"task_id": strProp("task id"),
+				"note":    strProp("why the task is reopened (3-2000 chars)"),
+			}, "task_id", "note"),
+			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a map[string]any
+				_ = json.Unmarshal(args, &a)
+				taskID, err := argString(a, "task_id")
+				if err != nil {
+					return nil, err
+				}
+				note, err := argString(a, "note")
+				if err != nil {
+					return nil, err
+				}
+				idn, err := caller(ctx)
+				if err != nil {
+					return nil, err
+				}
+				return d.Tasks.Reopen(ctx, idn.TenantID, taskID, apptask.ReopenInput{Note: note})
 			},
 		},
 		Tool{

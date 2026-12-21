@@ -9,11 +9,20 @@ transport, and the web UI.
 
 ```
 POST /api/v1/tasks/{id}/cancel    {"reason": "..."}
+POST /api/v1/tasks/{id}/reopen    {"note": "..."}
 POST /api/v1/tasks/{id}/restore
 ```
 
-Both return the updated task in the standard envelope. Cancellation metadata
-is part of the task shape:
+`cancel` and `reopen` are also exposed to agents as the MCP tools
+`cancel_task` (`task_id`, `reason`) and `reopen_task` (`task_id`, `note`).
+Both tools are thin adapters over the same application service methods as the
+REST endpoints (`TaskService.Cancel` / `TaskService.Reopen`), so validation,
+authorization, persistence and events are identical across transports.
+`get_available_transitions` lists a synthetic `reopen` transition for a
+cancelled card.
+
+All endpoints return the updated task in the standard envelope. Cancellation
+metadata is part of the task shape:
 
 ```json
 {
@@ -35,6 +44,33 @@ is part of the task shape:
 it had been moved to a workflow cancelled state, returns it to
 `cancelled_from_state`.
 
+## Reopen
+
+`POST /tasks/{id}/reopen` (MCP `reopen_task`) is the note-required workflow
+transition out of a cancellation:
+
+- `note` is mandatory, trimmed, and must be 3-2000 characters
+  (`MinReopenNoteLength` / `MaxReopenNoteLength`); a reopen without a note is
+  rejected with `validation_failed`. Callers that reach it through
+  `POST /tasks/{id}/transitions` with the `reopen` key get the same rule.
+- The card returns to `cancelled_from_state` when that state still exists and
+  is not cancelled/terminal, otherwise to the workflow's initial state. A
+  configured transition out of the cancelled state is honoured when the caller
+  names its key.
+- The original cancellation record is **not lost**: workflow history gets a
+  `reopen` (or configured) entry whose note contains the new note plus the old
+  reason and actor, a system comment repeats the old reason/actor/timestamp,
+  and the `task.reopened` event payload carries `cancel_reason`,
+  `cancelled_by` and `cancelled_at`.
+- The card's current cancellation metadata is cleared and, when cancellation
+  used the archive fallback, the card is unarchived. A `task.reopened` domain
+  event and a `comment.created` event are written in the same transaction.
+- The REST handler records an **audit event** with action `reopen`, the
+  cancellation record in `before` and the note/target state in `after`.
+
+`restore` remains available for plain archives and as the low-level undo; it
+does not require a note.
+
 ## Validation
 
 - `reason` is mandatory, trimmed, and must be 3-2000 characters
@@ -54,7 +90,8 @@ ad-hoc rule:
 - `cancel` requires the **`archive`** permission: cancelling removes a card
   from active work exactly like archiving, and it is the closest existing
   action.
-- `restore` requires the **`restore`** permission.
+- `reopen` and `restore` require the **`restore`** permission: both bring a
+  cancelled/archived card back.
 
 In the seeded demo tenant `tenant_admin` and `workspace_admin` hold both
 permissions while `member` holds neither; a tenant that wants members to
@@ -95,17 +132,36 @@ Inside the same transaction as the task update:
 - a **system comment** (`author_type = system`) with the reason is added to
   the card;
 - a `task.cancelled` domain event (and `comment.created`) is written to the
-  outbox, so boards refresh over WebSocket and automations can react;
+  outbox, so boards refresh over WebSocket, cancellations show up in the
+  board activity feed, and automations can react;
+- the event payload carries `title`, `reporter_id`, `assignee_ids` and the
+  deduplicated `recipient_ids`. The notification engine delivers an in-app
+  `task.cancelled` notification to the reporter and assignees. When there is
+  nobody to notify the payload records `notify_skipped_reason` instead of
+  silently dropping the event;
 - the REST handler records an **audit event** with action `cancel` and the
   reason in the `after` payload.
 
-A restore writes a `task.restored` event.
+A restore writes a `task.restored` event; a reopen writes `task.reopened`
+(with the preserved cancellation record), `comment.created`, and an audit
+event.
+
+## Board filter and saved views
+
+`GET /tasks` accepts `cancelled=true|false` (plus
+`include_cancelled_archived=true`) so cancelled cards can be listed even when
+cancellation archived them. The board snapshot accepts
+`include_cancelled=true`; the web board always requests it and offers a
+**Status** filter group with **Active only** and **Cancelled** chips. The
+filter is part of the saved-view JSON (`{"version":1,"filters":{...,
+"cancelled":"only"}}`) and of the shareable URL (`?cancelled=only|active`), so
+a saved cancelled view is restored from the API after a reload.
 
 ## Frontend
 
 `web/` exposes **Cancel card** in the board card menu and in the task drawer.
 Both open a dialog that requires a reason, calls the endpoint, updates the
 board optimistically (rolling back on error), and shows a toast. Cancelled
-cards render with a red treatment, the stored reason, and a **Restore card**
-action in the drawer. A manual checklist lives in
+cards render with a red treatment, the stored reason, and a **Reopen card**
+action in the drawer that opens a note dialog. A manual checklist lives in
 [`web/docs/cancel-card-checklist.md`](../../web/docs/cancel-card-checklist.md).

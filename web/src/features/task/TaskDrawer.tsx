@@ -9,7 +9,7 @@ import {
   listIdentities,
   listTaskComments,
   listTaskHistory,
-  restoreTask,
+  reopenTask,
   Task,
   TaskHandoff,
   TaskReview,
@@ -29,6 +29,7 @@ import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
 import { TaskThread } from "./TaskThread";
 import { CancelTaskDialog } from "./CancelTaskDialog";
+import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import {
   asRecordList,
   flattenCommentPages,
@@ -64,6 +65,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [tab, setTab] = useState("details");
   const [cancelOpen, setCancelOpen] = useState(false);
   const screenshotUploads = useScreenshotUploads(taskId);
+  const [reopenOpen, setReopenOpen] = useState(false);
 
   const taskQuery = useQuery({
     queryKey: ["task", taskId],
@@ -242,20 +244,21 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     },
   });
 
-  const restoreMutation = useMutation({
-    mutationFn: () => {
+  const reopenMutation = useMutation({
+    mutationFn: (note: string) => {
       if (!task) throw new Error("Task is not loaded");
-      return restoreTask(task.id);
+      return reopenTask(task.id, note);
     },
     onSuccess: (updated: Task) => {
       queryClient.setQueryData(["task", taskId], updated);
-      toast({ variant: "success", title: `Card #${updated.number} restored` });
+      setReopenOpen(false);
+      toast({ variant: "success", title: `Card #${updated.number} reopened` });
       invalidateTaskCore();
       invalidateHistory();
       invalidateBoard();
     },
     onError: (error: unknown) => {
-      toast({ variant: "error", title: "Could not restore the card", description: errorText(error, "Restore failed") });
+      toast({ variant: "error", title: "Could not reopen the card", description: errorText(error, "Reopen failed") });
     },
   });
 
@@ -321,10 +324,10 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={restoreMutation.isPending}
-                  onClick={() => restoreMutation.mutate()}
+                  disabled={reopenMutation.isPending}
+                  onClick={() => setReopenOpen(true)}
                 >
-                  {restoreMutation.isPending ? "Restoring..." : "Restore card"}
+                  {reopenMutation.isPending ? "Reopening..." : "Reopen card"}
                 </Button>
               </div>
               <p className="mt-1 whitespace-pre-wrap text-red-200/90">{task.cancel_reason}</p>
@@ -495,7 +498,11 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                         size="sm"
                         variant="outline"
                         disabled={isSaving}
-                        onClick={() => transitionMutation.mutate(transition.key)}
+                        onClick={() =>
+                          transition.key === "reopen"
+                            ? setReopenOpen(true)
+                            : transitionMutation.mutate(transition.key)
+                        }
                         title={transition.description || `Move to ${transition.to}`}
                       >
                         {transition.label || transition.key}
@@ -593,6 +600,27 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   }
                 }}
                 onConfirm={(reason) => cancelMutation.mutate(reason)}
+              />
+
+              <ReopenTaskDialog
+                open={reopenOpen}
+                cardLabel={`#${task.number} ${task.title}`}
+                cancelReason={task.cancel_reason}
+                pending={reopenMutation.isPending}
+                error={
+                  reopenMutation.error instanceof ApiError
+                    ? reopenMutation.error.message
+                    : reopenMutation.error
+                      ? "Could not reopen the card"
+                      : null
+                }
+                onClose={() => {
+                  if (!reopenMutation.isPending) {
+                    setReopenOpen(false);
+                    reopenMutation.reset();
+                  }
+                }}
+                onConfirm={(note) => reopenMutation.mutate(note)}
               />
             </div>
           ) : null}

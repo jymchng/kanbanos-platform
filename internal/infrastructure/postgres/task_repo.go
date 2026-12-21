@@ -140,6 +140,11 @@ func (r *TaskRepo) Restore(ctx context.Context, tenantID, taskID string) error {
 // buildTaskWhere constructs the WHERE clause and args for task filtering.
 func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	where := `tenant_id=$1 AND archived_at IS NULL`
+	if f.IncludeCancelledArchived {
+		// Cancelled cards are kept even when cancellation archived them, so
+		// the board can still show/filter them with their red treatment.
+		where = `tenant_id=$1 AND (archived_at IS NULL OR cancelled_at IS NOT NULL)`
+	}
 	args := []any{tenantID}
 	if f.WorkspaceID != "" {
 		args = append(args, f.WorkspaceID)
@@ -199,6 +204,13 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	if f.DueAfter != nil {
 		args = append(args, *f.DueAfter)
 		where += ` AND due_date > $` + itoaArg(len(args))
+	}
+	if f.Cancelled != nil {
+		if *f.Cancelled {
+			where += ` AND cancelled_at IS NOT NULL`
+		} else {
+			where += ` AND cancelled_at IS NULL`
+		}
 	}
 	return where, args
 }

@@ -12,7 +12,6 @@ import (
 
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apptask "github.com/kanbanos/platform/internal/application/task"
-	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -108,7 +107,10 @@ func (s *Server) handleBoardSnapshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	snapshot, err := s.boards.Snapshot(r.Context(), tenantID, appboard.SnapshotOptions{BoardID: pathValue(r, "id"), Limit: limit})
+	includeCancelled := r.URL.Query().Get("include_cancelled") == "true" || r.URL.Query().Get("include_cancelled") == "1"
+	snapshot, err := s.boards.Snapshot(r.Context(), tenantID, appboard.SnapshotOptions{
+		BoardID: pathValue(r, "id"), Limit: limit, IncludeCancelled: includeCancelled,
+	})
 	if err != nil {
 		writeError(w, err)
 		return
@@ -300,6 +302,13 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	if q.Get("unassigned") == "true" {
 		f.Unassigned = true
 	}
+	if v := q.Get("cancelled"); v != "" {
+		include := v == "true" || v == "1"
+		f.Cancelled = &include
+	}
+	if q.Get("include_cancelled_archived") == "true" {
+		f.IncludeCancelledArchived = true
+	}
 	if v := q.Get("due_before"); v != "" {
 		t, err := time.Parse(time.RFC3339, v)
 		if err != nil {
@@ -423,6 +432,38 @@ func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, task)
 }
 
+func (s *Server) handleReopenTask(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.ReopenInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	// Keep the cancellation record for the audit trail: the service clears
+	// it from the task once the reopen succeeds.
+	before, _ := s.tasks.Get(r.Context(), tenantID, pathValue(r, "id"))
+	task, err := s.tasks.Reopen(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var beforePayload map[string]any
+	if before != nil {
+		beforePayload = map[string]any{
+			"state_key": before.StateKey, "cancelled_at": before.CancelledAt,
+			"cancelled_by": before.CancelledBy, "cancel_reason": before.CancelReason,
+			"cancelled_from_state": before.CancelledFromState,
+		}
+	}
+	_ = s.audit.Record(r.Context(), auditEventWithChanges(tenantID, "reopen", "task", task.ID,
+		beforePayload, map[string]any{"note": in.Note, "state_key": task.StateKey}))
+	writeJSON(w, http.StatusOK, task)
+}
+
 func (s *Server) handleRestoreTask(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -476,7 +517,7 @@ func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, appworkflow.AllowedTransitions(wf, task.StateKey))
+	writeJSON(w, http.StatusOK, apptask.AvailableTransitions(wf, task))
 }
 
 func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {

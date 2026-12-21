@@ -424,6 +424,11 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if err != nil {
 		return nil, err
 	}
+	// Leaving a cancelled card is a reopen, not an ordinary transition: it
+	// requires a note and keeps the cancellation record in history.
+	if IsCancelledTask(wf, t) {
+		return s.Reopen(ctx, tenantID, taskID, ReopenInput{Note: in.Note, TransitionKey: in.TransitionKey})
+	}
 	gc, err := s.buildGuardContext(ctx, tenantID, t)
 	if err != nil {
 		return nil, err
@@ -724,11 +729,18 @@ func (s *Service) Cancel(ctx context.Context, tenantID, taskID string, in Cancel
 			string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID}))); err != nil {
 			return err
 		}
+		recipients, skipped := notificationRecipients(t)
+		payload := map[string]any{
+			"reason": reason, "from_state": fromState, "to_state": t.StateKey,
+			"archived": target == nil, "title": t.Title,
+			"reporter_id": t.ReporterID, "assignee_ids": t.AssigneeIDs,
+			"recipient_ids": recipients,
+		}
+		if skipped != "" {
+			payload["notify_skipped_reason"] = skipped
+		}
 		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskCancelled, "task", taskID,
-			string(idn.Type), idn.ID, mustJSON(map[string]any{
-				"reason": reason, "from_state": fromState, "to_state": t.StateKey,
-				"archived": target == nil,
-			})))
+			string(idn.Type), idn.ID, mustJSON(payload)))
 	})
 	if err != nil {
 		return nil, err
@@ -797,6 +809,251 @@ func (s *Service) Restore(ctx context.Context, tenantID, taskID string) (*dtask.
 		return nil, err
 	}
 	return t, nil
+}
+
+// Reopen bounds, in characters of the trimmed note.
+const (
+	MinReopenNoteLength = 3
+	MaxReopenNoteLength = 2000
+)
+
+// ReopenInput carries the mandatory note for reopening a cancelled card.
+type ReopenInput struct {
+	Note string `json:"note"`
+	// TransitionKey optionally selects a configured transition out of the
+	// cancelled state. Empty picks the state the card was cancelled from.
+	TransitionKey string `json:"transition_key,omitempty"`
+}
+
+// Reopen brings a cancelled card back into active work. It is the workflow
+// "reopen" transition: it requires a note, leaves the cancelled terminal
+// state (or unarchives the backward-compatible archive fallback), preserves
+// the original cancellation reason/actor in workflow history, comments and
+// the event stream, and emits a task.reopened domain event. The REST
+// transport additionally records an audit event.
+func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in ReopenInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	note := strings.TrimSpace(in.Note)
+	if n := utf8.RuneCountInString(note); n < MinReopenNoteLength || n > MaxReopenNoteLength {
+		return nil, apperrors.Validation("note must be %d-%d characters (got %d)", MinReopenNoteLength, MaxReopenNoteLength, n)
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	// Reopening undoes a cancellation, so it reuses the restore permission.
+	if err := s.require(ctx, dpolicy.ActionRestore, taskResource(t)); err != nil {
+		return nil, err
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	if !IsCancelledTask(wf, t) {
+		return nil, apperrors.Conflict("task is not cancelled")
+	}
+	fromState := t.StateKey
+	target := ""
+	if in.TransitionKey != "" {
+		for _, tr := range wf.Document.Transitions {
+			if tr.FromKey == fromState && tr.Key == in.TransitionKey && reopenableState(wf, tr.ToKey) {
+				target = tr.ToKey
+				break
+			}
+		}
+	}
+	if target == "" {
+		target = ReopenTarget(wf, t)
+	}
+	if target == "" {
+		return nil, apperrors.Conflict("no state available to reopen the task into")
+	}
+	transitionKey := transitionKeyTo(wf, fromState, target)
+	if transitionKey == "" {
+		transitionKey = "reopen"
+	}
+
+	// Snapshot the cancellation record before clearing it: it is kept in
+	// history, the system comment and the event payload.
+	cancelReason, cancelledBy, cancelledAt := t.CancelReason, t.CancelledBy, t.CancelledAt
+	now := clock.Now()
+	t.StateKey = target
+	t.CancelledAt = nil
+	t.CancelledBy = ""
+	t.CancelReason = ""
+	t.CancelledFromState = ""
+	t.Version++
+	t.UpdatedAt = now
+
+	historyNote := "Reopened: " + note
+	commentBody := "Card reopened.\n\nNote: " + note
+	if cancelReason != "" || cancelledBy != "" || cancelledAt != nil {
+		historyNote += " (previous cancellation"
+		commentBody += "\n\nPrevious cancellation"
+		if cancelledBy != "" {
+			historyNote += " by " + cancelledBy
+			commentBody += " by " + cancelledBy
+		}
+		if cancelledAt != nil {
+			commentBody += " at " + cancelledAt.UTC().Format(time.RFC3339)
+		}
+		if cancelReason != "" {
+			historyNote += ": " + cancelReason
+			commentBody += ":\n" + cancelReason
+		}
+		historyNote += ")"
+	}
+
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if t.ArchivedAt != nil {
+			if err := s.repo.Restore(tx, tenantID, taskID); err != nil {
+				return err
+			}
+			t.ArchivedAt = nil
+		}
+		if err := s.repo.Update(tx, t, t.Version-1); err != nil {
+			return err
+		}
+		// A plain archive fallback reopens in place; only a real state change
+		// needs a workflow history entry.
+		if target != fromState {
+			if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, fromState, target, transitionKey,
+				string(idn.Type), idn.ID, historyNote); err != nil {
+				return err
+			}
+		}
+		c := &dtask.Comment{
+			ID:         id.NewID(),
+			TenantID:   tenantID,
+			TaskID:     taskID,
+			AuthorID:   "system",
+			AuthorType: "system",
+			Body:       commentBody,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
+		if err := s.repo.AddComment(tx, c); err != nil {
+			return err
+		}
+		if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID}))); err != nil {
+			return err
+		}
+		payload := map[string]any{
+			"note": note, "from_state": fromState, "to_state": target,
+			"transition_key": transitionKey, "cancel_reason": cancelReason, "cancelled_by": cancelledBy,
+		}
+		if cancelledAt != nil {
+			payload["cancelled_at"] = cancelledAt.UTC().Format(time.RFC3339)
+		}
+		recipients, skipped := notificationRecipients(t)
+		payload["reporter_id"] = t.ReporterID
+		payload["assignee_ids"] = t.AssigneeIDs
+		payload["recipient_ids"] = recipients
+		if skipped != "" {
+			payload["notify_skipped_reason"] = skipped
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskReopened, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(payload)))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// AvailableTransitions returns the workflow transitions allowed from the
+// task's current state. A cancelled card additionally gets a synthetic
+// "reopen" transition pointing at the state a reopen would return it to, so
+// agents and the UI discover the reopen flow the same way as any move.
+func AvailableTransitions(wf *dworkflow.Definition, t *dtask.Task) []dworkflow.Transition {
+	out := []dworkflow.Transition{}
+	if wf == nil || t == nil {
+		return out
+	}
+	for _, tr := range wf.Document.Transitions {
+		if tr.FromKey == t.StateKey {
+			out = append(out, tr)
+		}
+	}
+	if IsCancelledTask(wf, t) {
+		if target := ReopenTarget(wf, t); target != "" {
+			has := false
+			for _, tr := range out {
+				if tr.Key == "reopen" {
+					has = true
+				}
+			}
+			if !has {
+				out = append(out, dworkflow.Transition{
+					Key: "reopen", FromKey: t.StateKey, ToKey: target, Label: "Reopen",
+					Description: "Return the cancelled card to active work; a note is required.",
+				})
+			}
+		}
+	}
+	return out
+}
+
+// IsCancelledTask reports whether a task is cancelled, either through
+// cancellation metadata or by sitting in a state whose category is
+// cancelled.
+func IsCancelledTask(wf *dworkflow.Definition, t *dtask.Task) bool {
+	if t == nil {
+		return false
+	}
+	if t.IsCancelled() {
+		return true
+	}
+	st := findWorkflowState(wf, t.StateKey)
+	return st != nil && st.Category == dworkflow.CategoryCancelled
+}
+
+// ReopenTarget returns the state a reopen should return to: the state the
+// card was cancelled from while it still exists and accepts work, else the
+// workflow's initial state. Empty when neither is usable.
+func ReopenTarget(wf *dworkflow.Definition, t *dtask.Task) string {
+	if wf == nil || t == nil {
+		return ""
+	}
+	if s := t.CancelledFromState; s != "" && reopenableState(wf, s) {
+		return s
+	}
+	if s := wf.Document.InitialState; reopenableState(wf, s) {
+		return s
+	}
+	return ""
+}
+
+// reopenableState reports whether a state can receive a reopened card: it
+// must exist, not be cancelled and not be terminal.
+func reopenableState(wf *dworkflow.Definition, key string) bool {
+	st := findWorkflowState(wf, key)
+	return st != nil && st.Category != dworkflow.CategoryCancelled && !st.IsTerminal
+}
+
+// notificationRecipients returns the deduplicated reporter + assignees for a
+// cancellation/reopen event, plus a reason when nobody can be notified.
+func notificationRecipients(t *dtask.Task) ([]string, string) {
+	ids := make([]string, 0, len(t.AssigneeIDs)+1)
+	seen := map[string]bool{}
+	add := func(id string) {
+		if id != "" && !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	add(t.ReporterID)
+	for _, a := range t.AssigneeIDs {
+		add(a)
+	}
+	if len(ids) == 0 {
+		return ids, "card has no reporter or assignee to notify"
+	}
+	return ids, ""
 }
 
 // findWorkflowState returns the state with the given key, or nil.
