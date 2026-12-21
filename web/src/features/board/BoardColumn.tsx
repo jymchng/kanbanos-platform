@@ -5,9 +5,9 @@ import { cn } from "@/components/ui/cn";
 export interface BoardColumnProps {
   column: ColumnWithCards;
   dragOver: boolean;
-  onDragOver: (event: DragEvent<HTMLElement>) => void;
+  onDragOver: (event: DragEvent<HTMLElement>, column: ColumnWithCards) => void;
   onDragLeave: (event: DragEvent<HTMLElement>) => void;
-  onDrop: () => void;
+  onDrop: (column: ColumnWithCards) => void;
   children: ReactNode;
 }
 
@@ -15,11 +15,11 @@ export function BoardColumn({ column, dragOver, onDragOver, onDragLeave, onDrop,
   return (
     <section
       aria-label={`${column.column.label} column, ${column.cards.length} cards`}
-      onDragOver={onDragOver}
+      onDragOver={(event) => onDragOver(event, column)}
       onDragLeave={onDragLeave}
       onDrop={(event) => {
         event.preventDefault();
-        onDrop();
+        onDrop(column);
       }}
       className={cn(
         "flex h-full w-72 flex-col rounded-lg border bg-slate-900/40 transition-colors",
@@ -46,11 +46,12 @@ export function BoardColumn({ column, dragOver, onDragOver, onDragLeave, onDrop,
           </span>
         ) : null}
       </div>
-      <div className="flex-1 space-y-2 overflow-y-auto p-2">
-        {children}
+      <div className="min-h-0 flex-1 p-2">
         {column.cards.length === 0 ? (
           <p className="px-1 py-3 text-center text-xs text-slate-600">Drop cards here</p>
-        ) : null}
+        ) : (
+          children
+        )}
       </div>
     </section>
   );
