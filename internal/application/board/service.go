@@ -352,7 +352,62 @@ func (s *Service) ListViews(ctx context.Context, tenantID, ownerID string, board
 	return s.repo.ListViews(ctx, tenantID, ownerID, boardID)
 }
 
-func (s *Service) DeleteView(ctx context.Context, tenantID, viewID string) error {
+// UpdateViewInput is a partial update: omitted fields keep their stored value.
+type UpdateViewInput struct {
+	Name       string          `json:"name"`
+	ViewType   dboard.ViewType `json:"view_type"`
+	Config     json.RawMessage `json:"config"`
+	Sharing    string          `json:"sharing"`
+	SharedWith []string        `json:"shared_with"`
+}
+
+func (s *Service) UpdateView(ctx context.Context, tenantID, ownerID, viewID string, in UpdateViewInput) (*dboard.SavedView, error) {
+	v, err := s.repo.GetView(ctx, tenantID, viewID)
+	if err != nil {
+		return nil, err
+	}
+	// Views are owner-scoped: shared views stay read-only for everyone else.
+	if v.OwnerID != ownerID {
+		return nil, apperrors.NotFound("saved view not found")
+	}
+	if in.Name != "" {
+		if err := validate.RequiredString("name", in.Name, 120); err != nil {
+			return nil, err
+		}
+		v.Name = in.Name
+	}
+	if in.ViewType != "" {
+		v.ViewType = in.ViewType
+	}
+	if in.Config != nil {
+		v.Config = in.Config
+	}
+	if in.Sharing != "" {
+		switch in.Sharing {
+		case "private", "users", "team", "workspace", "tenant":
+		default:
+			return nil, apperrors.Validation("sharing must be private|users|team|workspace|tenant")
+		}
+		v.Sharing = in.Sharing
+	}
+	if in.SharedWith != nil {
+		v.SharedWith = in.SharedWith
+	}
+	v.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateView(ctx, v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
+func (s *Service) DeleteView(ctx context.Context, tenantID, ownerID, viewID string) error {
+	v, err := s.repo.GetView(ctx, tenantID, viewID)
+	if err != nil {
+		return err
+	}
+	if v.OwnerID != ownerID {
+		return apperrors.NotFound("saved view not found")
+	}
 	return s.repo.DeleteView(ctx, tenantID, viewID)
 }
 

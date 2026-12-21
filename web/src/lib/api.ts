@@ -1024,6 +1024,18 @@ export async function saveView(input: SaveViewInput): Promise<SavedView> {
   return request<SavedView>("/views", { method: "POST", body: input });
 }
 
+export interface UpdateViewInput {
+  name?: string;
+  view_type?: string;
+  config?: unknown;
+  sharing?: string;
+  shared_with?: string[];
+}
+
+export async function updateView(viewId: string, input: UpdateViewInput): Promise<SavedView> {
+  return request<SavedView>(`/views/${viewId}`, { method: "PUT", body: input });
+}
+
 export async function deleteView(viewId: string): Promise<void> {
   await request<unknown>(`/views/${viewId}`, { method: "DELETE" });
 }

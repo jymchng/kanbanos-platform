@@ -108,6 +108,68 @@ export function parseViewConfig(config: unknown): BoardFilters | null {
 }
 
 // ---------------------------------------------------------------------------
+// URL state: board links carry the active view and filters so they can be
+// shared. Lists use repeated params (type=a&type=b) to stay unambiguous.
+// ---------------------------------------------------------------------------
+
+const FILTER_PARAM_KEYS = ["q", "type", "priority", "assignee", "tag"] as const;
+
+export function filtersFromSearchParams(params: URLSearchParams): BoardFilters {
+  return {
+    text: params.get("q") ?? "",
+    typeKeys: params.getAll("type").filter(Boolean),
+    priorities: params.getAll("priority").filter(Boolean),
+    assigneeIds: params.getAll("assignee").filter(Boolean),
+    tags: params.getAll("tag").filter(Boolean),
+  };
+}
+
+export function hasFilterParams(params: URLSearchParams): boolean {
+  return FILTER_PARAM_KEYS.some((key) => params.getAll(key).some((value) => value !== ""));
+}
+
+export function filtersToSearchParams(filters: BoardFilters, viewId: string | null): URLSearchParams {
+  const params = new URLSearchParams();
+  if (viewId) params.set("view", viewId);
+  if (filters.text.trim()) params.set("q", filters.text);
+  for (const value of filters.typeKeys) params.append("type", value);
+  for (const value of filters.priorities) params.append("priority", value);
+  for (const value of filters.assigneeIds) params.append("assignee", value);
+  for (const value of filters.tags) params.append("tag", value);
+  return params;
+}
+
+// ---------------------------------------------------------------------------
+// Per-board default saved view (a user preference; the API has no field for
+// it, so it lives next to the board in this browser).
+// ---------------------------------------------------------------------------
+
+const DEFAULT_VIEW_KEY_PREFIX = "kanbanos_board_default_view:";
+
+function defaultViewKey(boardId: string, identityId: string): string {
+  return `${DEFAULT_VIEW_KEY_PREFIX}${boardId}:${identityId || "anonymous"}`;
+}
+
+export function readDefaultView(boardId: string, identityId: string): string | null {
+  if (!boardId || !localStorageAvailable()) return null;
+  try {
+    return window.localStorage.getItem(defaultViewKey(boardId, identityId));
+  } catch {
+    return null;
+  }
+}
+
+export function writeDefaultView(boardId: string, identityId: string, viewId: string | null): void {
+  if (!boardId || !localStorageAvailable()) return;
+  try {
+    if (viewId) window.localStorage.setItem(defaultViewKey(boardId, identityId), viewId);
+    else window.localStorage.removeItem(defaultViewKey(boardId, identityId));
+  } catch {
+    // storage unavailable; the choice lasts for this session only
+  }
+}
+
+// ---------------------------------------------------------------------------
 // localStorage fallback (used only when the views API is unavailable)
 // ---------------------------------------------------------------------------
 
