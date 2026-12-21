@@ -1,0 +1,123 @@
+[
+  {
+    "width": 320,
+    "innerWidth": 320,
+    "docScrollWidth": 320,
+    "docClientWidth": 320,
+    "bodyScrollWidth": 320,
+    "overflow": 0,
+    "offenders": [],
+    "scrollers": [
+      {
+        "tag": "main",
+        "cls": "min-h-0 flex-1 overflow-y-auto",
+        "clientWidth": 320,
+        "scrollWidth": 518
+      },
+      {
+        "tag": "div",
+        "cls": "space-y-4 px-4 py-6 md:px-6",
+        "clientWidth": 320,
+        "scrollWidth": 518
+      },
+      {
+        "tag": "div",
+        "cls": "flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2",
+        "clientWidth": 288,
+        "scrollWidth": 502
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 228,
+        "scrollWidth": 345
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 228,
+        "scrollWidth": 252
+      }
+    ]
+  },
+  {
+    "width": 375,
+    "innerWidth": 375,
+    "docScrollWidth": 375,
+    "docClientWidth": 375,
+    "bodyScrollWidth": 375,
+    "overflow": 0,
+    "offenders": [],
+    "scrollers": [
+      {
+        "tag": "main",
+        "cls": "min-h-0 flex-1 overflow-y-auto",
+        "clientWidth": 375,
+        "scrollWidth": 518
+      },
+      {
+        "tag": "div",
+        "cls": "space-y-4 px-4 py-6 md:px-6",
+        "clientWidth": 375,
+        "scrollWidth": 518
+      },
+      {
+        "tag": "div",
+        "cls": "flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2",
+        "clientWidth": 343,
+        "scrollWidth": 502
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 283,
+        "scrollWidth": 345
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "innerWidth": 390,
+    "docScrollWidth": 390,
+    "docClientWidth": 390,
+    "bodyScrollWidth": 390,
+    "overflow": 0,
+    "offenders": [],
+    "scrollers": [
+      {
+        "tag": "main",
+        "cls": "min-h-0 flex-1 overflow-y-auto",
+        "clientWidth": 390,
+        "scrollWidth": 518
+      },
+      {
+        "tag": "div",
+        "cls": "space-y-4 px-4 py-6 md:px-6",
+        "clientWidth": 390,
+        "scrollWidth": 518
+      },
+      {
+        "tag": "div",
+        "cls": "flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2",
+        "clientWidth": 358,
+        "scrollWidth": 502
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 298,
+        "scrollWidth": 345
+      }
+    ]
+  },
+  {
+    "width": 1440,
+    "innerWidth": 1440,
+    "docScrollWidth": 1440,
+    "docClientWidth": 1440,
+    "bodyScrollWidth": 1440,
+    "overflow": 0,
+    "offenders": [],
+    "scrollers": []
+  }
+]

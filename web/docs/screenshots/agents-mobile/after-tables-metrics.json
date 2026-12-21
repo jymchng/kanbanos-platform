@@ -1,0 +1,154 @@
+[
+  {
+    "width": 320,
+    "innerWidth": 320,
+    "docScrollWidth": 320,
+    "bodyScrollWidth": 320,
+    "overflow": 0,
+    "mainClientWidth": 320,
+    "mainScrollWidth": 320,
+    "tables": [],
+    "mobileRows": [
+      254,
+      254,
+      254,
+      254,
+      254,
+      254
+    ],
+    "scrollers": [
+      {
+        "tag": "div",
+        "cls": "truncate text-slate-200",
+        "clientWidth": 103,
+        "scrollWidth": 182
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 228,
+        "scrollWidth": 345
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 228,
+        "scrollWidth": 252
+      }
+    ]
+  },
+  {
+    "width": 375,
+    "innerWidth": 375,
+    "docScrollWidth": 375,
+    "bodyScrollWidth": 375,
+    "overflow": 0,
+    "mainClientWidth": 375,
+    "mainScrollWidth": 375,
+    "tables": [],
+    "mobileRows": [
+      309,
+      309,
+      309,
+      309,
+      309,
+      309
+    ],
+    "scrollers": [
+      {
+        "tag": "div",
+        "cls": "truncate text-slate-200",
+        "clientWidth": 131,
+        "scrollWidth": 182
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 283,
+        "scrollWidth": 345
+      }
+    ]
+  },
+  {
+    "width": 390,
+    "innerWidth": 390,
+    "docScrollWidth": 390,
+    "bodyScrollWidth": 390,
+    "overflow": 0,
+    "mainClientWidth": 390,
+    "mainScrollWidth": 390,
+    "tables": [],
+    "mobileRows": [
+      324,
+      324,
+      324,
+      324,
+      324,
+      324
+    ],
+    "scrollers": [
+      {
+        "tag": "div",
+        "cls": "truncate text-slate-200",
+        "clientWidth": 138,
+        "scrollWidth": 182
+      },
+      {
+        "tag": "pre",
+        "cls": "overflow-auto font-mono text-xs text-slate-300",
+        "clientWidth": 298,
+        "scrollWidth": 345
+      }
+    ]
+  },
+  {
+    "width": 1440,
+    "innerWidth": 1440,
+    "docScrollWidth": 1440,
+    "bodyScrollWidth": 1440,
+    "overflow": 0,
+    "mainClientWidth": 1184,
+    "mainScrollWidth": 1184,
+    "tables": [
+      {
+        "tableWidth": 589,
+        "wrapperWidth": 526,
+        "wrapperRight": 823,
+        "wrapperOverflowX": "auto"
+      },
+      {
+        "tableWidth": 524,
+        "wrapperWidth": 526,
+        "wrapperRight": 1399,
+        "wrapperOverflowX": "auto"
+      }
+    ],
+    "mobileRows": [],
+    "scrollers": [
+      {
+        "tag": "div",
+        "cls": "overflow-x-auto rounded border border-slate-800 bg-slate-900",
+        "clientWidth": 524,
+        "scrollWidth": 589
+      },
+      {
+        "tag": "td",
+        "cls": "px-3 py-2 align-middle max-w-[220px] truncate text-slate-200",
+        "clientWidth": 220,
+        "scrollWidth": 530
+      },
+      {
+        "tag": "td",
+        "cls": "px-3 py-2 align-middle max-w-[220px] truncate text-slate-200",
+        "clientWidth": 220,
+        "scrollWidth": 226
+      },
+      {
+        "tag": "td",
+        "cls": "px-3 py-2 align-middle max-w-[220px] truncate text-slate-200",
+        "clientWidth": 220,
+        "scrollWidth": 270
+      }
+    ]
+  }
+]
