@@ -36,9 +36,50 @@ FOR UPDATE SKIP LOCKED
 3. Mark the batch published (`MarkPublished`) in the same tx.
 
 Failure semantics: a handler error is logged and the batch is still marked
-published (at-least-once per batch, best-effort per event); the worker keeps
-polling every 2s. This is a deliberate simplicity trade-off -- events drive
+published (at-least-once per batch, best-effort per event). If the batch
+itself fails, the worker waits one poll interval before it retries. This is a deliberate simplicity trade-off -- events drive
 automations/notifications, not billing.
+
+## Waking the worker
+
+`OutboxPublisher.Publish` calls `pg_notify('kanbanos_events', '')` in the
+statement that inserts the event. PostgreSQL delivers it when the publishing
+transaction commits, never on rollback, and merges the notifications of one
+transaction into one.
+
+The worker (`cmd/worker/loop.go`) fetches again at once while batches are
+full. Otherwise it blocks until one of these happens:
+
+- a notification arrives;
+- `WORKER_POLL_INTERVAL` (default `2s`) has passed since the last fetch, which
+  covers lost notifications and batches abandoned by a crashed worker;
+- the webhook tick (same interval) or the one-minute due-date tick fires.
+
+Every worker is notified; `SKIP LOCKED` lets one take the batch while the
+others find nothing and wait again.
+
+`postgres.Listener` (`internal/infrastructure/postgres/listener.go`) is the
+reusable part. One dedicated connection, outside the pool, serves all channels
+and waiters of a process:
+
+```go
+listener := store.NewListener(logger, postgres.EventsChannel)
+go listener.Run(ctx) // reconnects with backoff, 250 ms to 30 s
+
+sub := listener.Subscribe(postgres.EventsChannel, nil) // optional payload filter
+defer sub.Close()
+for {
+    // read the table, then:
+    if _, err := sub.Wait(ctx, pollInterval); err != nil {
+        return err // ctx is done
+    }
+}
+```
+
+Notifications are hints: always re-read the table after `Wait`, whether or not
+it was notified. Subscribe before the first read so nothing is missed in
+between. Waiters are also woken after every (re)connect. `LISTEN` needs a
+session, so behind a transaction-pooling proxy only the poll remains.
 
 ## Event vocabulary
 

@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -136,7 +137,7 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		if idn.Type == "" {
 			idn.Type = appctx.ActorHuman
 		}
-		ctx := appctx.WithIdentity(r.Context(), idn)
+		ctx := apppolicy.WithRequestMemo(appctx.WithIdentity(r.Context(), idn))
 		if wsID := r.Header.Get("X-Workspace-ID"); wsID != "" {
 			ctx = appctx.WithWorkspaceID(ctx, wsID)
 		}
