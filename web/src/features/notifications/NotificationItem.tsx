@@ -4,12 +4,21 @@ import { Badge, BadgeVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { formatDateTime, formatRelative } from "@/lib/format";
 
+/** Review/approval notifications belong in the review queue, not the task list. */
+export function isReviewNotification(notification: Notification): boolean {
+  return /review|approval/i.test(`${notification.type} ${notification.resource_type ?? ""}`);
+}
+
 /** Best-effort deep link for a notification resource inside the current workspace. */
 export function notificationLink(notification: Notification, workspaceId?: string | null): string | null {
   const resourceId = notification.resource_id;
   if (!resourceId) return null;
   switch (notification.resource_type) {
     case "task":
+      if (isReviewNotification(notification)) {
+        // The queue focuses and highlights the matching item.
+        return workspaceId ? `/workspaces/${workspaceId}/review-queue?task=${resourceId}` : null;
+      }
       return workspaceId ? `/workspaces/${workspaceId}/tasks?task=${resourceId}` : null;
     case "board":
       return workspaceId ? `/workspaces/${workspaceId}/boards/${resourceId}` : null;
@@ -91,7 +100,7 @@ export function NotificationItem({
               onClick={onNavigate}
               className="text-[11px] text-indigo-300 hover:text-indigo-200 hover:underline"
             >
-              Open {notification.resource_type}
+              Open {isReviewNotification(notification) ? "review queue" : (notification.resource_type ?? "item").replace(/_/g, " ")}
             </Link>
           ) : (
             <span className="text-[10px] text-slate-500">No destination</span>

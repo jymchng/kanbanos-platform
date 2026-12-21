@@ -59,7 +59,8 @@ below `sm`).
       toast (the API has no bulk endpoint).
 - [ ] A notification with `resource_type=task` deep-links to
       `/workspaces/{ws}/tasks?task={id}`, which opens the task drawer; closing
-      the drawer removes the query param.
+      the drawer removes the query param. Review/approval notifications go to
+      the review queue instead (see KOS-NEXT-5 below).
 - [ ] Empty inbox, empty filter result and request error all render distinct
       states.
 
@@ -75,11 +76,11 @@ below `sm`).
 - [ ] **Review Queue** (`/workspaces/{ws}/review-queue`) collects cards from
       review-like board columns plus review-state tasks that are not on a
       board, without duplicates.
-- [ ] **Approve** / **Request changes** open a dialog with ranked workflow
-      transitions (suggested first), an optional note, and a guard/permission
-      failure surfaced as a toast.
-- [ ] When no transition is available the dialog explains it and offers
-      **Open task**.
+- [ ] **Approve** / **Request changes** open a dialog with a summary, an
+      optional ranked workflow move (suggested first), and failures surfaced as
+      a toast.
+- [ ] When no transition is available the dialog explains it and still lets the
+      verdict be recorded (or offers **Open task**).
 - [ ] Empty queue and load failure states render.
 - [ ] Both routes stay usable at 375px width (rows wrap, actions remain
       tappable).
@@ -99,3 +100,24 @@ wiring is not all updated yet:
   renders those sections when they return data and hides them on 404.
 - The notification center reads `/notifications`; the recipient-scoped
   `/inbox` API (filters, counts) is available for a future rewiring.
+- No bulk review-verdict endpoint; the client fans out over selected tasks and
+  reports partial failures (see review-queue.md).
+
+## KOS-NEXT-5 - review queue ergonomics
+
+Keyboard-first navigation, bulk verdicts, per-identity saved filters, the
+"requested from me" quick filter and notification deep links are detailed in
+[review-queue.md](./review-queue.md). Automated tests cover the filter/store
+helpers and the queue interactions (`cd web && npm test`). Highlights to
+re-check by hand:
+
+- [ ] `j`/`k` (and arrows) move a visible focus ring; `a`/`r` open the verdict
+      dialogs; `x` selects; `b` opens the bulk verdict; `/` focuses the filter;
+      `Esc` clears and never traps focus.
+- [ ] Bulk verdicts fan out one request per task, keep failed tasks selected
+      and show their errors for a retry.
+- [ ] Saved filters are listed, restored after a reload, and scoped to the
+      signed-in identity.
+- [ ] The quick filter shows only items requested from the signed-in identity.
+- [ ] A review notification deep-links to `/review-queue?task={id}` and that
+      item is focused and highlighted.

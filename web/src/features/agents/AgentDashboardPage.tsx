@@ -5,16 +5,18 @@ import {
   AgentExecution,
   AgentProfile,
   getBoardSnapshot,
+  getSessionIdentity,
   Identity,
   listAgentCapabilities,
   listAgentExecutions,
   listAgents,
   listBoards,
   listIdentities,
+  listReviewQueue,
   listTasks,
   Task,
 } from "@/lib/api";
-import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { Badge, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -24,8 +26,8 @@ import { Tabs } from "@/components/ui/Tabs";
 import { cn } from "@/components/ui/cn";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { initialsOf, shortId } from "@/lib/format";
-import { buildReviewItems, ReviewAction, ReviewItem } from "./reviewHelpers";
-import { ReviewActionDialog } from "./ReviewActionDialog";
+import { buildReviewItems } from "./reviewHelpers";
+import { ReviewQueue } from "./ReviewQueue";
 
 // ------------------------------------------------------------------ helpers
 
@@ -82,7 +84,7 @@ export default function AgentDashboardPage() {
   const reviewPath = location.pathname.endsWith("review-queue");
   const [tab, setTab] = useState(reviewPath ? "review" : "agents");
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
-  const [reviewDialog, setReviewDialog] = useState<{ item: ReviewItem; action: ReviewAction } | null>(null);
+  const identityId = getSessionIdentity()?.id ?? "";
 
   useEffect(() => {
     setTab(reviewPath ? "review" : "agents");
@@ -116,6 +118,11 @@ export default function AgentDashboardPage() {
       queryKey: ["board-snapshot", board.id],
       queryFn: () => getBoardSnapshot(board.id),
     })),
+  });
+  const reviewQueueQuery = useQuery({
+    queryKey: ["review-queue", identityId],
+    queryFn: () => listReviewQueue(200),
+    enabled: identityId !== "" && tab === "review",
   });
 
   const nameById = useMemo(() => {
@@ -159,9 +166,9 @@ export default function AgentDashboardPage() {
 
   const snapshotData = snapshotQueries.map((query) => query.data);
   const reviewItems = useMemo(
-    () => buildReviewItems(snapshotData, Array.from(tasksQuery.data ?? [])),
+    () => buildReviewItems(snapshotData, Array.from(tasksQuery.data ?? []), Array.from(reviewQueueQuery.data ?? [])),
     // snapshotData is rebuilt from the snapshot queries on each render.
-    [snapshotData, tasksQuery.data],
+    [snapshotData, tasksQuery.data, reviewQueueQuery.data],
   );
 
   const reviewLoading = boardsQuery.isLoading || snapshotQueries.some((query) => query.isLoading) || tasksQuery.isLoading;
@@ -179,6 +186,7 @@ export default function AgentDashboardPage() {
     void executionsQuery.refetch();
     void tasksQuery.refetch();
     void boardsQuery.refetch();
+    void reviewQueueQuery.refetch();
     for (const query of snapshotQueries) void query.refetch();
   };
 
@@ -239,78 +247,19 @@ export default function AgentDashboardPage() {
           description={reviewError instanceof Error ? reviewError.message : undefined}
           onRetry={reload}
         />
-      ) : reviewItems.length === 0 ? (
-        <EmptyState
-          title="Review queue is clear"
-          description="Tasks waiting in a review state on this workspace's boards will appear here."
-        />
       ) : (
-        <Card>
-          <div className="divide-y divide-slate-800">
-            {reviewItems.map((item) => (
-              <div key={item.id} className="flex flex-wrap items-center gap-2 px-4 py-3">
-                <span className="text-xs text-slate-400">#{item.number ?? "?"}</span>
-                <button
-                  type="button"
-                  onClick={() => setDrawerTaskId(item.id)}
-                  className="min-w-0 max-w-md truncate text-sm text-slate-100 hover:text-indigo-300"
-                  title={item.title}
-                >
-                  {item.title}
-                </button>
-                <Badge variant={stateVariant(item.stateKey)}>{item.stateKey}</Badge>
-                {item.priority ? <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge> : null}
-                {item.boardName ? <span className="text-[10px] text-slate-500">{item.boardName}</span> : null}
-                <div className="ml-auto flex flex-wrap items-center gap-2">
-                  <div className="flex -space-x-1.5">
-                    {item.assigneeIds.slice(0, 3).map((id) => (
-                      <span
-                        key={id}
-                        title={nameOf(id)}
-                        className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-[10px] font-semibold text-slate-300"
-                      >
-                        {initialsOf(nameOf(id))}
-                      </span>
-                    ))}
-                  </div>
-                  <Button size="sm" variant="outline" onClick={() => setDrawerTaskId(item.id)}>
-                    Open
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={() => setReviewDialog({ item, action: "approve" })}
-                  >
-                    Approve
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => setReviewDialog({ item, action: "request_changes" })}
-                  >
-                    Request changes
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
+        <ReviewQueue
+          items={reviewItems}
+          identityId={identityId}
+          nameOf={nameOf}
+          onOpenTask={setDrawerTaskId}
+          queueLoading={reviewQueueQuery.isLoading}
+          queueError={reviewQueueQuery.error}
+          onRetryQueue={() => void reviewQueueQuery.refetch()}
+        />
       )}
 
       <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
-
-      {reviewDialog ? (
-        <ReviewActionDialog
-          item={reviewDialog.item}
-          action={reviewDialog.action}
-          onClose={() => setReviewDialog(null)}
-          onDone={() => setReviewDialog(null)}
-          onOpenTask={(taskId) => {
-            setReviewDialog(null);
-            setDrawerTaskId(taskId);
-          }}
-        />
-      ) : null}
     </div>
   );
 }
