@@ -30,6 +30,7 @@ import (
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
 	"github.com/kanbanos/platform/internal/transport/websocket"
@@ -42,6 +43,7 @@ type config struct {
 	AuthSecret  string
 	MCPEnabled  bool
 	MCPAddr     string
+	MetricsAddr string
 	LogLevel    string
 }
 
@@ -52,6 +54,7 @@ func loadConfig() config {
 		AuthSecret:  envOr("AUTH_SECRET", ""),
 		MCPEnabled:  envOr("MCP_HTTP_ENABLED", "false") == "true",
 		MCPAddr:     envOr("MCP_HTTP_ADDR", ":8081"),
+		MetricsAddr: envOr("METRICS_ADDR", ":9090"),
 		LogLevel:    envOr("LOG_LEVEL", "info"),
 	}
 	if cfg.AuthSecret == "" {
@@ -75,6 +78,25 @@ func main() {
 	}
 	defer store.Close()
 	logger.Info("database connected")
+
+	// Observability: Prometheus metrics on METRICS_ADDR and OTLP tracing
+	// when OTEL_EXPORTER_OTLP_ENDPOINT is set (no-op otherwise).
+	metrics := observability.NewMetrics()
+	metrics.SetDBPoolCollector(func() observability.DBPoolStats { return store.PoolStat() })
+	tracer := observability.TracerFromEnv("kanbanos-server")
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tracer.Shutdown(shutdownCtx)
+	}()
+	if cfg.MetricsAddr != "" && cfg.MetricsAddr != "off" {
+		logger.Info("metrics listening", "addr", cfg.MetricsAddr)
+	}
+	go func() {
+		if err := metrics.Serve(ctx, cfg.MetricsAddr); err != nil && ctx.Err() == nil {
+			logger.Error("metrics server failed", "error", err)
+		}
+	}()
 
 	// Repositories.
 	tenantRepo := postgres.NewTenantRepo(store)
@@ -133,7 +155,7 @@ func main() {
 	hub := websocket.NewHub(logger, cfg.AuthSecret, identitySvc, store)
 
 	// HTTP server.
-	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret}, http.ServerDeps{
+	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
 		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, Activity: activitySvc,
@@ -154,6 +176,8 @@ func main() {
 		Resources: mcpserver.StaticResources(),
 		Prompts:   mcpserver.BuildPrompts(),
 		Recorder:  newMCPRecorder(store),
+		Metrics:   metrics,
+		Tracer:    tracer,
 		ToolsDeps: mcpserver.ToolDeps{
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
@@ -166,9 +190,12 @@ func main() {
 	if cfg.MCPEnabled {
 		mcpMux := nethttp.NewServeMux()
 		mcpMux.Handle("/mcp", mcpSrv.StreamableHTTPHandler())
+		var mcpHandler nethttp.Handler = mcpMux
+		mcpHandler = metrics.Middleware(mcpHandler)
+		mcpHandler = tracer.Middleware(mcpHandler)
 		go func() {
 			logger.Info("mcp http listening", "addr", cfg.MCPAddr)
-			if err := nethttp.ListenAndServe(cfg.MCPAddr, mcpMux); err != nil {
+			if err := nethttp.ListenAndServe(cfg.MCPAddr, mcpHandler); err != nil {
 				logger.Error("mcp http server failed", "error", err)
 			}
 		}()

@@ -165,8 +165,10 @@ never reach production; do not apply `000002_seed_demo` there.
 - **Migrations**: once per release, never concurrently.
 - **PostgreSQL**: the bottleneck and the single point of state. Size it, keep
   its indexes, back it up, and use read replicas only for read-heavy
-  analytics. No metrics endpoint exists at 1.0.0; use logs, audit tables and
-  outbox lag.
+  analytics. Scrape the `/metrics` endpoints on `METRICS_ADDR` from the
+  server and worker for HTTP/MCP/outbox/pool counters, and keep logs, audit
+  tables and outbox lag as the deep-dive sources
+  ([observability](../operations/observability.md)).
 
 ## 10. Release checklist
 

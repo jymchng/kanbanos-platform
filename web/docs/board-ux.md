@@ -74,8 +74,9 @@ usable and accessible in every state.
 "Engineering") was cut off at the bottom.
 
 **How to check.** Sign in, open any workspace, and look at the workspace
-select in the header. The text must sit clear of the bottom border, and the
-control must keep its 36px height:
+select in the header. The text must sit clear of the bottom border (watch
+the descender of the "g" in "Engineering") and the control must keep its
+design-system height (32px after the Reading Room redesign):
 
 ```js
 const s = document.querySelector('select[aria-label="Workspace"]');
@@ -86,16 +87,17 @@ const contentHeight = s.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs
 
 **Root cause.** `@tailwindcss/forms` gives native selects `8px` vertical
 padding, and `text-sm` sets a `20px` line box. The shared `Select` also set a
-fixed `h-9` (36px, border-box), so the usable content box was
-`36 - 2 border - 16 padding = 18px` for a 20px line -- the line box
-overflowed and descenders were clipped. The same base class list also had a
-`w-full` that beat caller widths such as `w-56`, because `cn()` concatenates
-classes and Tailwind emits `w-full` after the numeric width scale.
+fixed height (`h-9`, then `h-8` in the Reading Room redesign, border-box), so
+the usable content box was `32 - 2 border - 16 padding = 14px` for a 20px
+line -- the line box overflowed and descenders were clipped. The same base
+class list also had a `w-full` that beat caller widths such as `w-56`,
+because `cn()` concatenates classes and Tailwind emits `w-full` after the
+numeric width scale.
 
-**Fix.** `web/src/components/ui/Select.tsx` uses `min-h-[36px]` with explicit
-`py-1.5`, `leading-5` and `pr-8` (room for the forms-plugin chevron), and
-omits the default `w-full` when the caller passes a width utility. The
-control renders at the same 36px height with a 22px content box.
+**Fix.** `web/src/components/ui/Select.tsx` uses `min-h-[32px]` with explicit
+`py-1`, `leading-5` and `pr-8` (room for the forms-plugin chevron), and omits
+the default `w-full` when the caller passes a width utility. The control
+keeps the 32px design-system height with a 22px content box.
 
 **Evidence.** `docs/header-dropdown/`:
 
@@ -106,9 +108,10 @@ control renders at the same 36px height with a 22px content box.
 | `after-desktop-header.png` | Header at 1440x900 after the fix |
 | `after-mobile-header.png` | Header at 390x844 after the fix (select shrinks, no overflow) |
 
-**Measured.** Before: content box 18px, line-height 20px, select width 959px
-(`w-full` won over `w-56`). After: content box 22px, line-height 20px, select
-width 224px on desktop and 128px at 390px with no horizontal scroll.
+**Measured** (headless Chromium, 1440x900, after the Reading Room redesign).
+Before: content box 14px, line-height 20px, select width 224px. After:
+content box 22px, line-height 20px, select width 224px on desktop and 240px
+at 390x844 with no horizontal scroll.
 
 ## New board dialog
 

@@ -166,10 +166,11 @@ Compose is a development/staging convenience. Start with
 
 Documented gaps: attachment file storage (metadata only), webhook delivery
 (table only), MCP server-initiated notifications, formula attribute evaluation
-(accepted, never computed), calendar and saved-view UI, an explicit MCP rate
-limiter, and metrics/tracing. The automated suite exists, but PRD acceptance
-scenarios A-H are still manual. [COVERAGE.md](COVERAGE.md) is the honest,
-section-by-section verdict.
+(accepted, never computed), calendar and saved-view UI, and an explicit MCP
+rate limiter. Metrics and tracing are implemented (Prometheus `/metrics` and
+OTLP tracing, see [operations/observability.md](operations/observability.md)).
+The automated suite exists, but PRD acceptance scenarios A-H are still
+manual. [COVERAGE.md](COVERAGE.md) is the honest, section-by-section verdict.
 
 ## Can I extend it with a new engine or tool?
 

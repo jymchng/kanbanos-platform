@@ -72,7 +72,7 @@ export function NotificationBell() {
           />
         </svg>
         {unreadCount > 0 ? (
-          <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white">
+          <span className="absolute -right-1 -top-1 flex h-4 min-w-4 -rotate-3 items-center justify-center rounded-sm border border-slate-950 bg-indigo-600 px-1 font-mono text-[9px] font-bold text-white">
             {unreadCount > 99 ? "99+" : unreadCount}
           </span>
         ) : null}
@@ -84,10 +84,10 @@ export function NotificationBell() {
           <div
             role="dialog"
             aria-label="Notifications"
-            className="absolute right-0 top-10 z-50 flex max-h-[70vh] w-96 max-w-[calc(100vw-2rem)] flex-col rounded-lg border border-slate-800 bg-slate-900 shadow-xl"
+            className="absolute right-0 top-10 z-50 flex max-h-[70vh] w-96 max-w-[calc(100vw-2rem)] flex-col rounded border border-slate-800 bg-slate-900 shadow-xl"
           >
             <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
-              <span className="text-xs font-semibold text-slate-200">Notifications</span>
+              <span className="font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Notifications</span>
               <Badge variant="slate">{unreadCount}</Badge>
               <div className="ml-auto flex items-center gap-1">
                 {(["unread", "all"] as const).map((value) => (

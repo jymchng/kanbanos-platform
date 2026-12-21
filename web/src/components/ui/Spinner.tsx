@@ -3,7 +3,7 @@ import { cn } from "./cn";
 export function Spinner({ className }: { className?: string }) {
   return (
     <svg
-      className={cn("h-5 w-5 animate-spin text-indigo-400", className)}
+      className={cn("h-5 w-5 animate-spin text-indigo-600", className)}
       viewBox="0 0 24 24"
       fill="none"
       role="status"
