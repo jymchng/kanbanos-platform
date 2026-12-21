@@ -23,3 +23,5 @@ export type { TabItem, TabsProps } from "./Tabs";
 export { Textarea } from "./Textarea";
 export { Toast } from "./Toast";
 export type { ToastProps } from "./Toast";
+export { VirtualList, windowForOffsets } from "./VirtualList";
+export type { VirtualListProps } from "./VirtualList";

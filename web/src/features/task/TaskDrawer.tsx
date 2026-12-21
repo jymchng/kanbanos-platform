@@ -1,5 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   ApiError,
@@ -31,6 +31,7 @@ import { TaskThread } from "./TaskThread";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import {
   asRecordList,
+  flattenCommentPages,
   normalizeHandoff,
   normalizeReview,
   verdictVariant,
@@ -39,6 +40,10 @@ import {
 // The activity timeline is only rendered on its tab, so keep it out of the
 // drawer's initial chunk as well.
 const TaskActivity = lazy(() => import("./TaskActivity").then((module) => ({ default: module.TaskActivity })));
+
+/** Page size for the thread and timeline; bounded regardless of history size. */
+const THREAD_PAGE_SIZE = 20;
+const TIMELINE_PAGE_SIZE = 30;
 
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return `${error.message} (${error.code})`;
@@ -70,21 +75,36 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     queryFn: () => getTaskTransitions(taskId as string),
     enabled: !!taskId,
   });
-  const commentsQuery = useQuery({
+  // The thread and timeline are lazy and cursor-paginated: opening the drawer
+  // never downloads the full discussion or history.
+  const commentsQuery = useInfiniteQuery({
     queryKey: ["task-comments", taskId],
-    queryFn: () => listTaskComments(taskId as string),
-    enabled: !!taskId,
+    queryFn: ({ pageParam }) =>
+      listTaskComments(taskId as string, {
+        limit: THREAD_PAGE_SIZE,
+        cursor: pageParam as string | null,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor : undefined),
+    enabled: !!taskId && (tab === "thread" || tab === "activity"),
   });
-  const historyQuery = useQuery({
+  const historyQuery = useInfiniteQuery({
     queryKey: ["task-history", taskId],
-    queryFn: () => listTaskHistory(taskId as string),
+    queryFn: ({ pageParam }) =>
+      listTaskHistory(taskId as string, {
+        limit: TIMELINE_PAGE_SIZE,
+        cursor: pageParam as string | null,
+      }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor : undefined),
     // The timeline is lazy-mounted on its tab; do not fetch history until then.
     enabled: !!taskId && tab === "activity",
   });
   const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
 
   // Optional surfaces: the current API returns 404, so these queries resolve to
-  // null and the sections stay hidden instead of showing an error.
+  // null and the sections stay hidden instead of showing an error. They are
+  // scoped to the Details tab so switching tabs never keeps them fetching.
   const reviewsQuery = useQuery({
     queryKey: ["task-reviews", taskId],
     queryFn: async (): Promise<TaskReview[] | null> => {
@@ -94,7 +114,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
         return null;
       }
     },
-    enabled: !!taskId,
+    enabled: !!taskId && tab === "details",
     retry: false,
     staleTime: 60_000,
   });
@@ -107,12 +127,33 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
         return null;
       }
     },
-    enabled: !!taskId,
+    enabled: !!taskId && tab === "details",
     retry: false,
     staleTime: 60_000,
   });
 
   const task = taskQuery.data;
+  const comments = useMemo(() => flattenCommentPages(commentsQuery.data?.pages), [commentsQuery.data?.pages]);
+  const history = useMemo(
+    () => historyQuery.data?.pages.flatMap((page) => page.items) ?? [],
+    [historyQuery.data?.pages],
+  );
+
+  const loadMoreComments = useCallback(() => {
+    if (commentsQuery.hasNextPage && !commentsQuery.isFetchingNextPage) void commentsQuery.fetchNextPage();
+  }, [commentsQuery.hasNextPage, commentsQuery.isFetchingNextPage, commentsQuery.fetchNextPage]);
+
+  const loadMoreActivity = useCallback(() => {
+    if (historyQuery.hasNextPage && !historyQuery.isFetchingNextPage) void historyQuery.fetchNextPage();
+    else if (commentsQuery.hasNextPage && !commentsQuery.isFetchingNextPage) void commentsQuery.fetchNextPage();
+  }, [
+    historyQuery.hasNextPage,
+    historyQuery.isFetchingNextPage,
+    historyQuery.fetchNextPage,
+    commentsQuery.hasNextPage,
+    commentsQuery.isFetchingNextPage,
+    commentsQuery.fetchNextPage,
+  ]);
 
   useEffect(() => {
     setTitleDraft(null);
@@ -129,13 +170,22 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   }, [identitiesQuery.data]);
   const nameOf = useCallback((identityId: string) => nameById.get(identityId) ?? identityId, [nameById]);
 
-  const invalidateTaskViews = useCallback(() => {
+  // Board/state changes refresh the task and its transition list, never the
+  // thread or timeline: those are paginated caches updated incrementally by
+  // their own optimistic mutations. Unrelated board events only invalidate the
+  // board snapshot (see BoardPage), so the drawer is not refetched by them.
+  const invalidateTaskCore = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["task", taskId] });
     void queryClient.invalidateQueries({ queryKey: ["task-transitions", taskId] });
-    void queryClient.invalidateQueries({ queryKey: ["task-comments", taskId] });
-    void queryClient.invalidateQueries({ queryKey: ["task-history", taskId] });
+  }, [queryClient, taskId]);
+
+  const invalidateBoard = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["board-snapshot"] });
     void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+  }, [queryClient]);
+
+  const invalidateHistory = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["task-history", taskId] });
   }, [queryClient, taskId]);
 
   const saveMutation = useMutation({
@@ -145,7 +195,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(["task", taskId], updated);
-      invalidateTaskViews();
+      invalidateTaskCore();
       setTitleDraft(null);
       setDescriptionDraft(null);
       toast({ variant: "success", title: "Task updated" });
@@ -165,7 +215,9 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     },
     onSuccess: (updated: Task) => {
       toast({ variant: "success", title: `Moved to ${updated.state_key}` });
-      invalidateTaskViews();
+      invalidateTaskCore();
+      invalidateHistory();
+      invalidateBoard();
     },
     onError: (error: unknown) => {
       toast({ variant: "error", title: "Transition failed", description: errorText(error, "Transition failed") });
@@ -181,7 +233,9 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       queryClient.setQueryData(["task", taskId], updated);
       setCancelOpen(false);
       toast({ variant: "success", title: `Card #${updated.number} cancelled` });
-      invalidateTaskViews();
+      invalidateTaskCore();
+      invalidateHistory();
+      invalidateBoard();
     },
     onError: (error: unknown) => {
       toast({ variant: "error", title: "Could not cancel the card", description: errorText(error, "Cancel failed") });
@@ -196,7 +250,9 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     onSuccess: (updated: Task) => {
       queryClient.setQueryData(["task", taskId], updated);
       toast({ variant: "success", title: `Card #${updated.number} restored` });
-      invalidateTaskViews();
+      invalidateTaskCore();
+      invalidateHistory();
+      invalidateBoard();
     },
     onError: (error: unknown) => {
       toast({ variant: "error", title: "Could not restore the card", description: errorText(error, "Restore failed") });
@@ -206,16 +262,21 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   if (!taskId) return null;
 
   const attributes = Object.entries(task?.attributes ?? {});
-  const comments = commentsQuery.data ?? [];
-  const history = historyQuery.data ?? [];
   const reviews = reviewsQuery.data ?? [];
   const handoffs = handoffsQuery.data ?? [];
   const isSaving = saveMutation.isPending || transitionMutation.isPending;
 
+  const threadCount = comments.length
+    ? ` (${comments.length}${commentsQuery.hasNextPage ? "+" : ""})`
+    : "";
+  const activityCount =
+    history.length + comments.length
+      ? ` (${history.length + comments.length}${historyQuery.hasNextPage || commentsQuery.hasNextPage ? "+" : ""})`
+      : "";
   const tabItems = [
     { key: "details", label: "Details" },
-    { key: "thread", label: `Thread${comments.length ? ` (${comments.length})` : ""}` },
-    { key: "activity", label: `Activity${history.length + comments.length ? ` (${history.length + comments.length})` : ""}` },
+    { key: "thread", label: `Thread${threadCount}` },
+    { key: "activity", label: `Activity${activityCount}` },
   ];
 
   return (
@@ -544,6 +605,9 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               error={commentsQuery.error}
               onRetry={() => void commentsQuery.refetch()}
               nameOf={nameOf}
+              hasMore={!!commentsQuery.hasNextPage}
+              isLoadingMore={commentsQuery.isFetchingNextPage}
+              onLoadMore={loadMoreComments}
             />
           ) : null}
 
@@ -559,6 +623,9 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   void commentsQuery.refetch();
                 }}
                 nameOf={nameOf}
+                hasMore={!!historyQuery.hasNextPage || !!commentsQuery.hasNextPage}
+                isLoadingMore={historyQuery.isFetchingNextPage || commentsQuery.isFetchingNextPage}
+                onLoadMore={loadMoreActivity}
               />
             </Suspense>
           ) : null}

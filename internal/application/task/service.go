@@ -42,6 +42,7 @@ type Repository interface {
 	AddComment(ctx context.Context, c *dtask.Comment) error
 	GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error)
 	ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error)
+	ListCommentPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dtask.Comment], error)
 	UpdateCommentResolution(ctx context.Context, c *dtask.Comment) error
 	CountComments(ctx context.Context, tenantID, taskID string) (dtask.CommentStats, error)
 
@@ -980,6 +981,14 @@ func (s *Service) ListComments(ctx context.Context, tenantID, taskID string) ([]
 		return nil, err
 	}
 	return ThreadComments(flat), nil
+}
+
+// ListCommentsPage returns one keyset page of the discussion as a flat,
+// chronological list (roots and replies together). Clients thread it locally,
+// which keeps incremental loading trivial; the cursor always points at the
+// last top-level comment so a page never splits a reply subtree.
+func (s *Service) ListCommentsPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dtask.Comment], error) {
+	return s.repo.ListCommentPage(ctx, tenantID, taskID, req)
 }
 
 // ThreadComments nests replies under their parents, preserving chronological

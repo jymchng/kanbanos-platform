@@ -37,6 +37,25 @@ func writePage[T any](w http.ResponseWriter, page pagination.Page[T]) {
 	}})
 }
 
+// writeCursorPage writes a keyset-paginated page. The items stay in `data` so
+// existing clients keep working, while `meta` carries the next cursor.
+func writeCursorPage[T any](w http.ResponseWriter, page pagination.CursorPage[T]) {
+	meta := map[string]any{
+		"limit":    page.Limit,
+		"has_more": page.HasMore,
+	}
+	if page.NextCursor != "" {
+		meta["next_cursor"] = page.NextCursor
+	} else {
+		meta["next_cursor"] = nil
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	enc := json.NewEncoder(w)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(envelope{Data: page.Items, Meta: meta})
+}
+
 func writeCreated(w http.ResponseWriter, v any) {
 	writeJSON(w, http.StatusCreated, v)
 }
@@ -96,6 +115,18 @@ func pageFromRequest(r *http.Request) pagination.PageRequest {
 	limit, _ := strconv.Atoi(q.Get("limit"))
 	offset, _ := strconv.Atoi(q.Get("offset"))
 	return pagination.PageRequest{Limit: limit, Offset: offset}
+}
+
+// cursorFromRequest parses the limit/cursor query parameters shared by the
+// keyset-paginated thread and timeline endpoints.
+func cursorFromRequest(r *http.Request) (pagination.CursorRequest, error) {
+	q := r.URL.Query()
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	cursor, err := pagination.DecodeCursor(q.Get("cursor"))
+	if err != nil {
+		return pagination.CursorRequest{}, err
+	}
+	return pagination.CursorRequest{Limit: limit, Cursor: cursor}.Normalize(), nil
 }
 
 // pathValue extracts a path parameter (Go 1.22 ServeMux).
