@@ -169,7 +169,7 @@ func newTaskFixture() *taskFixture {
 		"leaf":     {Key: "leaf", Name: "Leaf", WorkflowKey: "software_dev", Active: true},
 	}}
 	wf := &fakeWorkflows{def: workflowDefinition()}
-	svc := apptask.NewService(repo, wf, types, enforcer, events, tx)
+	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil)
 	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, svc: svc}
 }
 
@@ -304,7 +304,7 @@ func TestTaskCreateBasicValidation(t *testing.T) {
 		{
 			"unpublished workflow",
 			func(f *taskFixture) {
-				f.svc = apptask.NewService(f.repo, &fakeWorkflows{}, f2TypesWith("task"), f.enforcer, f.events, f.tx)
+				f.svc = apptask.NewService(f.repo, &fakeWorkflows{}, f2TypesWith("task"), f.enforcer, f.events, f.tx, nil)
 			},
 			nil,
 			apperrors.CodeConfigurationInvalid, "unpublished workflow",
@@ -440,7 +440,7 @@ func TestTaskCreateAuthorizationDenial(t *testing.T) {
 	svc := apptask.NewService(repo, &fakeWorkflows{def: workflowDefinition()},
 		&fakeTaskTypes{types: map[string]*dtask.TaskType{
 			"task": {Key: "task", Name: "Task", WorkflowKey: "software_dev", Active: true},
-		}}, deny, events, tx)
+		}}, deny, events, tx, nil)
 
 	_, err := svc.Create(identityCtx(), createInput(json.RawMessage(`{"summary":"x"}`)))
 	if !apperrors.Is(err, apperrors.CodeForbidden) {

@@ -104,7 +104,7 @@ func main() {
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
-	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store)
+	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc)
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)

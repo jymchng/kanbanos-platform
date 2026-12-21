@@ -199,11 +199,24 @@ func (r *NotificationRepo) CreateNotification(ctx context.Context, n *dnotificat
 	return wrapQuery(err, "create notification")
 }
 
-func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, recipientID string, unreadOnly bool, page pagination.PageRequest) ([]dnotification.Notification, int64, error) {
+func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND recipient_id=$2`
 	args := []any{tenantID, recipientID}
-	if unreadOnly {
+	switch filter.Category {
+	case dnotification.InboxUnread:
+		where += ` AND read=FALSE`
+	case dnotification.InboxMentioned:
+		args = append(args, []string{dnotification.EventMentioned, dnotification.EventCommentCreated})
+		where += ` AND type = ANY($` + itoaArg(len(args)) + `)`
+	case dnotification.InboxAssigned:
+		args = append(args, dnotification.EventAssigned)
+		where += ` AND type = $` + itoaArg(len(args))
+	case dnotification.InboxReviewRequested:
+		args = append(args, dnotification.EventApprovalReq)
+		where += ` AND type = $` + itoaArg(len(args))
+	}
+	if filter.UnreadOnly && filter.Category != dnotification.InboxUnread {
 		where += ` AND read=FALSE`
 	}
 	var total int64
@@ -232,13 +245,37 @@ func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, reci
 	return out, total, rows.Err()
 }
 
-func (r *NotificationRepo) MarkRead(ctx context.Context, tenantID, notificationID string, at time.Time) error {
+func (r *NotificationRepo) MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, at time.Time) error {
 	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, notificationID, at)
+	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$4
+		WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3`, tenantID, recipientID, notificationID, at)
 	if ct.RowsAffected() == 0 {
 		return errNotFound("notification")
 	}
 	return wrapQuery(err, "mark notification read")
+}
+
+func (r *NotificationRepo) MarkAllRead(ctx context.Context, tenantID, recipientID string, at time.Time) (int64, error) {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$3
+		WHERE tenant_id=$1 AND recipient_id=$2 AND read=FALSE`, tenantID, recipientID, at)
+	return ct.RowsAffected(), wrapQuery(err, "mark all notifications read")
+}
+
+func (r *NotificationRepo) CountInbox(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error) {
+	var counts dnotification.InboxCounts
+	err := r.store.db(ctx).QueryRow(ctx, `
+		SELECT count(*),
+		       count(*) FILTER (WHERE read=FALSE),
+		       count(*) FILTER (WHERE type = ANY($3)),
+		       count(*) FILTER (WHERE type = $4),
+		       count(*) FILTER (WHERE type = $5)
+		FROM notifications WHERE tenant_id=$1 AND recipient_id=$2`,
+		tenantID, recipientID,
+		[]string{dnotification.EventMentioned, dnotification.EventCommentCreated},
+		dnotification.EventAssigned, dnotification.EventApprovalReq).
+		Scan(&counts.Total, &counts.Unread, &counts.Mentioned, &counts.Assigned, &counts.ReviewRequested)
+	return counts, wrapQuery(err, "count inbox")
 }
 
 func (r *NotificationRepo) UpsertRule(ctx context.Context, rule *dnotification.Rule) error {

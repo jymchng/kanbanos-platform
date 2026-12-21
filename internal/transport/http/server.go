@@ -245,6 +245,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /notification-rules", s.handleListNotificationRules)
 	api.HandleFunc("POST /notification-rules", s.handleUpsertNotificationRule)
 
+	// Agent inbox (KOS-IMP-03): recipient-scoped, filterable notification
+	// inbox with mark-read, mark-all-read and unread counts.
+	api.HandleFunc("GET /inbox", s.handleGetInbox)
+	api.HandleFunc("GET /inbox/counts", s.handleInboxCounts)
+	api.HandleFunc("POST /inbox/{id}/read", s.handleMarkInboxRead)
+	api.HandleFunc("POST /inbox/read-all", s.handleMarkAllInboxRead)
+
 	// Audit / activity.
 	api.HandleFunc("GET /activity", s.handleListActivity)
 	api.HandleFunc("GET /roles", s.handleListRoles)

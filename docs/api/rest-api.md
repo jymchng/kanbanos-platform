@@ -207,7 +207,10 @@ task (state `review`) and appending history.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
 duplicates, implements, tests, references`. Comments: `{body, internal,
-mentions[]}`.
+mentions[]}`. `@username` tokens in `body` are resolved against tenant
+identities and merged with explicit `mentions` identity ids; duplicates and
+self-mentions are dropped, unknown usernames are ignored, and each mentioned
+identity receives an in-app `comment.mentioned` notification.
 
 ## Tags
 
@@ -273,10 +276,20 @@ GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
+GET      /inbox?filter=&unread=&limit=&offset=
+GET      /inbox/counts
+POST     /inbox/{id}/read         POST /inbox/read-all
 GET      /activity?actor_id=&resource_type=&resource_id=&action=
 GET      /roles                  GET /policies/rules
 GET      /search?q=&workspace_id=
 ```
+
+The inbox is the identity-scoped view of notifications (`filter` is one of
+`all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
+narrows any filter). `GET /inbox/counts` returns
+`{total, unread, mentioned, assigned, review_requested}`. Mark-read and
+mark-all-read only ever touch the authenticated identity's rows. See
+[agent-inbox.md](agent-inbox.md) for the full flow.
 
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,

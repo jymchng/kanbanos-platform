@@ -66,3 +66,39 @@ type WebhookEndpoint struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 }
+
+// Inbox category filter values. The inbox is the recipient-scoped view of
+// notifications; categories group notification types without hardcoding any
+// workflow or task semantics.
+const (
+	InboxAll             = "all"
+	InboxUnread          = "unread"
+	InboxMentioned       = "mentioned"
+	InboxAssigned        = "assigned"
+	InboxReviewRequested = "review_requested"
+)
+
+// InboxFilter selects a slice of an identity's notifications.
+type InboxFilter struct {
+	Category   string `json:"category"`
+	UnreadOnly bool   `json:"unread_only"`
+}
+
+// Valid reports whether the category is one the inbox understands. An empty
+// category means "all".
+func (c InboxFilter) Valid() bool {
+	switch c.Category {
+	case "", InboxAll, InboxUnread, InboxMentioned, InboxAssigned, InboxReviewRequested:
+		return true
+	}
+	return false
+}
+
+// InboxCounts is the unread/category summary returned to an identity.
+type InboxCounts struct {
+	Total           int64 `json:"total"`
+	Unread          int64 `json:"unread"`
+	Mentioned       int64 `json:"mentioned"`
+	Assigned        int64 `json:"assigned"`
+	ReviewRequested int64 `json:"review_requested"`
+}

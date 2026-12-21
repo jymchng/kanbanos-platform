@@ -30,6 +30,7 @@ const (
 	TypeEntityUpdated       = "entity.updated"
 	TypeEntityArchived      = "entity.archived"
 	TypeCommentCreated      = "comment.created"
+	TypeApprovalRequested   = "approval.requested"
 	TypeAttachmentCreated   = "attachment.created"
 	TypeConfigPublished     = "configuration.published"
 	TypeAgentExecStarted    = "agent.execution.started"
