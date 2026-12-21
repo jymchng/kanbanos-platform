@@ -9,12 +9,27 @@ import { lastWorkspaceId } from "@/lib/workspace";
 import {
   useMarkAllNotificationsRead,
   useMarkNotificationRead,
+  useNotificationStream,
   useNotifications,
   useUnreadCount,
 } from "./notificationHooks";
+import type { NotificationStreamStatus } from "./notificationHooks";
 import { NotificationItem } from "./NotificationItem";
 
 type BellFilter = "unread" | "all";
+
+function streamLabel(status: NotificationStreamStatus): string {
+  switch (status) {
+    case "live":
+      return "Live";
+    case "polling":
+      return "Polling";
+    case "offline":
+      return "Offline";
+    default:
+      return "Connecting";
+  }
+}
 
 export function NotificationBell() {
   const params = useParams();
@@ -22,6 +37,7 @@ export function NotificationBell() {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<BellFilter>("unread");
+  const liveStatus = useNotificationStream();
 
   const unreadCount = useUnreadCount();
   const listQuery = useNotifications(filter === "unread", 20);
@@ -89,6 +105,29 @@ export function NotificationBell() {
             <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
               <span className="font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Notifications</span>
               <Badge variant="slate">{unreadCount}</Badge>
+              <span
+                title={
+                  liveStatus === "live"
+                    ? "Receiving notifications live"
+                    : liveStatus === "polling"
+                      ? "Live stream unavailable; refreshing every 30s"
+                      : "Connecting to the notification stream"
+                }
+                className="flex items-center gap-1 text-[10px] text-slate-500"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    liveStatus === "live"
+                      ? "bg-emerald-400"
+                      : liveStatus === "polling"
+                        ? "bg-amber-400"
+                        : "bg-slate-600",
+                  )}
+                />
+                {streamLabel(liveStatus)}
+              </span>
               <div className="ml-auto flex items-center gap-1">
                 {(["unread", "all"] as const).map((value) => (
                   <button
@@ -164,13 +203,20 @@ export function NotificationBell() {
               )}
             </div>
 
-            <div className="border-t border-slate-800 px-3 py-2 text-center">
+            <div className="flex items-center justify-center gap-3 border-t border-slate-800 px-3 py-2">
               <Link
                 to="/notifications"
                 onClick={() => setOpen(false)}
                 className="text-[11px] text-indigo-300 hover:text-indigo-200 hover:underline"
               >
                 View all notifications
+              </Link>
+              <Link
+                to="/notifications/settings"
+                onClick={() => setOpen(false)}
+                className="text-[11px] text-slate-400 hover:text-slate-200 hover:underline"
+              >
+                Preferences
               </Link>
             </div>
           </div>

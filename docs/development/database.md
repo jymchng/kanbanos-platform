@@ -16,13 +16,13 @@ managed by `cmd/migrate`.
 | Entities | `entity_type_definitions`, `entities`, `entity_relationships` | `attributes` jsonb validated against type schemas |
 | Boards | `board_types`, `board_definitions`, `board_views` | `columns/swimlanes/wip/allowed_views/card_fields` jsonb |
 | Workflow | `workflow_definitions` (published snapshots), `workflow_instances`, `workflow_transition_history` | history append-only |
-| Tasks | `workspace_sequences` (per-workspace numbering), `tasks`, `task_relationships`, `task_comments`, `task_attachments` | `attributes/tags/assignee_ids` jsonb, optimistic `version` |
+| Tasks | `workspace_sequences` (per-workspace numbering), `tasks`, `task_relationships`, `task_comments` (threads + resolution), `task_attachments`, `task_reviews`, `task_handoffs` | `attributes/tags/assignee_ids` jsonb, optimistic `version` |
 | Tags | `tag_categories`, `tags`, `tag_bindings` | polymorphic bind to any target type |
 | Policy | `roles`, `policy_rules` | role permissions jsonb; ABAC rules |
-| Agents | `agent_profiles`, `agent_capabilities`, `agent_executions`, `agent_delegations` | executions carry `logs/token_usage/cost_info` jsonb |
+| Agents | `agent_profiles`, `agent_capabilities`, `agent_executions`, `agent_delegations`, `agent_presence`, `agent_presence_events` | executions carry `logs/token_usage/cost_info` jsonb; presence is heartbeat state plus an append-only event log |
 | Automation | `automation_definitions`, `automation_runs` | `trigger/conditions/actions/execution_policy` jsonb |
 | Events | `domain_events`, `event_subscriptions` | outbox with `seq` + `published_at` |
-| Notifications | `notifications`, `notification_rules` | in-app inbox |
+| Notifications | `notifications`, `notification_rules` | in-app inbox (recipient/type and partial-unread indexes from 000003) |
 | Integrations | `webhook_endpoints`, `webhook_deliveries` | signed delivery with retry/backoff, dead-letter records |
 | Audit / MCP | `audit_events`, `mcp_sessions`, `mcp_tool_invocations`, `mcp_resource_access` | full MCP call audit |
 | Migrations | `schema_migrations` | runner bookkeeping |
@@ -97,8 +97,16 @@ subtree in one transaction. Rationale and trade-offs:
 ```bash
 make migrate         # apply pending
 make migrate-down    # step back one
-make seed            # apply 000002 demo seed (idempotent)
+make seed            # demo seed; currently passes an undefined -seed, plain `make migrate` applies it
 ```
+
+Migrations: `000001_init` (schema), `000002_seed_demo`, `000003_agent_comms`
+(mention/inbox indexes), `000004_review_handoff` (`task_reviews`,
+`task_handoffs`), `000005_threads_presence` (comment threading/resolution
+columns, `agent_presence`, `agent_presence_events`), `000006_cancel_card`
+(cancellation metadata), `000009_webhooks_mcp_push` (webhook signing
+secret + `webhook_deliveries` queue) and `000011_agent_event_subscriptions`
+(agent event subscriptions and deliveries).
 
 - New migrations: `migrations/000NNN_name.up.sql` + `.down.sql`, applied in
   lexical order, tracked in `schema_migrations`.

@@ -1,85 +1,138 @@
-# Frontend Architecture (Concept)
+# Frontend Architecture
 
-Honest status first: **the web UI is not implemented yet.** The `web/`
-directory is an empty placeholder; the compose `web` service and the
-`make web-*` targets exist but cannot build until the frontend lands
-([docs/COVERAGE.md](../COVERAGE.md), sections 21/28). This document records
-the intended design so the future implementation and the backend stay
-aligned. Everything below describes a plan, not shipped code.
+The web UI is implemented: a React 18 + TypeScript SPA under `web/`, built
+with Vite and Tailwind, talking to the same `/api/v1` REST and WebSocket
+surfaces as every other client. It uses the "Reading Room" visual design
+(typography, color tokens and layout) introduced in the redesign. It is a
+separate static app (nginx in the compose image); the Go backend never
+serves HTML.
 
-## Intended stack and structure
+Status per area is tracked in [COVERAGE.md](../COVERAGE.md) rows 21 and 28;
+manual UI checklists live in [`web/docs/`](../../web/docs/board-ux.md).
 
-React 18 + TypeScript + Vite (Node 20), with a thin API client generated or
-hand-written against [docs/api/rest-api.md](../api/rest-api.md). Layout:
+## Stack and structure
+
+React 18 + TypeScript (strict) + Vite (Node 20), TanStack Query for server
+state, React Router for routing, Tailwind for styling.
 
 ```
 web/
   src/
-    api/          REST + WebSocket clients, envelope/error handling
-    app/          router, layout shell, providers (auth, config, terminology)
-    features/     one folder per area: boards, tasks, hierarchy, config,
-                  admin, agents, notifications, audit
-    components/   shared UI primitives
-    lib/          attribute-type renderers, form schema compiler
+    main.tsx, App.tsx     router + providers
+    lib/                  api.ts (typed REST client + envelope/error handling),
+                          ws.ts (WebSocket client with replay + backoff),
+                          terminology.ts, workspace.ts, format.ts
+    features/             one folder per area:
+                            auth/, shell/, board/, task/, hierarchy/,
+                            notifications/, agents/, agent/, admin/
+    components/ui/        shared primitives (Button, Card, Dialog, Drawer,
+                          Table, Tabs, Input, Select, Badge, Toast, ...)
+    components/feedback/  ErrorBoundary, Toast
+  Dockerfile, nginx.conf  Node 20 build -> nginx image with API/WS proxy
 ```
+
+Routes (`App.tsx`): login, workspace dashboard, hierarchy, board, task list,
+the four designers (hierarchy, workflow, entity, board), agents admin, agent
+dashboard, review queue, automations, settings, the agent console, the live
+agent-events console and the notification inbox.
 
 ## Configuration-driven navigation
 
-The shell must not hardcode "Projects > Boards". The hierarchy schema for
-each workspace (from `/hierarchy-schemas/{id}/node-types`) defines which node
-types exist, their labels, icons, and whether they are containers or boards.
-The sidebar renders the workspace's actual node tree
-(`/hierarchy/search`, `/hierarchy-nodes/{id}/children`) and a "Boards" entry
-for nodes of board types. When a tenant says Program > Laboratory >
-Experiment, the UI must show exactly that, with no engineering involvement.
+The shell does not hardcode "Projects > Boards". It lists the workspaces the
+caller can access, then renders navigation from the workspace's hierarchy
+roots and boards (`/hierarchy/search`, `/boards`), so a tenant that says
+Program > Laboratory > Experiment sees exactly that. Labels come from the
+terminology layer, not from engineering copy.
 
 ## Terminology
 
-Tenant config carries a terminology map (e.g. `{"task": "Task", "board":
-"Board", "project": "Project"}`). A `TerminologyProvider` resolves display
-labels everywhere; raw API strings (`task`, `board`) are keys, never
-rendered text.
+Tenant config carries a terminology map (`task`, `board`, `project`,
+`assignee`, `status`). On login the app reads the effective `naming`
+configuration and caches overrides in `localStorage`; the settings page can
+edit the tenant map through `PUT /tenants/{id}`. `useTerminology()` resolves
+labels throughout the shell and board. Locale-aware formatting is still a
+documented gap (COVERAGE 3).
 
 ## Dynamic forms
 
-Task types and entity types define attribute schemas
-(`type, required, default_value, validation, options, section, ...`). Forms
-are compiled from these schemas at runtime:
-
-- One renderer per attribute type (text, long_text, rich_text, integer,
-  decimal, boolean, date, datetime, duration, url, email, phone,
-  single_select, multi_select, user_reference, agent_reference,
-  entity_reference, file_attachment, json, formula, rating, currency).
-- `required` + `validation` produce client-side checks; the server remains
-  the authority (`validation_failed` responses render inline).
-- `formula` attributes are computed by the server (typed AST with
-  whitelisted functions, dependency-checked); the client renders the
-  computed value read-only and never evaluates expressions itself.
-- Sections map to form panels; `read_only` and `sensitivity` control
-  rendering.
+Task and entity attribute schemas drive the forms: the task drawer renders the
+task's `attributes` generically, and the entity/task designers edit the
+schema documents themselves. One renderer exists per attribute type (text,
+long_text, rich_text, integer, decimal, boolean, date, datetime, duration,
+url, email, phone, single_select, multi_select, user_reference,
+agent_reference, entity_reference, file_attachment, json, formula, rating,
+currency); `required` + `validation` produce client-side checks, and sections
+map to form panels with `read_only`/`sensitivity` controlling rendering.
+Validation stays server-side -- `validation_failed` responses are surfaced
+inline rather than re-implemented in the client. `formula` attributes are
+computed by the server (typed AST with whitelisted functions,
+dependency-checked); the client renders the computed value read-only and
+never evaluates expressions itself.
 
 ## Board interactions
 
-- The board view consumes `GET /boards/{id}/snapshot`: columns come from the
-  board definition; cards carry `state_key`, `position`, `version`.
+- The board consumes `GET /boards/{id}/snapshot`: columns come from the board
+  definition; cards carry `state_key`, `position`, `version`. Columns
+  virtualize long card lists and cards are memoized.
+- An admin-gated "New board" dialog (sidebar and Board Designer) is shown
+  only when the caller's memberships grant `configure`; it creates a board
+  with name, key, type, workflow, task types and owner node.
 - Column membership is by `state_keys` -- a column may show several workflow
   states; WIP usage/limits come pre-computed (`wip_usage`, `over_limit`).
-- Drag-and-drop means a workflow **transition**: pick a transition whose
-  `to` state matches the target column. If several transitions qualify, the
-  UI offers them (via `GET /tasks/{id}/transitions`). A guard failure
-  (`invalid_transition` with guard reasons) is rendered as an inline,
-  explainable rejection -- the UI never reimplements guard rules.
-- Optimistic concurrency: writes send the card's `version`;
-  `concurrency_conflict` triggers a reload-and-retry prompt.
-- Swimlanes are driven by `swimlanes.mode`/`field_key` from the definition.
-- Live updates come from the WebSocket hub: subscribe to
-  `{types:["board"], ids:[boardId]}` and apply `task.*` events.
+- Drag-and-drop means a workflow **transition**: the UI resolves
+  `/tasks/{id}/transitions` for the target column. Exactly one match moves
+  immediately (optimistic snapshot, WIP counters included); several matches
+  open a chooser; none shows an info toast and the card stays put. On API
+  error the previous snapshot is restored and an error toast explains why.
+- Keyboard: `m` opens the move menu, arrow keys move between columns, Enter
+  opens the task drawer and Escape closes overlays; moves are announced in a
+  polite live region.
+- Filters (search text, type, priority, assignee, tag) combine with AND
+  across groups and OR within one. Saved views persist the filter set through
+  `GET/POST/DELETE /views`: the Views menu applies, saves, renames, shares,
+  deletes and marks a per-board default, keeps the active view and filters in
+  the URL, and falls back to `localStorage` when the API is unavailable.
+- Cancelling a card asks for a mandatory reason (board card menu and task
+  drawer), moves it to the terminal cancelled state, and offers restore.
+- Board, list and calendar views switch in the board page; the calendar
+  renders board tasks by date and supports drag-to-reschedule.
+- Live updates come from the WebSocket client: subscribe to
+  `{types:["board"], ids:[boardId]}`, apply `task.*` events, replay since the
+  last sequence after a reconnect.
 
-## What the UI can rely on
+The manual test checklist for all of this is
+[`web/docs/board-ux.md`](../../web/docs/board-ux.md).
+
+## Collaboration surfaces
+
+- **Task drawer** (`features/task/`): Details / Thread / Activity tabs.
+  Thread renders comment threads with reply and resolve, Activity merges
+  transition history and comments, and review verdicts/handoffs render when
+  the API returns them. Attachments support paste/drop/picker, thumbnails,
+  a lightbox and copy-as-Markdown.
+- **Notification center** (`features/notifications/`): header bell with
+  unread count over the WebSocket notification stream, an inbox page with
+  filters and mark-read/mark-all-read, and deep links into the task drawer.
+- **Agent dashboard and review queue** (`features/agents/`): presence,
+  capabilities, capacity and current tasks per agent; pending reviews with
+  approve / request-changes dialogs driven by real workflow transitions.
+- Shared skeletons, empty/error states, an error boundary and toasts are the
+  standard loading/failure vocabulary (`web/docs/ui-ux.md`).
+
+## What the UI relies on
 
 - Enveloped responses (`{"data","meta"}`) and the stable error-code list.
-- MCP is not a UI dependency: humans use REST/WS; agents use MCP. The UI
-  should surface agent activity (executions, delegation) through the REST
-  agent endpoints and events.
-- Nothing in the backend serves HTML; the UI is a separate SPA talking to
-  `/api/v1` (proxy in dev, reverse proxy in production).
+- MCP is not a UI dependency: humans use REST/WS; agents use MCP. Agent
+  activity (executions, presence, review requests) is surfaced through the
+  REST agent endpoints and events.
+- Nothing in the backend serves HTML; the SPA is proxied to `/api/v1` in
+  development (Vite) and in production (nginx).
+
+## Known gaps
+
+- The CI `Web build` runs typecheck + Vite build, not the Vitest suite
+  (`npm test`) that covers board rendering, drag-and-drop, virtualization and
+  render performance.
+- Comment resolution in the drawer is cached per browser until the UI is
+  rewired to the resolve endpoint, and some optional sections still hide when
+  an older API returns 404.

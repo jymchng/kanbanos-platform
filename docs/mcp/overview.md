@@ -6,8 +6,9 @@ REST uses -- tools contain no business logic (anti-pattern 34.7/34.11), and
 every tool call is authorized and audited identically.
 
 Code: `internal/transport/mcp` (`protocol.go` JSON-RPC core, `tools.go`
-tool catalogue, `registry.go`, `resources.go`, `prompts.go`), process
-entrypoints `cmd/mcp-stdio` (local) and `cmd/server` (Streamable HTTP).
+tool catalogue, `registry.go`, `resources.go` for resources and prompts),
+process entrypoints `cmd/mcp-stdio` (local) and `cmd/server` (Streamable
+HTTP).
 
 ## Capabilities
 
@@ -16,7 +17,7 @@ Protocol: JSON-RPC 2.0, `protocolVersion 2024-11-05`, server
 
 | Capability | Supported | Notes |
 |------------|-----------|-------|
-| `tools` | yes | 34 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
+| `tools` | yes | 35 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
 | `resources` | yes (read) | URIs under `platform://...`, `subscribe: false`, `listChanged: true` |
 | `prompts` | yes | 6 prompts, `listChanged: true` |
 | `logging` | yes | `logging/setLevel` sets the floor; messages arrive as `notifications/message` |
@@ -57,7 +58,7 @@ HTTP they are delivered on the `GET /mcp` SSE stream (`Accept:
 text/event-stream` with `Mcp-Session-Id`); without an open stream they stay
 queued (bounded) until one connects.
 
-## Tool catalogue (34 tools, capability groups)
+## Tool catalogue (35 tools, capability groups)
 
 Grouping follows PRD 19.5 as implemented in `BuildTools`:
 
@@ -67,7 +68,7 @@ Grouping follows PRD 19.5 as implemented in `BuildTools`:
 | **C. Hierarchy** | `list_hierarchy_children`, `get_hierarchy_ancestors`, `get_hierarchy_descendants`, `get_hierarchy_node`, `search_hierarchy` |
 | **E. Boards** | `list_boards`, `get_board` |
 | **F. Workflows** | `list_workflows`, `get_available_transitions`, `transition_task` |
-| **G. Tasks** | `list_my_tasks`, `list_available_tasks`, `search_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `release_task`, `complete_task`, `add_task_comment`, `list_task_comments`, `create_task_relationship`, `list_task_relationships` |
+| **G. Tasks** | `list_my_tasks`, `list_available_tasks`, `search_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `release_task`, `complete_task`, `add_task_comment`, `list_task_comments`, `resolve_task_comment`, `create_task_relationship`, `list_task_relationships` |
 | **I. Agents** | `list_agents`, `get_agent`, `delegate_task`, `complete_agent_execution`, `fail_agent_execution`, `add_execution_progress` |
 | **K. Search and catalogue** | `search_everything`, `list_task_types` |
 

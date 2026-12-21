@@ -13,13 +13,13 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
   <a href="go.mod"><img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&amp;logoColor=white"></a>
   <a href="docker-compose.yml"><img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&amp;logoColor=white"></a>
-  <a href="docs/mcp/overview.md"><img alt="MCP: 34 tools" src="https://img.shields.io/badge/MCP-34%20tools-6E56CF"></a>
+  <a href="docs/mcp/overview.md"><img alt="MCP: 35 tools" src="https://img.shields.io/badge/MCP-35%20tools-6E56CF"></a>
   <a href="api/openapi/openapi.yaml"><img alt="OpenAPI 3" src="https://img.shields.io/badge/OpenAPI-3.0-85EA2D?logo=openapiinitiative&amp;logoColor=black"></a>
   <a href="docs/api/rest-api.md"><img alt="REST + WebSocket" src="https://img.shields.io/badge/API-REST%20%2B%20WebSocket-0EA5E9"></a>
   <a href="docs/architecture/domain-model.md"><img alt="Multi-tenant" src="https://img.shields.io/badge/tenancy-multi--tenant-7C3AED"></a>
   <a href="docs/architecture/policy-engine.md"><img alt="RBAC + ABAC" src="https://img.shields.io/badge/auth-RBAC%20%2B%20ABAC-10B981"></a>
   <a href="docker-compose.yml"><img alt="Docker Compose" src="https://img.shields.io/badge/Docker-compose-2496ED?logo=docker&amp;logoColor=white"></a>
-  <a href="docs/"><img alt="Docs" src="https://img.shields.io/badge/docs-extensive-blue"></a>
+  <a href="docs/index.md"><img alt="Docs" src="https://img.shields.io/badge/docs-extensive-blue"></a>
   <a href="https://github.com/jymchng/kanbanos-platform/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/jymchng/kanbanos-platform?style=flat&amp;logo=github"></a>
   <a href="https://github.com/jymchng/kanbanos-platform/forks"><img alt="GitHub forks" src="https://img.shields.io/github/forks/jymchng/kanbanos-platform?style=flat&amp;logo=github"></a>
   <a href="https://github.com/jymchng/kanbanos-platform/issues"><img alt="GitHub issues" src="https://img.shields.io/github/issues/jymchng/kanbanos-platform?logo=github"></a>
@@ -59,9 +59,10 @@ Laboratory > Experiment > Dataset > Analysis > Workboard) on the same binaries.
    "Experiment/Workboard/Program".
 5. **Agents as first-class participants.** Agents are identities with
    credentials, roles, capability profiles, concurrency limits, atomic task
-   claims, execution records (logs, token usage, cost), and auditable
-   delegation.
-6. **MCP as a first-class transport.** 34 typed tools, resources, and prompts
+   claims, execution records (logs, token usage, cost), presence heartbeats,
+   an inbox with `@username` mention delivery, review requests/verdicts,
+   structured handoff notes and auditable delegation.
+6. **MCP as a first-class transport.** 35 typed tools, resources, and prompts
    are served over stdio and Streamable HTTP, backed by the same application
    services as REST -- no duplicated business logic.
 7. **Explainable authorization.** RBAC roles + ABAC conditions + scoped
@@ -80,7 +81,7 @@ Laboratory > Experiment > Dataset > Analysis > Workboard) on the same binaries.
                 +---------------------+              |
                 | MCP (stdio binary + |              |
                 | Streamable HTTP)    |              |
-                | 34 tools, resources,|              |
+                | 35 tools, resources,|              |
                 | prompts             |              |
                 +---------+-----------+              |
                           |                          |
@@ -115,16 +116,21 @@ Full details: [docs/architecture/overview.md](docs/architecture/overview.md).
 ## Quickstart
 
 Prerequisites: Go (per `go.mod`: 1.25), Docker with Compose, PostgreSQL 16
-(local runs), Node 20 (frontend development once the web UI lands -- see the
-status note below).
+(local runs), Node 20 (web UI development and the compose web image).
 
 ### Option A: Docker Compose
 
 ```bash
-# Postgres + migrations + seed + API server + worker.
-# The compose file also defines a "web" service, but web/ is still an empty
-# placeholder, so exclude it until the frontend lands:
-docker compose up --build postgres migrate server worker
+# 1. Postgres
+docker compose up -d postgres
+
+# 2. Migrations + demo seed. Plain `up` applies every migration, including
+#    000002_seed_demo; cmd/migrate has no -seed flag.
+docker compose run --rm migrate \
+  -database "postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable" up
+
+# 3. API server, worker and the web UI (http://localhost:3000)
+docker compose up -d --no-deps server worker web
 ```
 
 Then log in:
@@ -139,7 +145,7 @@ curl -s -X POST http://localhost:8080/api/v1/auth/login \
 
 ```bash
 make build                       # binaries into ./bin (server, worker, migrate, mcp-stdio)
-./bin/kanbanos-migrate -database "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable" -seed up
+./bin/kanbanos-migrate -database "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable" up
 AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-server
 # in another shell
 AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-worker
@@ -147,17 +153,28 @@ AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-worker
 
 `AUTH_SECRET` is mandatory: the server refuses to start without it. The
 migration binary applies `migrations/*.sql` and tracks them in
-`schema_migrations`; `-seed up` also loads the demo tenants.
+`schema_migrations`; plain `up` also applies the demo seed
+(`000002_seed_demo`). For production, point `-migrations` at a directory
+without the seed migration (see the [runbook](docs/operations/runbook.md)).
+The `make seed` target and the compose `migrate` service still pass a
+`-seed` flag the runner does not define; `up` is the working command today.
 
-### Web UI status
+### Web UI
 
-The React + TypeScript frontend under `web/` is implemented and builds with
-`npm run build` (strict TypeScript): configuration-driven sidebar navigation,
-Kanban board with drag-and-drop and live WebSocket updates, task list and
-detail drawer, dynamic entity forms, and the visual designers (hierarchy,
-workflow, entity, board), plus agent administration, automations, agent
-console, and tenant settings. Run it with `make web-install && make web-dev`
-(against a running server) or via the compose `web` service.
+The React 18 + TypeScript (strict) frontend under `web/` is implemented and
+builds with `npm run build` (Vite). It covers configuration-driven sidebar
+navigation; the Kanban board with drag-and-drop, keyboard card moves,
+filters, saved views (API-backed with a localStorage fallback), calendar view
+and virtualized columns; the task
+list and a task detail drawer with Details / Thread / Activity tabs
+(threaded comment replies and resolution); the notification center (bell
+and inbox page); the agent dashboard and review queue; dynamic entity forms;
+admin-gated board creation; the hierarchy, workflow, entity and board
+designers; agent administration; automations; the agent console; and tenant
+settings. Run it with
+`make web-install && make web-dev` (Vite proxies `/api` to `:8080`) or via
+the compose `web` service (nginx serves the SPA and proxies the API and
+WebSocket). Manual UI checklists live in `web/docs/`.
 See [docs/COVERAGE.md](docs/COVERAGE.md) for the honest status of every area.
 
 ## Demo credentials
@@ -219,7 +236,7 @@ kanbanos/
   cmd/
     server/         REST + WebSocket + MCP HTTP composition root
     worker/         background jobs (outbox consumption, due-date scan)
-    migrate/        migration runner (+ -seed demo data)
+    migrate/        migration runner (up/down; the demo seed is migration 000002)
     mcp-stdio/      MCP over stdio for local integrations
   internal/
     domain/         plain domain models + invariants (workflow guards, events, ...)
@@ -231,13 +248,12 @@ kanbanos/
       mcp/          JSON-RPC server, tool registry, resources, prompts
     shared/         errors, authx (JWT), hash (PBKDF2), ctx, id, clock,
                     pagination, validate
-  migrations/       000001_init (schema), 000002_seed_demo
+  migrations/       000001_init (schema), 000002_seed_demo, 000003-000005 feature migrations
   scripts/          mktoken (mint dev JWTs), genhash (PBKDF2 helper)
-  api/openapi/      reserved for OpenAPI artifacts (empty)
-  deployments/      reserved deployment assets (empty)
+  api/openapi/      OpenAPI 3.0 specification (openapi.yaml)
   docs/             this documentation tree
-  tests/            e2e/ integration/ performance/ (placeholders, being filled)
-  web/              frontend placeholder (empty)
+  tests/            integration/ (MCP protocol + stdio e2e); e2e/performance planned
+  web/              React 18 + TypeScript SPA (Vite, strict TS)
   Makefile, docker-compose.yml, Dockerfile, .env.example
 ```
 
@@ -250,11 +266,12 @@ make vet           # go vet ./...
 make lint          # golangci-lint (if installed)
 ```
 
-Unit and integration tests are being added under `internal/...` and `tests/`;
-at the v1.0.0 tag the suite is still thin and the platform was verified with a
-live end-to-end smoke test (auth, boards, guarded transitions, optimistic
-concurrency, agent claim/execution, delegation, MCP over stdio and HTTP, audit).
-Strategy and planned scenarios: [docs/development/testing.md](docs/development/testing.md).
+Unit and integration tests live beside the code under `internal/...` and in
+`tests/integration/`; the Go suite is 232 top-level test functions across 23
+packages. The MCP stdio end-to-end test is skipped unless
+`KANBANOS_INTEGRATION=1` and a seeded PostgreSQL is available (CI sets it up).
+PRD acceptance scenarios A-H remain manual. Strategy and planned scenarios:
+[docs/development/testing.md](docs/development/testing.md).
 
 ## Implementation status (summary)
 
@@ -262,19 +279,31 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
   configuration engine (draft/publish/versions/effective/diff/import/export),
   hierarchy engine (nodes, moves, subtrees, relationships), workflow engine
   (guards, instances, history), task engine (optimistic concurrency, atomic
-  claims, comments, relationships, attachment metadata), boards + snapshots +
-  views API, entities, tags, agent orchestration (claim/complete/delegate/
-  executions), policy engine, automations + notifications + audit, outbox +
-  WebSocket hub with replay, webhook delivery (signed, retried, dead-lettered),
-  MCP (34 tools, resources, prompts, server-initiated notifications) over
-  stdio and Streamable HTTP, Prometheus metrics and OTLP tracing.
-- Scaffolded or partial: file storage for attachments (metadata only),
-  calendar view in the web UI, saved-view web UI.
+  claims, threaded comments with resolution, relationships, attachment
+  metadata, review requests/verdicts/queue, handoff notes, card cancellation
+  with a reason), boards + snapshots + views API + board activity feed,
+  entities, tags, agent orchestration (claim/complete/delegate/executions,
+  presence heartbeats), `@username` mentions + agent inbox, policy engine,
+  automations + notifications + audit, outbox + WebSocket hub with replay,
+  webhook delivery (signed, retried, dead-lettered), MCP (35 tools, resources,
+  prompts, server-initiated notifications, plus an explicit per-identity
+  token-bucket rate limiter) over stdio and Streamable HTTP, formula attribute
+  evaluation, Prometheus metrics and OTLP tracing.
+- Web UI: implemented React/TypeScript SPA (Reading Room visual design)
+  covering the board (drag-and-drop, keyboard moves, filters, saved views
+  with rename/sharing/defaults/URL state, calendar view), task detail drawer
+  (threads, reviews, handoffs, cancel), notification center, agent dashboard
+  and review queue, designers, admin and settings.
+- Scaffolded or partial: none; the remaining Partial areas (MCP resource
+  subscribe, email channel, view/search polish, benchmarks) are tracked in
+  [docs/COVERAGE.md](docs/COVERAGE.md).
 - The full section-by-section verdict lives in
   [docs/COVERAGE.md](docs/COVERAGE.md); treat it as the delivery's honesty
   contract.
 
 ## Documentation map
+
+The complete index is [docs/index.md](docs/index.md). Highlights:
 
 - Architecture: [overview](docs/architecture/overview.md),
   [backend](docs/architecture/backend.md),
@@ -284,10 +313,14 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
   [workflow engine](docs/architecture/workflow-engine.md),
   [policy engine](docs/architecture/policy-engine.md),
   [event architecture](docs/architecture/event-architecture.md),
-  [frontend (concept)](docs/architecture/frontend.md)
+  [frontend](docs/architecture/frontend.md)
 - API: [REST reference](docs/api/rest-api.md),
   [authentication](docs/api/authentication.md),
-  [authorization](docs/api/authorization.md)
+  [authorization](docs/api/authorization.md),
+  [attachments](docs/api/attachments.md),
+  [cancellation](docs/api/cancellation.md),
+  [agent mentions and inbox](docs/api/agent-inbox.md),
+  [agent events](docs/api/agent-events.md)
 - MCP: [overview](docs/mcp/overview.md), [setup](docs/mcp/setup.md),
   [authentication](docs/mcp/authentication.md), [tools](docs/mcp/tools.md),
   [resources](docs/mcp/resources.md), [prompts](docs/mcp/prompts.md),
@@ -295,10 +328,15 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
 - Development: [setup](docs/development/setup.md),
   [testing](docs/development/testing.md),
   [database](docs/development/database.md),
-  [code generation](docs/development/code-generation.md)
+  [code generation](docs/development/code-generation.md),
+  [CI](docs/CI.md)
 - Deployment: [docker](docs/deployment/docker.md),
   [production](docs/deployment/production.md),
   [configuration](docs/deployment/configuration.md),
   [backup and recovery](docs/deployment/backup-and-recovery.md)
 - Operations: [observability](docs/operations/observability.md),
-  [runbook](docs/operations/runbook.md)
+  [runbook](docs/operations/runbook.md),
+  [multi-agent collaboration experiment](docs/operations/multi-agent-collaboration-experiment.md)
+- Reference: [coverage](docs/COVERAGE.md), [FAQ](docs/FAQ.md),
+  [glossary](docs/GLOSSARY.md), [releases](docs/RELEASES.md),
+  [roadmap](docs/ROADMAP.md), [changelog](CHANGELOG.md)

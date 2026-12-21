@@ -110,6 +110,35 @@ New behavior needs a test at the lowest layer that can express it. Tests may
 not hardcode workflow state keys or node types outside seed/fixture
 configuration.
 
+## Screenshots for UI changes
+
+Any change under `web/` (or to a user-visible API-driven surface) must carry
+visual evidence. The PR template has a **Screenshots** section: attach images
+there, with a before/after pair when fixing a bug. A UI change with no visual
+delta still needs a short note explaining why.
+
+How to capture and attach:
+
+1. Run the web app (`make web-install && make web-dev`) against a backend and
+   capture the changed screen (a full-window screenshot is fine; zoom in on
+   the changed component when it is small).
+2. Attach it to the task in KanbanOS (task drawer -> Screenshots &
+   attachments -> paste, drop or choose the image) or upload it directly:
+
+   ```bash
+   curl -s -X POST http://localhost:8080/api/v1/tasks/<task-id>/attachments \
+     -H "Authorization: Bearer $TOKEN" \
+     -F "file=@web/docs/screenshots/attachment-uploader.png"
+   ```
+
+3. Reference committed evidence from the PR body when the image belongs in
+   the repo, e.g.
+   `![attachment uploader](web/docs/screenshots/attachment-uploader.png)`.
+
+Accepted formats are PNG, JPEG, WebP and GIF up to 10 MiB. The API validates
+magic bytes, not the declared MIME type. See
+[docs/api/attachments.md](docs/api/attachments.md) for the full contract.
+
 ## Code layout
 
 | Path | Contents |
@@ -178,7 +207,7 @@ Rules:
   verified baseline. Add a new numbered pair instead.
 - The demo data is migration `000002`, so on a fresh database a plain `up`
   loads both the schema and the demo tenants.
-- **Current caveat:** the Makefile, README and compose file pass `-seed up`,
+- **Current caveat:** the Makefile and compose file pass `-seed up`,
   but the current runner defines no `-seed` flag; it exits with
   `flag provided but not defined: -seed`. Use `up` (which already includes
   `000002`), or re-run `migrations/000002_seed_demo.up.sql` directly if you

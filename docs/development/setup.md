@@ -6,7 +6,7 @@
 |------|---------|-------|
 | Go | >= 1.25 | `go.mod` declares `go 1.25.0`; the Dockerfile uses `golang:1.23-alpine`, which auto-downloads the newer toolchain (GOTOOLCHAIN=auto). Install a matching toolchain locally. |
 | PostgreSQL | 16 | Compose uses `postgres:16-alpine`; local installs work too. |
-| Node | 20 | Only for frontend work once `web/` is implemented -- the directory is currently an empty placeholder. |
+| Node | 20 | Web UI development and the compose `web` image (`web/Dockerfile`). |
 | Docker + Compose | current | For the containerized quickstart. |
 | golangci-lint | optional | `make lint` is a no-op without it. |
 
@@ -28,8 +28,8 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `REDIS_URL` | empty | reserved | not consumed by current code |
 | `WORKER_ENABLED` | `true` | reserved | worker behavior is a separate binary today |
 | `WORKER_POLL_INTERVAL` | `2s` | worker (hardcoded 2s today) | outbox polling cadence |
-| `STORAGE_DRIVER` | `local` | reserved | attachments file storage (not wired yet) |
-| `STORAGE_LOCAL_DIR` | `./data/attachments` | reserved | local storage path |
+| `STORAGE_DRIVER` | `local` | server | attachment storage driver (only `local` implemented) |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | server | content-addressed attachment root |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | reserved | S3-compatible storage (not wired yet) |
 | `LOG_LEVEL` | `info` | server | debug / info / warn / error |
 | `LOG_FORMAT` | `json` | reserved | slog JSON is hardcoded today |
@@ -42,10 +42,10 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `DEFAULT_PAGE_SIZE` | `50` | reserved | pagination default |
 | `MAX_PAGE_SIZE` | `200` | reserved | pagination cap |
 
-Honest note: `REDIS_URL`, `STORAGE_*`, `LOG_FORMAT` and the pagination vars
-are declared in `.env.example` as forward-looking configuration; the current
-code consumes the server/worker/MCP subset listed above. Metrics and tracing
-are documented in [operations/observability.md](../operations/observability.md).
+Honest note: `REDIS_URL`, `LOG_FORMAT` and the pagination vars are declared
+in `.env.example` as forward-looking configuration; the current code consumes
+the server/worker/MCP subset listed above. Metrics and tracing are documented
+in [operations/observability.md](../operations/observability.md).
 See [docs/COVERAGE.md](../COVERAGE.md) sections 30/33.
 
 ## Make targets
@@ -57,7 +57,7 @@ make run         # go run ./cmd/server
 make worker      # go run ./cmd/worker
 make migrate     # go run ./cmd/migrate -database "$DATABASE_URL" up
 make migrate-down
-make seed        # migrate with -seed up (schema + demo data)
+make seed        # demo seed; currently passes -seed, which cmd/migrate does not define -- plain `make migrate` applies 000002 too
 make mcp-stdio   # go run ./cmd/mcp-stdio with Makefile defaults
 make test        # go test ./...
 make test-race   # go test -race ./...
@@ -66,7 +66,7 @@ make lint        # golangci-lint run
 make tidy        # go mod tidy
 make docker-up   # docker compose up --build -d
 make docker-down # docker compose down -v
-make web-install / web-dev / web-build   # cd web && npm ... (placeholder today)
+make web-install / web-dev / web-build   # cd web && npm install / dev / build
 ```
 
 `DATABASE_URL` defaults to
@@ -82,8 +82,8 @@ docker compose up -d postgres
 # 2. Build binaries
 make build
 
-# 3. Apply schema + demo seed
-./bin/kanbanos-migrate -database "$DATABASE_URL" -seed up
+# 3. Apply schema + demo seed (plain `up` applies 000002_seed_demo too)
+./bin/kanbanos-migrate -database "$DATABASE_URL" up
 
 # 4. Run the API
 AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-server
@@ -102,15 +102,24 @@ curl -s -X POST http://localhost:8080/api/v1/auth/login \
 
 ## Web dev server
 
-Intended flow once the frontend exists: `make web-install && make
-web-dev` (Vite dev server proxying `/api/v1` to `:8080`). Today `web/` is
-empty, so these targets fail by design -- do not treat that as a setup
-mistake. Status: [docs/COVERAGE.md](../COVERAGE.md) section 21.
+The React + TypeScript SPA lives in `web/` (Vite, Node 20):
+
+```bash
+make web-install    # npm install
+make web-dev        # Vite on :5173, proxying /api (and WebSocket) to :8080
+make web-build      # tsc + vite build (the CI Web build gate)
+```
+
+Run the API server first; the Vite proxy in `web/vite.config.ts` forwards
+`/api` to `http://localhost:8080`. The compose `web` service instead builds
+`web/Dockerfile` and serves the SPA from nginx, proxying `/api/` and
+`/api/v1/ws` to the server. Status: [docs/COVERAGE.md](../COVERAGE.md)
+sections 21/28; manual UI checklists in `web/docs/`.
 
 ## Seed data inventory
 
-Migration `000002_seed_demo` (idempotent, applied by `make seed` or compose
-`migrate`):
+Migration `000002_seed_demo` (idempotent, applied by plain `make migrate` /
+compose `migrate` `up`):
 
 - **Tenant `acme`** -- workspace `engineering`; hierarchy schema
   `engineering_org` (Federation > Organization > Department > Team > Project

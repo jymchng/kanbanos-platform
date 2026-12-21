@@ -7,6 +7,16 @@ single tree rather than the original development history. There is no earlier
 release in this repository, and no release notes below are invented -- the
 highlights are taken from the 1.0.0 entry in CHANGELOG.md.
 
+**Unreleased on main:** since the snapshot, the collaboration, web and
+observability workstreams have merged (mentions + inbox, threaded comments +
+presence + board activity, review requests + handoffs, board UX + saved views
++ Reading Room redesign + calendar view, task detail / notification center /
+agent dashboard, card cancellation), along with webhook delivery,
+server-initiated MCP notifications, Prometheus metrics and OTLP tracing. The
+MCP catalogue is now 35 tools. These changes are recorded in the
+[Unreleased](../CHANGELOG.md) changelog section and have no release tag yet;
+the 1.0.0 row below describes the release, not current main.
+
 ## Release history
 
 | Version | Date | Highlights |
@@ -26,7 +36,7 @@ own content.
 | --- | --- |
 | `v1.0.0` | The 1.0.0 release. |
 | `kanbanos-v1.0.0` | The platform as a whole at 1.0.0. |
-| `mcp-v1.0.0` | The MCP server component (34 tools, resources, prompts; stdio and Streamable HTTP). |
+| `mcp-v1.0.0` | The MCP server component at 1.0.0 (34 tools then; 35 on current main), resources, prompts; stdio and Streamable HTTP. |
 | `rest-api-v1.0.0` | The REST API component. |
 | `websocket-v1.0.0` | The WebSocket transport component (typed subscriptions, replay). |
 | `web-v1.0.0` | The React web UI component. |

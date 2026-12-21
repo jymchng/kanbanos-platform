@@ -24,6 +24,10 @@ first to know what exists versus what is scaffolded.
    ad-hoc checks in handlers.
 5. **Long-running work never runs in HTTP handlers.** Use the worker and the
    event outbox.
+6. **UI changes ship with screenshots.** Any change under `web/` (or another
+   user-visible surface) must include visual evidence in the PR's
+   Screenshots section -- before/after when fixing a bug. See "Screenshots
+   for UI changes" below.
 
 ## Layout map
 
@@ -31,7 +35,7 @@ first to know what exists versus what is scaffolded.
 cmd/
   server/           composition root: builds repos -> services -> transports (no DI framework, PRD 27.4)
   worker/           background loop: outbox batches + due-date scan
-  migrate/          migration runner; -seed applies migrations/000002_seed_demo
+  migrate/          migration runner; plain `up` applies every migration incl. the demo seed
   mcp-stdio/        stdio MCP process (same service composition as server)
 internal/
   domain/<engine>/  pure models + invariants. Examples:
@@ -47,13 +51,13 @@ internal/
     http/            handlers_*.go, server.go (route table), middleware.go,
                      respond.go (envelope), helpers.go
     websocket/hub.go subscriptions, replay, push
-    mcp/             protocol.go (JSON-RPC + auth), tools.go (34 tools),
-                     registry.go, resources.go, prompts.go
+    mcp/             protocol.go (JSON-RPC + auth), tools.go (35 tools),
+                     registry.go, resources.go (resources + prompts)
   shared/            errors, authx, hash, ctx, id, clock, pagination, validate
-migrations/          000001_init.up.sql (schema), 000002_seed_demo.up.sql
+migrations/          000001_init.up.sql (schema), 000002_seed_demo.up.sql, 000003-000005 feature migrations
 scripts/             mktoken (dev JWTs), genhash (PBKDF2 strings)
-tests/               e2e/ integration/ performance/ (placeholders, fill them)
-web/                 frontend placeholder (empty; do not "fix" backend to serve UI)
+tests/               integration/ (MCP protocol + stdio e2e); e2e/ and performance/ planned
+web/                 React + TypeScript SPA (Vite, strict TS) -- do not "fix" the backend to serve UI
 ```
 
 ## Where to add a domain (recipe)
@@ -112,6 +116,26 @@ Follow the existing engine packages exactly:
 - **Style**: `gofmt` clean, `go vet ./...` clean, tables in migrations mirror
   domain structs 1:1.
 
+### Screenshots for UI changes
+
+KanbanOS accepts screenshot attachments on tasks (`POST
+/tasks/{id}/attachments`, multipart field `file` or JSON `data_base64`;
+PNG/JPEG/WebP/GIF, max 10 MiB, magic-byte validated, content-addressed local
+storage). The web task drawer exposes paste, drag-and-drop and a file picker,
+a thumbnail strip, a lightbox and a copy-markdown action.
+
+When an agent changes the UI:
+
+1. Render the changed screen with headless Chromium and save the image
+   somewhere durable (for committed evidence: `web/docs/screenshots/`).
+2. Upload it to the task OR attach it to the PR's Screenshots section.
+3. Reference it in the PR body as
+   `![what changed](web/docs/screenshots/<file>.png)`.
+
+A UI change without a screenshot is incomplete; backend-only changes say
+"No UI change" in that section. Full contract:
+[docs/api/attachments.md](docs/api/attachments.md).
+
 ## Commands
 
 ```bash
@@ -120,9 +144,10 @@ go vet ./...                   # static checks (CI gate)
 gofmt -l .                     # must print nothing
 make test / make test-race     # go test (suite growing under internal/..., tests/)
 make migrate                   # apply migrations (DATABASE_URL env or Makefile default)
-make seed                      # apply demo seed
+make seed                      # demo seed (currently passes an undefined -seed; use make migrate)
 make build                     # ./bin/{kanbanos-server,kanbanos-worker,kanbanos-migrate,kanbanos-mcp-stdio}
 make mcp-stdio                 # run MCP stdio locally
+cd web && npm ci && npm run build   # web typecheck + production build (CI gate)
 ```
 
 ## PRD anti-patterns to preserve (regression tripwires)
@@ -144,8 +169,8 @@ make mcp-stdio                 # run MCP stdio locally
   (`pgx/v5`, `gorilla/websocket` only). Do not add ORMs, DI frameworks, or
   web frameworks without an explicit decision; see
   [docs/development/code-generation.md](docs/development/code-generation.md).
-- **Do not touch `web/` or claim frontend features** until the frontend is
-  actually implemented; COVERAGE.md must stay truthful.
+- **Do not "fix" the backend to serve the UI**: `web/` is a separate React
+  SPA; keep `COVERAGE.md` truthful about what the UI actually does.
 
 ## Where documentation lives
 

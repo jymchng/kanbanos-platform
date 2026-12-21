@@ -7,6 +7,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
+  /agent/subscriptions` register identity-scoped event filters (event types
+  with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
+  `task.commented` aliases, optional board/task filters, expiry). The worker
+  outbox consumer fans matching domain events into persisted deliveries;
+  `GET /agent/events?subscription_id=&cursor=&limit=` replays by cursor,
+  `POST /agent/events/{id}/ack` acknowledges and advances the cursor, and
+  `GET /agent/events/stream` streams Server-Sent Events. Deliveries are
+  retained for 7 days / 2000 per subscription and expired subscriptions are
+  dropped. Migration `000011_agent_event_subscriptions`; the agent console
+  gets a live stream view with pause/resume and event details.
 - Card cancellation with a mandatory reason: `POST /tasks/{id}/cancel`
   persists the trimmed reason (3-2000 chars), actor and timestamp, moves the
   card to a terminal `cancelled` workflow state when one exists (archiving
@@ -36,6 +47,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Migration `000004_review_handoff` adds `task_reviews` and `task_handoffs`.
 - New domain events `task.review.requested`, `task.review.verdict` and
   `task.handoff.created`.
+- Screenshot attachments for UI changes (KOS-IMP-17): multipart and base64
+  image uploads on task attachments (PNG/JPEG/WebP/GIF, 10 MiB, magic-byte
+  validated), content-addressed local storage, authenticated content
+  download, tenant-scoped delete with dedup reference counting, and a web
+  uploader with paste/drag-and-drop/file picker, thumbnail strip, lightbox
+  and copy-markdown. Migration `000008_screenshot_attachments` adds the
+  checksum column and lookup indexes.
 - `@username` mentions in task and agent comments are resolved against
   tenant identities, merged with explicit mention ids, stripped of
   duplicates and self-mentions, and delivered as `comment.mentioned`
@@ -91,11 +109,38 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Prometheus metrics for MCP rate-limit decisions: when `METRICS_ADDR` is
   served, `kanbanos_mcp_rate_limit_decisions_total{tool,status}` counters
   expose limiter pressure alongside the existing platform metrics.
+- Threaded comments (KOS-IMP-06): `POST /tasks/{id}/comments` accepts
+  `parent_comment_id`, listing nests replies under their parent
+  (`replies[]`, `reply_count`, orphans promoted), resolve/unresolve records
+  who/when/note, and task payloads carry `comment_stats`.
+- Agent presence and board activity feed (KOS-IMP-07): self-only presence
+  heartbeats (`POST /agent/presence`, `GET /agent/presence`),
+  `agent.presence` events, and `GET /boards/{id}/activity` merging task
+  events, comments, transitions and presence entries.
+- Migration `000005_threads_presence` adds comment threading/resolution
+  columns plus `agent_presence` and `agent_presence_events`.
+- Web board UX (KOS-IMP-08/09): drag-and-drop card moves with optimistic WIP
+  updates, a keyboard move menu, board filters and saved views.
+- Web task detail drawer, notification center, agent dashboard and review
+  queue (KOS-IMP-10..13), plus shared skeletons, error states, an error
+  boundary and toasts.
+- Web Reading Room visual redesign (typography, color tokens and layout
+  refresh across the app).
+- Calendar view for board tasks (KOS-IMP-22): board/list/calendar switching
+  with drag-to-reschedule on the calendar.
+- Web board performance (KOS-NEXT-4): virtualized card lists per column,
+  memoized cards, a toast queue and a Vitest suite for board rendering,
+  drag-and-drop and render performance (not yet run by CI).
+- MCP `resolve_task_comment` tool (the catalogue is now 35 tools).
 
 ### Changed
 
 - Marking a notification read now requires it to belong to the caller;
   notification listing/counting is always recipient-scoped.
+- Documentation refresh (KOS-IMP-26): README, the new docs index, COVERAGE
+  statuses, MCP tool counts, development/setup/deployment/testing pages and
+  AGENTS.md now describe the merged 1.x platform; every internal Markdown
+  link is checked.
 
 ### Fixed
 

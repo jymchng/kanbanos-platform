@@ -115,17 +115,11 @@ updates.
 
 ## Is there a web UI?
 
-Yes: a React 18 + TypeScript app under `web/` (Vite, strict TypeScript). The
-README describes it as implemented and buildable, including config-driven
-navigation, a board with drag-and-drop and live WebSocket updates, task views
-and designers. [COVERAGE.md](COVERAGE.md) row 21 lists what is wired;
-calendar and saved-view UIs are not. Some older docs still call `web/` a
-placeholder -- trust the README and COVERAGE. The backend never serves HTML;
-the UI is a separate SPA talking to `/api/v1`.
+Yes: a React 18 + TypeScript app under `web/` (Vite, strict TypeScript, Tailwind, Reading Room design). It covers config-driven navigation, the board with drag-and-drop, keyboard moves, filters and saved views, a calendar view, the task list and task detail drawer with threaded comments, the notification center, the agent dashboard and review queue, designers, admin and settings. [COVERAGE.md](COVERAGE.md) row 21 lists what is wired. Manual UI checklists live in `web/docs/`. The backend never serves HTML; the UI is a separate SPA talking to `/api/v1`.
 
 ## What MCP capabilities exist?
 
-34 tools in capability groups A (identity), C (hierarchy), E (boards),
+35 tools in capability groups A (identity), C (hierarchy), E (boards),
 F (workflows), G (tasks), I (agents) and K (search/catalogue); read-only
 resources under `platform://...`; and 6 prompts. Transports are stdio and
 Streamable HTTP; the server can also push list-changed, progress and logging
@@ -148,6 +142,9 @@ docker compose up -d postgres
 make build
 ./bin/kanbanos-migrate -database "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable" up
 AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-server
+# optional: worker + web UI in other shells
+AUTH_SECRET=dev-secret-change-me ./bin/kanbanos-worker
+make web-install && make web-dev
 ```
 
 Then log in as `alice` / `password123` in tenant `acme`. The compose `migrate`
@@ -163,13 +160,15 @@ Compose is a development/staging convenience. Start with
 [deployment/production.md](deployment/production.md) and the
 [runbook](operations/runbook.md).
 
-## What is not implemented at 1.0.0?
+## What is not implemented yet?
 
-Documented gaps: attachment file storage (metadata only), calendar and
-saved-view UI. Metrics and tracing are implemented (Prometheus `/metrics` and
+Documented gaps: the email notification channel and MCP resource subscribe.
+Metrics/tracing, webhook delivery, server-initiated MCP notifications, the
+calendar view, saved views, attachment storage, formula attribute evaluation
+and the explicit MCP rate limiter are implemented (Prometheus `/metrics` and
 OTLP tracing, see [operations/observability.md](operations/observability.md)).
-The automated suite exists, but PRD acceptance scenarios A-H are still
-manual. [COVERAGE.md](COVERAGE.md) is the honest, section-by-section verdict.
+The automated suite exists, but PRD acceptance scenarios A-H are still manual.
+[COVERAGE.md](COVERAGE.md) is the honest, section-by-section verdict.
 
 ## Can I extend it with a new engine or tool?
 

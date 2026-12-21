@@ -15,6 +15,7 @@ import (
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -30,6 +31,7 @@ import (
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
@@ -45,6 +47,7 @@ type config struct {
 	MCPAddr     string
 	MetricsAddr string
 	LogLevel    string
+	StorageDir  string
 }
 
 func loadConfig() config {
@@ -56,6 +59,7 @@ func loadConfig() config {
 		MCPAddr:     envOr("MCP_HTTP_ADDR", ":8081"),
 		MetricsAddr: envOr("METRICS_ADDR", ":9090"),
 		LogLevel:    envOr("LOG_LEVEL", "info"),
+		StorageDir:  envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
 	}
 	if cfg.AuthSecret == "" {
 		fmt.Fprintln(os.Stderr, "AUTH_SECRET must be set (see .env.example)")
@@ -111,6 +115,7 @@ func main() {
 	tagRepo := postgres.NewTagRepo(store)
 	entityRepo := postgres.NewEntityRepo(store)
 	agentRepo := postgres.NewAgentRepo(store)
+	agentEventRepo := postgres.NewAgentEventRepo(store)
 	activityRepo := postgres.NewActivityRepo(store)
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
@@ -119,6 +124,11 @@ func main() {
 	// Cross-cutting adapters.
 	auditService := appaudit.NewService(auditRepo)
 	events := postgres.NewOutboxPublisher(store)
+	blobStore, err := storage.NewLocal(cfg.StorageDir)
+	if err != nil {
+		logger.Error("attachment storage init failed", "error", err)
+		os.Exit(1)
+	}
 
 	// Services (explicit constructor injection).
 	tenantSvc := apptenant.NewService(tenantRepo)
@@ -128,11 +138,12 @@ func main() {
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
-	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc)
+	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithBlobStore(blobStore), apptask.WithAttachmentStore(taskRepo))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
+	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
 	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo)
@@ -158,7 +169,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, Activity: activitySvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, Activity: activitySvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})

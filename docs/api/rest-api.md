@@ -14,9 +14,8 @@ concurrency_conflict | rate_limited | internal_error`.
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
 [authentication](authentication.md)). Optional `X-Workspace-ID` header adds
-workspace context. List endpoints accept `page`/`page_size` (defaults:
-`DEFAULT_PAGE_SIZE=50`, max `MAX_PAGE_SIZE=200`) and return
-`meta: {page, page_size, total}`.
+workspace context. List endpoints accept `limit`/`offset` (default limit 50,
+max 200) and return `meta: {total, limit, offset}`.
 
 ## Auth and self
 
@@ -192,13 +191,18 @@ POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
 POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
-GET|POST /tasks/{id}/attachments       (metadata only)
+GET|POST /tasks/{id}/attachments       (multipart file upload or base64 JSON)
+GET  /attachments/{id}/content          DELETE /attachments/{id}
 POST /tasks/{id}/review-requests       {reviewer_ids[], note}
 GET  /tasks/{id}/reviews
 POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summary}
 GET  /review-queue                     (pending reviews for the caller)
 GET|POST /tasks/{id}/handoffs
 ```
+
+Attachment uploads are limited to PNG/JPEG/WebP/GIF, 10 MiB, validated by
+magic bytes and stored content-addressed. See
+[attachments](attachments.md) for the full contract.
 
 Task shape: `{id, tenant_id, workspace_id, number, type_key, title,
 description, workflow_key, workflow_version, state_key, priority,
@@ -343,6 +347,11 @@ POST /agent/executions/{id}/complete {output_refs, token_usage, cost_info}
 POST /agent/executions/{id}/fail    {error}
 POST /agent/presence {status, active_task_count, task_ids, metadata}
 GET  /agent/presence?active_within_seconds=&status=
+POST /agent/subscriptions {name, event_types, board_id, task_id, expires_at}
+GET  /agent/subscriptions        GET|PATCH|DELETE /agent/subscriptions/{id}
+GET  /agent/events?subscription_id=&cursor=&limit=
+GET  /agent/events/stream?subscription_id=&cursor=    (SSE)
+POST /agent/events/{id}/ack
 ```
 
 A race-lost claim returns `concurrency_conflict` (another actor claimed the
@@ -353,6 +362,11 @@ token). It records `last_seen_at`, status, active task count and task ids,
 appends a presence event and publishes `agent.presence`. Omitted fields
 default to the agent profile. `GET /agent/presence` lists agents seen within
 the active window (default 300s), most recent first.
+
+**Event subscriptions.** Agents register identity-scoped filters over the
+domain event stream and consume persisted deliveries by cursor, with replay,
+ack and SSE. See [agent events](agent-events.md) for the model, filters,
+retention and examples.
 
 ## Automations, notifications, audit, search
 
@@ -368,6 +382,11 @@ GET|POST /webhooks               GET|PATCH|DELETE /webhooks/{id}
 POST     /webhooks/{id}/test
 GET      /webhooks/deliveries?endpoint_id=&limit=&offset=
 GET      /webhooks/deliveries/{id}
+GET      /inbox/groups           POST /inbox/groups/{resourceType}/{resourceId}/read
+GET      /inbox/stream?since=     (server-sent events)
+GET|PUT  /notification-preferences
+DELETE   /notification-preferences/{eventType}/{channel}
+GET|POST /notification-mutes     DELETE /notification-mutes/{id}
 GET      /activity?actor_id=&resource_type=&resource_id=&action=
 GET      /boards/{id}/activity?limit=&offset=
 GET      /roles                  GET /policies/rules
@@ -378,8 +397,12 @@ The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
 narrows any filter). `GET /inbox/counts` returns
 `{total, unread, mentioned, assigned, review_requested}`. Mark-read and
-mark-all-read only ever touch the authenticated identity's rows. See
-[agent-inbox.md](agent-inbox.md) for the full flow.
+mark-all-read only ever touch the authenticated identity's rows. The inbox
+follow-up adds grouping by task/thread (`/inbox/groups`, with a group-level
+mark-read), a live SSE stream (`/inbox/stream`), per-identity type/channel
+preferences (`/notification-preferences`) and mute/snooze of a task or
+thread (`/notification-mutes`). See [agent-inbox.md](agent-inbox.md) for the
+full flow.
 
 **Webhooks.** `POST /webhooks` registers an outgoing endpoint and returns
 `{endpoint, secret}`; the HMAC-SHA256 secret is shown once and never again.

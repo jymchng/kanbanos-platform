@@ -37,6 +37,7 @@ const (
 	TypeCommentUnresolved   = "comment.unresolved"
 	TypeAgentPresence       = "agent.presence"
 	TypeAttachmentCreated   = "attachment.created"
+	TypeAttachmentDeleted   = "attachment.deleted"
 	TypeReviewRequested     = "task.review.requested"
 	TypeReviewVerdict       = "task.review.verdict"
 	TypeHandoffCreated      = "task.handoff.created"

@@ -22,9 +22,10 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
-	created  []*dtask.Task
-	reviews  []dtask.ReviewRequest
-	comments []dtask.Comment
+	created     []*dtask.Task
+	reviews     []dtask.ReviewRequest
+	comments    []dtask.Comment
+	attachments []dtask.Attachment
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -98,9 +99,45 @@ func (f *fakeTaskRepo) CountComments(context.Context, string, string) (dtask.Com
 	}
 	return s, nil
 }
-func (f *fakeTaskRepo) AddAttachment(context.Context, *dtask.Attachment) error { return nil }
-func (f *fakeTaskRepo) ListAttachments(context.Context, string, string) ([]dtask.Attachment, error) {
-	return []dtask.Attachment{}, nil
+func (f *fakeTaskRepo) AddAttachment(_ context.Context, a *dtask.Attachment) error {
+	f.attachments = append(f.attachments, *a)
+	return nil
+}
+func (f *fakeTaskRepo) GetAttachment(_ context.Context, tenantID, attachmentID string) (*dtask.Attachment, error) {
+	for i := range f.attachments {
+		if f.attachments[i].ID == attachmentID && f.attachments[i].TenantID == tenantID {
+			cp := f.attachments[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("attachment not found")
+}
+func (f *fakeTaskRepo) ListAttachments(_ context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
+	out := []dtask.Attachment{}
+	for _, a := range f.attachments {
+		if a.TenantID == tenantID && a.TaskID == taskID {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+func (f *fakeTaskRepo) DeleteAttachment(_ context.Context, tenantID, attachmentID string) (string, error) {
+	for i := range f.attachments {
+		if f.attachments[i].ID == attachmentID && f.attachments[i].TenantID == tenantID {
+			key := f.attachments[i].StorageKey
+			f.attachments = append(f.attachments[:i], f.attachments[i+1:]...)
+			return key, nil
+		}
+	}
+	return "", apperrors.NotFound("attachment not found")
+}
+func (f *fakeTaskRepo) StorageKeyReferenced(_ context.Context, storageKey string) (bool, error) {
+	for _, a := range f.attachments {
+		if a.StorageKey == storageKey {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 func (f *fakeTaskRepo) ClaimAtomic(_ context.Context, _, _ string, _ []string, _ int) (*dtask.Task, error) {
 	return nil, apperrors.ConcurrencyConflict("not used in this test")
@@ -194,6 +231,7 @@ type taskFixture struct {
 	tx       *passthroughTx
 	types    *fakeTaskTypes
 	wf       *fakeWorkflows
+	blobs    *fakeBlobs
 	svc      *apptask.Service
 }
 
@@ -202,6 +240,7 @@ func newTaskFixture() *taskFixture {
 	enforcer := &allowEnforcer{}
 	events := &fakeEvents{}
 	tx := &passthroughTx{}
+	blobs := &fakeBlobs{objects: map[string][]byte{}}
 	types := &fakeTaskTypes{types: map[string]*dtask.TaskType{
 		"task": {
 			Key: "task", Name: "Task", WorkflowKey: "software_dev", Active: true,
@@ -211,8 +250,8 @@ func newTaskFixture() *taskFixture {
 		"leaf":     {Key: "leaf", Name: "Leaf", WorkflowKey: "software_dev", Active: true},
 	}}
 	wf := &fakeWorkflows{def: workflowDefinition()}
-	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil)
-	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, types: types, wf: wf, svc: svc}
+	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil, apptask.WithBlobStore(blobs), apptask.WithAttachmentStore(repo))
+	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, types: types, wf: wf, blobs: blobs, svc: svc}
 }
 
 func identityCtx() context.Context {

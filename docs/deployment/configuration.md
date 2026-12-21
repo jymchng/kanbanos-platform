@@ -17,6 +17,8 @@ Complete environment variable reference. Sources of truth:
 | `MCP_RATE_LIMIT_RPS` | `50` | server, mcp-stdio | Tokens refilled per second per identity/session. |
 | `MCP_RATE_LIMIT_BURST` | `100` | server, mcp-stdio | Maximum burst size of the bucket. |
 | `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
+| `STORAGE_DRIVER` | `local` | server | Attachment storage driver. Only `local` is implemented. |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | server | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. |
 | `METRICS_ADDR` | `:9090` | server, worker | Prometheus `/metrics` listen address. `off` disables it. Each process has its own registry; use distinct ports when both run on one host. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | server, worker, mcp-stdio | OTLP/HTTP collector base URL; empty disables tracing (no-op tracer). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | empty | server, worker, mcp-stdio | Traces-specific override of the OTLP endpoint. |
@@ -46,9 +48,7 @@ session):
 |----------|---------|-------------------|--------|
 | `REDIS_URL` | empty | caching / pubsub | Not used by current code (outbox + Postgres cover events). |
 | `WORKER_ENABLED` | `true` | process supervision | The worker is a separate binary; this flag has no effect today. |
-| `STORAGE_DRIVER` | `local` | attachment file storage | Attachments are metadata-only (COVERAGE 14). |
-| `STORAGE_LOCAL_DIR` | `./data/attachments` | local storage driver | Reserved. |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved. |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved; the local driver is the only implemented attachment backend. |
 | `LOG_FORMAT` | `json` | logger | slog JSON handler is hardcoded; the knob is reserved. |
 | `DEFAULT_PAGE_SIZE` | `50` | pagination | Pagination defaults are `50`/`200` in the shared pagination package. |
 | `MAX_PAGE_SIZE` | `200` | pagination | Reserved as an env knob. |
@@ -82,7 +82,7 @@ session):
 
 | Binary | Flags |
 |--------|-------|
-| `kanbanos-migrate` | `-database` (required), `-seed up|down` (also applies `000002`) |
+| `kanbanos-migrate` | `-database` (env `DATABASE_URL`), `-migrations` (env `MIGRATIONS_DIR`, default `./migrations`), `-dir up\|down` (default `up`); there is no `-seed` flag -- plain `up` applies `000002_seed_demo` |
 | `kanbanos-mcp-stdio` | `-database`, `-auth-secret`, `-token` (env fallbacks: `DATABASE_URL`, `AUTH_SECRET`, `KANBANOS_TOKEN`) |
 | `kanbanos-server` | env only |
 | `kanbanos-worker` | env only |
