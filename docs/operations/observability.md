@@ -44,6 +44,7 @@ format (version 0.0.4). `POST` and other methods return `405`.
 | `kanbanos_http_request_duration_seconds` | histogram | `method`, `route` | same |
 | `kanbanos_mcp_tool_calls_total` | counter | `tool`, `status` (`ok`/`error`) | MCP tool dispatch (`tools/call`) |
 | `kanbanos_mcp_tool_duration_seconds` | histogram | `tool` | same |
+| `kanbanos_mcp_rate_limit_decisions_total` | counter | `tool`, `status` (`allowed`/`limited`) | MCP token-bucket limiter (`MCP_RATE_LIMIT_*`) |
 | `kanbanos_outbox_batches_total` | counter | `status` (`ok`/`error`) | worker outbox consumption |
 | `kanbanos_outbox_events_consumed_total` | counter | -- | worker outbox consumption |
 | `kanbanos_outbox_consume_duration_seconds` | histogram | -- | worker outbox consumption |

@@ -285,16 +285,18 @@ PRD acceptance scenarios A-H remain manual. Strategy and planned scenarios:
   entities, tags, agent orchestration (claim/complete/delegate/executions,
   presence heartbeats), `@username` mentions + agent inbox, policy engine,
   automations + notifications + audit, outbox + WebSocket hub with replay,
-  webhook delivery (signed, retried, dead-lettered), MCP (35 tools, resources,
-  prompts, server-initiated notifications) over stdio and Streamable HTTP,
-  Prometheus metrics and OTLP tracing.
+  webhook delivery (signed, retried, dead-lettered), MCP (37 tools, resources,
+  prompts, server-initiated notifications, plus an explicit per-identity
+  token-bucket rate limiter) over stdio and Streamable HTTP, formula attribute
+  evaluation, Prometheus metrics and OTLP tracing.
 - Web UI: implemented React/TypeScript SPA (Reading Room visual design)
   covering the board (drag-and-drop, keyboard moves, filters, saved views
   with rename/sharing/defaults/URL state, calendar view), task detail drawer
   (threads, reviews, handoffs, cancel), notification center, agent dashboard
   and review queue, designers, admin and settings.
-- Scaffolded or partial: formula attribute evaluation, explicit MCP rate
-  limiter.
+- Scaffolded or partial: none; the remaining Partial areas (MCP resource
+  subscribe, email channel, view/search polish, benchmarks) are tracked in
+  [docs/COVERAGE.md](docs/COVERAGE.md).
 - The full section-by-section verdict lives in
   [docs/COVERAGE.md](docs/COVERAGE.md); treat it as the delivery's honesty
   contract.

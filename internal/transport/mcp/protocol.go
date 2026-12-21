@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -53,6 +54,9 @@ const (
 	codeMethodNotFound = -32601
 	codeInvalidParams  = -32602
 	codeInternalError  = -32603
+	// codeRateLimited is a server-defined error (-32000..-32099) carrying a
+	// structured rate_limited payload with a retry hint.
+	codeRateLimited = -32000
 )
 
 // Protocol constants.
@@ -69,14 +73,15 @@ const (
 
 // Deps carries the authenticated-service surface for tools.
 type Deps struct {
-	Logger     *slog.Logger
-	Secret     string
-	Identities IdentityChecker
-	Tools      []Tool
-	Resources  []Resource
-	Prompts    []Prompt
-	Recorder   ToolRecorder
-	ToolsDeps  ToolDeps
+	Logger      *slog.Logger
+	Secret      string
+	Identities  IdentityChecker
+	Tools       []Tool
+	Resources   []Resource
+	Prompts     []Prompt
+	Recorder    ToolRecorder
+	RateLimiter *RateLimiter
+	ToolsDeps   ToolDeps
 	// Metrics and Tracer are optional; nil disables instrumentation.
 	Metrics *observability.Metrics
 	Tracer  *observability.Tracer
@@ -472,6 +477,19 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	}
 	tenantID := idn.TenantID
 	identityID := idn.ID
+	if s.deps.RateLimiter != nil {
+		sessionID := ""
+		if sess := sessionFrom(ctx); sess != nil {
+			sessionID = sess.id
+		}
+		decision := s.deps.RateLimiter.Allow(identityID, sessionID, tool.Name)
+		if !decision.Allowed {
+			if s.deps.Recorder != nil {
+				_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, params.Arguments, "rate_limited", "rate limit exceeded", 0)
+			}
+			return rateLimitResponse(req.ID, tool.Name, decision)
+		}
+	}
 	start := time.Now()
 	ctx, span := s.deps.Tracer.Start(ctx, "mcp.tools/call "+tool.Name, observability.SpanKindServer,
 		observability.String("mcp.method.name", "tools/call"),
@@ -736,6 +754,12 @@ func (s *Server) handleHTTPPost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
+	// Rate-limit errors are also signalled at the HTTP layer so generic
+	// clients (proxies, SDKs) can back off without parsing JSON-RPC.
+	if seconds, limited := retryAfterSeconds(resp); limited {
+		w.Header().Set("Retry-After", strconv.Itoa(seconds))
+		w.WriteHeader(http.StatusTooManyRequests)
+	}
 	_ = json.NewEncoder(w).Encode(resp)
 }
 

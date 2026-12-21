@@ -72,6 +72,12 @@ type AttributeDefinition struct {
 	Groupable    bool            `json:"groupable"`
 	ReadOnly     bool            `json:"read_only"`
 	Sensitivity  string          `json:"sensitivity,omitempty"` // e.g. "public" | "internal" | "pii"
+	// Expression is the formula source for TypeFormula attributes. It is
+	// interpreted by the safe evaluator in formula.go, never executed.
+	Expression string `json:"expression,omitempty"`
+	// DependsOn is computed from Expression when a schema is read; it is not
+	// user-authored and is overwritten on every read.
+	DependsOn []string `json:"depends_on,omitempty"`
 }
 
 // ValidationRule is a declarative validation rule set for an attribute.
