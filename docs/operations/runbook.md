@@ -101,6 +101,8 @@ your orchestrator.
 | MCP HTTP refused | `MCP_HTTP_ENABLED` false or wrong address | Enable it and publish the port |
 | MCP 401 | Expired JWT, secret mismatch, revoked credential | Re-mint with the current secret; check the credential |
 | MCP stdio exits | Invalid `KANBANOS_TOKEN`, wrong secret, revoked credential | Mint a fresh JWT ([mcp/setup.md](../mcp/setup.md)) |
+| MCP `rate_limited` (-32000) | Tool calls exceeded the per-identity/session bucket | Back off for `retry_after_ms`; raise `MCP_RATE_LIMIT_RPS`/`MCP_RATE_LIMIT_BURST` or disable for trusted clients |
+| Metrics port in use | `METRICS_ADDR` already bound (e.g. another server) | Change or unset `METRICS_ADDR` |
 | WebSocket drops via proxy | Missing upgrade headers or short timeout | Forward `Upgrade`/`Connection`, disable read timeout on `/api/v1/ws` |
 | Automations vanish but outbox is empty | Worker down, or handler errors already marked the batch published | Restart the worker and read its logs; lag alone will not show it |
 

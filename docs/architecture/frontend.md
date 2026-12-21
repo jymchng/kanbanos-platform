@@ -52,8 +52,9 @@ are compiled from these schemas at runtime:
   entity_reference, file_attachment, json, formula, rating, currency).
 - `required` + `validation` produce client-side checks; the server remains
   the authority (`validation_failed` responses render inline).
-- `formula` attributes are displayed as configuration but never computed
-  client-side (evaluation is not implemented anywhere yet).
+- `formula` attributes are computed by the server (typed AST with
+  whitelisted functions, dependency-checked); the client renders the
+  computed value read-only and never evaluates expressions itself.
 - Sections map to form panels; `read_only` and `sensitivity` control
   rendering.
 

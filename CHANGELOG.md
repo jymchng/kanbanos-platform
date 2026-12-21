@@ -70,6 +70,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - `PUT /views/{id}` partially updates a saved view (`name`, `view_type`,
   `config`, `sharing`, `shared_with`); `PUT` and `DELETE` are restricted to
   the view's owner.
+- Formula attribute evaluation (KOS-IMP-21): `formula` attributes now carry
+  an `expression`, parsed into a typed AST with a whitelisted function set
+  and interpreted (never eval'ed). Attribute references are dependency
+  checked with cycle rejection, values are computed during entity
+  validation and recomputed on read, and `depends_on` is exposed on type
+  responses. Applies to entity types (COVERAGE 11).
+- Explicit MCP rate limiter (KOS-IMP-24): token bucket per authenticated
+  identity/session around `tools/call` on stdio and Streamable HTTP,
+  configured with `MCP_RATE_LIMIT_ENABLED`, `MCP_RATE_LIMIT_RPS` and
+  `MCP_RATE_LIMIT_BURST`. Denied calls return JSON-RPC error `-32000` with a
+  structured `rate_limited` payload (`retry_after_ms`, `limit`,
+  `remaining`); HTTP responses also use `429` + `Retry-After`.
+- Prometheus metrics for MCP rate-limit decisions: when `METRICS_ADDR` is
+  served, `kanbanos_mcp_rate_limit_decisions_total{tool,status}` counters
+  expose limiter pressure alongside the existing platform metrics.
 
 ### Changed
 

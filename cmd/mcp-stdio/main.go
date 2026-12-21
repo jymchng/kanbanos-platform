@@ -97,15 +97,18 @@ func main() {
 		Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
 		TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
 	}
+	// In-process counters for the rate limiter; stdio has no scrape endpoint.
+	metrics := observability.NewMetrics()
 	server := mcpserver.NewServer(mcpserver.Deps{
-		Logger:     logger,
-		Secret:     *secret,
-		Identities: identitySvc,
-		Tools:      mcpserver.BuildTools(toolsDeps),
-		Resources:  mcpserver.StaticResources(),
-		Prompts:    mcpserver.BuildPrompts(),
-		Tracer:     tracer,
-		ToolsDeps:  toolsDeps,
+		Logger:      logger,
+		Secret:      *secret,
+		Identities:  identitySvc,
+		Tools:       mcpserver.BuildTools(toolsDeps),
+		Resources:   mcpserver.StaticResources(),
+		Prompts:     mcpserver.BuildPrompts(),
+		RateLimiter: mcpserver.NewRateLimiter(mcpserver.RateLimitConfigFromEnv(), metrics),
+		Tracer:      tracer,
+		ToolsDeps:   toolsDeps,
 	})
 
 	// Authenticate the stdio session up-front: identity comes from the

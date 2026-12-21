@@ -164,10 +164,12 @@ func main() {
 	})
 
 	// MCP Streamable HTTP endpoint (PRD 19.2 remote deployments).
+	rateLimiter := mcpserver.NewRateLimiter(mcpserver.RateLimitConfigFromEnv(), metrics)
 	mcpSrv := mcpserver.NewServer(mcpserver.Deps{
-		Logger:     logger,
-		Secret:     cfg.AuthSecret,
-		Identities: identitySvc,
+		Logger:      logger,
+		Secret:      cfg.AuthSecret,
+		Identities:  identitySvc,
+		RateLimiter: rateLimiter,
 		Tools: mcpserver.BuildTools(mcpserver.ToolDeps{
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,

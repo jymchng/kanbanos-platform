@@ -89,9 +89,9 @@ Current reality (honest):
   `mcp_resource_access` are queryable operational history (`GET /activity`).
 - **Metrics**: Prometheus text exposition on `METRICS_ADDR` (default
   `:9090`) from both the server and the worker: HTTP request counts and
-  latency, MCP tool calls, outbox throughput/latency/backlog, due-date scans,
-  pgx pool counters and Go runtime gauges. Each process exposes its own
-  registry; scrape both. See
+  latency, MCP tool calls and rate-limit decisions, outbox
+  throughput/latency/backlog, due-date scans, pgx pool counters and Go
+  runtime gauges. Each process exposes its own registry; scrape both. See
   [operations/observability.md](../operations/observability.md) for the
   catalogue and a scrape config.
 - **Tracing**: OTLP/HTTP JSON export when

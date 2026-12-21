@@ -288,11 +288,19 @@ GET|PUT|DELETE /entities/{id}
 GET /entities/{id}/relationships    POST /entity-relationships
 ```
 
-Entity types define attribute schemas (23 attribute types; `formula` is
-accepted but not evaluated). Attribute definition shape: `{key, label, type,
-required, default_value, validation, options[], placeholder, description,
-section, searchable, filterable, sortable, groupable, read_only,
-sensitivity}`.
+Entity types define attribute schemas (23 attribute types). `formula`
+attributes carry an `expression` that is evaluated by the server: the typed
+AST supports arithmetic/comparison/boolean operators and whitelisted
+functions (`abs, ceil, floor, round, min, max, len, lower, upper, trim,
+concat, coalesce, if, contains, starts_with, ends_with, number, string,
+bool`). Bare identifiers reference other attributes; unknown references and
+dependency cycles are rejected at type definition time. Formula values are
+computed on create/update and recomputed on every read (they are read-only:
+client-supplied values are overwritten), and `depends_on` lists each
+formula's attribute dependencies in type responses. Attribute definition
+shape: `{key, label, type, required, default_value, validation, options[],
+placeholder, description, section, searchable, filterable, sortable,
+groupable, read_only, sensitivity, expression, depends_on[]}`.
 
 ## Agents (admin) and agent API
 

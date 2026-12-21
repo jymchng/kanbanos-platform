@@ -82,7 +82,8 @@ func (s *Service) UpsertType(ctx context.Context, in EntityTypeInput) (*dentity.
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
-	if err := validateAttributesSchema(in.Attributes); err != nil {
+	deps, err := validateAttributesSchema(in.Attributes)
+	if err != nil {
 		return nil, err
 	}
 	now := clock.Now()
@@ -97,7 +98,7 @@ func (s *Service) UpsertType(ctx context.Context, in EntityTypeInput) (*dentity.
 		Color:              in.Color,
 		IsHierarchyBound:   in.IsHierarchyBound,
 		BoundNodeTypes:     in.BoundNodeTypes,
-		Attributes:         in.Attributes,
+		Attributes:         stripDependencies(in.Attributes),
 		DefaultPermissions: in.DefaultPermissions,
 		LifecycleStatuses:  in.LifecycleStatuses,
 		DisplayConfig:      in.DisplayConfig,
@@ -107,29 +108,69 @@ func (s *Service) UpsertType(ctx context.Context, in EntityTypeInput) (*dentity.
 	if err := s.repo.UpsertType(ctx, t); err != nil {
 		return nil, err
 	}
+	t.Attributes = withDependencies(in.Attributes, deps)
 	return t, nil
 }
 
 // validateAttributesSchema checks attribute definitions: unique keys, valid
-// types, select options present for select fields.
-func validateAttributesSchema(attrs []dentity.AttributeDefinition) error {
+// types, select options present for select fields, and well-formed formula
+// expressions with existing references and no dependency cycles. It returns
+// the formula dependency graph.
+func validateAttributesSchema(attrs []dentity.AttributeDefinition) (map[string][]string, error) {
 	keys := map[string]bool{}
 	for i, a := range attrs {
 		if err := validate.StableKey("attributes["+itoa(i)+"].key", a.Key); err != nil {
-			return err
+			return nil, err
 		}
 		if keys[a.Key] {
-			return apperrors.Validation("attribute key %q is duplicated", a.Key)
+			return nil, apperrors.Validation("attribute key %q is duplicated", a.Key)
 		}
 		keys[a.Key] = true
 		if !a.Type.Valid() {
-			return apperrors.Validation("attribute %q has unsupported type %q", a.Key, string(a.Type))
+			return nil, apperrors.Validation("attribute %q has unsupported type %q", a.Key, string(a.Type))
 		}
 		if (a.Type == dentity.TypeSingleSel || a.Type == dentity.TypeMultiSel) && len(a.Options) == 0 {
-			return apperrors.Validation("attribute %q requires at least one option", a.Key)
+			return nil, apperrors.Validation("attribute %q requires at least one option", a.Key)
 		}
 	}
-	return nil
+	deps, err := dentity.ValidateAttributeFormulas(attrs)
+	if err != nil {
+		return nil, apperrors.Validation("%v", err)
+	}
+	return deps, nil
+}
+
+// stripDependencies removes the computed depends_on field so user input can
+// never be persisted as if it were derived schema metadata.
+func stripDependencies(attrs []dentity.AttributeDefinition) []dentity.AttributeDefinition {
+	out := make([]dentity.AttributeDefinition, len(attrs))
+	copy(out, attrs)
+	for i := range out {
+		out[i].DependsOn = nil
+	}
+	return out
+}
+
+// withDependencies returns attributes annotated with their computed formula
+// dependencies.
+func withDependencies(attrs []dentity.AttributeDefinition, deps map[string][]string) []dentity.AttributeDefinition {
+	out := make([]dentity.AttributeDefinition, len(attrs))
+	copy(out, attrs)
+	for i := range out {
+		out[i].DependsOn = deps[out[i].Key]
+	}
+	return out
+}
+
+// enrichDependencies best-effort annotates a stored schema on read. Invalid
+// legacy schemas are returned unchanged rather than making the type
+// unreadable.
+func enrichDependencies(attrs []dentity.AttributeDefinition) []dentity.AttributeDefinition {
+	deps, err := dentity.ValidateAttributeFormulas(attrs)
+	if err != nil {
+		return attrs
+	}
+	return withDependencies(attrs, deps)
 }
 
 func itoa(n int) string {
@@ -147,13 +188,21 @@ func itoa(n int) string {
 }
 
 func (s *Service) GetType(ctx context.Context, tenantID, key string) (*dentity.EntityTypeDefinition, error) {
-	return s.repo.GetType(ctx, tenantID, key)
+	t, err := s.repo.GetType(ctx, tenantID, key)
+	if err != nil {
+		return nil, err
+	}
+	t.Attributes = enrichDependencies(t.Attributes)
+	return t, nil
 }
 
 func (s *Service) ListTypes(ctx context.Context, tenantID string, page pagination.PageRequest) (pagination.Page[dentity.EntityTypeDefinition], error) {
 	items, total, err := s.repo.ListTypes(ctx, tenantID, page.Normalize())
 	if err != nil {
 		return pagination.Page[dentity.EntityTypeDefinition]{}, err
+	}
+	for i := range items {
+		items[i].Attributes = enrichDependencies(items[i].Attributes)
 	}
 	return pagination.NewPage(items, total, page), nil
 }
@@ -185,7 +234,8 @@ func (s *Service) CreateEntity(ctx context.Context, in EntityInput) (*dentity.En
 	if t.IsHierarchyBound && in.HierarchyNodeID == nil {
 		return nil, apperrors.Validation("entity type %q is hierarchy-bound; hierarchy_node_id is required", in.TypeKey)
 	}
-	if err := validateEntityAttributes(t.Attributes, in.Attributes); err != nil {
+	attributes, err := validateEntityAttributes(t.Attributes, in.Attributes)
+	if err != nil {
 		return nil, err
 	}
 	if in.Status != "" && len(t.LifecycleStatuses) > 0 {
@@ -208,7 +258,7 @@ func (s *Service) CreateEntity(ctx context.Context, in EntityInput) (*dentity.En
 		HierarchyNodeID: in.HierarchyNodeID,
 		Title:           in.Title,
 		Status:          in.Status,
-		Attributes:      in.Attributes,
+		Attributes:      attributes,
 		CreatedBy:       idn.ID,
 		CreatedAt:       now,
 		UpdatedAt:       now,
@@ -219,34 +269,45 @@ func (s *Service) CreateEntity(ctx context.Context, in EntityInput) (*dentity.En
 	return e, nil
 }
 
-// validateEntityAttributes mirrors the task engine attribute validation.
-func validateEntityAttributes(schema []dentity.AttributeDefinition, attributes json.RawMessage) error {
+// validateEntityAttributes validates attributes against the type schema and
+// computes formula attributes. Formula values are derived, so a client value
+// for a formula attribute is overwritten instead of trusted, and a required
+// formula does not need to be sent by the caller.
+func validateEntityAttributes(schema []dentity.AttributeDefinition, attributes json.RawMessage) (json.RawMessage, error) {
 	attrs := map[string]any{}
 	if len(attributes) > 0 {
 		if err := json.Unmarshal(attributes, &attrs); err != nil {
-			return apperrors.Validation("attributes must be a JSON object")
+			return nil, apperrors.Validation("attributes must be a JSON object")
 		}
 	}
 	allowed := map[string]dentity.AttributeDefinition{}
 	for _, a := range schema {
 		allowed[a.Key] = a
-		if a.Required {
+		if a.Required && a.Type != dentity.TypeFormula {
 			v, ok := attrs[a.Key]
 			if !ok || v == nil || v == "" {
-				return apperrors.Validation("attributes.%s is required", a.Key)
+				return nil, apperrors.Validation("attributes.%s is required", a.Key)
 			}
 		}
 	}
 	for k, v := range attrs {
 		a, ok := allowed[k]
 		if !ok {
-			return apperrors.Validation("attributes.%s is not defined in the type schema", k)
+			return nil, apperrors.Validation("attributes.%s is not defined in the type schema", k)
 		}
 		if err := checkType(a, v); err != nil {
-			return err
+			return nil, err
 		}
 	}
-	return nil
+	computed, err := dentity.EvaluateFormulas(schema, attrs)
+	if err != nil {
+		return nil, apperrors.Validation("%v", err)
+	}
+	out, err := json.Marshal(computed)
+	if err != nil {
+		return nil, apperrors.Internal("encode attributes: %v", err)
+	}
+	return out, nil
 }
 
 func checkType(a dentity.AttributeDefinition, v any) error {
@@ -285,7 +346,14 @@ func checkType(a dentity.AttributeDefinition, v any) error {
 }
 
 func (s *Service) Get(ctx context.Context, tenantID, entityID string) (*dentity.Entity, error) {
-	return s.repo.GetEntity(ctx, tenantID, entityID)
+	e, err := s.repo.GetEntity(ctx, tenantID, entityID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.applyFormulas(ctx, tenantID, e, map[string]*dentity.EntityTypeDefinition{}); err != nil {
+		return nil, err
+	}
+	return e, nil
 }
 
 func (s *Service) Update(ctx context.Context, tenantID, entityID string, in EntityInput) (*dentity.Entity, error) {
@@ -301,16 +369,22 @@ func (s *Service) Update(ctx context.Context, tenantID, entityID string, in Enti
 		e.Title = in.Title
 	}
 	if in.Attributes != nil {
-		if err := validateEntityAttributes(t.Attributes, in.Attributes); err != nil {
+		attributes, err := validateEntityAttributes(t.Attributes, in.Attributes)
+		if err != nil {
 			return nil, err
 		}
-		e.Attributes = in.Attributes
+		e.Attributes = attributes
 	}
 	if in.Status != "" {
 		e.Status = in.Status
 	}
 	e.UpdatedAt = clock.Now()
 	if err := s.repo.UpdateEntity(ctx, e); err != nil {
+		return nil, err
+	}
+	// Recompute derived attributes for the response even when only core
+	// fields changed.
+	if err := s.applyFormulas(ctx, tenantID, e, map[string]*dentity.EntityTypeDefinition{e.TypeKey: t}); err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -321,7 +395,44 @@ func (s *Service) List(ctx context.Context, tenantID string, f Filter, page pagi
 	if err != nil {
 		return pagination.Page[dentity.Entity]{}, err
 	}
+	cache := map[string]*dentity.EntityTypeDefinition{}
+	for i := range items {
+		if err := s.applyFormulas(ctx, tenantID, &items[i], cache); err != nil {
+			return pagination.Page[dentity.Entity]{}, err
+		}
+	}
 	return pagination.NewPage(items, total, page), nil
+}
+
+// applyFormulas recomputes formula attributes on an entity read so stored
+// values can never go stale. The type cache avoids one lookup per row when
+// listing entities of the same type.
+func (s *Service) applyFormulas(ctx context.Context, tenantID string, e *dentity.Entity, cache map[string]*dentity.EntityTypeDefinition) error {
+	t, ok := cache[e.TypeKey]
+	if !ok {
+		var err error
+		t, err = s.repo.GetType(ctx, tenantID, e.TypeKey)
+		if err != nil {
+			return err
+		}
+		cache[e.TypeKey] = t
+	}
+	attrs := map[string]any{}
+	if len(e.Attributes) > 0 {
+		if err := json.Unmarshal(e.Attributes, &attrs); err != nil {
+			return apperrors.Validation("entity %s attributes must be a JSON object", e.ID)
+		}
+	}
+	computed, err := dentity.EvaluateFormulas(t.Attributes, attrs)
+	if err != nil {
+		return apperrors.Validation("entity %s: %v", e.ID, err)
+	}
+	out, err := json.Marshal(computed)
+	if err != nil {
+		return apperrors.Internal("encode entity attributes: %v", err)
+	}
+	e.Attributes = out
+	return nil
 }
 
 func (s *Service) Archive(ctx context.Context, tenantID, entityID string) error {

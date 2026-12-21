@@ -53,14 +53,14 @@ These are the Partial/Scaffolded areas documented in
 
 | Area | Status | What is missing |
 |------|--------|-----------------|
-| Formula attributes (COVERAGE 11) | Partial | `formula` is accepted in schemas but never evaluated. |
+| Formula attributes (COVERAGE 11) | Done | `formula` expressions are parsed to a typed AST, dependency-checked and evaluated on entity write/read; whitelisted functions only. |
 | Attachments (14) | Partial | Metadata records only; no file storage driver (`STORAGE_*` reserved). |
 | MCP (19) | Implemented (partial) | Notification push (list-changed, progress, logging) is in; `subscribe` is still false. |
 | Notifications (23) | Implemented (email pending) | In-app + webhook delivery; the email channel is modeled, never dispatched. |
 | Events/integrations (24) | Implemented | Outbox, WebSocket hub and webhook fan-out with durable delivery records. |
 | Views/search (26) | Partial | Calendar and saved-view UIs are not wired; the APIs exist. |
 | Performance (33) | Partial | Pooling and indexes exist; no benchmarks or load harness. |
-| MCP rate limiting (29) | Not wired | `rate_limited` error class is reserved; no per-identity limiter. |
+| MCP rate limiting (29) | Done | Per-identity/session token bucket around `tools/call` on stdio and HTTP; `MCP_RATE_LIMIT_ENABLED/RPS/BURST`; structured `rate_limited` errors with retry hints. |
 | Terminology/localization (3) | Partial | Map stored and served; no locale plumbing beyond that. |
 | Acceptance scenarios (36) | Implemented (partial) | Automated suite exists, but PRD scenarios A-H remain manual. |
 
@@ -80,8 +80,8 @@ and each would need design review before implementation.
   attachments become real files, with quotas and access checks.
 - **Observability extensions.** The metrics and tracing endpoints are
   delivered; dashboards, alert rules and a ratio sampler remain follow-ups.
-- **MCP rate limiting.** A per-identity limiter using the existing
-  `rate_limited` error class.
+- **Distributed MCP rate limiting.** The limiter is per process; share
+  buckets across the fleet if deployments scale horizontally.
 - **UI completions.** Calendar and saved-view rendering for the APIs that
   already exist.
 - **Terminology plumbing.** Make the tenant terminology map drive labels

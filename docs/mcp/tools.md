@@ -113,6 +113,7 @@ execution records (acting on someone else's execution is `forbidden`/`not_found`
 | Task type attribute missing/invalid on create | `validation_failed` with field path |
 | Capability/limit violation, role too weak | `forbidden` with reason |
 | Id from another tenant or deleted row | `not_found` |
+| Too many tool calls for one identity/session | JSON-RPC `-32000` with `data.code = rate_limited` and `retry_after_ms` (HTTP also `429` + `Retry-After`) |
 | Malformed tool arguments | JSON-RPC `-32602` invalid params |
 
 See also: [overview](overview.md), [setup](setup.md),

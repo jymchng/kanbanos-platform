@@ -269,8 +269,7 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
   MCP (34 tools, resources, prompts, server-initiated notifications) over
   stdio and Streamable HTTP, Prometheus metrics and OTLP tracing.
 - Scaffolded or partial: file storage for attachments (metadata only),
-  formula attribute evaluation, calendar view in the
-  web UI, saved-view web UI, explicit MCP rate limiter.
+  calendar view in the web UI, saved-view web UI.
 - The full section-by-section verdict lives in
   [docs/COVERAGE.md](docs/COVERAGE.md); treat it as the delivery's honesty
   contract.

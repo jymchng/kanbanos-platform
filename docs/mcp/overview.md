@@ -91,6 +91,29 @@ Prompts: [prompts.md](prompts.md).
 4. **Explainable failures.** Domain errors surface with their codes -- e.g.
    `invalid_transition` with failing guard reasons, `concurrency_conflict`
    on lost claim races -- so agents can correct course.
+5. **Bounded work.** `tools/call` goes through a token bucket per
+   identity/session so a runaway client cannot starve other agents. Denied
+   calls are structured (`rate_limited`) and retryable, not dropped.
+
+## Rate limiting
+
+Both transports share one in-process token bucket keyed by the authenticated
+identity plus the transport session (`Mcp-Session-Id` on HTTP, `stdio` for
+the stdio process). It is enabled by default and configured with environment
+variables:
+
+| Variable | Default | Meaning |
+|----------|---------|---------|
+| `MCP_RATE_LIMIT_ENABLED` | `true` | Set `false` to disable (e.g. trusted batch jobs) |
+| `MCP_RATE_LIMIT_RPS` | `50` | Tokens added per second per identity/session |
+| `MCP_RATE_LIMIT_BURST` | `100` | Maximum bucket size (short bursts) |
+
+A denied call returns JSON-RPC error code `-32000` with
+`data: {"code":"rate_limited","tool":"...","retry_after_ms":N,"limit":N,"remaining":N}`.
+On Streamable HTTP the response is also `429 Too Many Requests` with a
+`Retry-After` header. Counters
+(`kanbanos_mcp_rate_limit_decisions_total{tool,status}`) are exposed as
+Prometheus text on `METRICS_ADDR`; stdio mode keeps the counters in-process.
 
 ## Transports
 
@@ -112,5 +135,6 @@ Worked agent workflows (matching the smoke test): [examples.md](examples.md).
 - No write tools for configuration/administration (tools are work-oriented:
   tasks, boards, hierarchy reads, agent operations); configuration management
   stays on REST.
-- No rate limiting beyond audit (an explicit limiter is scaffolded -- see
+- Rate limiting is an in-process token bucket per identity/session; it is
+  not a distributed quota across a server fleet (see
   [authentication.md](authentication.md)).
