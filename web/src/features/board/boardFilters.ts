@@ -1,0 +1,167 @@
+// Filter model for the kanban board plus the helpers that keep it in sync
+// with saved views. Saved views are stored server-side as free-form JSONB
+// (`SavedView.config`); the shape below is the contract this UI writes.
+
+import type { Card } from "@/lib/api";
+
+export interface BoardFilters {
+  text: string;
+  typeKeys: string[];
+  priorities: string[];
+  assigneeIds: string[];
+  tags: string[];
+}
+
+/** Sentinel used by the assignee filter to mean "cards with no assignee". */
+export const UNASSIGNED = "__unassigned__";
+
+export function emptyFilters(): BoardFilters {
+  return { text: "", typeKeys: [], priorities: [], assigneeIds: [], tags: [] };
+}
+
+export function countActiveFilters(filters: BoardFilters): number {
+  return (
+    (filters.text.trim() ? 1 : 0) +
+    filters.typeKeys.length +
+    filters.priorities.length +
+    filters.assigneeIds.length +
+    filters.tags.length
+  );
+}
+
+export function toggleValue(values: string[], value: string): string[] {
+  return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
+}
+
+export interface CardMatchContext {
+  assigneeName?: (id: string) => string;
+}
+
+/**
+ * A card matches when every active filter group matches (AND across groups,
+ * OR within a group, e.g. any of the selected tags).
+ */
+export function matchesFilters(card: Card, filters: BoardFilters, context: CardMatchContext = {}): boolean {
+  if (filters.typeKeys.length > 0 && !filters.typeKeys.includes(card.type_key)) return false;
+
+  const priority = (card.priority ?? "").toLowerCase();
+  if (filters.priorities.length > 0 && !filters.priorities.includes(priority)) return false;
+
+  if (filters.assigneeIds.length > 0) {
+    const assignees = card.assignee_ids ?? [];
+    const matches = filters.assigneeIds.some((id) =>
+      id === UNASSIGNED ? assignees.length === 0 : assignees.includes(id),
+    );
+    if (!matches) return false;
+  }
+
+  if (filters.tags.length > 0 && !(card.tags ?? []).some((tag) => filters.tags.includes(tag))) return false;
+
+  const needle = filters.text.trim().toLowerCase();
+  if (!needle) return true;
+  const haystack = [
+    card.title,
+    String(card.number),
+    card.type_key,
+    priority,
+    card.state_key,
+    ...(card.tags ?? []),
+    ...(card.assignee_ids ?? []).map((id) => context.assigneeName?.(id) ?? id),
+  ]
+    .join(" ")
+    .toLowerCase();
+  return haystack.includes(needle);
+}
+
+export interface SavedViewConfig {
+  version: 1;
+  filters: BoardFilters;
+}
+
+export function serializeViewConfig(filters: BoardFilters): SavedViewConfig {
+  return { version: 1, filters };
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+}
+
+/** Defensive parser: views are free-form JSONB and may come from older clients. */
+export function sanitizeFilters(value: unknown): BoardFilters {
+  if (!value || typeof value !== "object") return emptyFilters();
+  const raw = value as Record<string, unknown>;
+  return {
+    text: typeof raw.text === "string" ? raw.text : "",
+    typeKeys: stringList(raw.typeKeys),
+    priorities: stringList(raw.priorities),
+    assigneeIds: stringList(raw.assigneeIds),
+    tags: stringList(raw.tags),
+  };
+}
+
+export function parseViewConfig(config: unknown): BoardFilters | null {
+  if (!config || typeof config !== "object") return null;
+  const raw = config as Record<string, unknown>;
+  if ("filters" in raw) return sanitizeFilters(raw.filters);
+  if ("text" in raw || "typeKeys" in raw || "assigneeIds" in raw) return sanitizeFilters(raw);
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// localStorage fallback (used only when the views API is unavailable)
+// ---------------------------------------------------------------------------
+
+export interface LocalSavedView {
+  id: string;
+  name: string;
+  filters: BoardFilters;
+  created_at: string;
+}
+
+const LOCAL_KEY_PREFIX = "kanbanos_board_views:";
+
+function localStorageAvailable(): boolean {
+  try {
+    return typeof window !== "undefined" && !!window.localStorage;
+  } catch {
+    return false;
+  }
+}
+
+export function readLocalViews(boardId: string): LocalSavedView[] {
+  if (!boardId || !localStorageAvailable()) return [];
+  try {
+    const raw = window.localStorage.getItem(`${LOCAL_KEY_PREFIX}${boardId}`);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const views: LocalSavedView[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const view = item as Record<string, unknown>;
+      if (typeof view.id !== "string" || typeof view.name !== "string") continue;
+      views.push({
+        id: view.id,
+        name: view.name,
+        filters: sanitizeFilters(view.filters),
+        created_at: typeof view.created_at === "string" ? view.created_at : "",
+      });
+    }
+    return views;
+  } catch {
+    return [];
+  }
+}
+
+export function writeLocalViews(boardId: string, views: LocalSavedView[]): void {
+  if (!boardId || !localStorageAvailable()) return;
+  try {
+    window.localStorage.setItem(`${LOCAL_KEY_PREFIX}${boardId}`, JSON.stringify(views));
+  } catch {
+    // storage unavailable or full; views stay in memory for this session
+  }
+}
+
+export function newLocalViewId(): string {
+  return `local-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
