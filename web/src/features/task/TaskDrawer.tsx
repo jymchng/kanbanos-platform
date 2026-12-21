@@ -16,6 +16,7 @@ import {
   transitionTask,
   updateTask,
 } from "@/lib/api";
+import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -57,6 +58,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
   const [tab, setTab] = useState("details");
   const [cancelOpen, setCancelOpen] = useState(false);
+  const screenshotUploads = useScreenshotUploads(taskId);
 
   const taskQuery = useQuery({
     queryKey: ["task", taskId],
@@ -415,6 +417,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </div>
                 </div>
               ) : null}
+
+              <AttachmentPanel taskId={task.id} uploads={screenshotUploads} />
 
               <div>
                 <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
