@@ -273,13 +273,13 @@ export default function HierarchyPage() {
   }, [nodes, query]);
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-slate-100">Hierarchy</h1>
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-sm text-slate-400">Workspace</span>
+    <div className="space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Hierarchy</h1>
+        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          <span className="shrink-0 text-sm text-slate-400">Workspace</span>
           <Select
-            className="w-56"
+            className="min-w-0 flex-1 sm:w-56"
             value={workspaceId}
             onChange={(e) => setWorkspaceId(String(e.target.value))}
           >
@@ -562,6 +562,9 @@ function NodeDetail(props: {
       return;
     }
     let alive = true;
+    setAncestors([]);
+    setDescendants([]);
+    setEntities([]);
     setDetailLoading(true);
     setDetailError(null);
     (async () => {
@@ -594,7 +597,7 @@ function NodeDetail(props: {
 
   return (
     <Card className="p-4">
-      {detailLoading ? (
+      {detailLoading && ancestors.length === 0 && descendants.length === 0 && entities.length === 0 ? (
         <div className="mb-3 flex items-center gap-2 text-sm text-slate-400">
           <Spinner /> Loading detail...
         </div>

@@ -90,7 +90,7 @@ const CATEGORY_COLOR: Record<StateCategory, string> = {
   cancelled: "border-red-800 bg-red-950/50 text-red-200",
 };
 
-const PALETTE = ["#6366f1", "#0ea5e9", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#14b8a6", "#eab308"];
+const PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a", "#6e644c"];
 
 /** Raw REST call mirroring the scaffold client conventions (see file header). */
 async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -278,9 +278,9 @@ export default function WorkflowDesignerPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-slate-100">Workflow Designer</h1>
+    <div className="space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Workflow Designer</h1>
         <div className="ml-auto flex gap-2">
           <Button variant="outline" onClick={() => setShowCreate(true)}>New workflow</Button>
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
@@ -367,7 +367,7 @@ export default function WorkflowDesignerPage() {
                     value={changeSummary}
                     onChange={(e) => setChangeSummary(e.target.value)}
                   />
-                  <Button size="sm" onClick={() => void saveDraft()} disabled={busy || !doc}>Save draft</Button>
+                  <Button size="sm" variant="outline" onClick={() => void saveDraft()} disabled={busy || !doc}>Save draft</Button>
                   <Button size="sm" variant="outline" onClick={() => void runValidate()} disabled={busy}>Validate</Button>
                   <Button size="sm" onClick={() => void publish()} disabled={busy}>Publish</Button>
                 </span>
@@ -686,7 +686,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
 }
 
 function GuardsEditor(props: { guards: WfGuard[]; onChange: (g: WfGuard[]) => void }) {
-  const { guards, onChange } = props;
+  const { guards = [], onChange } = props;
   return (
     <div className="space-y-1">
       {guards.map((g, i) => (

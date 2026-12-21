@@ -22,6 +22,10 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
+// Unwrap keeps the underlying writer reachable for http.ResponseController
+// (websocket upgrades, flushing) through the logging middleware.
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
 // recoverMiddleware converts panics into 500 responses (graceful errors).
 func recoverMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

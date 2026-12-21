@@ -19,9 +19,9 @@ export function Select({ className, children, ...rest }: React.SelectHTMLAttribu
   return (
     <select
       className={cn(
-        "min-h-[36px] rounded-md border border-slate-700 bg-slate-900 py-1.5 pl-2.5 pr-8 text-sm leading-5 text-slate-100",
+        "min-h-[36px] rounded border border-slate-700 bg-slate-900 py-1.5 pl-2.5 pr-8 text-sm leading-5 text-slate-100",
         !hasWidthOverride && "w-full",
-        "focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500",
+        "focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600",
         "disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}

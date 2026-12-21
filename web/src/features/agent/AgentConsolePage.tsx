@@ -155,13 +155,17 @@ export default function AgentConsolePage() {
     setLoading(true);
     setError(null);
     try {
+      // /agent/tasks requires an agent profile; a human identity without one
+      // still gets its (empty) execution list instead of a 404 banner.
       const [t, x] = await Promise.all([
-        api.get(
-          `/agent/tasks?workspace_id=${encodeURIComponent(workspaceId)}&include_assigned=${includeAssigned}`,
-        ),
+        profile
+          ? api.get(
+              `/agent/tasks?workspace_id=${encodeURIComponent(workspaceId)}&include_assigned=${includeAssigned}`,
+            )
+          : Promise.resolve(null),
         api.get(`/agent/executions?agent_id=${encodeURIComponent(identity.id)}&limit=50`),
       ]);
-      const taskList = unwrap<Task[]>(t) ?? [];
+      const taskList = t ? unwrap<Task[]>(t) ?? [] : [];
       const execList = unwrap<AgentExecution[]>(x) ?? [];
       setTasks(taskList);
       setExecutions(execList);
@@ -177,7 +181,7 @@ export default function AgentConsolePage() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, includeAssigned, identity]);
+  }, [workspaceId, includeAssigned, identity, profile]);
 
   useEffect(() => {
     void loadWork();
@@ -280,9 +284,9 @@ export default function AgentConsolePage() {
   }
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-slate-100">Agent Console</h1>
+    <div className="space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Agent Console</h1>
         {identity ? (
           <span className="text-sm text-slate-400">
             Signed in as <span className="text-slate-200">{identity.display_name || identity.username}</span>
@@ -341,7 +345,11 @@ export default function AgentConsolePage() {
           ) : tasks.length === 0 ? (
             <EmptyState
               title="No discoverable work"
-              description="No tasks match your capabilities in this workspace, or none are unassigned."
+              description={
+                profile
+                  ? "No tasks match your capabilities in this workspace, or none are unassigned."
+                  : "This console acts as an agent identity; your account has no agent profile."
+              }
             />
           ) : (
             <table className="w-full text-sm">

@@ -243,7 +243,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               </Badge>
             ) : null}
             {task.priority ? <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge> : null}
-            <span className="text-[10px] text-slate-400">v{task.version}</span>
+            <span className="text-[10px] text-slate-500">v{task.version}</span>
             <span className="ml-auto text-[10px] text-slate-500">updated {formatRelative(task.updated_at)}</span>
           </div>
 
@@ -275,7 +275,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           {tab === "details" ? (
             <div className="space-y-5">
               <div>
-                <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Title</p>
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Title</p>
                 {titleDraft === null ? (
                   <button
                     type="button"
@@ -302,7 +302,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               </div>
 
               <div>
-                <p className="mb-1 text-[11px] font-medium uppercase tracking-wide text-slate-400">Description</p>
+                <p className="mb-1 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Description</p>
                 {descriptionDraft === null ? (
                   <button
                     type="button"
@@ -335,7 +335,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 )}
               </div>
 
-              <dl className="grid grid-cols-1 gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+              <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
                 <Fact label="Due date" value={formatDate(task.due_date) || "Not set"} />
                 <Fact label="Start date" value={formatDate(task.start_date) || "Not set"} />
                 <Fact label="Workflow" value={`${task.workflow_key} · v${task.workflow_version ?? "?"}`} />
@@ -358,7 +358,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
-                  <p className="text-[11px] uppercase tracking-wide text-slate-400">Assignees</p>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Assignees</p>
                   <div className="mt-1 flex flex-wrap gap-1.5">
                     {(task.assignee_ids ?? []).length === 0 ? (
                       <span className="text-xs text-slate-500">Unassigned</span>
@@ -379,7 +379,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </div>
                 </div>
                 <div>
-                  <p className="text-[11px] uppercase tracking-wide text-slate-400">Tags</p>
+                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Tags</p>
                   <div className="mt-1 flex flex-wrap gap-1">
                     {(task.tags ?? []).length === 0 ? (
                       <span className="text-xs text-slate-500">None</span>
@@ -396,13 +396,13 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
               {attributes.length > 0 ? (
                 <div>
-                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
                     Attributes
                   </p>
                   <div className="divide-y divide-slate-800 rounded-md border border-slate-800">
                     {attributes.map(([key, value]) => (
                       <div key={key} className="flex items-start justify-between gap-3 px-3 py-1.5 text-xs">
-                        <span className="text-slate-400">{key}</span>
+                        <span className="text-slate-500">{key}</span>
                         <span className="max-w-56 break-all text-right text-slate-200">
                           {typeof value === "string" ? value : JSON.stringify(value)}
                         </span>
@@ -413,7 +413,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               ) : null}
 
               <div>
-                <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
                   Workflow actions
                 </p>
                 {transitionsQuery.isLoading ? (
@@ -451,7 +451,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
               {reviews.length > 0 ? (
                 <section>
-                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">
+                  <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
                     Review verdicts
                   </p>
                   <div className="space-y-2">
@@ -479,7 +479,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
               {handoffs.length > 0 ? (
                 <section>
-                  <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wide text-slate-400">Handoffs</p>
+                  <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Handoffs</p>
                   <div className="space-y-2">
                     {handoffs.map((handoff) => (
                       <div key={handoff.id} className="rounded-md border border-slate-800 bg-slate-900/70 px-3 py-2">
@@ -565,7 +565,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div className="min-w-0">
-      <dt className="text-[11px] uppercase tracking-wide text-slate-400">{label}</dt>
+      <dt className="text-[10px] uppercase tracking-wide text-slate-500">{label}</dt>
       <dd className="mt-0.5 truncate text-slate-200" title={value}>
         {value || "—"}
       </dd>

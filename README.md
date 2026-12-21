@@ -266,11 +266,11 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
   views API, entities, tags, agent orchestration (claim/complete/delegate/
   executions), policy engine, automations + notifications + audit, outbox +
   WebSocket hub with replay, MCP (34 tools, resources, prompts) over stdio and
-  Streamable HTTP.
+  Streamable HTTP, Prometheus metrics and OTLP tracing.
 - Scaffolded or partial: file storage for attachments (metadata only),
   webhook delivery (table + no delivery),
   MCP notifications push, formula attribute evaluation, calendar view in the
-  web UI, saved-view web UI, explicit MCP rate limiter, metrics/tracing.
+  web UI, saved-view web UI, explicit MCP rate limiter.
 - The full section-by-section verdict lives in
   [docs/COVERAGE.md](docs/COVERAGE.md); treat it as the delivery's honesty
   contract.
@@ -301,3 +301,5 @@ Strategy and planned scenarios: [docs/development/testing.md](docs/development/t
   [production](docs/deployment/production.md),
   [configuration](docs/deployment/configuration.md),
   [backup and recovery](docs/deployment/backup-and-recovery.md)
+- Operations: [observability](docs/operations/observability.md),
+  [runbook](docs/operations/runbook.md)

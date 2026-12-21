@@ -118,9 +118,9 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
   return (
     <Dialog open={open} onClose={onClose} title="New Task" widthClassName="max-w-lg">
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label htmlFor="ct-type" className="block text-xs font-medium text-slate-400">
+            <label htmlFor="ct-type" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
               Type
             </label>
             <Select id="ct-type" value={typeKey} onChange={(event) => setTypeKey(event.target.value)}>
@@ -133,7 +133,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
             </Select>
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="ct-priority" className="block text-xs font-medium text-slate-400">
+            <label htmlFor="ct-priority" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
               Priority
             </label>
             <Select id="ct-priority" value={priority} onChange={(event) => setPriority(event.target.value)}>
@@ -147,7 +147,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="ct-title" className="block text-xs font-medium text-slate-400">
+          <label htmlFor="ct-title" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
             Title
           </label>
           <Input
@@ -160,7 +160,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="ct-description" className="block text-xs font-medium text-slate-400">
+          <label htmlFor="ct-description" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
             Description
           </label>
           <Textarea
@@ -172,9 +172,9 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
           />
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
-            <label htmlFor="ct-board" className="block text-xs font-medium text-slate-400">
+            <label htmlFor="ct-board" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
               Board (optional)
             </label>
             <Select id="ct-board" value={boardId} onChange={(event) => setBoardId(event.target.value)}>
@@ -187,7 +187,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
             </Select>
           </div>
           <div className="space-y-1.5">
-            <label htmlFor="ct-node" className="block text-xs font-medium text-slate-400">
+            <label htmlFor="ct-node" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
               Node (optional)
             </label>
             <Select id="ct-node" value={nodeId} onChange={(event) => setNodeId(event.target.value)}>
@@ -203,7 +203,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
         </div>
 
         <div className="space-y-1.5">
-          <label htmlFor="ct-attributes" className="block text-xs font-medium text-slate-400">
+          <label htmlFor="ct-attributes" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
             Attributes (JSON)
           </label>
           <Textarea
@@ -222,7 +222,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
         </div>
 
         {error ? (
-          <div className="rounded-md border border-red-900/60 bg-red-950/40 px-3 py-2 text-xs text-red-300">
+          <div className="rounded border border-red-700 bg-red-950 px-3 py-2 text-xs leading-5 text-red-300">
             {error}
           </div>
         ) : null}
