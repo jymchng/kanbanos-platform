@@ -22,12 +22,17 @@ import (
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/websocket"
 )
 
 // Config carries transport settings.
 type Config struct {
 	AuthSecret string
+	// Metrics and Tracer are optional observability hooks; nil disables
+	// instrumentation without changing behavior.
+	Metrics *observability.Metrics
+	Tracer  *observability.Tracer
 }
 
 // Server is the REST transport adapter. It holds application services
@@ -292,6 +297,14 @@ func (s *Server) Handler() http.Handler {
 	// Wrap: request id -> recover -> log -> cors -> auth.
 	handler := requestIDMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
 		corsMiddleware(s.authMiddleware(mux)))))
+	// Observability wraps the whole chain: the span covers auth, routing and
+	// the handler; the metrics recorder sits just inside it.
+	if s.config.Metrics != nil {
+		handler = s.config.Metrics.Middleware(handler)
+	}
+	if s.config.Tracer != nil {
+		handler = s.config.Tracer.Middleware(handler)
+	}
 	return handler
 }
 
