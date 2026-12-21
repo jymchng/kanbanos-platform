@@ -19,6 +19,42 @@ const (
 	StatusOffline   Status = "offline"
 )
 
+// Valid reports whether the status is a known agent status.
+func (s Status) Valid() bool {
+	switch s {
+	case StatusAvailable, StatusBusy, StatusDisabled, StatusOffline:
+		return true
+	}
+	return false
+}
+
+// Presence is the last-seen heartbeat of an agent identity. ActiveTaskCount
+// mirrors the agent profile counter unless the heartbeat overrides it.
+type Presence struct {
+	AgentID         string          `json:"agent_id"`
+	TenantID        string          `json:"tenant_id"`
+	AgentName       string          `json:"agent_name,omitempty"`
+	Username        string          `json:"username,omitempty"`
+	Status          Status          `json:"status"`
+	ActiveTaskCount int             `json:"active_task_count"`
+	TaskIDs         []string        `json:"task_ids"`
+	Metadata        json.RawMessage `json:"metadata,omitempty"`
+	LastSeenAt      time.Time       `json:"last_seen_at"`
+	UpdatedAt       time.Time       `json:"updated_at"`
+}
+
+// PresenceEvent is one append-only heartbeat record, used by activity feeds.
+type PresenceEvent struct {
+	ID              string    `json:"id"`
+	TenantID        string    `json:"tenant_id"`
+	AgentID         string    `json:"agent_id"`
+	Status          Status    `json:"status"`
+	ActiveTaskCount int       `json:"active_task_count"`
+	TaskIDs         []string  `json:"task_ids"`
+	BoardIDs        []string  `json:"board_ids"`
+	At              time.Time `json:"at"`
+}
+
 // Profile carries agent-specific attributes bound to an identity of type
 // "agent" (package identity).
 type Profile struct {
@@ -91,6 +127,48 @@ type Delegation struct {
 	Status             ExecutionStatus `json:"status"`
 	Note               string          `json:"note,omitempty"`
 	CreatedAt          time.Time       `json:"created_at"`
+}
+
+// Handoff sources: written by a person/agent, or created automatically when
+// an agent delegates a task.
+const (
+	HandoffSourceManual     = "manual"
+	HandoffSourceDelegation = "delegation"
+)
+
+// Handoff is a structured baton-pass note on a task (KOS-IMP-05): who hands
+// off to whom, what was decided, where the artifacts are, and what is still
+// open. It records the task state at handoff time so the receiving role can
+// resume without re-reading the whole thread.
+type Handoff struct {
+	ID             string    `json:"id"`
+	TenantID       string    `json:"tenant_id"`
+	TaskID         string    `json:"task_id"`
+	FromIdentityID string    `json:"from_identity_id,omitempty"`
+	FromRole       string    `json:"from_role,omitempty"`
+	ToIdentityID   string    `json:"to_identity_id,omitempty"`
+	ToRole         string    `json:"to_role,omitempty"`
+	Summary        string    `json:"summary"`
+	Decisions      []string  `json:"decisions"`
+	ArtifactLinks  []string  `json:"artifact_links"`
+	OpenQuestions  []string  `json:"open_questions"`
+	TaskState      string    `json:"task_state,omitempty"`
+	Source         string    `json:"source"` // manual | delegation
+	CreatedBy      string    `json:"created_by"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+// HandoffInput is the validated input for a manual handoff note. From and
+// to identities default to the caller and the receiving role respectively.
+type HandoffInput struct {
+	FromIdentityID string   `json:"from_identity_id"`
+	FromRole       string   `json:"from_role"`
+	ToIdentityID   string   `json:"to_identity_id"`
+	ToRole         string   `json:"to_role"`
+	Summary        string   `json:"summary"`
+	Decisions      []string `json:"decisions"`
+	ArtifactLinks  []string `json:"artifact_links"`
+	OpenQuestions  []string `json:"open_questions"`
 }
 
 // DiscoveryQuery is the input for capability-matched work discovery (PRD 18.2).

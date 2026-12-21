@@ -314,4 +314,145 @@ func (r *AgentRepo) ListDelegations(ctx context.Context, tenantID string, coordi
 	return out, total, rows.Err()
 }
 
+// Handoff notes (KOS-IMP-05).
+
+const handoffCols = `id, tenant_id, task_id, from_identity_id, from_role, to_identity_id, to_role, summary, decisions, artifact_links, open_questions, task_state, source, created_by, created_at`
+
+func scanHandoff(row pgxRow) (*dagent.Handoff, error) {
+	var h dagent.Handoff
+	var decisions, artifacts, questions []byte
+	if err := row.Scan(&h.ID, &h.TenantID, &h.TaskID, &h.FromIdentityID, &h.FromRole, &h.ToIdentityID, &h.ToRole,
+		&h.Summary, &decisions, &artifacts, &questions, &h.TaskState, &h.Source, &h.CreatedBy, &h.CreatedAt); err != nil {
+		return nil, wrapQuery(err, "task handoff")
+	}
+	h.Decisions = scanStrings(decisions)
+	h.ArtifactLinks = scanStrings(artifacts)
+	h.OpenQuestions = scanStrings(questions)
+	return &h, nil
+}
+
+func (r *AgentRepo) CreateHandoff(ctx context.Context, h *dagent.Handoff) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_handoffs (id, tenant_id, task_id, from_identity_id, from_role, to_identity_id, to_role,
+                        summary, decisions, artifact_links, open_questions, task_state, source, created_by, created_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+		h.ID, h.TenantID, h.TaskID, h.FromIdentityID, h.FromRole, h.ToIdentityID, h.ToRole,
+		h.Summary, jsonArray(mustJSON(h.Decisions)), jsonArray(mustJSON(h.ArtifactLinks)),
+		jsonArray(mustJSON(h.OpenQuestions)), h.TaskState, h.Source, h.CreatedBy, h.CreatedAt)
+	return wrapQuery(err, "create handoff")
+}
+
+func (r *AgentRepo) ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT `+handoffCols+` FROM task_handoffs
+                WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list handoffs")
+	}
+	defer rows.Close()
+	out := []dagent.Handoff{}
+	for rows.Next() {
+		h, err := scanHandoff(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *h)
+	}
+	return out, rows.Err()
+}
+
+// Presence.
+
+func (r *AgentRepo) UpsertPresence(ctx context.Context, p *dagent.Presence) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                INSERT INTO agent_presence (agent_id, tenant_id, status, active_task_count, task_ids, metadata, last_seen_at, created_at, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8)
+                ON CONFLICT (agent_id) DO UPDATE SET
+                        status=EXCLUDED.status, active_task_count=EXCLUDED.active_task_count,
+                        task_ids=EXCLUDED.task_ids, metadata=EXCLUDED.metadata,
+                        last_seen_at=EXCLUDED.last_seen_at, updated_at=EXCLUDED.updated_at`,
+		p.AgentID, p.TenantID, p.Status, p.ActiveTaskCount, jsonArray(mustJSON(p.TaskIDs)),
+		jsonOrObject(p.Metadata), p.LastSeenAt, p.UpdatedAt)
+	return wrapQuery(err, "upsert agent presence")
+}
+
+func (r *AgentRepo) BoardIDsForTasks(ctx context.Context, tenantID string, taskIDs []string) ([]string, error) {
+	out := []string{}
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT DISTINCT board_id::text FROM tasks
+                WHERE tenant_id=$1 AND board_id IS NOT NULL AND id::text = ANY($2)`, tenantID, taskIDs)
+	if err != nil {
+		return nil, wrapQuery(err, "board ids for presence")
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var boardID string
+		if err := rows.Scan(&boardID); err != nil {
+			return nil, wrapQuery(err, "presence board id")
+		}
+		out = append(out, boardID)
+	}
+	return out, rows.Err()
+}
+
+func (r *AgentRepo) InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                INSERT INTO agent_presence_events (id, tenant_id, agent_id, status, active_task_count, task_ids, board_ids, at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+		e.ID, e.TenantID, e.AgentID, e.Status, e.ActiveTaskCount,
+		jsonArray(mustJSON(e.TaskIDs)), jsonArray(mustJSON(e.BoardIDs)), e.At)
+	return wrapQuery(err, "insert agent presence event")
+}
+
+func scanPresence(row pgxRow) (*dagent.Presence, error) {
+	var p dagent.Presence
+	var taskIDs, metadata []byte
+	if err := row.Scan(&p.AgentID, &p.TenantID, &p.AgentName, &p.Username, &p.Status,
+		&p.ActiveTaskCount, &taskIDs, &metadata, &p.LastSeenAt, &p.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "agent presence")
+	}
+	p.TaskIDs = scanStrings(taskIDs)
+	p.Metadata = rawOrNull(metadata)
+	return &p, nil
+}
+
+func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error) {
+	db := r.store.db(ctx)
+	where := `p.tenant_id=$1 AND p.last_seen_at >= $2`
+	args := []any{tenantID, activeSince}
+	if status != nil {
+		args = append(args, *status)
+		where += ` AND p.status=$` + itoaArg(len(args))
+	}
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM agent_presence p WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count agent presence")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `
+                SELECT p.agent_id, p.tenant_id, COALESCE(i.display_name,''), COALESCE(i.username,''),
+                       p.status, p.active_task_count, p.task_ids, p.metadata, p.last_seen_at, p.updated_at
+                FROM agent_presence p
+                LEFT JOIN identities i ON i.id = p.agent_id AND i.tenant_id = p.tenant_id
+                WHERE `+where+`
+                ORDER BY p.last_seen_at DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list agent presence")
+	}
+	defer rows.Close()
+	out := []dagent.Presence{}
+	for rows.Next() {
+		p, err := scanPresence(rows)
+		if err != nil {
+			return nil, 0, err
+		}
+		out = append(out, *p)
+	}
+	return out, total, rows.Err()
+}
+
 var _ = json.Marshal
