@@ -203,6 +203,25 @@ export function BoardToolbar({
               ))}
             </FilterGroup>
 
+            <FilterGroup label="Status">
+              <FilterChip
+                active={filters.cancelled === "exclude"}
+                onClick={() =>
+                  onChangeFilters({ ...filters, cancelled: filters.cancelled === "exclude" ? "any" : "exclude" })
+                }
+              >
+                Active only
+              </FilterChip>
+              <FilterChip
+                active={filters.cancelled === "only"}
+                onClick={() =>
+                  onChangeFilters({ ...filters, cancelled: filters.cancelled === "only" ? "any" : "only" })
+                }
+              >
+                Cancelled
+              </FilterChip>
+            </FilterGroup>
+
             <FilterGroup label="Assignee">
               <FilterChip
                 active={filters.assigneeIds.includes(UNASSIGNED)}

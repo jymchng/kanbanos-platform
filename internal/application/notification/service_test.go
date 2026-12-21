@@ -29,6 +29,16 @@ type fakeRepo struct {
 	deliveries []dnotification.WebhookDelivery
 	claimed    []dnotification.WebhookDelivery
 	completed  []fakeCompletion
+
+	// Inbox follow-up state (preferences, mutes, groups, live stream).
+	preferences map[string][]dnotification.Preference
+	mutes       []dnotification.Mute
+	groups      []dnotification.InboxGroup
+	sinceItems  []dnotification.Notification
+	groupMarked int64
+	lastGroup   string
+	lastMute    *dnotification.Mute
+	deletedMute []string
 }
 
 // fakeCompletion records one delivery outcome written back by the service.
@@ -152,10 +162,147 @@ func (r *fakeRepo) ListWebhookDeliveries(_ context.Context, _, endpointID string
 	return out, int64(len(out)), nil
 }
 
+func (r *fakeRepo) ListSince(_ context.Context, _, _ string, since time.Time, _ int) ([]dnotification.Notification, error) {
+	var out []dnotification.Notification
+	for _, n := range r.sinceItems {
+		if !n.CreatedAt.Before(since) {
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) MarkGroupRead(_ context.Context, _, recipientID, resourceType, resourceID string, _ time.Time) (int64, error) {
+	r.lastListRecv = recipientID
+	r.lastGroup = resourceType + "/" + resourceID
+	return r.groupMarked, nil
+}
+
+func (r *fakeRepo) ListGroups(_ context.Context, _, recipientID string) ([]dnotification.InboxGroup, error) {
+	r.lastListRecv = recipientID
+	return r.groups, nil
+}
+
+func (r *fakeRepo) ListPreferences(_ context.Context, _, ownerID string) ([]dnotification.Preference, error) {
+	return r.preferences[ownerID], nil
+}
+
+func (r *fakeRepo) UpsertPreference(_ context.Context, _, ownerID string, p *dnotification.Preference) error {
+	if r.preferences == nil {
+		r.preferences = map[string][]dnotification.Preference{}
+	}
+	r.preferences[ownerID] = append(r.preferences[ownerID], *p)
+	return nil
+}
+
+func (r *fakeRepo) DeletePreference(_ context.Context, _, ownerID, eventType string, channel dnotification.Channel) error {
+	rows := r.preferences[ownerID]
+	var kept []dnotification.Preference
+	for _, p := range rows {
+		if p.EventType != eventType || p.Channel != channel {
+			kept = append(kept, p)
+		}
+	}
+	r.preferences[ownerID] = kept
+	return nil
+}
+
+func (r *fakeRepo) ListMutes(_ context.Context, _, ownerID string) ([]dnotification.Mute, error) {
+	var out []dnotification.Mute
+	for _, m := range r.mutes {
+		if m.OwnerID == ownerID {
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+func (r *fakeRepo) UpsertMute(_ context.Context, m *dnotification.Mute) error {
+	r.lastMute = m
+	var kept []dnotification.Mute
+	for _, existing := range r.mutes {
+		if existing.OwnerID != m.OwnerID || existing.ResourceType != m.ResourceType || existing.ResourceID != m.ResourceID {
+			kept = append(kept, existing)
+		}
+	}
+	r.mutes = append(kept, *m)
+	return nil
+}
+
+func (r *fakeRepo) DeleteMute(_ context.Context, _, ownerID, muteID string) error {
+	r.deletedMute = append(r.deletedMute, muteID)
+	var kept []dnotification.Mute
+	for _, m := range r.mutes {
+		if m.OwnerID != ownerID || m.ID != muteID {
+			kept = append(kept, m)
+		}
+	}
+	r.mutes = kept
+	return nil
+}
+
+func (r *fakeRepo) ActiveMute(_ context.Context, _, ownerID, resourceType, resourceID string, at time.Time) (bool, error) {
+	for _, m := range r.mutes {
+		if m.OwnerID == ownerID && m.ResourceType == resourceType && m.ResourceID == resourceID && m.Active(at) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func agentCtx(id string) context.Context {
 	return appctx.WithIdentity(context.Background(), appctx.IdentityContext{
 		ID: id, TenantID: "t1", Type: appctx.ActorAgent,
 	})
+}
+
+func TestDispatchEventCancelNotifiesReporterAndAssignees(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	err := svc.DispatchEvent(context.Background(), map[string]any{
+		"recipient_ids": []any{"u1", "u2"},
+		"reporter_id":   "u1",
+		"assignee_ids":  []any{"u2", "u1"},
+	}, "t1", "task.cancelled", "task", "task-1")
+	if err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 2 {
+		t.Fatalf("created %d notifications, want 2: %+v", len(repo.created), repo.created)
+	}
+	for _, n := range repo.created {
+		if n.Type != dnotification.EventCancelled {
+			t.Errorf("type = %q, want %q", n.Type, dnotification.EventCancelled)
+		}
+	}
+}
+
+func TestDispatchEventCancelFallsBackToPayloadAudience(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	err := svc.DispatchEvent(context.Background(), map[string]any{
+		"reporter_id":  "u-reporter",
+		"assignee_ids": []any{"u-a1", "u-reporter"},
+	}, "t1", "task.cancelled", "task", "task-1")
+	if err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 2 || repo.created[0].RecipientID != "u-reporter" || repo.created[1].RecipientID != "u-a1" {
+		t.Fatalf("unexpected recipients: %+v", repo.created)
+	}
+}
+
+func TestDispatchEventReopenNotifiesAudience(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"recipient_ids": []any{"u1"},
+	}, "t1", "task.reopened", "task", "task-1"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 1 || repo.created[0].Type != dnotification.EventReopened {
+		t.Fatalf("unexpected notifications: %+v", repo.created)
+	}
 }
 
 func TestDispatchEventMentionNotification(t *testing.T) {
@@ -279,5 +426,177 @@ func TestMarkAllReadAndCounts(t *testing.T) {
 	}
 	if _, err := svc.MarkAllRead(agentCtx("u1"), "t1", "u2"); !apperrors.Is(err, apperrors.CodeForbidden) {
 		t.Fatalf("expected forbidden for another identity's inbox, got %v", err)
+	}
+}
+
+func TestDispatchEventRespectsPreferences(t *testing.T) {
+	repo := &fakeRepo{preferences: map[string][]dnotification.Preference{
+		"u1": {{EventType: dnotification.EventMentioned, Channel: dnotification.ChannelInApp, Enabled: false}},
+	}}
+	svc := appnotification.NewService(repo)
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"mentions": []any{"u1", "u2"},
+	}, "t1", "comment.created", "task", "task-1"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 1 || repo.created[0].RecipientID != "u2" {
+		t.Fatalf("preference filtering failed, created: %+v", repo.created)
+	}
+}
+
+func TestDispatchEventSuppressesMutedResource(t *testing.T) {
+	future := time.Now().Add(time.Hour)
+	past := time.Now().Add(-time.Hour)
+	repo := &fakeRepo{mutes: []dnotification.Mute{
+		{ID: "m1", OwnerID: "u1", ResourceType: "task", ResourceID: "task-1"},
+		{ID: "m2", OwnerID: "u2", ResourceType: "task", ResourceID: "task-1", Until: &past},
+	}}
+	svc := appnotification.NewService(repo)
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"mentions": []any{"u1", "u2"},
+	}, "t1", "comment.created", "task", "task-1"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 1 || repo.created[0].RecipientID != "u2" {
+		t.Fatalf("mute filtering failed, created: %+v", repo.created)
+	}
+
+	// A snooze that has not expired suppresses too; another resource is unaffected.
+	repo.mutes = []dnotification.Mute{{ID: "m3", OwnerID: "u1", ResourceType: "task", ResourceID: "task-1", Until: &future}}
+	repo.created = nil
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"mentions": []any{"u1"},
+	}, "t1", "comment.created", "task", "task-1"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 0 {
+		t.Fatalf("active snooze did not suppress: %+v", repo.created)
+	}
+	if err := svc.DispatchEvent(context.Background(), map[string]any{
+		"mentions": []any{"u1"},
+	}, "t1", "comment.created", "task", "task-2"); err != nil {
+		t.Fatalf("DispatchEvent: %v", err)
+	}
+	if len(repo.created) != 1 {
+		t.Fatalf("mute leaked to another resource: %+v", repo.created)
+	}
+}
+
+func TestPreferencesAreIdentityScoped(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+
+	if _, err := svc.ListPreferences(context.Background(), "t1"); !apperrors.Is(err, apperrors.CodeUnauthorized) {
+		t.Fatalf("expected unauthorized without identity, got %v", err)
+	}
+	if _, err := svc.ListPreferences(agentCtx("u1"), "t2"); !apperrors.Is(err, apperrors.CodeTenantMismatch) {
+		t.Fatalf("expected tenant mismatch, got %v", err)
+	}
+	if _, err := svc.UpdatePreferences(agentCtx("u1"), "t1", []appnotification.PreferenceInput{{EventType: "", Channel: dnotification.ChannelInApp}}); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("expected validation for empty event type, got %v", err)
+	}
+	if _, err := svc.UpdatePreferences(agentCtx("u1"), "t1", []appnotification.PreferenceInput{{EventType: "task.assigned", Channel: "pigeon"}}); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("expected validation for unknown channel, got %v", err)
+	}
+
+	prefs, err := svc.UpdatePreferences(agentCtx("u1"), "t1", []appnotification.PreferenceInput{
+		{EventType: "task.assigned", Channel: dnotification.ChannelInApp, Enabled: false},
+	})
+	if err != nil {
+		t.Fatalf("UpdatePreferences: %v", err)
+	}
+	if len(prefs) != 1 || prefs[0].Enabled {
+		t.Fatalf("unexpected preferences: %+v", prefs)
+	}
+	if len(repo.preferences["u1"]) != 1 || len(repo.preferences["u2"]) != 0 {
+		t.Fatalf("preference stored under the wrong owner: %+v", repo.preferences)
+	}
+	if err := svc.DeletePreference(agentCtx("u1"), "t1", "task.assigned", dnotification.ChannelInApp); err != nil {
+		t.Fatalf("DeletePreference: %v", err)
+	}
+	if len(repo.preferences["u1"]) != 0 {
+		t.Fatalf("preference not deleted: %+v", repo.preferences)
+	}
+}
+
+func TestMuteResourceAndUndo(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo)
+
+	if _, err := svc.MuteResource(context.Background(), "t1", appnotification.MuteInput{ResourceType: "task", ResourceID: "task-1"}); !apperrors.Is(err, apperrors.CodeUnauthorized) {
+		t.Fatalf("expected unauthorized without identity, got %v", err)
+	}
+	if _, err := svc.MuteResource(agentCtx("u1"), "t1", appnotification.MuteInput{ResourceType: "task"}); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("expected validation for missing resource, got %v", err)
+	}
+	past := time.Now().Add(-time.Minute)
+	if _, err := svc.MuteResource(agentCtx("u1"), "t1", appnotification.MuteInput{ResourceType: "task", ResourceID: "task-1", Until: &past}); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("expected validation for past snooze, got %v", err)
+	}
+
+	mute, err := svc.MuteResource(agentCtx("u1"), "t1", appnotification.MuteInput{ResourceType: "task", ResourceID: "task-1"})
+	if err != nil {
+		t.Fatalf("MuteResource: %v", err)
+	}
+	if mute.OwnerID != "u1" || mute.ResourceID != "task-1" || mute.Until != nil {
+		t.Fatalf("unexpected mute: %+v", mute)
+	}
+	mutes, err := svc.ListMutes(agentCtx("u1"), "t1")
+	if err != nil || len(mutes) != 1 {
+		t.Fatalf("ListMutes = %+v, %v", mutes, err)
+	}
+	if err := svc.Unmute(agentCtx("u1"), "t1", mute.ID); err != nil {
+		t.Fatalf("Unmute: %v", err)
+	}
+	if len(repo.deletedMute) != 1 || repo.deletedMute[0] != mute.ID {
+		t.Fatalf("unexpected deleted mutes: %v", repo.deletedMute)
+	}
+}
+
+func TestGroupsAndGroupMarkReadAreRecipientScoped(t *testing.T) {
+	repo := &fakeRepo{
+		groups:      []dnotification.InboxGroup{{ResourceType: "task", ResourceID: "task-1", Total: 3, Unread: 2}},
+		groupMarked: 2,
+	}
+	svc := appnotification.NewService(repo)
+
+	groups, err := svc.Groups(agentCtx("u1"), "t1", "u1")
+	if err != nil || len(groups) != 1 || groups[0].Unread != 2 {
+		t.Fatalf("Groups = %+v, %v", groups, err)
+	}
+	if repo.lastListRecv != "u1" {
+		t.Fatalf("groups queried recipient %q, want u1", repo.lastListRecv)
+	}
+	marked, err := svc.MarkGroupRead(agentCtx("u1"), "t1", "u1", "task", "task-1")
+	if err != nil || marked != 2 {
+		t.Fatalf("MarkGroupRead = %d, %v; want 2", marked, err)
+	}
+	if repo.lastGroup != "task/task-1" {
+		t.Fatalf("group = %q, want task/task-1", repo.lastGroup)
+	}
+	if _, err := svc.MarkGroupRead(agentCtx("u1"), "t1", "u2", "task", "task-1"); !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("expected forbidden for another identity, got %v", err)
+	}
+	if _, err := svc.MarkGroupRead(agentCtx("u1"), "t1", "u1", "", "task-1"); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("expected validation for missing resource type, got %v", err)
+	}
+}
+
+func TestSinceIsRecipientScoped(t *testing.T) {
+	now := time.Now()
+	repo := &fakeRepo{sinceItems: []dnotification.Notification{
+		{ID: "n1", RecipientID: "u1", CreatedAt: now},
+		{ID: "n2", RecipientID: "u1", CreatedAt: now.Add(-time.Hour)},
+	}}
+	svc := appnotification.NewService(repo)
+	items, err := svc.Since(agentCtx("u1"), "t1", "u1", now.Add(-time.Minute), 0)
+	if err != nil {
+		t.Fatalf("Since: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != "n1" {
+		t.Fatalf("Since = %+v, want only n1", items)
+	}
+	if _, err := svc.Since(agentCtx("u1"), "t1", "u2", now, 10); !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("expected forbidden for another identity, got %v", err)
 	}
 }

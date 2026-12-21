@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"time"
 
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
@@ -20,15 +21,27 @@ import (
 type Repository interface {
 	CreateNotification(ctx context.Context, n *dnotification.Notification) error
 	ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
+	ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error)
 	MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, at time.Time) error
 	MarkAllRead(ctx context.Context, tenantID, recipientID string, at time.Time) (int64, error)
+	MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string, at time.Time) (int64, error)
 	CountInbox(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error)
+	ListGroups(ctx context.Context, tenantID, recipientID string) ([]dnotification.InboxGroup, error)
 
 	UpsertRule(ctx context.Context, r *dnotification.Rule) error
 	DeleteRule(ctx context.Context, tenantID, ruleID string) error
 	ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error)
 
 	WebhookRepository
+
+	ListPreferences(ctx context.Context, tenantID, ownerID string) ([]dnotification.Preference, error)
+	UpsertPreference(ctx context.Context, tenantID, ownerID string, p *dnotification.Preference) error
+	DeletePreference(ctx context.Context, tenantID, ownerID, eventType string, channel dnotification.Channel) error
+
+	ListMutes(ctx context.Context, tenantID, ownerID string) ([]dnotification.Mute, error)
+	UpsertMute(ctx context.Context, m *dnotification.Mute) error
+	DeleteMute(ctx context.Context, tenantID, ownerID, muteID string) error
+	ActiveMute(ctx context.Context, tenantID, ownerID, resourceType, resourceID string, at time.Time) (bool, error)
 }
 
 // Service implements notification use cases, including the webhook delivery
@@ -66,8 +79,24 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 			continue
 		}
 		seen[recipient] = true
+		// A mute or snooze on the task/thread suppresses every notification
+		// type for that resource until it expires or is undone.
+		muted, err := s.repo.ActiveMute(ctx, tenantID, recipient, resourceType, resourceID, clock.Now())
+		if err != nil {
+			return err
+		}
+		if muted {
+			continue
+		}
 		if !wantsEvent(ctx, s.repo, tenantID, recipient, eventType) &&
 			!wantsEvent(ctx, s.repo, tenantID, recipient, notifType) {
+			continue
+		}
+		allowed, err := preferenceAllows(ctx, s.repo, tenantID, recipient, notifType, dnotification.ChannelInApp)
+		if err != nil {
+			return err
+		}
+		if !allowed {
 			continue
 		}
 		n := &dnotification.Notification{
@@ -97,6 +126,10 @@ func deriveRecipients(eventType string, evt map[string]any) ([]string, string, s
 	switch eventType {
 	case "task.assigned":
 		return stringSlice(evt["assignee_ids"]), dnotification.EventAssigned, "Task assigned to you"
+	case "task.cancelled":
+		return notificationRecipients(evt), dnotification.EventCancelled, "Task cancelled"
+	case "task.reopened":
+		return notificationRecipients(evt), dnotification.EventReopened, "Task reopened"
 	case "comment.created", "comment.mentioned":
 		mentions := stringSlice(evt["mentions"])
 		if len(mentions) > 0 {
@@ -108,6 +141,21 @@ func deriveRecipients(eventType string, evt map[string]any) ([]string, string, s
 	default:
 		return nil, "", ""
 	}
+}
+
+// notificationRecipients resolves the audience of a cancellation/reopen
+// event. Writers include the deduplicated list; older events fall back to
+// the reporter and assignees carried in the payload.
+func notificationRecipients(evt map[string]any) []string {
+	if ids := stringSlice(evt["recipient_ids"]); len(ids) > 0 {
+		return ids
+	}
+	ids := []string{}
+	if reporter, ok := evt["reporter_id"].(string); ok && reporter != "" {
+		ids = append(ids, reporter)
+	}
+	ids = append(ids, stringSlice(evt["assignee_ids"])...)
+	return ids
 }
 
 func wantsEvent(ctx context.Context, repo Repository, tenantID, recipientID, eventType string) bool {
@@ -129,6 +177,21 @@ func wantsEvent(ctx context.Context, repo Repository, tenantID, recipientID, eve
 		}
 	}
 	return false
+}
+
+// preferenceAllows applies the per-identity type/channel switches. With no
+// stored preference the default is to deliver; an explicit disabled row wins.
+func preferenceAllows(ctx context.Context, repo Repository, tenantID, recipientID, eventType string, channel dnotification.Channel) (bool, error) {
+	prefs, err := repo.ListPreferences(ctx, tenantID, recipientID)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range prefs {
+		if p.Channel == channel && p.EventType == eventType {
+			return p.Enabled, nil
+		}
+	}
+	return true, nil
 }
 
 func bodyFor(eventType string, evt map[string]any) string {
@@ -153,31 +216,45 @@ func bodyFor(eventType string, evt map[string]any) string {
 }
 
 func stringSlice(v any) []string {
-	arr, ok := v.([]any)
-	if !ok {
+	switch arr := v.(type) {
+	case []string:
+		return arr
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
 		return nil
 	}
-	out := make([]string, 0, len(arr))
-	for _, item := range arr {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // API surface.
+
+// requireIdentity resolves the authenticated identity and enforces that it
+// belongs to tenantID. Personal resources (inbox, preferences, mutes) are
+// always scoped to this identity; no endpoint accepts another id.
+func requireIdentity(ctx context.Context, tenantID string) (appctx.IdentityContext, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return appctx.IdentityContext{}, apperrors.Unauthorized("authentication required")
+	}
+	if idn.TenantID != tenantID {
+		return appctx.IdentityContext{}, apperrors.TenantMismatch("identity does not belong to tenant %s", tenantID)
+	}
+	return idn, nil
+}
 
 // requireRecipient enforces that inbox operations are performed by, and for,
 // the authenticated identity in its own tenant. Notifications are personal:
 // no policy role grants access to someone else's inbox.
 func requireRecipient(ctx context.Context, tenantID, recipientID string) error {
-	idn, ok := appctx.IdentityFrom(ctx)
-	if !ok {
-		return apperrors.Unauthorized("authentication required")
-	}
-	if idn.TenantID != tenantID {
-		return apperrors.TenantMismatch("identity does not belong to tenant %s", tenantID)
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return err
 	}
 	if idn.ID != recipientID {
 		return apperrors.Forbidden("the inbox is scoped to the authenticated identity")
@@ -227,6 +304,38 @@ func (s *Service) MarkAllRead(ctx context.Context, tenantID, recipientID string)
 	return s.repo.MarkAllRead(ctx, tenantID, recipientID, clock.Now())
 }
 
+// Groups aggregates the identity's notifications by resource (task/thread)
+// so the inbox can render collapsible groups with their own unread counts.
+func (s *Service) Groups(ctx context.Context, tenantID, recipientID string) ([]dnotification.InboxGroup, error) {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return nil, err
+	}
+	return s.repo.ListGroups(ctx, tenantID, recipientID)
+}
+
+// MarkGroupRead marks every unread notification in one resource group read.
+func (s *Service) MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string) (int64, error) {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return 0, err
+	}
+	if resourceType == "" || resourceID == "" {
+		return 0, apperrors.Validation("resource_type and resource_id are required")
+	}
+	return s.repo.MarkGroupRead(ctx, tenantID, recipientID, resourceType, resourceID, clock.Now())
+}
+
+// Since returns the identity's notifications created at or after since in
+// ascending order. It backs the live stream, which polls this method.
+func (s *Service) Since(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error) {
+	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+		return nil, err
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	return s.repo.ListSince(ctx, tenantID, recipientID, since, limit)
+}
+
 type UpsertRuleInput struct {
 	OwnerID    string                  `json:"owner_id"`
 	EventTypes []string                `json:"event_types"`
@@ -274,6 +383,127 @@ func (s *Service) ListRules(ctx context.Context, tenantID, ownerID string) ([]dn
 
 // Webhooks are managed and delivered by the webhook channel in webhook.go.
 
+// Preferences: per-identity switches by notification type and channel.
+
+type PreferenceInput struct {
+	EventType string                `json:"event_type"`
+	Channel   dnotification.Channel `json:"channel"`
+	Enabled   bool                  `json:"enabled"`
+}
+
+// ListPreferences returns the caller's stored preferences. Types without a
+// row use the default (deliver).
+func (s *Service) ListPreferences(ctx context.Context, tenantID string) ([]dnotification.Preference, error) {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListPreferences(ctx, tenantID, idn.ID)
+}
+
+// UpdatePreferences upserts a batch of switches for the caller and returns
+// the resulting set.
+func (s *Service) UpdatePreferences(ctx context.Context, tenantID string, in []PreferenceInput) ([]dnotification.Preference, error) {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range in {
+		eventType := strings.TrimSpace(p.EventType)
+		if eventType == "" {
+			return nil, apperrors.Validation("event_type is required")
+		}
+		if len(eventType) > 120 {
+			return nil, apperrors.Validation("event_type is too long")
+		}
+		if !dnotification.ValidChannel(p.Channel) {
+			return nil, apperrors.Validation("unknown notification channel %q", p.Channel)
+		}
+		pref := &dnotification.Preference{
+			EventType: eventType,
+			Channel:   p.Channel,
+			Enabled:   p.Enabled,
+			UpdatedAt: clock.Now(),
+		}
+		if err := s.repo.UpsertPreference(ctx, tenantID, idn.ID, pref); err != nil {
+			return nil, err
+		}
+	}
+	return s.repo.ListPreferences(ctx, tenantID, idn.ID)
+}
+
+// DeletePreference removes one switch, restoring the default.
+func (s *Service) DeletePreference(ctx context.Context, tenantID, eventType string, channel dnotification.Channel) error {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	if eventType == "" {
+		return apperrors.Validation("event_type is required")
+	}
+	if !dnotification.ValidChannel(channel) {
+		return apperrors.Validation("unknown notification channel %q", channel)
+	}
+	return s.repo.DeletePreference(ctx, tenantID, idn.ID, eventType, channel)
+}
+
+// Mutes: suppress notifications for one task/thread, indefinitely or until a
+// snooze deadline.
+
+type MuteInput struct {
+	ResourceType string     `json:"resource_type"`
+	ResourceID   string     `json:"resource_id"`
+	Until        *time.Time `json:"until"`
+}
+
+func (s *Service) ListMutes(ctx context.Context, tenantID string) ([]dnotification.Mute, error) {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListMutes(ctx, tenantID, idn.ID)
+}
+
+// MuteResource mutes (Until nil) or snoozes (Until set) a resource for the
+// caller. Muting an already muted resource replaces its deadline.
+func (s *Service) MuteResource(ctx context.Context, tenantID string, in MuteInput) (*dnotification.Mute, error) {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	resourceType := strings.TrimSpace(in.ResourceType)
+	resourceID := strings.TrimSpace(in.ResourceID)
+	if resourceType == "" || resourceID == "" {
+		return nil, apperrors.Validation("resource_type and resource_id are required")
+	}
+	if in.Until != nil && !in.Until.After(clock.Now()) {
+		return nil, apperrors.Validation("snooze deadline must be in the future")
+	}
+	m := &dnotification.Mute{
+		ID:           appid.NewID(),
+		TenantID:     tenantID,
+		OwnerID:      idn.ID,
+		ResourceType: resourceType,
+		ResourceID:   resourceID,
+		Until:        in.Until,
+		CreatedAt:    clock.Now(),
+	}
+	if err := s.repo.UpsertMute(ctx, m); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+// Unmute removes one of the caller's mutes by id.
+func (s *Service) Unmute(ctx context.Context, tenantID, muteID string) error {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	return s.repo.DeleteMute(ctx, tenantID, idn.ID, muteID)
+}
+
+// validateURL is shared with the webhook channel in webhook.go.
 func validateURL(u string) error {
 	if len(u) < 8 || !(len(u) > 7 && (u[:7] == "http://" || u[:8] == "https://")) {
 		return apperrors.Validation("webhook URL must be an http(s) URL")

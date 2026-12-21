@@ -2,6 +2,10 @@
 // Every response is enveloped as {data, meta?}; errors carry {error:{code,message,details}}.
 
 const API_BASE = "/api/v1";
+
+export function apiBase(): string {
+  return API_BASE;
+}
 const TOKEN_KEY = "kanbanos_token";
 const IDENTITY_KEY = "kanbanos_identity";
 const WORKSPACE_HEADER = "X-Workspace-ID";
@@ -590,6 +594,34 @@ export interface Notification {
   created_at: string;
 }
 
+/** One per-identity delivery switch for a notification type on a channel. */
+export interface NotificationPreference {
+  event_type: string;
+  channel: string;
+  enabled: boolean;
+  updated_at: string;
+}
+
+/** A mute (until null) or snooze (until timestamp) on one task/thread. */
+export interface NotificationMute {
+  id: string;
+  tenant_id: string;
+  owner_id: string;
+  resource_type: string;
+  resource_id: string;
+  until?: string | null;
+  created_at: string;
+}
+
+/** Aggregated inbox row for one task/thread resource. */
+export interface InboxGroup {
+  resource_type: string;
+  resource_id: string;
+  total: number;
+  unread: number;
+  latest_at: string;
+}
+
 export interface TaskType {
   id: string;
   tenant_id: string;
@@ -753,7 +785,9 @@ export async function listBoards(workspaceId?: string): Promise<Page<BoardDefini
 }
 
 export async function getBoardSnapshot(boardId: string): Promise<BoardSnapshot> {
-  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`);
+  // Cancelled cards are kept in the snapshot (even when cancellation archived
+  // them) so the board's cancelled filter can select them.
+  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, { query: { include_cancelled: true } });
 }
 
 export type TaskListParams = {
@@ -767,6 +801,8 @@ export type TaskListParams = {
   tag?: string[];
   q?: string;
   unassigned?: boolean;
+  cancelled?: boolean;
+  include_cancelled_archived?: boolean;
   due_before?: string;
   due_after?: string;
   limit?: number;
@@ -839,6 +875,14 @@ export async function restoreTask(taskId: string): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/restore`, {
     method: "POST",
     body: {},
+  });
+}
+
+/** Reopen a cancelled card with a mandatory note; the cancellation record stays in history. */
+export async function reopenTask(taskId: string, note: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/reopen`, {
+    method: "POST",
+    body: { note },
   });
 }
 
@@ -1108,6 +1152,63 @@ export async function fetchAttachmentBlob(attachmentId: string): Promise<Blob> {
     throw new ApiError("Failed to load attachment", "attachment_fetch_failed", response.status);
   }
   return response.blob();
+}
+
+// ---------------------------------------------------- inbox follow-up (KOS-NEXT-6)
+
+export async function listInboxGroups(): Promise<InboxGroup[]> {
+  return request<InboxGroup[]>("/inbox/groups");
+}
+
+export async function markInboxGroupRead(
+  resourceType: string,
+  resourceId: string,
+): Promise<{ marked_read: number }> {
+  return request<{ marked_read: number }>(
+    `/inbox/groups/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}/read`,
+    { method: "POST" },
+  );
+}
+
+export async function listNotificationPreferences(): Promise<NotificationPreference[]> {
+  return request<NotificationPreference[]>("/notification-preferences");
+}
+
+export async function updateNotificationPreferences(
+  preferences: { event_type: string; channel: string; enabled: boolean }[],
+): Promise<NotificationPreference[]> {
+  return request<NotificationPreference[]>("/notification-preferences", {
+    method: "PUT",
+    body: preferences,
+  });
+}
+
+export async function deleteNotificationPreference(
+  eventType: string,
+  channel: string,
+): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(
+    `/notification-preferences/${encodeURIComponent(eventType)}/${encodeURIComponent(channel)}`,
+    { method: "DELETE" },
+  );
+}
+
+export async function listNotificationMutes(): Promise<NotificationMute[]> {
+  return request<NotificationMute[]>("/notification-mutes");
+}
+
+export async function muteNotificationResource(input: {
+  resource_type: string;
+  resource_id: string;
+  until?: string | null;
+}): Promise<NotificationMute> {
+  return request<NotificationMute>("/notification-mutes", { method: "POST", body: input });
+}
+
+export async function unmuteNotificationResource(muteId: string): Promise<{ deleted: boolean }> {
+  return request<{ deleted: boolean }>(`/notification-mutes/${encodeURIComponent(muteId)}`, {
+    method: "DELETE",
+  });
 }
 
 export interface Role {

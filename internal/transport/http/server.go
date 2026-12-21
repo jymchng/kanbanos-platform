@@ -197,6 +197,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
 	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
 	api.HandleFunc("POST /tasks/{id}/cancel", s.handleCancelTask)
+	api.HandleFunc("POST /tasks/{id}/reopen", s.handleReopenTask)
 	api.HandleFunc("POST /tasks/{id}/restore", s.handleRestoreTask)
 	api.HandleFunc("GET /tasks/{id}/comments", s.handleListComments)
 	api.HandleFunc("POST /tasks/{id}/comments", s.handleAddComment)
@@ -306,6 +307,18 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /webhooks/{id}/test", s.handleTestWebhook)
 	api.HandleFunc("GET /webhooks/deliveries", s.handleListWebhookDeliveries)
 	api.HandleFunc("GET /webhooks/deliveries/{id}", s.handleGetWebhookDelivery)
+
+	// Inbox follow-up (KOS-NEXT-6): grouping by task/thread, live SSE
+	// stream, per-identity preferences and mute/snooze.
+	api.HandleFunc("GET /inbox/groups", s.handleInboxGroups)
+	api.HandleFunc("POST /inbox/groups/{resourceType}/{resourceId}/read", s.handleMarkInboxGroupRead)
+	api.HandleFunc("GET /inbox/stream", s.handleInboxStream)
+	api.HandleFunc("GET /notification-preferences", s.handleListNotificationPreferences)
+	api.HandleFunc("PUT /notification-preferences", s.handleUpdateNotificationPreferences)
+	api.HandleFunc("DELETE /notification-preferences/{eventType}/{channel}", s.handleDeleteNotificationPreference)
+	api.HandleFunc("GET /notification-mutes", s.handleListNotificationMutes)
+	api.HandleFunc("POST /notification-mutes", s.handleCreateNotificationMute)
+	api.HandleFunc("DELETE /notification-mutes/{id}", s.handleDeleteNotificationMute)
 
 	// Audit / activity.
 	api.HandleFunc("GET /activity", s.handleListActivity)

@@ -269,6 +269,14 @@ type Filter struct {
 	DueBefore   *time.Time      `json:"due_before,omitempty"`
 	DueAfter    *time.Time      `json:"due_after,omitempty"`
 	Attributes  json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
+
+	// Cancelled selects cards by cancellation metadata: true keeps only
+	// cancelled cards, false excludes them. Nil means "no constraint".
+	Cancelled *bool `json:"cancelled,omitempty"`
+	// IncludeCancelledArchived keeps archived cards that carry cancellation
+	// metadata in the result set. Board snapshots use it so cancelled cards
+	// stay selectable by the board's cancelled filter instead of vanishing.
+	IncludeCancelledArchived bool `json:"include_cancelled_archived,omitempty"`
 }
 
 // UpdateInput is an optimistic-concurrency task update.
