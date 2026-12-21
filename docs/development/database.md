@@ -23,7 +23,7 @@ managed by `cmd/migrate`.
 | Automation | `automation_definitions`, `automation_runs` | `trigger/conditions/actions/execution_policy` jsonb |
 | Events | `domain_events`, `event_subscriptions` | outbox with `seq` + `published_at` |
 | Notifications | `notifications`, `notification_rules` | in-app inbox |
-| Integrations | `webhook_endpoints` | stored but delivery not implemented (COVERAGE 24) |
+| Integrations | `webhook_endpoints`, `webhook_deliveries` | signed delivery with retry/backoff, dead-letter records |
 | Audit / MCP | `audit_events`, `mcp_sessions`, `mcp_tool_invocations`, `mcp_resource_access` | full MCP call audit |
 | Migrations | `schema_migrations` | runner bookkeeping |
 
