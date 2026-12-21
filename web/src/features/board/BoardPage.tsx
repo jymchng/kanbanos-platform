@@ -13,6 +13,7 @@ import {
   listIdentities,
   listTaskTypes,
   transitionTask,
+  updateTask,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -26,11 +27,13 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Toast, ToastKind } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
+import { BoardListView } from "./BoardListView";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import {
   BoardFilters,
   UNASSIGNED,
+  countActiveFilters,
   emptyFilters,
   filtersFromSearchParams,
   filtersToSearchParams,
@@ -41,6 +44,8 @@ import {
 } from "./boardFilters";
 import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
+import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
+import { CalendarView } from "@/features/calendar/CalendarView";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
@@ -68,6 +73,25 @@ function moveCardInSnapshot(snapshot: BoardSnapshot, cardId: string, toState: st
       column.wip_limit !== null && column.wip_limit !== undefined && column.cards.length > column.wip_limit;
   }
   return { ...snapshot, columns };
+}
+
+/**
+ * Applies a due-date change to a snapshot copy for the optimistic update.
+ * The task update endpoint stays the source of truth; the previous snapshot
+ * is restored if it rejects.
+ */
+function rescheduleCardInSnapshot(
+  snapshot: BoardSnapshot,
+  cardId: string,
+  dueDate: string | null,
+): BoardSnapshot {
+  return {
+    ...snapshot,
+    columns: snapshot.columns.map((column) => ({
+      ...column,
+      cards: column.cards.map((card) => (card.id === cardId ? { ...card, due_date: dueDate } : card)),
+    })),
+  };
 }
 
 interface MoveMenuState {
@@ -115,6 +139,11 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+interface RescheduleInput {
+  card: CardData;
+  dueDate: string | null;
+}
+
 export default function BoardPage() {
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
@@ -154,6 +183,15 @@ export default function BoardPage() {
   const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
   const savedViews = useBoardSavedViews(boardId);
 
+  const views = allowedViewModes(snapshotQuery.data?.definition);
+  // `view` is the saved-view id in the board page; the presentation is separate.
+  const activeView = resolveViewMode(searchParams.get("presentation"), snapshotQuery.data?.definition);
+  const changeView = (view: BoardViewMode) => {
+    const next = new URLSearchParams(searchParams);
+    next.set("presentation", view);
+    setSearchParams(next, { replace: true });
+  };
+
   useEffect(() => {
     // "all" matches every tenant event so transitions done elsewhere still
     // refresh this board; the handler filters by event type.
@@ -166,8 +204,20 @@ export default function BoardPage() {
     return off;
   }, [boardId, queryClient]);
 
+  // Presentation state (calendar month/week, anchor day) lives beside the
+  // saved-view and filter params, so keep it when those rewrites happen.
+  const withPresentationParams = (base: URLSearchParams): URLSearchParams => {
+    for (const key of ["presentation", "span", "date"] as const) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
+    return base;
+  };
+
   const writeUrl = (nextFilters: BoardFilters, viewId: string | null) => {
-    setSearchParams(filtersToSearchParams(nextFilters, viewId), { replace: true });
+    setSearchParams(withPresentationParams(filtersToSearchParams(nextFilters, viewId)), {
+      replace: true,
+    });
   };
 
   // Board switches and browser back/forward re-read the URL state.
@@ -298,6 +348,39 @@ export default function BoardPage() {
         ? "Could not cancel the card"
         : null;
 
+  const rescheduleMutation = useMutation({
+    mutationFn: (input: RescheduleInput) =>
+      updateTask(
+        input.card.id,
+        input.dueDate ? { due_date: input.dueDate } : { clear_due_date: true },
+        input.card.version,
+      ),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
+      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
+      if (previous) {
+        queryClient.setQueryData(
+          snapshotKey(boardId),
+          rescheduleCardInSnapshot(previous, input.card.id, input.dueDate),
+        );
+      }
+      return { previous };
+    },
+    onSuccess: (_task, input) => {
+      const label = input.dueDate ? new Date(input.dueDate).toLocaleDateString() : "unscheduled";
+      announce(`#${input.card.number} moved to ${label}.`);
+    },
+    onError: (error, input, context) => {
+      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
+      const reason = error instanceof ApiError ? error.message : "Could not change the due date";
+      showToast("error", `Reschedule of #${input.card.number} reverted: ${reason}`);
+    },
+    onSettled: (_task, _error, input) => {
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["task", input.card.id] });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+  });
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const item of identitiesQuery.data ?? []) {
@@ -356,6 +439,11 @@ export default function BoardPage() {
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
   const totalCount = snapshotQuery.data?.total ?? 0;
+  const allFilteredCards = useMemo(
+    () => filteredColumns.flatMap((column) => column.cards),
+    [filteredColumns],
+  );
+  const filtersActive = countActiveFilters(filters) > 0;
 
   const columnLabelByState = (state: string) =>
     snapshotQuery.data?.columns.find((column) => column.column.state_keys.includes(state))?.column.label;
@@ -559,7 +647,7 @@ export default function BoardPage() {
 
   const handleCopyLink = async (): Promise<boolean> => {
     const url = new URL(window.location.href);
-    url.search = filtersToSearchParams(filters, activeViewId).toString();
+    url.search = withPresentationParams(filtersToSearchParams(filters, activeViewId)).toString();
     const copied = await copyText(url.toString());
     showToast(copied ? "success" : "error", copied ? "Link copied to clipboard." : "Could not copy the link.");
     return copied;
@@ -585,12 +673,14 @@ export default function BoardPage() {
   return (
     <div
       className="flex h-full flex-col"
-      aria-busy={transitionMutation.isPending || cancelMutation.isPending}
+      aria-busy={transitionMutation.isPending || cancelMutation.isPending || rescheduleMutation.isPending}
     >
-      <p id="board-card-help" className="sr-only">
-        Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
-        columns.
-      </p>
+      {activeView === "kanban" ? (
+        <p id="board-card-help" className="sr-only">
+          Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
+          columns.
+        </p>
+      ) : null}
       <BoardToolbar
         title={snapshotQuery.data?.definition.name ?? terms.board}
         cardCount={visibleCount}
@@ -620,6 +710,9 @@ export default function BoardPage() {
             onCopyLink={handleCopyLink}
           />
         }
+        views={views}
+        activeView={activeView}
+        onChangeView={changeView}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -653,6 +746,24 @@ export default function BoardPage() {
             }
           />
         </div>
+      ) : activeView === "list" ? (
+        <BoardListView
+          columns={filteredColumns}
+          assigneeNames={nameById}
+          filtersActive={filtersActive}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          onClearFilters={() => changeFilters(emptyFilters())}
+        />
+      ) : activeView === "calendar" ? (
+        <CalendarView
+          cards={allFilteredCards}
+          assigneeNames={nameById}
+          filtersActive={filtersActive}
+          pendingCardId={rescheduleMutation.isPending ? (rescheduleMutation.variables?.card.id ?? null) : null}
+          onOpenTask={(cardId) => setDrawerTaskId(cardId)}
+          onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
+          onClearFilters={() => changeFilters(emptyFilters())}
+        />
       ) : (
         <div className="min-h-0 flex-1">
           <div className="h-full overflow-x-auto p-4">
