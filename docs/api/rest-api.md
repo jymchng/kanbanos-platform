@@ -335,6 +335,11 @@ POST /agent/executions/{id}/complete {output_refs, token_usage, cost_info}
 POST /agent/executions/{id}/fail    {error}
 POST /agent/presence {status, active_task_count, task_ids, metadata}
 GET  /agent/presence?active_within_seconds=&status=
+POST /agent/subscriptions {name, event_types, board_id, task_id, expires_at}
+GET  /agent/subscriptions        GET|PATCH|DELETE /agent/subscriptions/{id}
+GET  /agent/events?subscription_id=&cursor=&limit=
+GET  /agent/events/stream?subscription_id=&cursor=    (SSE)
+POST /agent/events/{id}/ack
 ```
 
 A race-lost claim returns `concurrency_conflict` (another actor claimed the
@@ -345,6 +350,11 @@ token). It records `last_seen_at`, status, active task count and task ids,
 appends a presence event and publishes `agent.presence`. Omitted fields
 default to the agent profile. `GET /agent/presence` lists agents seen within
 the active window (default 300s), most recent first.
+
+**Event subscriptions.** Agents register identity-scoped filters over the
+domain event stream and consume persisted deliveries by cursor, with replay,
+ack and SSE. See [agent events](agent-events.md) for the model, filters,
+retention and examples.
 
 ## Automations, notifications, audit, search
 
