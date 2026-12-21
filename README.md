@@ -1,4 +1,11 @@
-# KanbanOS
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/logo-dark.svg">
+    <img src="docs/assets/logo-light.svg" alt="KanbanOS logo" width="128">
+  </picture>
+</p>
+
+<h1 align="center">KanbanOS</h1>
 
 [![CI](https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml/badge.svg)](https://github.com/jymchng/kanbanos-platform/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/jymchng/kanbanos-platform?include_prereleases&sort=semver)](https://github.com/jymchng/kanbanos-platform/releases)
