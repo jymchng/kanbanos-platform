@@ -3,6 +3,27 @@
 All notable changes to KanbanOS are documented here. Format based on
 Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
+## [Unreleased]
+
+### Added
+
+- `@username` mentions in task and agent comments are resolved against
+  tenant identities, merged with explicit mention ids, stripped of
+  duplicates and self-mentions, and delivered as `comment.mentioned`
+  in-app notifications.
+- Agent inbox API: `GET /inbox` with `all|unread|mentioned|assigned|review_requested`
+  filters and pagination, `GET /inbox/counts`, `POST /inbox/{id}/read` and
+  `POST /inbox/read-all`, all scoped to the authenticated identity.
+- `approval.requested` notifications when a task enters a state whose exits
+  require approval, feeding the inbox `review_requested` filter.
+- Migration `000003_agent_comms` (indexes for mention lookup and inbox
+  queries).
+
+### Changed
+
+- Marking a notification read now requires it to belong to the caller;
+  notification listing/counting is always recipient-scoped.
+
 ## [1.0.0] - 2026-12-01
 
 Initial implementation of the KanbanOS PRD: a fully configurable,

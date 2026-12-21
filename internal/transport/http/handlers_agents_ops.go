@@ -436,8 +436,8 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 		writeError(w, errUnauthorized())
 		return
 	}
-	unreadOnly := r.URL.Query().Get("unread") == "true"
-	page, err := s.notifications.List(r.Context(), idn.TenantID, idn.ID, unreadOnly, pageFromRequest(r))
+	filter := inboxFilterFrom(r)
+	page, err := s.notifications.List(r.Context(), idn.TenantID, idn.ID, filter, pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -451,7 +451,7 @@ func (s *Server) handleMarkNotificationRead(w http.ResponseWriter, r *http.Reque
 		writeError(w, errUnauthorized())
 		return
 	}
-	if err := s.notifications.MarkRead(r.Context(), idn.TenantID, pathValue(r, "id")); err != nil {
+	if err := s.notifications.MarkRead(r.Context(), idn.TenantID, idn.ID, pathValue(r, "id")); err != nil {
 		writeError(w, err)
 		return
 	}
