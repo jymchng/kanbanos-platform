@@ -54,6 +54,9 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 
 func (s *Store) Close() { s.pool.Close() }
 
+// PoolStat exposes connection-pool counters for the metrics endpoint.
+func (s *Store) PoolStat() *pgxpool.Stat { return s.pool.Stat() }
+
 // Ping reports database connectivity for the health endpoint.
 func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
@@ -123,6 +126,13 @@ func (p *OutboxPublisher) Publish(ctx context.Context, evt devent.Event) error {
 		return apperrors.Internal("publish event: %v", err)
 	}
 	return nil
+}
+
+// OutboxBacklog counts events not yet dispatched to consumers.
+func (s *Store) OutboxBacklog(ctx context.Context) (int64, error) {
+	var n int64
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM domain_events WHERE published_at IS NULL`).Scan(&n)
+	return n, err
 }
 
 // FetchBatch returns unpublished events (worker side).
