@@ -26,6 +26,14 @@ func (r *statusRecorder) WriteHeader(code int) {
 // (websocket upgrades, flushing) through the logging middleware.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
+// Flush forwards flushes so streaming handlers (SSE) work through the
+// logging wrapper.
+func (r *statusRecorder) Flush() {
+	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		f.Flush()
+	}
+}
+
 // recoverMiddleware converts panics into 500 responses (graceful errors).
 func recoverMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
