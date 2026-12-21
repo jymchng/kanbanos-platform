@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
@@ -38,6 +39,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
 )
@@ -67,6 +69,15 @@ func main() {
 	}
 	defer store.Close()
 
+	// Optional tracing for tool calls; a no-op unless an OTLP endpoint is
+	// configured (stdio has no HTTP listener of its own, so no /metrics).
+	tracer := observability.TracerFromEnv("kanbanos-mcp-stdio")
+	defer func() {
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = tracer.Shutdown(shutdownCtx)
+	}()
+
 	// Services (same composition as the API server; PRD 19: shared
 	// application services, no duplicated business logic).
 	tenantSvc := apptenant.NewService(postgres.NewTenantRepo(store))
@@ -93,6 +104,7 @@ func main() {
 		Tools:      mcpserver.BuildTools(toolsDeps),
 		Resources:  mcpserver.StaticResources(),
 		Prompts:    mcpserver.BuildPrompts(),
+		Tracer:     tracer,
 		ToolsDeps:  toolsDeps,
 	})
 

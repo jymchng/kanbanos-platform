@@ -30,16 +30,20 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | reserved | S3-compatible storage (not wired yet) |
 | `LOG_LEVEL` | `info` | server | debug / info / warn / error |
 | `LOG_FORMAT` | `json` | reserved | slog JSON is hardcoded today |
-| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | reserved | tracing (scaffolded) |
-| `METRICS_ADDR` | `:9090` | reserved | metrics endpoint (scaffolded) |
+| `METRICS_ADDR` | `:9090` | server, worker | Prometheus `/metrics` listen address (`off` disables) |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | server, worker, mcp-stdio | OTLP/HTTP collector base URL; empty disables tracing |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | empty | server, worker, mcp-stdio | traces-specific OTLP override |
+| `OTEL_SERVICE_NAME` | per binary | server, worker, mcp-stdio | resource `service.name` override |
+| `OTEL_SERVICE_VERSION` | `1.0.0` | server, worker, mcp-stdio | resource `service.version` |
+| `OTEL_SDK_DISABLED` | unset | server, worker, mcp-stdio | `true` forces the no-op tracer |
 | `DEFAULT_PAGE_SIZE` | `50` | reserved | pagination default |
 | `MAX_PAGE_SIZE` | `200` | reserved | pagination cap |
 
-Honest note: `REDIS_URL`, `STORAGE_*`, `LOG_FORMAT`,
-`OTEL_EXPORTER_OTLP_ENDPOINT`, `METRICS_ADDR`, and pagination vars are
-declared in `.env.example` as forward-looking configuration; the current
-code consumes the server/worker/MCP subset listed above. See
-[docs/COVERAGE.md](../COVERAGE.md) sections 30/33.
+Honest note: `REDIS_URL`, `STORAGE_*`, `LOG_FORMAT` and the pagination vars
+are declared in `.env.example` as forward-looking configuration; the current
+code consumes the server/worker/MCP subset listed above. Metrics and tracing
+are documented in [operations/observability.md](../operations/observability.md).
+See [docs/COVERAGE.md](../COVERAGE.md) sections 30/33.
 
 ## Make targets
 

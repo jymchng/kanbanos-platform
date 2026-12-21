@@ -48,7 +48,7 @@ actually does.
 | 27 | Backend Engineering Standards | Implemented | Explicit constructor injection with no DI framework (27.4), TxRunner with ambient transactions (27.6), background worker process (27.8), context-based identity propagation. |
 | 28 | Frontend Engineering Standards | Out-of-scope-initial | No frontend code exists; the intended approach (config-driven navigation, terminology, dynamic forms) is documented conceptually in docs/architecture/frontend.md. |
 | 29 | Security and Credential Management | Implemented | PBKDF2 credential hashing, HS256 JWTs with `jti` bound to credentials, immediate revocation checks on every request (PRD 29.2), tenant scoping, MCP audit. Explicit rate limiter not wired (error class reserved). |
-| 30 | Audit and Observability | Partial | `audit_events` with REST query surface and MCP tool-invocation/resource-access recording; JSON structured logging via slog; metrics and tracing endpoints/env vars are reserved scaffolding. |
+| 30 | Audit and Observability | Implemented | `audit_events` with REST query surface and MCP tool-invocation/resource-access recording; JSON structured logging via slog; Prometheus `/metrics` on `METRICS_ADDR` (HTTP counts/latency, MCP tool calls, outbox/worker counters, pgx pool, Go runtime) and OTLP/HTTP tracing from `OTEL_EXPORTER_OTLP_ENDPOINT` with resource attributes, W3C traceparent propagation and spans on HTTP, MCP tools and outbox consumption; both degrade to no-ops when unconfigured (docs/operations/observability.md). |
 | 31 | Demo Scenarios and Seed Data | Implemented | Idempotent seed of two tenants (`acme`, `helix`) with users, agents, capabilities, roles, hierarchies, workflows, boards, tasks (PRD 31.4 scenarios A and B). |
 | 32 | Deployment and Packaging | Implemented | Multi-stage non-root Dockerfile, compose stack (postgres/migrate/server/worker/web), nginx SPA config for the web image, make targets for build/migrate/test. |
 | 33 | Performance and Scaling | Partial | pgx pooling, `SKIP LOCKED` batch consumption enabling horizontal workers, GIN + trgm indexes in schema; no benchmarks or load harness (tests/performance is a placeholder). |
@@ -61,8 +61,7 @@ actually does.
 
 - **Partial (API thin spots to finish next):** 11 (formula evaluation),
   14 (file storage), 19 (MCP push), 23 (notification channels), 24 (webhook
-  delivery), 26 (view UI), 30 (metrics/tracing), 32 (web image),
-  33 (benchmarks).
+  delivery), 26 (view UI), 32 (web image), 33 (benchmarks).
 - **Scaffolded:** 21 (web UI).
 - **Out-of-scope-initial:** 28 (frontend standards until the UI exists).
 

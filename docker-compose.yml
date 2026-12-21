@@ -31,8 +31,11 @@ services:
       DATABASE_URL: postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable
       AUTH_SECRET: ${AUTH_SECRET:-dev-secret-change-me}
       LOG_LEVEL: info
+      METRICS_ADDR: ":9090"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     ports:
       - "8080:8080"
+      - "9090:9090"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -43,6 +46,10 @@ services:
     environment:
       DATABASE_URL: postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable
       AUTH_SECRET: ${AUTH_SECRET:-dev-secret-change-me}
+      METRICS_ADDR: ":9090"
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+    ports:
+      - "9091:9090"
     depends_on:
       migrate:
         condition: service_completed_successfully
