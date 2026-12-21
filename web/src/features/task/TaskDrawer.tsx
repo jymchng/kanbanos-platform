@@ -3,11 +3,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
   ApiError,
+  cancelTask,
   getTask,
   getTaskTransitions,
   listIdentities,
   listTaskComments,
   listTaskHistory,
+  restoreTask,
   Task,
   TaskHandoff,
   TaskReview,
@@ -26,6 +28,7 @@ import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
 import { TaskActivity } from "./TaskActivity";
 import { TaskThread } from "./TaskThread";
+import { CancelTaskDialog } from "./CancelTaskDialog";
 import {
   asRecordList,
   normalizeHandoff,
@@ -50,6 +53,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
   const [tab, setTab] = useState("details");
+  const [cancelOpen, setCancelOpen] = useState(false);
 
   const taskQuery = useQuery({
     queryKey: ["task", taskId],
@@ -162,6 +166,37 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     },
   });
 
+  const cancelMutation = useMutation({
+    mutationFn: (reason: string) => {
+      if (!task) throw new Error("Task is not loaded");
+      return cancelTask(task.id, reason);
+    },
+    onSuccess: (updated: Task) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      setCancelOpen(false);
+      toast({ variant: "success", title: `Card #${updated.number} cancelled` });
+      invalidateTaskViews();
+    },
+    onError: (error: unknown) => {
+      toast({ variant: "error", title: "Could not cancel the card", description: errorText(error, "Cancel failed") });
+    },
+  });
+
+  const restoreMutation = useMutation({
+    mutationFn: () => {
+      if (!task) throw new Error("Task is not loaded");
+      return restoreTask(task.id);
+    },
+    onSuccess: (updated: Task) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      toast({ variant: "success", title: `Card #${updated.number} restored` });
+      invalidateTaskViews();
+    },
+    onError: (error: unknown) => {
+      toast({ variant: "error", title: "Could not restore the card", description: errorText(error, "Restore failed") });
+    },
+  });
+
   if (!taskId) return null;
 
   const attributes = Object.entries(task?.attributes ?? {});
@@ -202,10 +237,38 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           <div className="flex flex-wrap items-center gap-2">
             <Badge variant="indigo">{task.type_key}</Badge>
             <Badge variant={stateVariant(task.state_key)}>{task.state_key}</Badge>
+            {task.cancelled_at ? (
+              <Badge variant="red" title={task.cancel_reason}>
+                cancelled
+              </Badge>
+            ) : null}
             {task.priority ? <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge> : null}
             <span className="text-[10px] text-slate-400">v{task.version}</span>
             <span className="ml-auto text-[10px] text-slate-500">updated {formatRelative(task.updated_at)}</span>
           </div>
+
+          {task.cancelled_at ? (
+            <div className="rounded-md border border-red-900/60 bg-red-950/30 px-3 py-2.5 text-xs text-red-200">
+              <div className="flex items-center justify-between gap-2">
+                <p className="font-medium">Card cancelled</p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={restoreMutation.isPending}
+                  onClick={() => restoreMutation.mutate()}
+                >
+                  {restoreMutation.isPending ? "Restoring..." : "Restore card"}
+                </Button>
+              </div>
+              <p className="mt-1 whitespace-pre-wrap text-red-200/90">{task.cancel_reason}</p>
+              <p className="mt-1 text-[10px] text-red-400/80">
+                {task.cancelled_by ? `${nameOf(task.cancelled_by)} · ` : ""}
+                {formatDateTime(task.cancelled_at)}
+                {task.cancelled_from_state ? ` · from ${task.cancelled_from_state}` : ""}
+                {task.archived_at ? " · archived" : ""}
+              </p>
+            </div>
+          ) : null}
 
           <Tabs items={tabItems} value={tab} onChange={setTab} />
 
@@ -355,10 +418,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 </p>
                 {transitionsQuery.isLoading ? (
                   <Skeleton className="h-8 w-48" />
-                ) : (transitionsQuery.data ?? []).length === 0 ? (
-                  <p className="text-xs text-slate-500">No transitions available from this state.</p>
                 ) : (
-                  <div className="flex flex-wrap gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {(transitionsQuery.data ?? []).map((transition) => (
                       <Button
                         key={transition.key}
@@ -371,6 +432,19 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                         {transition.label || transition.key}
                       </Button>
                     ))}
+                    {(transitionsQuery.data ?? []).length === 0 ? (
+                      <p className="text-xs text-slate-500">No transitions available from this state.</p>
+                    ) : null}
+                    {!task.cancelled_at ? (
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        disabled={cancelMutation.isPending}
+                        onClick={() => setCancelOpen(true)}
+                      >
+                        Cancel card
+                      </Button>
+                    ) : null}
                   </div>
                 )}
               </div>
@@ -431,6 +505,26 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               <p className="text-[10px] text-slate-500">
                 Task {task.id} · last updated {formatDateTime(task.updated_at)}
               </p>
+
+              <CancelTaskDialog
+                open={cancelOpen}
+                cardLabel={`#${task.number} ${task.title}`}
+                pending={cancelMutation.isPending}
+                error={
+                  cancelMutation.error instanceof ApiError
+                    ? cancelMutation.error.message
+                    : cancelMutation.error
+                      ? "Could not cancel the card"
+                      : null
+                }
+                onClose={() => {
+                  if (!cancelMutation.isPending) {
+                    setCancelOpen(false);
+                    cancelMutation.reset();
+                  }
+                }}
+                onConfirm={(reason) => cancelMutation.mutate(reason)}
+              />
             </div>
           ) : null}
 

@@ -88,7 +88,18 @@ type Task struct {
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
 	ArchivedAt      *time.Time      `json:"archived_at,omitempty"`
+
+	// Cancellation metadata (KOS-IMP-14). A cancelled task carries the
+	// mandatory reason, the actor who cancelled it and the timestamp; the
+	// state it came from supports an explicit restore.
+	CancelledAt        *time.Time `json:"cancelled_at,omitempty"`
+	CancelledBy        string     `json:"cancelled_by,omitempty"`
+	CancelReason       string     `json:"cancel_reason,omitempty"`
+	CancelledFromState string     `json:"cancelled_from_state,omitempty"`
 }
+
+// IsCancelled reports whether the task carries cancellation metadata.
+func (t *Task) IsCancelled() bool { return t.CancelledAt != nil }
 
 // TaskRelationship is a directed typed link between two tasks.
 type TaskRelationship struct {

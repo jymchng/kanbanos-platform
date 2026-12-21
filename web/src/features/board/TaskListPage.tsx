@@ -218,6 +218,11 @@ export default function TaskListPage() {
                 </TableCell>
                 <TableCell>
                   <Badge variant={stateVariant(task.state_key)}>{task.state_key}</Badge>
+                  {task.cancelled_at ? (
+                    <Badge variant="red" className="ml-1" title={task.cancel_reason}>
+                      cancelled
+                    </Badge>
+                  ) : null}
                 </TableCell>
                 <TableCell>
                   {task.priority ? (
