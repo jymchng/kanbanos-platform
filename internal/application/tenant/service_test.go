@@ -176,7 +176,7 @@ func TestTenantReadsAreLimitedToOwnTenant(t *testing.T) {
 
 func TestCreateTenantIsReservedForTheSystemActor(t *testing.T) {
 	svc, repo := fixture()
-	in := apptenant.CreateTenantInput{Name: "New", Slug: "new-tenant"}
+	in := apptenant.CreateTenantInput{Name: "New", Slug: "new_tenant"}
 	if _, err := svc.CreateTenant(as("admin"), in); !apperrors.Is(err, apperrors.CodeForbidden) || repo.writes != 0 {
 		t.Errorf("as admin: err = %v, writes = %d; want forbidden", err, repo.writes)
 	}
