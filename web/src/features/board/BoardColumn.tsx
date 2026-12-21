@@ -1,0 +1,59 @@
+import { DragEvent, ReactNode } from "react";
+import { ColumnWithCards } from "@/lib/api";
+import { cn } from "@/components/ui/cn";
+
+export interface BoardColumnProps {
+  column: ColumnWithCards;
+  dragOver: boolean;
+  onDragOver: (event: DragEvent<HTMLElement>) => void;
+  onDragLeave: (event: DragEvent<HTMLElement>) => void;
+  onDrop: () => void;
+  children: ReactNode;
+}
+
+export function BoardColumn({ column, dragOver, onDragOver, onDragLeave, onDrop, children }: BoardColumnProps) {
+  return (
+    <section
+      aria-label={`${column.column.label} column, ${column.cards.length} cards`}
+      onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
+      onDrop={(event) => {
+        event.preventDefault();
+        onDrop();
+      }}
+      className={cn(
+        "flex h-full w-[min(17rem,85vw)] shrink-0 flex-col rounded border bg-slate-900/40 transition-colors sm:w-72",
+        dragOver ? "border-indigo-500 bg-indigo-500/5" : "border-slate-800",
+      )}
+    >
+      <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
+        <span
+          className="h-2 w-2 shrink-0 border border-slate-950"
+          style={column.column.color ? { backgroundColor: column.column.color } : undefined}
+        />
+        <span className="truncate font-mono text-[10px] font-bold uppercase tracking-label text-slate-400">
+          {column.column.label}
+        </span>
+        <span className="font-mono text-[10px] tabular-nums text-slate-500">{column.cards.length}</span>
+        {column.wip_limit !== null && column.wip_limit !== undefined ? (
+          <span
+            className={cn(
+              "ml-auto rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wide",
+              column.over_limit
+                ? "border-red-700 bg-red-950 text-red-300"
+                : "border-slate-700 bg-slate-900 text-slate-500",
+            )}
+          >
+            WIP {column.wip_usage}/{column.wip_limit}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex-1 space-y-2 overflow-y-auto p-2">
+        {children}
+        {column.cards.length === 0 ? (
+          <p className="px-1 py-3 text-center text-xs text-slate-600">Drop cards here</p>
+        ) : null}
+      </div>
+    </section>
+  );
+}
