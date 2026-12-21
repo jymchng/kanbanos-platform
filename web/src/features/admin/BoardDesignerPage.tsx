@@ -24,11 +24,13 @@ import type { BoardDefinition, WorkflowDefinition } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
+import { Toast, type ToastKind } from "@/components/ui/Toast";
+import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 
 // ---------------------------------------------------------------- helpers
 
@@ -162,7 +164,10 @@ export default function BoardDesignerPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+
+  const { canCreate: canCreateBoard } = useCanCreateBoard(workspaceId || null);
 
   const dirty = useMemo(
     () => !!board && !!savedBoard && JSON.stringify(board) !== JSON.stringify(savedBoard),
@@ -304,7 +309,12 @@ export default function BoardDesignerPage() {
               <option key={w.id} value={w.id}>{w.name}</option>
             ))}
           </Select>
-          <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={() => setShowCreate(true)} disabled={!workspaceId}>
+          <Button
+            variant="outline"
+            className="shrink-0 whitespace-nowrap"
+            onClick={() => setShowCreate(true)}
+            disabled={!workspaceId || !canCreateBoard}
+          >
             New board
           </Button>
         </div>
@@ -573,98 +583,22 @@ export default function BoardDesignerPage() {
         </Card>
       </div>
 
-      {showCreate ? (
+      {showCreate && workspaceId ? (
         <CreateBoardDialog
           workspaceId={workspaceId}
-          workflows={workflows.map((w) => ({ key: w.key, states: workflowStates(w) }))}
           onClose={() => setShowCreate(false)}
-          onCreated={async (id, msg) => {
+          onCreated={async (created) => {
             setShowCreate(false);
-            setNotice(msg);
+            setToast({ id: Date.now(), kind: "success", message: `Board "${created.name}" created.` });
             await loadBoards(workspaceId);
-            setSelectedId(id);
+            setSelectedId(created.id);
           }}
         />
+      ) : null}
+      {toast ? (
+        <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
       ) : null}
     </div>
   );
 }
 
-// ---------------------------------------------------------------- create
-
-function CreateBoardDialog(props: {
-  workspaceId: string;
-  workflows: Array<{ key: string; states: WfStateLite[] }>;
-  onClose: () => void;
-  onCreated: (id: string, msg: string) => void | Promise<void>;
-}) {
-  const [key, setKey] = useState("");
-  const [name, setName] = useState("");
-  const [workflowKey, setWorkflowKey] = useState(props.workflows[0]?.key ?? "");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const wf = props.workflows.find((w) => w.key === workflowKey);
-
-  const submit = async () => {
-    if (!key.trim() || !name.trim() || !workflowKey) {
-      setError("Key, name and workflow are required.");
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const columns = (wf?.states ?? []).map((s, i) => ({
-        key: s.key,
-        label: s.label,
-        state_keys: [s.key],
-        position: i,
-        color: s.color || COLUMN_PALETTE[i % COLUMN_PALETTE.length],
-      }));
-      const res = await rawCall<{ id: string }>("POST", "/boards", {
-        workspace_id: props.workspaceId,
-        key: key.trim(),
-        name: name.trim(),
-        workflow_key: workflowKey,
-        task_types: [],
-        columns,
-        swimlanes: { mode: "none" },
-        wip: { behavior: "warn" },
-        default_view: "kanban",
-      });
-      await props.onCreated(res.id, `Board "${name.trim()}" created.`);
-    } catch (e) {
-      setError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Dialog open onClose={props.onClose} title="New board">
-      <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
-        <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="eng_delivery" />
-        </Field>
-        <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Delivery" />
-        </Field>
-        <Field label="Workflow">
-          <Select value={workflowKey} onChange={(e) => setWorkflowKey(e.target.value)}>
-            {props.workflows.map((w) => (
-              <option key={w.key} value={w.key}>{w.key}</option>
-            ))}
-          </Select>
-        </Field>
-        <p className="text-xs text-slate-500">
-          Initial columns mirror the workflow states one-to-one; adjust them after creation.
-        </p>
-        <div className="flex justify-end gap-2 border-t border-slate-800 pt-3">
-          <Button variant="outline" onClick={props.onClose}>Cancel</Button>
-          <Button onClick={() => void submit()} disabled={busy}>Create</Button>
-        </div>
-      </div>
-    </Dialog>
-  );
-}
