@@ -23,6 +23,18 @@ type fakeRepo struct {
 	markAll      int64
 	counts       dnotification.InboxCounts
 	rules        []dnotification.Rule
+
+	// Webhook channel state.
+	webhooks   []dnotification.WebhookEndpoint
+	deliveries []dnotification.WebhookDelivery
+	claimed    []dnotification.WebhookDelivery
+	completed  []fakeCompletion
+}
+
+// fakeCompletion records one delivery outcome written back by the service.
+type fakeCompletion struct {
+	ID     string
+	Result appnotification.WebhookAttemptResult
 }
 
 func (r *fakeRepo) CreateNotification(_ context.Context, n *dnotification.Notification) error {
@@ -61,10 +73,83 @@ func (r *fakeRepo) ListRules(_ context.Context, _, ownerID string) ([]dnotificat
 	}
 	return out, nil
 }
-func (r *fakeRepo) UpsertWebhook(context.Context, *dnotification.WebhookEndpoint) error { return nil }
-func (r *fakeRepo) DeleteWebhook(context.Context, string, string) error                 { return nil }
-func (r *fakeRepo) ListWebhooks(context.Context, string) ([]dnotification.WebhookEndpoint, error) {
-	return nil, nil
+
+// WebhookRepository fake state, shared by webhook_test.go.
+
+func (r *fakeRepo) CreateWebhook(_ context.Context, w *dnotification.WebhookEndpoint) error {
+	r.webhooks = append(r.webhooks, *w)
+	return nil
+}
+
+func (r *fakeRepo) GetWebhook(_ context.Context, _, webhookID string) (*dnotification.WebhookEndpoint, error) {
+	for _, w := range r.webhooks {
+		if w.ID == webhookID {
+			cp := w
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("webhook not found")
+}
+
+func (r *fakeRepo) UpdateWebhook(_ context.Context, w *dnotification.WebhookEndpoint) error {
+	for i := range r.webhooks {
+		if r.webhooks[i].ID == w.ID {
+			r.webhooks[i] = *w
+			return nil
+		}
+	}
+	return apperrors.NotFound("webhook not found")
+}
+
+func (r *fakeRepo) DeleteWebhook(_ context.Context, _, webhookID string) error {
+	for i := range r.webhooks {
+		if r.webhooks[i].ID == webhookID {
+			r.webhooks = append(r.webhooks[:i], r.webhooks[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("webhook not found")
+}
+
+func (r *fakeRepo) ListWebhooks(_ context.Context, _ string) ([]dnotification.WebhookEndpoint, error) {
+	return r.webhooks, nil
+}
+
+func (r *fakeRepo) CreateWebhookDeliveries(_ context.Context, deliveries []dnotification.WebhookDelivery) error {
+	r.deliveries = append(r.deliveries, deliveries...)
+	return nil
+}
+
+func (r *fakeRepo) ClaimWebhookDeliveries(_ context.Context, _ time.Time, limit int) ([]dnotification.WebhookDelivery, error) {
+	if len(r.claimed) > limit {
+		return r.claimed[:limit], nil
+	}
+	return r.claimed, nil
+}
+
+func (r *fakeRepo) CompleteWebhookDelivery(_ context.Context, id string, result appnotification.WebhookAttemptResult) error {
+	r.completed = append(r.completed, fakeCompletion{ID: id, Result: result})
+	return nil
+}
+
+func (r *fakeRepo) GetWebhookDelivery(_ context.Context, _, deliveryID string) (*dnotification.WebhookDelivery, error) {
+	for _, d := range r.deliveries {
+		if d.ID == deliveryID {
+			cp := d
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("delivery not found")
+}
+
+func (r *fakeRepo) ListWebhookDeliveries(_ context.Context, _, endpointID string, page pagination.PageRequest) ([]dnotification.WebhookDelivery, int64, error) {
+	var out []dnotification.WebhookDelivery
+	for _, d := range r.deliveries {
+		if endpointID == "" || d.EndpointID == endpointID {
+			out = append(out, d)
+		}
+	}
+	return out, int64(len(out)), nil
 }
 
 func agentCtx(id string) context.Context {

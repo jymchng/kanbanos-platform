@@ -5,8 +5,9 @@ under the `platform://` scheme. Defined in
 `internal/transport/mcp/resources.go`; served by `resources/list`,
 `resources/templates/list`, and `resources/read`.
 
-Capabilities: `subscribe: false`, `listChanged: false` -- resources are
-polled/re-read, not pushed (see [overview](overview.md)).
+Capabilities: `subscribe: false`, `listChanged: true` -- resources are not
+subscribed to individually, but the server can announce catalogue changes and
+push progress/log notifications (see [overview](overview.md)).
 
 ## Static resources
 
