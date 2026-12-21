@@ -93,14 +93,14 @@ export function BoardCard({
       onDragEnd={onDragEnd}
       onClick={() => onOpen(card.id)}
       className={cn(
-        "cursor-grab rounded-lg border p-3 transition-colors hover:border-indigo-700/60 active:cursor-grabbing",
+        "cursor-grab rounded border p-3 shadow-sm transition-colors hover:border-slate-600 active:cursor-grabbing",
         isCancelled ? "border-red-900/70 bg-red-950/20" : "border-slate-800 bg-slate-900",
         "focus:outline-none focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/60",
         dragging && "opacity-40",
       )}
     >
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-xs text-slate-500">#{card.number}</span>
+      <div className="flex items-center justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5">
+        <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
         <div className="flex items-center gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
           {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
@@ -161,7 +161,7 @@ export function BoardCard({
           </div>
         </div>
       </div>
-      <p className="mt-2 line-clamp-3 text-sm text-slate-100">{card.title}</p>
+      <p className="mt-2 line-clamp-3 text-[13px] font-medium leading-5 text-slate-100">{card.title}</p>
       {isCancelled && card.cancel_reason ? (
         <p className="mt-1.5 line-clamp-2 text-[11px] italic text-red-300/80">{card.cancel_reason}</p>
       ) : null}

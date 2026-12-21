@@ -65,7 +65,7 @@ const SWIMLANE_MODES = ["none", "assignee", "agent", "task_type", "tag", "parent
 const WIP_BEHAVIORS = ["warn", "block", "require_justification"];
 const VIEW_TYPES = ["kanban", "table", "list", "calendar"];
 
-const COLUMN_PALETTE = ["#6366f1", "#0ea5e9", "#22c55e", "#f59e0b", "#ef4444", "#a855f7", "#14b8a6"];
+const COLUMN_PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a"];
 
 /** Raw REST call mirroring the scaffold client conventions (see file header). */
 async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -294,17 +294,17 @@ export default function BoardDesignerPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-slate-100">Board Designer</h1>
-        <div className="ml-auto flex items-center gap-2">
-          <span className="text-sm text-slate-400">Workspace</span>
-          <Select className="w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
+    <div className="space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Board Designer</h1>
+        <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
+          <span className="shrink-0 text-sm text-slate-400">Workspace</span>
+          <Select className="min-w-0 flex-1 sm:w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
             {workspaces.map((w) => (
               <option key={w.id} value={w.id}>{w.name}</option>
             ))}
           </Select>
-          <Button variant="outline" onClick={() => setShowCreate(true)} disabled={!workspaceId}>
+          <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={() => setShowCreate(true)} disabled={!workspaceId}>
             New board
           </Button>
         </div>
@@ -474,7 +474,7 @@ export default function BoardDesignerPage() {
                           <input
                             type="color"
                             className="h-8 w-12 cursor-pointer rounded border border-slate-700 bg-transparent"
-                            value={c.color || "#6366f1"}
+                            value={c.color || "#8e2a22"}
                             onChange={(e) => patchColumn(i, { color: e.target.value })}
                           />
                         </Field>
@@ -552,7 +552,7 @@ export default function BoardDesignerPage() {
                     <div key={i} className="min-w-[130px] flex-1 rounded border border-slate-800 bg-slate-900/60">
                       <div
                         className="rounded-t px-2 py-1 text-xs font-semibold text-white"
-                        style={{ backgroundColor: c.color || "#6366f1" }}
+                        style={{ backgroundColor: c.color || "#8e2a22" }}
                       >
                         {c.label}
                       </div>
