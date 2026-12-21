@@ -1041,6 +1041,29 @@ export async function deleteView(viewId: string): Promise<void> {
   await request<unknown>(`/views/${viewId}`, { method: "DELETE" });
 }
 
+export interface CreateBoardInput {
+  workspace_id: string;
+  key: string;
+  name: string;
+  description?: string;
+  icon?: string;
+  color?: string;
+  type_key?: string;
+  workflow_key: string;
+  task_types?: string[];
+  owner_node_id?: string | null;
+  columns?: Column[];
+  swimlanes?: { mode?: string; field_key?: string };
+  wip?: { behavior?: string; board_level?: number | null; notify?: boolean };
+  default_view?: string;
+  allowed_views?: string[];
+  card_fields?: string[];
+}
+
+export async function createBoard(input: CreateBoardInput): Promise<BoardDefinition> {
+  return request<BoardDefinition>("/boards", { method: "POST", body: input });
+}
+
 export interface AutomationRun {
   id: string;
   tenant_id: string;
