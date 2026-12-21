@@ -41,7 +41,18 @@ func auditEventFor(tenantID, action, resourceType, resourceID string) daudit.Eve
 // auditEventWithAfter builds an audit event carrying a JSON "after" payload
 // (e.g. the cancellation reason) without leaking it into the URL or logs.
 func auditEventWithAfter(tenantID, action, resourceType, resourceID string, after map[string]any) daudit.Event {
+	return auditEventWithChanges(tenantID, action, resourceType, resourceID, nil, after)
+}
+
+// auditEventWithChanges builds an audit event carrying optional JSON
+// "before"/"after" payloads (e.g. the cancellation record a reopen clears).
+func auditEventWithChanges(tenantID, action, resourceType, resourceID string, before, after map[string]any) daudit.Event {
 	evt := auditEventFor(tenantID, action, resourceType, resourceID)
+	if before != nil {
+		if b, err := json.Marshal(before); err == nil {
+			evt.Before = b
+		}
+	}
 	if after != nil {
 		if b, err := json.Marshal(after); err == nil {
 			evt.After = b

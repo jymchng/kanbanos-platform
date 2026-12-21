@@ -309,6 +309,9 @@ type SnapshotOptions struct {
 	BoardID    string  `json:"board_id"`
 	Limit      int     `json:"limit"`
 	SwimlaneBy *string `json:"swimlane_by"`
+	// IncludeCancelled keeps cancelled cards in the snapshot even when the
+	// cancellation archived them, so the board filter can select them.
+	IncludeCancelled bool `json:"include_cancelled"`
 }
 
 // Snapshot builds the kanban payload: columns with their card projections
@@ -325,7 +328,10 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	if limit <= 0 || limit > 2000 {
 		limit = 1000
 	}
-	tasksPage, err := s.tasks.List(ctx, tenantID, dtask.Filter{BoardID: &b.ID, WorkspaceID: b.WorkspaceID}, pagination.PageRequest{Limit: limit})
+	tasksPage, err := s.tasks.List(ctx, tenantID, dtask.Filter{
+		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
+		IncludeCancelledArchived: opts.IncludeCancelled,
+	}, pagination.PageRequest{Limit: limit})
 	if err != nil {
 		return nil, err
 	}
@@ -344,13 +350,21 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 			cards = append(cards, byState[sk]...)
 			used[sk] = true
 		}
+		// Cancelled cards stay visible but do not consume WIP capacity:
+		// they are no longer active work.
+		wipUsage := 0
+		for _, card := range cards {
+			if card.CancelledAt == nil {
+				wipUsage++
+			}
+		}
 		cwc := dboard.ColumnWithCards{
 			Column:   col,
 			Cards:    cards,
-			WIPUsage: len(cards),
+			WIPUsage: wipUsage,
 			WIPLimit: col.WIPLimit,
 		}
-		if col.WIPLimit != nil && len(cards) > *col.WIPLimit {
+		if col.WIPLimit != nil && wipUsage > *col.WIPLimit {
 			cwc.OverLimit = true
 		}
 		snapshot.Columns = append(snapshot.Columns, cwc)

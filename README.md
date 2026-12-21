@@ -285,7 +285,7 @@ PRD acceptance scenarios A-H remain manual. Strategy and planned scenarios:
   entities, tags, agent orchestration (claim/complete/delegate/executions,
   presence heartbeats), `@username` mentions + agent inbox, policy engine,
   automations + notifications + audit, outbox + WebSocket hub with replay,
-  webhook delivery (signed, retried, dead-lettered), MCP (35 tools, resources,
+  webhook delivery (signed, retried, dead-lettered), MCP (37 tools, resources,
   prompts, server-initiated notifications, plus an explicit per-identity
   token-bucket rate limiter) over stdio and Streamable HTTP, formula attribute
   evaluation, Prometheus metrics and OTLP tracing.

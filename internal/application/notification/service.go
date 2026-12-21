@@ -126,6 +126,10 @@ func deriveRecipients(eventType string, evt map[string]any) ([]string, string, s
 	switch eventType {
 	case "task.assigned":
 		return stringSlice(evt["assignee_ids"]), dnotification.EventAssigned, "Task assigned to you"
+	case "task.cancelled":
+		return notificationRecipients(evt), dnotification.EventCancelled, "Task cancelled"
+	case "task.reopened":
+		return notificationRecipients(evt), dnotification.EventReopened, "Task reopened"
 	case "comment.created", "comment.mentioned":
 		mentions := stringSlice(evt["mentions"])
 		if len(mentions) > 0 {
@@ -137,6 +141,21 @@ func deriveRecipients(eventType string, evt map[string]any) ([]string, string, s
 	default:
 		return nil, "", ""
 	}
+}
+
+// notificationRecipients resolves the audience of a cancellation/reopen
+// event. Writers include the deduplicated list; older events fall back to
+// the reporter and assignees carried in the payload.
+func notificationRecipients(evt map[string]any) []string {
+	if ids := stringSlice(evt["recipient_ids"]); len(ids) > 0 {
+		return ids
+	}
+	ids := []string{}
+	if reporter, ok := evt["reporter_id"].(string); ok && reporter != "" {
+		ids = append(ids, reporter)
+	}
+	ids = append(ids, stringSlice(evt["assignee_ids"])...)
+	return ids
 }
 
 func wantsEvent(ctx context.Context, repo Repository, tenantID, recipientID, eventType string) bool {
@@ -197,17 +216,20 @@ func bodyFor(eventType string, evt map[string]any) string {
 }
 
 func stringSlice(v any) []string {
-	arr, ok := v.([]any)
-	if !ok {
+	switch arr := v.(type) {
+	case []string:
+		return arr
+	case []any:
+		out := make([]string, 0, len(arr))
+		for _, item := range arr {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	default:
 		return nil
 	}
-	out := make([]string, 0, len(arr))
-	for _, item := range arr {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
 }
 
 // API surface.

@@ -182,12 +182,14 @@ Workflow definition document shape: see
 
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
-         assignee=&tag=&q=&unassigned=&due_before=&due_after=
+         assignee=&tag=&q=&unassigned=&cancelled=&include_cancelled_archived=&
+         due_before=&due_after=
 POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
 POST /tasks/{id}/transitions    {transition_key, note}
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
+POST /tasks/{id}/reopen         {note}     # note-required reopen, keeps the record
 POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
