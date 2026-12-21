@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   api,
@@ -21,12 +21,11 @@ import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
-import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
+import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
-import { TaskActivity } from "./TaskActivity";
 import { TaskThread } from "./TaskThread";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import {
@@ -35,6 +34,10 @@ import {
   normalizeReview,
   verdictVariant,
 } from "./taskDetailHelpers";
+
+// The activity timeline is only rendered on its tab, so keep it out of the
+// drawer's initial chunk as well.
+const TaskActivity = lazy(() => import("./TaskActivity").then((module) => ({ default: module.TaskActivity })));
 
 function errorText(error: unknown, fallback: string): string {
   if (error instanceof ApiError) return `${error.message} (${error.code})`;
@@ -73,7 +76,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const historyQuery = useQuery({
     queryKey: ["task-history", taskId],
     queryFn: () => listTaskHistory(taskId as string),
-    enabled: !!taskId,
+    // The timeline is lazy-mounted on its tab; do not fetch history until then.
+    enabled: !!taskId && tab === "activity",
   });
   const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
 
@@ -540,17 +544,19 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           ) : null}
 
           {tab === "activity" ? (
-            <TaskActivity
-              history={history}
-              comments={comments}
-              isLoading={historyQuery.isLoading || commentsQuery.isLoading}
-              error={historyQuery.error ?? commentsQuery.error}
-              onRetry={() => {
-                void historyQuery.refetch();
-                void commentsQuery.refetch();
-              }}
-              nameOf={nameOf}
-            />
+            <Suspense fallback={<SkeletonList rows={4} />}>
+              <TaskActivity
+                history={history}
+                comments={comments}
+                isLoading={historyQuery.isLoading || commentsQuery.isLoading}
+                error={historyQuery.error ?? commentsQuery.error}
+                onRetry={() => {
+                  void historyQuery.refetch();
+                  void commentsQuery.refetch();
+                }}
+                nameOf={nameOf}
+              />
+            </Suspense>
           ) : null}
 
           {tab === "details" && taskQuery.isFetching ? (
