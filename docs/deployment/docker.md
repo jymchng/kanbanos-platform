@@ -3,7 +3,6 @@
 ## Image build
 
 The root [Dockerfile](../../Dockerfile) is a two-stage build:
-
 1. **Build stage** (`golang:1.23-alpine`): `go mod download`, then compiles
    all four binaries statically (`CGO_ENABLED=0`, `-ldflags "-s -w"`):
    `kanbanos-server`, `kanbanos-worker`, `kanbanos-mcp-stdio`,
@@ -12,6 +11,11 @@ The root [Dockerfile](../../Dockerfile) is a two-stage build:
    copies binaries and `migrations/`, runs as **uid 65534 (nobody)**,
    `ENTRYPOINT ["/app/kanbanos-server"]` (services override the entrypoint).
 
+The web image ([web/Dockerfile](../../web/Dockerfile)) is separate: a
+`node:20-alpine` stage runs `npm install && npm run build`, then `nginx:alpine`
+serves `dist/` with [web/nginx.conf](../../web/nginx.conf) (SPA fallback, and
+proxying `/api/` plus the upgraded `/api/v1/ws` to `server:8080`).
+
 ## Compose services
 
 [docker-compose.yml](../../docker-compose.yml) defines:
@@ -19,10 +23,10 @@ The root [Dockerfile](../../Dockerfile) is a two-stage build:
 | Service | Image | Purpose | Ports | Health/dependency |
 |---------|-------|---------|-------|-------------------|
 | `postgres` | `postgres:16-alpine` | database (`kanbanos`/`kanbanos`/`kanbanos`) | 5432 | `pg_isready` healthcheck (5s interval, 10 retries) |
-| `migrate` | built | runs `kanbanos-migrate -database ... -seed up` | -- | waits for postgres healthy; server/worker wait for its success |
+| `migrate` | built | runs `kanbanos-migrate -database ... -seed up` (the runner has no `-seed` today; override with `up`) | -- | waits for postgres healthy; server/worker wait for its success |
 | `server` | built | REST + WebSocket (`:8080`) | 8080 | depends on migrate completing successfully |
 | `worker` | built | outbox consumption + due-date scans | -- | depends on migrate |
-| `web` | `./web` | frontend | 3000->80 | **cannot build today**: `web/` is an empty placeholder (no Dockerfile) -- see [COVERAGE 21](../COVERAGE.md) |
+| `web` | `./web` | React SPA served by nginx | 3000->80 | depends on server; proxies `/api/` and `/api/v1/ws` to it |
 
 Environment in compose:
 
@@ -39,13 +43,23 @@ and expose the port.
 ## Running
 
 ```bash
-# Recommended (web excluded until the frontend exists):
-docker compose up --build postgres migrate server worker
+# 1. Postgres
+docker compose up -d postgres
 
-# or the make wrapper (builds everything, including the not-yet-buildable web):
-make docker-up
+# 2. Migrations + demo seed. The compose migrate service passes -seed, which
+#    cmd/migrate does not define, so override the command with plain `up`:
+docker compose run --rm migrate \
+  -database "postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable" up
+
+# 3. API, worker and web UI (http://localhost:3000)
+docker compose up -d --no-deps server worker web
+
 docker compose down -v      # make docker-down (destroys the volume too)
 ```
+
+`make docker-up` builds every service including `web`, but the compose
+`migrate` command still passes `-seed`; use the steps above until that is
+fixed.
 
 First login check:
 
@@ -61,7 +75,9 @@ Set `AUTH_SECRET` on the host (or an env file) so server/worker share the
 signing secret:
 
 ```bash
-AUTH_SECRET=$(openssl rand -hex 32) docker compose up -d postgres migrate server worker
+export AUTH_SECRET=$(openssl rand -hex 32)
+docker compose up -d postgres
+docker compose up -d --no-deps server worker web
 ```
 
 Full reference: [configuration.md](configuration.md).

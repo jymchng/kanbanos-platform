@@ -33,7 +33,7 @@ docker compose run --rm migrate \
 #    whose baked-in command currently passes an undefined -seed flag.
 docker compose up -d --no-deps server worker
 
-# 4. Optional web UI (check the README for its current status first)
+# 4. Optional web UI (nginx serving the built SPA on :3000)
 docker compose up -d --no-deps web
 ```
 
@@ -60,8 +60,8 @@ tracked in `schema_migrations`; each migration runs in a transaction.
 
 - `migrations/000002_seed_demo` is the demo data, and a plain `up` applies it
   on a fresh database. Convenient in development, unacceptable in production.
-- The README, Makefile and compose file pass `-seed up`, but the runner does
-  **not** define `-seed`: those commands exit with
+- The Makefile and compose file pass `-seed up` in places, but the runner
+  does **not** define `-seed`: those commands exit with
   `flag provided but not defined: -seed` before touching the database. Use
   `up` (which already includes the seed), or re-run the idempotent
   `000002_seed_demo.up.sql` with `psql`.
@@ -110,8 +110,9 @@ PostgreSQL is the only state. The full strategy is in
 [backup-and-recovery.md](../deployment/backup-and-recovery.md).
 
 - Nightly `pg_dump --format=custom` plus WAL archiving for PITR. Back up
-  everything, including the outbox and MCP audit tables. Attachments are
-  metadata-only today; when file storage lands, back up the bucket/volume too.
+  everything, including the outbox and MCP audit tables. Attachment blobs
+  live outside PostgreSQL under `STORAGE_LOCAL_DIR` (default
+  `./data/attachments`); back that directory or volume up in the same window.
 - Rehearse restores quarterly against an isolated Postgres: start the server,
   then check health, login, a board snapshot, a guarded transition and the
   audit trail.

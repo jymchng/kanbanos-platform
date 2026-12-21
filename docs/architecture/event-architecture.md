@@ -47,14 +47,17 @@ Fixed constants in `domain/event/models.go` (extend there, never inline):
 ```
 task.created task.updated task.assigned task.claimed task.started
 task.completed task.transitioned task.archived
+task.review.requested task.review.verdict task.handoff.created
 board.created board.updated
-hierarchy.node.created hierarchy.node.moved
-entity.created entity.updated
-comment.created attachment.created
+hierarchy.node.created hierarchy.node.updated hierarchy.node.moved
+entity.created entity.updated entity.archived
+comment.created comment.resolved comment.unresolved
+approval.requested agent.presence
+attachment.created
 configuration.published
 agent.execution.started agent.execution.progress
 agent.execution.completed agent.execution.failed
-automation.executed
+automation.executed notification.created
 ```
 
 Payloads are small JSON maps (ids, keys, states); consumers needing detail
@@ -125,7 +128,8 @@ record per endpoint inside the outbox transaction; the worker then drains due
 records outside any transaction, signing each request with the endpoint's
 HMAC secret and retrying with exponential backoff until success or
 dead-letter (see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24). Email
-remains enumerated in the domain but is not dispatched.
+remains enumerated in the domain but is not dispatched. The board activity
+feed merges these events with comments, transitions and presence heartbeats.
 
 ## Extension points
 
