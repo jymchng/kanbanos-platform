@@ -81,7 +81,9 @@ merges task events, comments, transitions and presence entries.
 `Entity{TypeKey, HierarchyNodeID, Title, Status, Attributes(jsonb)}`;
 `AttributeType` vocabulary of 23 types (text ... formula, rating, currency).
 Invariants: attribute values validate against the type schema; `formula`
-values are accepted but never computed (COVERAGE 11).
+attributes are interpreted by the safe evaluator (typed AST, whitelisted
+functions, no code execution), depend on other attributes with cycle
+rejection, and are recomputed on write and read (COVERAGE 11).
 
 ### Policy (`domain/policy`)
 `Role{Key, Permissions[], IsSystem}`, `Rule{Effect(allow|deny), Actions[],

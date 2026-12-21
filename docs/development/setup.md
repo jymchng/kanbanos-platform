@@ -22,6 +22,9 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `AUTH_SECRET` | -- (required) | server, worker, mcp-stdio | HS256 JWT signing secret; server exits without it |
 | `MCP_HTTP_ENABLED` | `false` | server | start the MCP Streamable HTTP listener |
 | `MCP_HTTP_ADDR` | `:8081` | server | MCP HTTP listen address |
+| `MCP_RATE_LIMIT_ENABLED` | `true` | server, mcp-stdio | token-bucket limiter for MCP tool calls |
+| `MCP_RATE_LIMIT_RPS` | `50` | server, mcp-stdio | tokens per second per identity/session |
+| `MCP_RATE_LIMIT_BURST` | `100` | server, mcp-stdio | bucket burst size |
 | `REDIS_URL` | empty | reserved | not consumed by current code |
 | `WORKER_ENABLED` | `true` | reserved | worker behavior is a separate binary today |
 | `WORKER_POLL_INTERVAL` | `2s` | worker (hardcoded 2s today) | outbox polling cadence |

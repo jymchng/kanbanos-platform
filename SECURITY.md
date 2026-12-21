@@ -110,8 +110,9 @@ This is a summary, not a guarantee. The authoritative details are in
 - Tool calls and resource reads in the API server process are recorded in
   `mcp_tool_invocations` and `mcp_resource_access`; stdio mode composes
   without that recorder.
-- There is no explicit per-identity MCP rate limiter yet. Audit records are the
-  current abuse-detection mechanism.
+- MCP tool calls pass through a per-identity/session token-bucket limiter
+  (`MCP_RATE_LIMIT_*`) that returns structured `rate_limited` errors with a
+  retry hint. Audit records remain the longer-term abuse-detection mechanism.
 
 ### Known limitations operators must account for
 
