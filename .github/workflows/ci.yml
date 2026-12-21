@@ -94,7 +94,7 @@ jobs:
         # The checked-in .golangci.yml uses the v1 configuration schema, and
         # v1 binaries cannot analyze a Go 1.25 module. Install a v2 binary and
         # migrate a throwaway copy of the config below.
-        uses: golangci/golangci-lint-action@v10
+        uses: golangci/golangci-lint-action@v10.0.0
         with:
           version: v2.16.0
           install-only: true
@@ -109,3 +109,27 @@ jobs:
         # until enabled). Make this blocking once the backlog is cleared.
         continue-on-error: true
         run: golangci-lint run
+
+  web:
+    name: Web build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Build
+        run: npm run build
