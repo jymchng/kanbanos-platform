@@ -102,8 +102,14 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
 Notifications dispatch (`notification.Service.DispatchEvent`) resolves
 recipients per event type (assignees on `task.assigned`, mentioned users on
 `comment.created`, etc.), filters by notification rules, and writes in-app
-notifications. Webhook/email channels are enumerated in the domain but not
-implemented -- see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24.
+notifications. The webhook channel
+(`notification.Service.EnqueueWebhookEvent`) fans the same event out to every
+active `webhook_endpoints` row that subscribed to it, storing one delivery
+record per endpoint inside the outbox transaction; the worker then drains due
+records outside any transaction, signing each request with the endpoint's
+HMAC secret and retrying with exponential backoff until success or
+dead-letter (see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24). Email
+remains enumerated in the domain but is not dispatched.
 
 ## Extension points
 
@@ -111,6 +117,7 @@ implemented -- see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24.
   relevant service tx; websocket clients see it automatically if subscribed.
 - New consumer: implement it in `cmd/worker`'s consume loop (or register a
   second handler) -- the outbox is consumer-agnostic.
-- External integration: webhooks are the intended path; the
-  `webhook_endpoints` table exists but delivery is **not implemented**
-  (honest status in [COVERAGE.md](../COVERAGE.md)).
+- External integration: webhooks are the integration path. Endpoints are
+  managed over REST, delivery records are durable, and each request is
+  signed (`X-KanbanOS-Signature`) so receivers can verify authenticity and
+  reject replays.

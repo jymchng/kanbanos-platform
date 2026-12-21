@@ -309,7 +309,12 @@ export default function BoardDesignerPage() {
               <option key={w.id} value={w.id}>{w.name}</option>
             ))}
           </Select>
-          <Button variant="outline" className="shrink-0 whitespace-nowrap" onClick={() => setShowCreate(true)} disabled={!workspaceId || !canCreateBoard}>
+          <Button
+            variant="outline"
+            className="shrink-0 whitespace-nowrap"
+            onClick={() => setShowCreate(true)}
+            disabled={!workspaceId || !canCreateBoard}
+          >
             New board
           </Button>
         </div>
