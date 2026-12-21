@@ -2,7 +2,9 @@ import { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { cn } from "@/components/ui/cn";
 import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
+import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 
 export interface BoardToolbarProps {
   title: string;
@@ -20,6 +22,9 @@ export interface BoardToolbarProps {
   onTogglePanel: () => void;
   /** Saved-view switcher; owned by the board page so it can sync URL state. */
   viewsMenu: ReactNode;
+  views: BoardViewMode[];
+  activeView: BoardViewMode;
+  onChangeView: (view: BoardViewMode) => void;
 }
 
 function FilterChip({
@@ -61,6 +66,31 @@ function EmptyOptions() {
   return <span className="text-[11px] text-slate-600">None on this board</span>;
 }
 
+function ViewIcon({ mode }: { mode: BoardViewMode }) {
+  if (mode === "calendar") {
+    return (
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+        <rect x="3.5" y="4.5" width="13" height="12" rx="1.5" />
+        <path d="M3.5 8h13M7 3v3M13 3v3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (mode === "list") {
+    return (
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+        <path d="M4 5.5h12M4 10h12M4 14.5h12" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+      <rect x="3" y="4" width="4" height="12" rx="1" />
+      <rect x="8" y="4" width="4" height="8" rx="1" />
+      <rect x="13" y="4" width="4" height="10" rx="1" />
+    </svg>
+  );
+}
+
 export function BoardToolbar({
   title,
   cardCount,
@@ -76,17 +106,44 @@ export function BoardToolbar({
   panelOpen,
   onTogglePanel,
   viewsMenu,
+  views,
+  activeView,
+  onChangeView,
 }: BoardToolbarProps) {
   const activeCount = countActiveFilters(filters);
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-4 py-3">
-        <h1 className="text-base font-semibold text-slate-100">{title}</h1>
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-950 px-3 py-2.5 md:px-4">
+        <h1 className="min-w-0 truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">{title}</h1>
         <Badge variant="slate">
           {cardCount === totalCount ? totalCount : `${cardCount} / ${totalCount}`}{" "}
           {totalCount === 1 ? "card" : "cards"}
         </Badge>
+        <div
+          role="group"
+          aria-label="Board view"
+          className="inline-flex items-center gap-0.5 rounded-md border border-slate-800 bg-slate-900 p-0.5"
+        >
+          {views.map((view) => (
+            <button
+              key={view}
+              type="button"
+              aria-pressed={activeView === view}
+              onClick={() => onChangeView(view)}
+              className={cn(
+                "inline-flex h-7 items-center gap-1 rounded px-2 text-xs transition-colors",
+                "focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                activeView === view
+                  ? "bg-slate-800 text-indigo-300"
+                  : "text-slate-400 hover:text-slate-200",
+              )}
+            >
+              <ViewIcon mode={view} />
+              <span className="sr-only sm:not-sr-only">{BOARD_VIEW_LABELS[view]}</span>
+            </button>
+          ))}
+        </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Input
             value={filters.text}

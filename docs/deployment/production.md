@@ -83,18 +83,23 @@ Current reality (honest):
 - **Logging**: structured JSON via `log/slog` on stdout (`LOG_LEVEL`
   controls verbosity). Standard log collection (Promtail/Fluent Bit -> Loki
   etc.) works out of the box. Key lines: `http listening`,
-  `mcp http listening`, `worker started`, error lines for
-  automation/notification/consume failures.
+  `mcp http listening`, `metrics listening`, `worker started`, error lines
+  for automation/notification/consume failures.
 - **Audit trail**: `audit_events` + `mcp_tool_invocations` +
   `mcp_resource_access` are queryable operational history (`GET /activity`).
-- **Metrics**: not implemented. `METRICS_ADDR` is reserved in `.env.example`
-  but no endpoint exists yet (COVERAGE 30). Interim: scrape PostgreSQL
-  metrics and derive platform health from outbox lag
-  (`SELECT count(*) FROM domain_events WHERE published_at IS NULL`),
-  credential/session tables, and process liveness.
-- **Tracing**: not implemented; `OTEL_EXPORTER_OTLP_ENDPOINT` is reserved.
-  Code paths are small and layered, so adding otel later is mechanical
-  (wrap transport + service calls).
+- **Metrics**: Prometheus text exposition on `METRICS_ADDR` (default
+  `:9090`) from both the server and the worker: HTTP request counts and
+  latency, MCP tool calls, outbox throughput/latency/backlog, due-date scans,
+  pgx pool counters and Go runtime gauges. Each process exposes its own
+  registry; scrape both. See
+  [operations/observability.md](../operations/observability.md) for the
+  catalogue and a scrape config.
+- **Tracing**: OTLP/HTTP JSON export when
+  `OTEL_EXPORTER_OTLP_ENDPOINT` is set, with `service.name`/`service.version`
+  resource attributes, W3C `traceparent` propagation, and spans on HTTP
+  requests, MCP tool calls and outbox consumption. Unset means a no-op
+  tracer. See
+  [operations/observability.md](../operations/observability.md).
 
 ## Release procedure
 

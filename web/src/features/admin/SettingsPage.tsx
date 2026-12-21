@@ -109,8 +109,8 @@ function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
 
 function Field(props: { label: string; children: React.ReactNode; hint?: string }) {
   return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-slate-300">{props.label}</span>
+    <label className="block">
+      <span className="mb-1 block font-mono text-[10px] uppercase tracking-label text-slate-500">{props.label}</span>
       {props.children}
       {props.hint ? <span className="mt-1 block text-xs text-slate-500">{props.hint}</span> : null}
     </label>
@@ -183,9 +183,9 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <h1 className="text-lg font-semibold text-slate-100">Settings</h1>
+    <div className="space-y-4 px-4 py-6 md:px-6">
+      <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
+        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Settings</h1>
         {tenant ? (
           <span className="text-sm text-slate-400">
             Tenant <span className="font-mono text-slate-300">{tenant.name}</span> ({tenant.slug})
@@ -295,7 +295,9 @@ function MembersCard(props: {
   return (
     <Card className="p-4">
       <div className="mb-2 flex items-center gap-2">
-        <h2 className="text-sm font-semibold text-slate-100">Members ({props.members.length})</h2>
+        <h2 className="text-sm font-semibold text-slate-100">
+          Members <span className="ml-1 font-mono text-[10px] uppercase tracking-label text-slate-500">{props.members.length}</span>
+        </h2>
         <Button size="sm" variant="secondary" className="ml-auto" onClick={props.onCreateUser}>
           Create user
         </Button>

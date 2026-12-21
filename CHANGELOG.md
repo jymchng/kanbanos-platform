@@ -14,6 +14,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   audit event; `POST /tasks/{id}/restore` undoes it. Migration
   `000006_cancel_card`; the web board card menu and task drawer expose a
   reason dialog with optimistic board updates and toasts.
+- Metrics and tracing endpoints (KOS-IMP-25): Prometheus text exposition on
+  `METRICS_ADDR` from the server and worker covering HTTP request counts and
+  latency, MCP tool calls, outbox batch/event counters, due-date scans,
+  pgx pool statistics and Go runtime gauges; OTLP/HTTP JSON tracing from
+  `OTEL_EXPORTER_OTLP_ENDPOINT` with `service.name`/`service.version`
+  resource attributes, W3C `traceparent` propagation and spans on HTTP
+  requests, MCP tool calls and outbox consumption. Both are no-ops when
+  unconfigured and add no Go dependencies
+  (docs/operations/observability.md).
 - Review workflow (KOS-IMP-04): request review from one or more identities,
   record `approve` / `request_changes` verdicts with a summary, list reviews
   per task, and a per-identity review queue (`GET /review-queue`). The task
