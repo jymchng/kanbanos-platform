@@ -22,24 +22,26 @@ export function BoardColumn({ column, dragOver, onDragOver, onDragLeave, onDrop,
         onDrop();
       }}
       className={cn(
-        "flex h-full w-72 flex-col rounded-lg border bg-slate-900/40 transition-colors",
+        "flex h-full w-[min(17rem,85vw)] shrink-0 flex-col rounded border bg-slate-900/40 transition-colors sm:w-72",
         dragOver ? "border-indigo-500 bg-indigo-500/5" : "border-slate-800",
       )}
     >
-      <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2.5">
+      <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
         <span
-          className="h-2.5 w-2.5 rounded-full"
+          className="h-2 w-2 shrink-0 border border-slate-950"
           style={column.column.color ? { backgroundColor: column.column.color } : undefined}
         />
-        <span className="truncate text-sm font-medium text-slate-200">{column.column.label}</span>
-        <span className="text-xs text-slate-500">{column.cards.length}</span>
+        <span className="truncate font-mono text-[10px] font-bold uppercase tracking-label text-slate-400">
+          {column.column.label}
+        </span>
+        <span className="font-mono text-[10px] tabular-nums text-slate-500">{column.cards.length}</span>
         {column.wip_limit !== null && column.wip_limit !== undefined ? (
           <span
             className={cn(
-              "ml-auto rounded border px-1.5 py-0.5 text-[10px] font-medium",
+              "ml-auto rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wide",
               column.over_limit
-                ? "border-red-800 bg-red-500/20 text-red-300"
-                : "border-slate-700 bg-slate-800 text-slate-400",
+                ? "border-red-700 bg-red-950 text-red-300"
+                : "border-slate-700 bg-slate-900 text-slate-500",
             )}
           >
             WIP {column.wip_usage}/{column.wip_limit}

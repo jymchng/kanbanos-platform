@@ -1,0 +1,145 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-21T17:10:00Z",
+  "title": "Design System: KanbanOS",
+  "extensions": {
+    "colorMeta": {
+      "oxblood-stamp": {
+        "role": "primary",
+        "displayName": "Oxblood Stamp",
+        "canonical": "#8E2A22",
+        "tonalRamp": ["#3B0F0B", "#571511", "#6E1D18", "#7C211C", "#8E2A22", "#B4654F", "#D9A99A", "#F6E7E1"]
+      },
+      "paper-ground": {
+        "role": "neutral",
+        "displayName": "Paper Ground",
+        "canonical": "#F1EBDD",
+        "tonalRamp": ["#1B1811", "#383326", "#4A4333", "#6E644C", "#C6B896", "#DDD2B8", "#E8E0CC", "#F1EBDD"]
+      },
+      "filed-green": {
+        "role": "tertiary",
+        "displayName": "Filed Green",
+        "canonical": "#3D6B4F",
+        "tonalRamp": ["#1C3627", "#234430", "#2E553D", "#356246", "#3D6B4F", "#6F9A63", "#A9C6A0", "#EAF1E6"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Catalogue Title", "purpose": "Workspace and login titles only." },
+      "body": { "displayName": "Interface Text", "purpose": "Tables, forms, descriptions, navigation." },
+      "label": { "displayName": "Typed Label", "purpose": "All-caps labels, counts, IDs, timestamps and code values." }
+    },
+    "shadows": [
+      { "name": "card-rest", "value": "0 1px 0 0 rgba(27,24,17,0.04)", "purpose": "Cards and nav items at rest." },
+      { "name": "header-control", "value": "0 1px 3px 0 rgba(27,24,17,0.12)", "purpose": "Floating controls in the top bar." },
+      { "name": "sheet", "value": "0 4px 14px -2px rgba(27,24,17,0.20)", "purpose": "Notification and account sheets, drop-choice popover." },
+      { "name": "overlay", "value": "0 10px 30px -6px rgba(27,24,17,0.28)", "purpose": "Dialogs and drawers above the warm scrim." }
+    ],
+    "motion": [
+      { "name": "sheet-in", "value": "160ms cubic-bezier(0.16,1,0.3,1)", "purpose": "Popover and sheet entrance: 4px drop, no bounce." },
+      { "name": "drawer-in", "value": "200ms cubic-bezier(0.16,1,0.3,1)", "purpose": "Phone navigation cabinet sliding in from the left." }
+    ],
+    "breakpoints": [
+      { "name": "sm", "value": "640px" },
+      { "name": "md", "value": "768px" },
+      { "name": "lg", "value": "1024px" },
+      { "name": "xl", "value": "1280px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The single oxblood block for the main action of a region.",
+      "html": "<button class=\"ds-btn-primary\">NEW TASK</button>",
+      "css": ".ds-btn-primary { display:inline-flex; align-items:center; justify-content:center; gap:6px; height:32px; padding:0 12px; border:1px solid #8E2A22; border-radius:2px; background:#8E2A22; color:#FFFDF6; font:500 12px/1 Archivo, system-ui, sans-serif; letter-spacing:.02em; cursor:pointer; transition:background .15s ease, border-color .15s ease; } .ds-btn-primary:hover { background:#A3362B; border-color:#A3362B; } .ds-btn-primary:focus-visible { outline:2px solid #8E2A22; outline-offset:2px; } .ds-btn-primary:disabled { opacity:.5; cursor:not-allowed; }"
+    },
+    {
+      "name": "Outline Button",
+      "kind": "button",
+      "refersTo": "button-outline",
+      "description": "Paper button with a hairline border for secondary actions.",
+      "html": "<button class=\"ds-btn-outline\">VALIDATE</button>",
+      "css": ".ds-btn-outline { display:inline-flex; align-items:center; justify-content:center; height:32px; padding:0 12px; border:1px solid #C6B896; border-radius:2px; background:transparent; color:#1B1811; font:500 12px/1 Archivo, system-ui, sans-serif; cursor:pointer; transition:background .15s ease, border-color .15s ease; } .ds-btn-outline:hover { background:#FAF6EA; border-color:#8B8067; } .ds-btn-outline:focus-visible { outline:2px solid #8E2A22; outline-offset:2px; }"
+    },
+    {
+      "name": "Destructive Button",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Stays outline vermilion until hover or focus deliberately fills it.",
+      "html": "<button class=\"ds-btn-danger\">REVOKE</button>",
+      "css": ".ds-btn-danger { display:inline-flex; align-items:center; justify-content:center; height:32px; padding:0 12px; border:1px solid #A33226; border-radius:2px; background:transparent; color:#A33226; font:500 12px/1 Archivo, system-ui, sans-serif; cursor:pointer; transition:background .15s ease, color .15s ease; } .ds-btn-danger:hover, .ds-btn-danger:focus-visible { background:#A33226; color:#FFFDF6; } .ds-btn-danger:focus-visible { outline:2px solid #A33226; outline-offset:2px; }"
+    },
+    {
+      "name": "Stamp Badge",
+      "kind": "chip",
+      "refersTo": "badge-stamp",
+      "description": "Typed state code on a pale wash; the badge is a stamp, not a pill.",
+      "html": "<span class=\"ds-stamp-badge\">IN PROGRESS</span>",
+      "css": ".ds-stamp-badge { display:inline-flex; align-items:center; white-space:nowrap; padding:2px 6px; border:1px solid #B4654F; border-radius:1px; background:#F6E7E1; color:#7C211C; font:700 10px/16px 'Courier Prime', ui-monospace, monospace; letter-spacing:.08em; text-transform:uppercase; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input",
+      "description": "Paper well with a hairline border and an oxblood focus ring.",
+      "html": "<input class=\"ds-input\" placeholder=\"Filter cards...\" />",
+      "css": ".ds-input { height:32px; width:100%; padding:0 10px; border:1px solid #C6B896; border-radius:2px; background:#FAF6EA; color:#1B1811; font:400 14px/1.4 Archivo, system-ui, sans-serif; box-shadow:inset 0 1px 2px rgba(27,24,17,.10); caret-color:#8E2A22; } .ds-input::placeholder { color:#5C5340; } .ds-input:focus { outline:none; border-color:#8E2A22; box-shadow:0 0 0 1px #8E2A22; }"
+    },
+    {
+      "name": "Catalogue Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "A record container: typed header line, hairline divider, ruled fields.",
+      "html": "<article class=\"ds-card\"><header class=\"ds-card-head\">RECORD · 042</header><div class=\"ds-card-body\"><strong>Engineering Kanban</strong><p>Primary engineering board.</p></div></article>",
+      "css": ".ds-card { border:1px solid #DDD2B8; border-radius:2px; background:#FAF6EA; color:#1B1811; box-shadow:0 1px 0 rgba(27,24,17,.06); overflow:hidden; } .ds-card-head { padding:6px 12px; border-bottom:1px solid #DDD2B8; background:rgba(241,235,221,.6); font:700 10px/1.4 'Courier Prime', ui-monospace, monospace; letter-spacing:.14em; text-transform:uppercase; color:#5C5340; } .ds-card-body { padding:12px; font:400 13px/1.5 Archivo, system-ui, sans-serif; } .ds-card-body strong { font-weight:600; font-size:14px; } .ds-card-body p { margin:2px 0 0; color:#5C5340; font-size:12px; }"
+    },
+    {
+      "name": "Nav Item Active",
+      "kind": "nav",
+      "refersTo": "nav-item-active",
+      "description": "The open drawer: paper ground, full hairline border, oxblood index square.",
+      "html": "<a class=\"ds-nav-active\" href=\"#\"><span class=\"ds-nav-mark\"></span>Engineering Kanban</a>",
+      "css": ".ds-nav-active { display:flex; align-items:center; gap:8px; padding:6px 8px; border:1px solid #DDD2B8; border-radius:2px; background:#F1EBDD; color:#1B1811; font:400 13px/20px Archivo, system-ui, sans-serif; text-decoration:none; box-shadow:0 1px 0 rgba(27,24,17,.04); } .ds-nav-mark { width:6px; height:6px; flex:none; border:1px solid #8E2A22; background:#8E2A22; }"
+    },
+    {
+      "name": "Notification Sheet",
+      "kind": "custom",
+      "refersTo": "popover",
+      "description": "Full-width sheet under the bar on phones; 320px card anchored to the bell on desktop.",
+      "html": "<div class=\"ds-sheet\"><header>SHEET HEADER</header><div class=\"ds-sheet-row\"><strong>Due tomorrow: Fix hierarchy path rewrite</strong><p>.\n  Card #2 on the Engineering Kanban board</p><time>1H AGO</time></div></div>",
+      "css": ".ds-sheet { width:100%; max-width:320px; border:1px solid #C6B896; border-radius:2px; background:#FAF6EA; box-shadow:0 4px 14px -2px rgba(27,24,17,.20); overflow:hidden; } .ds-sheet header { display:flex; justify-content:space-between; padding:8px 12px; border-bottom:1px solid #DDD2B8; font:700 10px/1.4 'Courier Prime', ui-monospace, monospace; letter-spacing:.14em; text-transform:uppercase; color:#5C5340; } .ds-sheet-row { padding:8px 12px; border-bottom:1px solid #DDD2B8; font:400 12px/1.4 Archivo, system-ui, sans-serif; } .ds-sheet-row:last-child { border-bottom:0; } .ds-sheet-row strong { font-weight:600; display:block; } .ds-sheet-row p { margin:2px 0 0; color:#5C5340; } .ds-sheet-row time { display:block; margin-top:4px; color:#6E644C; font:700 10px/1.4 'Courier Prime', ui-monospace, monospace; text-transform:uppercase; letter-spacing:.08em; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Reading Room",
+    "overview": "KanbanOS is a working card catalogue, not a dashboard with a coat of paint. The people who use it are running an organization's whole work system -- hierarchy, workflows, boards, entities, agents -- so the interface borrows the one institution built for holding many records in order: the reading room, its drawer cabinet, its typed index cards, and the rubber stamp that marks a record's state. Every surface is paper you can trust: warm, ruled, and legible at a glance.\n\nThe world enters through exactly four contributions: type, palette, density, and the stamp. It never supplies navigation or controls -- the sidebar is still a sidebar, the table is still a table, the dialog is still a dialog. A catalogue card is a container with a typed header and ruled fields; a drawer label is a section heading; a stamp is a state. Nothing is costumed as a card-catalogue mechanism it isn't.\n\nRejected: the slate-and-indigo SaaS console with glassy gradients, glowing accents, and floating rounded cards. Also rejected: any literal skeuomorphism -- no wood grain, no brass textures, no fake paper shadows.",
+    "keyCharacteristics": [
+      "Warm paper ground with near-black ink and oxblood as the single primary mark.",
+      "Archivo for interface and display; Courier Prime for every label, number, ID and timestamp.",
+      "Squared 2px corners, hairline rules, and no decorative gradients or glass.",
+      "State colours are archival inks: filed green, ochre, prussian, vermilion, violet.",
+      "One signature move: the stamp -- slightly rotated, ink-bordered, always carrying meaning."
+    ],
+    "rules": [
+      { "name": "The One Stamp Rule", "body": "Oxblood is the mark of the system, not a mood. It appears on the primary action, the active location, and the stamp -- and nowhere else twice in the same region.", "section": "colors" },
+      { "name": "The Paper Only Rule", "body": "No surface is dark for drama. If a region needs separation, it gets a hairline, a step of paper tone, or space -- never a black panel or a glow.", "section": "colors" }
+    ],
+    "dos": [
+      "Do set every label, count, ID and timestamp in Courier Prime 10px uppercase with 0.14em tracking.",
+      "Do use #8E2A22 for exactly one primary mark per region and #F1EBDD/#FAF6EA as the only page grounds.",
+      "Do keep corners at 2px and separate regions with 1px #DDD2B8 hairlines or a step of paper tone.",
+      "Do keep destructive actions as outline vermilion (#A33226) until hover or focus.",
+      "Do let tables and board columns scroll horizontally inside their own container while the page stays fixed-width.",
+      "Do give popovers on phones left: 8px; right: 8px under the 56px bar instead of an absolute width anchored to a button."
+    ],
+    "donts": [
+      "Don't reintroduce slate/indigo SaaS defaults, gradient text, glass, glow, or neon on dark.",
+      "Don't use a one-sided colour bar (left border, inset shadow strip, pseudo-element) as a selection or status mark; use a full border, tint, or leading index mark.",
+      "Don't use wood, brass, or paper textures as literal skeuomorphism; the world is type, palette, density and the stamp only.",
+      "Don't round actions into pills or nest cards inside cards.",
+      "Don't put state inks on decoration; green, ochre, prussian, vermilion and violet only mark a real state.",
+      "Don't drop a fixed-width popover (w-80 and friends) into a header without a phone-width constraint."
+    ]
+  }
+}

@@ -60,12 +60,12 @@ export function Dialog({ open, onClose, title, children, widthClassName = "max-w
         aria-labelledby={title ? titleId : undefined}
         aria-label={title ? undefined : "Dialog"}
         className={cn(
-          "relative flex w-full flex-col rounded-lg border border-slate-800 bg-slate-900 shadow-2xl",
+          "relative flex max-h-[90vh] w-full animate-sheet-in flex-col rounded border border-slate-700 bg-slate-900 shadow-2xl",
           widthClassName,
         )}
       >
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
-          <h2 id={titleId} className="text-sm font-semibold text-slate-100">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-2.5">
+          <h2 id={titleId} className="min-w-0 font-mono text-[11px] font-bold uppercase tracking-label text-slate-300">
             {title}
           </h2>
           <button
@@ -73,7 +73,7 @@ export function Dialog({ open, onClose, title, children, widthClassName = "max-w
             onClick={onClose}
             aria-label="Close dialog"
             data-dialog-close
-            className="rounded p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="rounded p-1 text-slate-500 hover:bg-slate-950 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
               <path d="M5 5l10 10M15 5L5 15" strokeLinecap="round" />
