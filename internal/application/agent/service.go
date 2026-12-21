@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
@@ -35,6 +36,13 @@ type Repository interface {
 
 	UpsertCapability(ctx context.Context, tenantID string, c *dagent.Capability) error
 	ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error)
+
+	// Presence is the heartbeat surface: last-seen, status and active work
+	// per agent identity, plus an append-only history for activity feeds.
+	UpsertPresence(ctx context.Context, p *dagent.Presence) error
+	BoardIDsForTasks(ctx context.Context, tenantID string, taskIDs []string) ([]string, error)
+	InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error
+	ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error)
 
 	CreateExecution(ctx context.Context, e *dagent.Execution) error
 	GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
@@ -247,6 +255,92 @@ func (s *Service) RegisterCapability(ctx context.Context, tenantID, key, name, d
 
 func (s *Service) ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error) {
 	return s.repo.ListCapabilities(ctx, tenantID)
+}
+
+// HeartbeatInput is an agent presence report. Every field is optional: the
+// profile status and active-task counter are used when omitted.
+type HeartbeatInput struct {
+	Status          *dagent.Status  `json:"status"`
+	ActiveTaskCount *int            `json:"active_task_count"`
+	TaskIDs         []string        `json:"task_ids"`
+	Metadata        json.RawMessage `json:"metadata"`
+}
+
+// Heartbeat records that an agent is alive: it upserts the presence row,
+// appends a presence event for the activity feed, and publishes an
+// agent.presence domain event. Agents may only heartbeat themselves.
+func (s *Service) Heartbeat(ctx context.Context, tenantID string, in HeartbeatInput) (*dagent.Presence, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	// The identity must have an agent profile: presence is an agent feature.
+	profile, err := s.repo.GetProfile(ctx, tenantID, idn.ID)
+	if err != nil {
+		return nil, err
+	}
+	status := profile.Status
+	if in.Status != nil {
+		if !in.Status.Valid() {
+			return nil, apperrors.Validation("invalid agent status %q", string(*in.Status))
+		}
+		status = *in.Status
+	}
+	if status == "" {
+		status = dagent.StatusAvailable
+	}
+	active := profile.ActiveTasks
+	if in.ActiveTaskCount != nil {
+		if *in.ActiveTaskCount < 0 {
+			return nil, apperrors.Validation("active_task_count cannot be negative")
+		}
+		active = *in.ActiveTaskCount
+	}
+	taskIDs := in.TaskIDs
+	if taskIDs == nil {
+		taskIDs = []string{}
+	}
+	now := clock.Now()
+	p := &dagent.Presence{
+		AgentID: idn.ID, TenantID: tenantID, Status: status,
+		ActiveTaskCount: active, TaskIDs: taskIDs, Metadata: in.Metadata,
+		LastSeenAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.UpsertPresence(ctx, p); err != nil {
+		return nil, err
+	}
+	boardIDs, err := s.repo.BoardIDsForTasks(ctx, tenantID, taskIDs)
+	if err != nil {
+		return nil, err
+	}
+	evt := &dagent.PresenceEvent{
+		ID: id.NewID(), TenantID: tenantID, AgentID: idn.ID, Status: status,
+		ActiveTaskCount: active, TaskIDs: taskIDs, BoardIDs: boardIDs, At: now,
+	}
+	if err := s.repo.InsertPresenceEvent(ctx, evt); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentPresence, "agent", idn.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{
+			"status": status, "active_task_count": active, "task_ids": taskIDs,
+		}))); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+// ListActivePresence lists agents seen within activeWithin (default five
+// minutes), most recently seen first.
+func (s *Service) ListActivePresence(ctx context.Context, tenantID string, activeWithin time.Duration, status *dagent.Status, page pagination.PageRequest) (pagination.Page[dagent.Presence], error) {
+	if activeWithin <= 0 {
+		activeWithin = 5 * time.Minute
+	}
+	req := page.Normalize()
+	items, total, err := s.repo.ListPresence(ctx, tenantID, clock.Now().Add(-activeWithin), status, req)
+	if err != nil {
+		return pagination.Page[dagent.Presence]{}, err
+	}
+	return pagination.NewPage(items, total, req), nil
 }
 
 // DiscoverWork returns tasks matching the agent's capabilities and

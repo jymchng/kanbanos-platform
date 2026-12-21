@@ -37,7 +37,10 @@ type Repository interface {
 	DeleteRelationship(ctx context.Context, tenantID, relID string) error
 
 	AddComment(ctx context.Context, c *dtask.Comment) error
+	GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error)
 	ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error)
+	UpdateCommentResolution(ctx context.Context, c *dtask.Comment) error
+	CountComments(ctx context.Context, tenantID, taskID string) (dtask.CommentStats, error)
 
 	AddAttachment(ctx context.Context, a *dtask.Attachment) error
 	ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error)
@@ -231,7 +234,18 @@ func nilDenied(err error) bool {
 
 // Get returns one task.
 func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
-	return s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	// The task payload carries the discussion summary so clients can show
+	// unresolved counts without a second request.
+	stats, err := s.repo.CountComments(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	t.CommentStats = &stats
+	return t, nil
 }
 
 // List returns a filtered page of tasks.
@@ -549,13 +563,22 @@ func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note strin
 
 // Comments, relationships, attachments.
 
-// AddComment appends a comment and resolves @username mentions in its body
-// to tenant identities. Explicit mention IDs are merged with the resolved
-// names; duplicates and self-mentions are dropped. The resulting mention
-// list is persisted on the comment and carried by the comment.created event
-// so the notification engine can deliver one notification per mentioned
-// identity.
-func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body string, internal bool, mentions []string) (*dtask.Comment, error) {
+// CommentInput creates a comment or a reply. ParentCommentID is optional:
+// empty keeps the flat (pre-threading) shape.
+type CommentInput struct {
+	Body            string   `json:"body"`
+	Internal        bool     `json:"internal"`
+	Mentions        []string `json:"mentions"`
+	ParentCommentID string   `json:"parent_comment_id"`
+}
+
+// AddComment appends a comment or reply and resolves @username mentions in
+// its body to tenant identities. Explicit mention IDs are merged with the
+// resolved names; duplicates and self-mentions are dropped. The resulting
+// mention list is persisted on the comment and carried by the
+// comment.created event so the notification engine can deliver one
+// notification per mentioned identity.
+func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, in CommentInput) (*dtask.Comment, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
@@ -567,42 +590,165 @@ func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, body 
 	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
 		return nil, err
 	}
-	if len(body) == 0 || len(body) > 10000 {
+	if len(in.Body) == 0 || len(in.Body) > 10000 {
 		return nil, apperrors.Validation("comment body must be 1-10000 characters")
 	}
 	resolved := []string(nil)
-	if usernames := dtask.ParseMentions(body); len(usernames) > 0 && s.mentions != nil {
+	if usernames := dtask.ParseMentions(in.Body); len(usernames) > 0 && s.mentions != nil {
 		ids, err := s.mentions.ResolveUsernames(ctx, tenantID, usernames)
 		if err != nil {
 			return nil, err
 		}
 		resolved = ids
 	}
-	mentions = dtask.MergeMentions(mentions, resolved, idn.ID)
+	in.Mentions = dtask.MergeMentions(in.Mentions, resolved, idn.ID)
+	var parentID *string
+	if in.ParentCommentID != "" {
+		// Replies must point at a comment on the same task.
+		if _, err := s.repo.GetComment(ctx, tenantID, taskID, in.ParentCommentID); err != nil {
+			return nil, err
+		}
+		pid := in.ParentCommentID
+		parentID = &pid
+	}
+	now := clock.Now()
 	c := &dtask.Comment{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
 		TaskID:     taskID,
+		ParentID:   parentID,
 		AuthorID:   idn.ID,
 		AuthorType: string(idn.Type),
-		Body:       body,
-		Internal:   internal,
-		Mentions:   mentions,
-		CreatedAt:  clock.Now(),
-		UpdatedAt:  clock.Now(),
+		Body:       in.Body,
+		Internal:   in.Internal,
+		Mentions:   in.Mentions,
+		CreatedAt:  now,
+		UpdatedAt:  now,
 	}
 	if err := s.repo.AddComment(ctx, c); err != nil {
 		return nil, err
 	}
 	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "mentions": mentions, "body": c.Body}))); err != nil {
+		string(idn.Type), idn.ID, mustJSON(map[string]any{
+			"comment_id": c.ID, "parent_comment_id": in.ParentCommentID,
+			"mentions": c.Mentions, "body": c.Body,
+		}))); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
+// ResolveComment marks a comment resolved, recording who and when. It is
+// idempotent: resolving an already-resolved comment refreshes the note.
+func (s *Service) ResolveComment(ctx context.Context, tenantID, taskID, commentID, note string) (*dtask.Comment, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetComment(ctx, tenantID, taskID, commentID)
+	if err != nil {
+		return nil, err
+	}
+	now := clock.Now()
+	c.ResolvedAt = &now
+	c.ResolvedBy = idn.ID
+	c.ResolutionNote = note
+	c.UpdatedAt = now
+	if err := s.repo.UpdateCommentResolution(ctx, c); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentResolved, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "note": note}))); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// UnresolveComment reopens a resolved comment.
+func (s *Service) UnresolveComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	c, err := s.repo.GetComment(ctx, tenantID, taskID, commentID)
+	if err != nil {
+		return nil, err
+	}
+	c.ResolvedAt = nil
+	c.ResolvedBy = ""
+	c.ResolutionNote = ""
+	c.UpdatedAt = clock.Now()
+	if err := s.repo.UpdateCommentResolution(ctx, c); err != nil {
+		return nil, err
+	}
+	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentUnresolved, "task", taskID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID}))); err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// ListComments returns the discussion as threads: top-level comments in
+// chronological order with replies nested under their parents. Comments
+// without a parent are unchanged from the flat listing.
 func (s *Service) ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error) {
-	return s.repo.ListComments(ctx, tenantID, taskID)
+	flat, err := s.repo.ListComments(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	return ThreadComments(flat), nil
+}
+
+// ThreadComments nests replies under their parents, preserving chronological
+// order at every level. Orphaned replies (parent missing) are promoted to
+// top-level entries so no content is lost. It is pure and safe for any depth.
+func ThreadComments(flat []dtask.Comment) []dtask.Comment {
+	byID := make(map[string]dtask.Comment, len(flat))
+	children := make(map[string][]string, len(flat))
+	for _, c := range flat {
+		c.Replies = nil
+		c.ReplyCount = 0
+		byID[c.ID] = c
+	}
+	var roots []string
+	for _, c := range flat {
+		if c.ParentID != nil {
+			if _, ok := byID[*c.ParentID]; ok {
+				children[*c.ParentID] = append(children[*c.ParentID], c.ID)
+				continue
+			}
+		}
+		roots = append(roots, c.ID)
+	}
+	var build func(string) dtask.Comment
+	build = func(id string) dtask.Comment {
+		c := byID[id]
+		kids := children[id]
+		c.ReplyCount = len(kids)
+		for _, kid := range kids {
+			c.Replies = append(c.Replies, build(kid))
+		}
+		return c
+	}
+	out := make([]dtask.Comment, 0, len(roots))
+	for _, id := range roots {
+		out = append(out, build(id))
+	}
+	return out
 }
 
 type CreateRelationshipInput struct {
