@@ -375,6 +375,45 @@ func (s *Server) handleArchiveTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"archived": true})
 }
 
+func (s *Server) handleCancelTask(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.CancelInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	task, err := s.tasks.Cancel(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Record(r.Context(), auditEventWithAfter(tenantID, "cancel", "task", task.ID, map[string]any{
+		"reason": task.CancelReason, "state_key": task.StateKey, "archived": task.ArchivedAt != nil,
+	}))
+	writeJSON(w, http.StatusOK, task)
+}
+
+func (s *Server) handleRestoreTask(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	task, err := s.tasks.Restore(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Record(r.Context(), auditEventWithAfter(tenantID, "restore", "task", task.ID, map[string]any{
+		"state_key": task.StateKey, "cancelled": task.IsCancelled(),
+	}))
+	writeJSON(w, http.StatusOK, task)
+}
+
 func (s *Server) handleTaskTransition(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {

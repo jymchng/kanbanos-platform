@@ -256,6 +256,10 @@ export interface Task {
   created_at: string;
   updated_at: string;
   archived_at?: string | null;
+  cancelled_at?: string | null;
+  cancelled_by?: string;
+  cancel_reason?: string;
+  cancelled_from_state?: string;
 }
 
 export interface Column {
@@ -283,6 +287,8 @@ export interface Card {
   fields?: Record<string, unknown>;
   position?: number;
   version: number;
+  cancelled_at?: string | null;
+  cancel_reason?: string;
 }
 
 export interface BoardDefinition {
@@ -775,6 +781,22 @@ export async function transitionTask(taskId: string, transitionKey: string, note
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
     body: { transition_key: transitionKey, note: note ?? "" },
+  });
+}
+
+/** Cancel a card with a mandatory reason (3-2000 characters). */
+export async function cancelTask(taskId: string, reason: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/cancel`, {
+    method: "POST",
+    body: { reason },
+  });
+}
+
+/** Undo a cancellation (or unarchive a plainly archived card). */
+export async function restoreTask(taskId: string): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/restore`, {
+    method: "POST",
+    body: {},
   });
 }
 
