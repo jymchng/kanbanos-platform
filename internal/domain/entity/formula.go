@@ -184,7 +184,7 @@ func ValidateAttributeFormulas(attrs []AttributeDefinition) (map[string][]string
 // read-only: any caller-supplied value for them is replaced by the computed
 // value.
 func EvaluateFormulas(schema []AttributeDefinition, attributes map[string]any) (map[string]any, error) {
-	out := make(map[string]any, len(attributes)+len(schema))
+	out := make(map[string]any, len(attributes))
 	for k, v := range attributes {
 		out[k] = v
 	}
