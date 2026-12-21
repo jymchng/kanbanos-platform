@@ -84,11 +84,18 @@ below `sm`).
 - [ ] Both routes stay usable at 375px width (rows wrap, actions remain
       tappable).
 
-## API gaps recorded while building this
+## API notes (updated after the backend merge)
 
-- `POST /tasks/{id}/comments` accepts `body`, `internal`, `mentions` but not
-  `parent_id`; replies are quoted comments until the API accepts a parent.
-- No comment-resolve endpoint; resolution is client-side per browser.
-- No bulk mark-read endpoint; the client fans out over unread notifications.
-- No review or handoff endpoints in the current API; the drawer hides those
-  sections when they 404.
+The backend has since shipped the endpoints this UI was waiting on. The UI
+wiring is not all updated yet:
+
+- `POST /tasks/{id}/comments` now accepts `parent_comment_id`; the drawer
+  still posts replies as quoted comments.
+- `POST /tasks/{id}/comments/{commentId}/resolve|unresolve` exists;
+  resolution in the drawer is still cached per browser in localStorage.
+- `POST /inbox/read-all` exists; the notification center still fans out over
+  unread items via `/notifications/{id}/read` and reports partial failures.
+- `GET /tasks/{id}/reviews` and `/tasks/{id}/handoffs` exist; the drawer
+  renders those sections when they return data and hides them on 404.
+- The notification center reads `/notifications`; the recipient-scoped
+  `/inbox` API (filters, counts) is available for a future rewiring.

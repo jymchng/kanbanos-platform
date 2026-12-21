@@ -60,6 +60,12 @@ Start/DueDate, Estimate/ActualMinutes, Attributes(jsonb), Tags[], Version,
 ArchivedAt}`. Invariants: `version` increments on every write; transitions
 validated against the workflow; per-workspace `number` from
 `workspace_sequences`; claims are atomic conditional updates.
+`Comment{Body, Internal, Mentions[], ParentCommentID, ResolvedAt,
+ResolvedBy, ResolutionNote}` threads under a parent (flat comments stay
+valid); `ReviewRequest{RequestedBy, ReviewerID, Status, Verdict, Summary}`
+and `Handoff{FromIdentityID, FromRole, ToIdentityID, ToRole, Summary,
+Decisions[], ArtifactLinks[], OpenQuestions[], TaskState}` are operational
+records attached to a task.
 
 ### Board (`domain/board`)
 `BoardDefinition{Key, TypeKey, WorkflowKey, TaskTypes[], OwnerNodeID,
@@ -67,7 +73,8 @@ Columns[{Key, Label, StateKeys[], Position, WipLimit, ...}], Swimlanes{Mode,
 FieldKey}, Filters, Wip{BoardLevel, Behavior, Notify}, DefaultView,
 AllowedViews[], CardFields[]}`. Invariants: columns reference workflow state
 keys but the board is not coupled to a specific workflow version; snapshot
-computes `wip_usage` and `over_limit` per column.
+computes `wip_usage` and `over_limit` per column; the board activity feed
+merges task events, comments, transitions and presence entries.
 
 ### Entity (`domain/entity`)
 `EntityType{Key, IsHierarchyBound, BoundNodeTypes[], Attributes[AttributeDef]}`;
@@ -89,19 +96,22 @@ from the fixed action vocabulary.
 Endpoint, Status, MaxConcurrentTasks, MaxConcurrentExecutions,
 MaxActiveDelegations, ActiveTasks}`; `Execution{TaskID, ParentID, Status,
 InputRefs[], OutputRefs[], Error, TokenUsage, CostInfo, Logs[], StartedAt,
-FinishedAt}`; delegation records with audit. Invariants: an agent claims at
-most `MaxConcurrentTasks`; claims are atomic; executions are immutable once
-completed/failed except for progress logs.
+FinishedAt}`; `Presence{Status, ActiveTaskCount, TaskIDs, LastSeenAt}`
+heartbeats (self-only) that also feed the board activity feed; delegation
+records with audit. Invariants: an agent claims at most `MaxConcurrentTasks`;
+claims are atomic; executions are immutable once completed/failed except for
+progress logs.
 
 ### Event / Audit (`domain/event`, `domain/audit`)
 `Event{Type, TenantID, AggregateType, AggregateID, Seq, ActorType, ActorID,
-Payload, CreatedAt}` -- vocabulary is a fixed constant list (task.created,
-task.updated, task.assigned, task.claimed, task.started, task.completed,
-task.transitioned, task.archived, board.*, hierarchy.node.*, entity.*,
-comment.created, attachment.created, configuration.published,
-agent.execution.*, automation.executed). `AuditEvent{ActorType(human|agent|
-service_account|system), Action, ResourceType, ResourceID, Before, After,
-CorrelationID, Source(rest|mcp|websocket|worker), IP}`.
+Payload, CreatedAt}` -- vocabulary is a fixed constant list in
+`domain/event/models.go` (task.*, board.*, hierarchy.node.*, entity.*,
+comment.created/resolved/unresolved, approval.requested,
+task.review.requested/verdict, task.handoff.created, agent.presence,
+agent.execution.*, attachment.created, configuration.published,
+automation.executed, notification.created). `AuditEvent{ActorType(human|
+agent|service_account|system), Action, ResourceType, ResourceID, Before,
+After, CorrelationID, Source(rest|mcp|websocket|worker), IP}`.
 
 ## Cross-cutting invariants
 
