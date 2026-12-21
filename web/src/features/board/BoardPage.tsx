@@ -1,4 +1,4 @@
-import { DragEvent, Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,12 +19,11 @@ import {
 import { DomainEvent, wsClient } from "@/lib/ws";
 import { useEvent } from "@/lib/useEvent";
 import { useTerminology } from "@/lib/terminology";
+import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { Button } from "@/components/ui/Button";
-import { Drawer } from "@/components/ui/Drawer";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Skeleton, SkeletonText } from "@/components/ui/Skeleton";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
@@ -53,35 +52,7 @@ import { CalendarView } from "@/features/calendar/CalendarView";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
-// The task drawer is only needed once a card is opened, so its code (and the
-// activity timeline it pulls in) lives in a separate chunk.
-const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
-
 const snapshotKey = (boardId: string) => ["board-snapshot", boardId];
-
-const noop = () => {};
-
-function DrawerLoading() {
-  return (
-    <Drawer open onClose={noop} title="Task">
-      <div className="space-y-4">
-        <Skeleton className="h-5 w-1/2" />
-        <SkeletonText lines={2} />
-        <Skeleton className="h-24 w-full" />
-        <SkeletonText lines={4} />
-      </div>
-    </Drawer>
-  );
-}
-
-function TaskDrawerLazy({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
-  if (!taskId) return null;
-  return (
-    <Suspense fallback={<DrawerLoading />}>
-      <TaskDrawer taskId={taskId} onClose={onClose} />
-    </Suspense>
-  );
-}
 
 /**
  * Moves a card to `toState` in a snapshot copy, keeping WIP counters coherent.
@@ -168,6 +139,12 @@ async function copyText(text: string): Promise<boolean> {
 interface RescheduleInput {
   card: CardData;
   dueDate: string | null;
+}
+
+/** The drawer, and the lazily imported timeline inside it, mount only on demand. */
+function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
+  if (!taskId) return null;
+  return <TaskDrawer taskId={taskId} onClose={onClose} />;
 }
 
 export default function BoardPage() {
@@ -878,7 +855,7 @@ export default function BoardPage() {
         }}
       />
 
-      <TaskDrawerLazy taskId={drawerTaskId} onClose={handleCloseDrawer} />
+      <TaskDrawerMount taskId={drawerTaskId} onClose={handleCloseDrawer} />
       <CreateTaskDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
