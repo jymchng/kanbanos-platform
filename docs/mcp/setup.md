@@ -110,8 +110,11 @@ MCP_HTTP_ENABLED=true MCP_HTTP_ADDR=:8081 AUTH_SECRET=... ./bin/kanbanos-server
 
 Endpoint: `POST /mcp`, header `Authorization: Bearer <jwt>`,
 `Content-Type: application/json`. Single requests or JSON-RPC batch arrays
-are accepted; responses are plain JSON (no SSE). `DELETE /mcp` closes a
-session; `GET /mcp` is not supported (405 with guidance).
+are accepted; responses are plain JSON. `initialize` returns an
+`Mcp-Session-Id` response header; send it back on later requests.
+`GET /mcp` with `Accept: text/event-stream` and `Mcp-Session-Id` opens the
+server-notification stream (list-changed, progress, logging); `DELETE /mcp`
+closes the session.
 
 ### initialize example
 
@@ -124,9 +127,10 @@ curl -s -X POST http://localhost:8081/mcp \
 ```json
 {"jsonrpc":"2.0","id":1,"result":{
   "protocolVersion":"2024-11-05",
-  "capabilities":{"tools":{"listChanged":false},
-                  "resources":{"subscribe":false,"listChanged":false},
-                  "prompts":{"listChanged":false}},
+  "capabilities":{"tools":{"listChanged":true},
+                  "resources":{"subscribe":false,"listChanged":true},
+                  "prompts":{"listChanged":true},
+                  "logging":{}},
   "serverInfo":{"name":"kanbanos","version":"1.0.0"},
   "sessionId":"<generated>",
   "instructions":"KanbanOS is a configurable work orchestration platform. Agents discover identity, hierarchy, boards, and tasks via tools; all results respect the caller's authorization scope."}}
