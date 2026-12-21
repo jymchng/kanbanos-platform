@@ -131,9 +131,9 @@ func main() {
 	}
 
 	// Services (explicit constructor injection).
-	tenantSvc := apptenant.NewService(tenantRepo)
-	identitySvc := appidentity.NewService(identityRepo)
 	policySvc := apppolicy.NewService(policyRepo)
+	tenantSvc := apptenant.NewService(tenantRepo, policySvc)
+	identitySvc := appidentity.NewService(identityRepo, policySvc)
 	configSvc := appconfig.NewService(configRepo)
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)

@@ -44,6 +44,15 @@ func IdentityFrom(ctx context.Context) (IdentityContext, bool) {
 	return idn, ok
 }
 
+// IsSystem reports whether ctx belongs to the platform itself: a background
+// job, or a call made before authentication such as login. Authorization
+// treats such callers as trusted, so every authenticated route must install
+// an identity first.
+func IsSystem(ctx context.Context) bool {
+	idn, ok := IdentityFrom(ctx)
+	return !ok || idn.Type == ActorSystem
+}
+
 func WithWorkspaceID(parent context.Context, workspaceID string) context.Context {
 	return context.WithValue(parent, keyWorkspace, workspaceID)
 }

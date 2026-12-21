@@ -57,12 +57,23 @@ func DenyError(dec dpolicy.Decision) error {
 	return apperrors.Forbidden("forbidden: %s", dec.Reason)
 }
 
+// RequireTenant authorizes action on a tenant-level resource and returns a
+// Forbidden error on denial. It is the guard for tenant administration: only
+// tenant-scoped memberships count, a role held on a workspace, node or board
+// does not.
+func RequireTenant(ctx context.Context, e Enforcer, action, resourceType, tenantID string) error {
+	return DenyError(e.Authorize(ctx, action, resourceType, dpolicy.Resource{Type: resourceType, TenantID: tenantID}))
+}
+
 // ScopeInfo summarizes which resources an identity can reach.
 type ScopeInfo struct {
 	AllNodes     bool
 	NodeIDs      map[string]bool
 	WorkspaceIDs map[string]bool
 	RoleKeys     []string
+	// TenantRoleKeys is the subset of RoleKeys held through tenant-scoped
+	// memberships; only these count for tenant-level resources.
+	TenantRoleKeys []string
 }
 
 // ScopeFor resolves the access scope of the authenticated identity.
@@ -85,6 +96,7 @@ func (s *Service) scopeForIdentity(ctx context.Context, tenantID, identityID str
 		switch m.ResourceType {
 		case "tenant", "":
 			info.AllNodes = true
+			info.TenantRoleKeys = append(info.TenantRoleKeys, m.RoleKeys...)
 		case "workspace":
 			if m.ResourceID != "" {
 				info.WorkspaceIDs[m.ResourceID] = true
@@ -130,10 +142,19 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 		return dpolicy.Decision{Allowed: false, Reason: "resource is outside the caller's membership scope"}
 	}
 
+	roleKeys := scope.RoleKeys
+	if tenantLevel(res) {
+		roleKeys = scope.TenantRoleKeys
+	}
+
 	matched := []string{}
 
 	// 2. Deny rules take precedence (PRD 17.1).
-	rules, _ := s.repo.ListRules(ctx, res.TenantID)
+	// Rules that cannot be read may contain a deny, so the request is denied.
+	rules, err := s.repo.ListRules(ctx, res.TenantID)
+	if err != nil {
+		return dpolicy.Decision{Allowed: false, Reason: "failed to load policy rules"}
+	}
 	for _, r := range rules {
 		if r.Effect != "deny" || !ruleApplies(r, action, resourceType) {
 			continue
@@ -144,7 +165,10 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 	}
 
 	// 3. RBAC: role permission sets resolved from memberships.
-	roles, _ := s.repo.RolesByKeys(ctx, res.TenantID, scope.RoleKeys)
+	roles, err := s.repo.RolesByKeys(ctx, res.TenantID, roleKeys)
+	if err != nil {
+		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve roles"}
+	}
 	for _, role := range roles {
 		if hasPermission(role.Permissions, action) {
 			matched = append(matched, "role:"+role.Key)
@@ -170,9 +194,60 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 	}
 }
 
+// AuthorizeRoleGrant checks that the caller may hand out roleKeys: every key
+// must exist in the tenant, and every permission it carries must be one the
+// caller holds through a tenant-scoped membership. It complements, and does
+// not replace, the manage_permissions check on the membership itself.
+func (s *Service) AuthorizeRoleGrant(ctx context.Context, tenantID string, roleKeys []string) error {
+	granted, err := s.repo.RolesByKeys(ctx, tenantID, roleKeys)
+	if err != nil {
+		return err
+	}
+	known := map[string]bool{}
+	for _, role := range granted {
+		known[role.Key] = true
+	}
+	for _, key := range roleKeys {
+		if !known[key] {
+			return apperrors.Validation("unknown role key %q", key)
+		}
+	}
+	if appctx.IsSystem(ctx) {
+		return nil
+	}
+	scope, err := s.ScopeFor(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	held, err := s.repo.RolesByKeys(ctx, tenantID, scope.TenantRoleKeys)
+	if err != nil {
+		return err
+	}
+	var own []string
+	for _, role := range held {
+		own = append(own, role.Permissions...)
+	}
+	for _, role := range granted {
+		for _, perm := range role.Permissions {
+			if !hasPermission(own, perm) {
+				return apperrors.Forbidden("forbidden: role %q carries permission %q, which you do not hold tenant-wide", role.Key, perm)
+			}
+		}
+	}
+	return nil
+}
+
+// tenantLevel reports whether only tenant-scoped memberships count for res.
+func tenantLevel(res dpolicy.Resource) bool {
+	return res.NodeID == nil && res.BoardID == nil && !res.AnyMembership
+}
+
 func (s *Service) inScope(ctx context.Context, res dpolicy.Resource, scope ScopeInfo) bool {
+	if tenantLevel(res) {
+		return scope.AllNodes
+	}
 	if res.NodeID == nil && res.BoardID == nil {
-		// Tenant-level resource: any tenant membership suffices.
+		// AnyMembership resource: a membership of any scope suffices.
 		return scope.AllNodes || len(scope.WorkspaceIDs) > 0 || len(scope.NodeIDs) > 0
 	}
 	for nodeID := range scope.NodeIDs {

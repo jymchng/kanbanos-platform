@@ -40,6 +40,13 @@ A membership binds identity + scope + roles:
   [hierarchy engine](../architecture/hierarchy-engine.md)).
 - `resource_type=board` -- roles apply to one board.
 
+A resource that names no node and no board is **tenant-level**: only
+`resource_type=tenant` memberships count for it, both for scope and for the
+roles considered. `tenant_admin` held on a project node does not administer the
+tenant. Resources that are not tenant administration but name no node or board
+(board definitions, unplaced tasks, the caller's own event subscriptions) set
+`AnyMembership` on `policy.Resource` and stay reachable from any membership.
+
 Example from seed: atlas has a tenant-scope `agent_worker` membership plus a
 project-node membership with `["agent_worker","agent_coordinator"]` --
 coordination rights only inside that project subtree.
@@ -47,6 +54,46 @@ coordination rights only inside that project subtree.
 Inheritance across nested scopes is modeled with four modes
 (`inherit | extend | restrict | override`); deny rules always win over
 inherited allows.
+
+## Tenant administration
+
+Identities, credentials, memberships, tenants and workspaces are tenant-level
+resources. The permission must come from a tenant-scoped membership.
+
+| Endpoint | Requires | Self-service / notes |
+|----------|----------|----------------------|
+| `GET /me` | authentication | own identity and memberships |
+| `GET /identities` | authentication | directory, used by assignee pickers |
+| `GET /identities/{id}` | authentication | `memberships` is only included for yourself or with `manage_permissions` |
+| `POST /identities` | `manage_permissions` | |
+| `PUT /identities/{id}` | `manage_permissions` | own display name, email, description and metadata |
+| `POST /identities/{id}/credentials` | `manage_permissions` | |
+| `GET /identities/{id}/credentials` | `manage_permissions` | own credentials |
+| `DELETE /credentials/{id}` | `manage_permissions` | own credentials |
+| `GET /memberships` | `manage_permissions` | own, with `?identity_id=<self>` |
+| `POST /memberships` | `manage_permissions` | never above yourself, see below |
+| `DELETE /memberships/{id}` | `manage_permissions` | |
+| `POST /agents` | `configure` and `manage_permissions` | creates an identity and a credential |
+| `GET /tenants`, `GET /tenants/{id}` | authentication | own tenant only; any other is `404` |
+| `PUT /tenants/{id}` | `configure` | own tenant only; any other is `404` |
+| `POST /tenants` | system actor | always `403` through REST |
+| `GET /workspaces`, `GET /workspaces/{id}` | authentication | own tenant only |
+| `POST /workspaces` | `configure` | |
+
+**No granting above yourself.** A membership can only carry roles whose
+permissions are all held by the caller through its own tenant-scoped
+memberships, whatever the scope of the new membership. Unknown role keys are a
+validation error. The identity service applies this, so grants made through the
+agent service follow the same rule.
+
+**Pattern for services.** Take the `Enforcer` in the constructor and call
+`policy.RequireTenant(ctx, enforcer, action, resourceType, tenantID)` before
+reading or writing anything; it returns the `Forbidden` error to pass on.
+
+**System actor.** A context without an identity is the platform itself (worker,
+login before authentication) and is always allowed. Every authenticated
+transport must therefore install the identity first: REST does so behind
+`requireAuth`, MCP HTTP and stdio through `AuthContext`.
 
 ## ABAC conditions
 
@@ -74,7 +121,8 @@ For `require(ctx, action, resource)` in a service:
 3. Evaluate ABAC rules by priority: first matching **deny** stops evaluation
    (denied); matching allows accumulate into `matched_rules`.
 4. Fall back to RBAC: any scope-valid role containing `action` grants.
-5. Wrap up as `Decision{allowed, reason, matched_rules}`.
+5. If the rules or the roles cannot be loaded, the request is denied.
+6. Wrap up as `Decision{allowed, reason, matched_rules}`.
 
 Services convert `allowed=false` into `apperrors.Forbidden(reason)`; REST
 maps it to HTTP 403 with the reason and matched rules in `details`

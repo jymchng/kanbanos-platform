@@ -135,7 +135,9 @@ type RegisterResult struct {
 }
 
 // RegisterAgent creates an agent identity, profile, and agent token
-// credential. The token is returned exactly once and only its hash is
+// credential. Besides configure on agents, the caller needs
+// manage_permissions: the identity service checks it when it creates the
+// identity and the credential. The token is returned exactly once and only its hash is
 // stored (PRD 29.2). Memberships are granted separately so an agent can be
 // scoped to a single project without organization-wide access (PRD 16.2).
 func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in RegisterInput, tokenIssuer func(identityID string) (string, error)) (*RegisterResult, error) {
@@ -196,7 +198,8 @@ func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in Registe
 	return &RegisterResult{Profile: *p, Token: token}, nil
 }
 
-// GrantMembership scopes an agent (or human) to a resource.
+// GrantMembership scopes an agent (or human) to a resource. The identity
+// service authorizes it, including the rule against granting above yourself.
 func (s *Service) GrantMembership(ctx context.Context, tenantID string, in appidentity.GrantMembershipInput) (*didentity.Membership, error) {
 	return s.identities.GrantMembership(ctx, tenantID, in)
 }
@@ -606,7 +609,7 @@ type DelegationInput struct {
 }
 
 func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationInput) (*dagent.Delegation, error) {
-	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionDelegate, "task", dpolicy.Resource{Type: "task", ID: in.TaskID, TenantID: tenantID}); !dec.Allowed {
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionDelegate, "task", dpolicy.Resource{Type: "task", ID: in.TaskID, TenantID: tenantID, AnyMembership: true}); !dec.Allowed {
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
 	delegate, err := s.repo.GetProfile(ctx, tenantID, in.DelegateAgentID)
@@ -682,7 +685,7 @@ func (s *Service) CreateHandoff(ctx context.Context, tenantID, taskID string, in
 	if err != nil {
 		return nil, err
 	}
-	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionComment, "task", dpolicy.Resource{Type: "task", ID: taskID, TenantID: tenantID}); !dec.Allowed {
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionComment, "task", dpolicy.Resource{Type: "task", ID: taskID, TenantID: tenantID, AnyMembership: true}); !dec.Allowed {
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
 	summary := strings.TrimSpace(in.Summary)
