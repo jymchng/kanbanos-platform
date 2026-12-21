@@ -1,24 +1,29 @@
 # Testing Strategy
 
-Honest status first: at v1.0.0 the repository contains **no committed
-`*_test.go` files and no filled test directories** -- `make test` currently
-passes trivially with zero tests. The platform was verified by a live
-end-to-end smoke test against PostgreSQL (auth, boards, guarded workflow
-transitions, optimistic concurrency, agent claim/execution lifecycle,
-delegation, MCP over stdio and Streamable HTTP, audit trails). This document
-describes the strategy and the tests being added under `internal/...` and
-`tests/`.
+Honest status: the suite is real but uneven. There are 232 top-level Go test
+functions in 34 `*_test.go` files across 23 package directories -- unit and
+application tests beside the code, plus MCP protocol and stdio end-to-end
+tests under `tests/integration/`. The web app has a Vitest runner with four
+component/performance tests (`npm test` in `web/`), which CI does not run yet.
+CI runs `gofmt`, `go vet`, `go build`,
+`go test ./...`, applies migrations against PostgreSQL 16, runs the
+integration test with `KANBANOS_INTEGRATION=1`, and builds the web app. The
+web app has no automated component tests (manual checklists live in
+`web/docs/`), and PRD acceptance scenarios A-H remain manual. What each
+package test covers is tabulated in [tests/README.md](../../tests/README.md).
 
 ## Layers
 
 | Layer | Location | Scope | Status |
 |-------|----------|-------|--------|
-| Unit | `internal/domain/**`, `internal/application/**` (`*_test.go` beside the code) | pure logic: guard evaluation, merge rules, path math, condition trees, pagination | planned, being added |
+| Unit | `internal/domain/**`, `internal/application/**`, `internal/shared/**` (`*_test.go` beside the code) | pure logic: guard evaluation, merge rules, path math, condition trees, pagination, mentions, threads, reviews, handoffs, presence | implemented |
 | Integration | `internal/infrastructure/postgres`, `internal/application` with a real test database | repositories, TxRunner, outbox consume/publish, atomic claims, SKIP LOCKED concurrency | planned |
-| MCP protocol | `internal/transport/mcp` | JSON-RPC lifecycle: initialize, tools/list, tools/call, resources, prompts, auth, batch requests, audit records | planned |
+| MCP protocol | `tests/integration/mcp_protocol_test.go` | JSON-RPC lifecycle: initialize, tools/list, tools/call, resources, prompts, auth, batch requests, audit records | implemented (in-memory fakes) |
+| MCP stdio E2E | `tests/integration/mcp_stdio_test.go` | real binary against seeded Postgres, guarded by `KANBANOS_INTEGRATION=1` | implemented (opt-in) |
 | HTTP | `internal/transport/http` | routing, envelope/error mapping, middleware auth + revocation | planned |
-| E2E scenarios | `tests/e2e` | the PRD acceptance scenarios A-H (below) against a seeded stack | placeholders exist; planned |
-| Performance | `tests/performance` | benchmarks: claim races, outbox throughput, subtree moves | placeholder |
+| Web (Vitest) | `web/src/**/__tests__` | board card rendering, drag-and-drop, virtualized columns, render performance | implemented; `npm test` (not yet a CI gate) |
+| E2E scenarios | `tests/e2e` | the PRD acceptance scenarios A-H (below) against a seeded stack | not created; planned |
+| Performance | `tests/performance` | benchmarks: claim races, outbox throughput, subtree moves | not created; planned |
 
 Principles:
 
@@ -39,8 +44,10 @@ make vet           # static analysis gate
 make lint          # golangci-lint (config in .golangci.yml)
 ```
 
-When integration tests land, they will require `DATABASE_URL` pointing at a
-test database (documented here once added). E2E scenarios will run against
+The integration test under `tests/integration/` is opt-in: set
+`KANBANOS_INTEGRATION=1` and point it at a seeded PostgreSQL (CI applies
+migrations first). Without it the stdio test skips, so `go test ./...` needs
+no database. E2E scenarios will run against
 `docker compose up postgres migrate server worker` + seeded data.
 
 ## E2E acceptance scenarios A-H (from the PRD)
@@ -78,10 +85,15 @@ verification run described in
 [docs/COVERAGE.md](../COVERAGE.md) section 36. Automated regression suites
 are the remaining work; the design above is the contract for them.
 
-## CI gates (target)
+## CI gates (current)
 
 1. `gofmt -l .` empty.
 2. `go vet ./...` clean.
-3. `go test -race ./...` green.
-4. E2E scenarios green against a seeded compose stack.
-5. golangci-lint (config present) -- advisory until enabled.
+3. `go build ./...` and `go test ./...` green.
+4. Migrations applied to PostgreSQL 16, then `KANBANOS_INTEGRATION=1 go test
+   ./tests/integration/...`.
+5. `cd web && npm ci && npm run typecheck && npm run build` (the `Web build`
+   job). `npm test` (Vitest) exists but is not wired into CI yet.
+6. golangci-lint runs advisory (`continue-on-error` in `.github/workflows/ci.yml`).
+
+E2E scenarios A-H and performance benchmarks are still to be added.

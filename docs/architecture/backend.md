@@ -102,9 +102,9 @@ it today:
 - Repository SQL mirrors domain structs 1:1 with explicit column lists --
   a [sqlc](https://sqlc.dev) setup can be introduced per-package later
   (see [docs/development/code-generation.md](../development/code-generation.md)).
-- Request/response payloads are plain maps/structs with JSON tags; an
-  OpenAPI spec under `api/openapi/` can be derived from the route table in
-  `transport/http/server.go`.
+- Request/response payloads are plain maps/structs with JSON tags; the
+  hand-written OpenAPI 3.0 spec lives at `api/openapi/openapi.yaml` and can
+  be regenerated from the route table in `transport/http/server.go`.
 - Dependency minimality is a constraint, not an accident: it keeps builds
   hermetic, reviewable, and makes generation an option rather than a
   necessity.

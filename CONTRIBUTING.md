@@ -207,7 +207,7 @@ Rules:
   verified baseline. Add a new numbered pair instead.
 - The demo data is migration `000002`, so on a fresh database a plain `up`
   loads both the schema and the demo tenants.
-- **Current caveat:** the Makefile, README and compose file pass `-seed up`,
+- **Current caveat:** the Makefile and compose file pass `-seed up`,
   but the current runner defines no `-seed` flag; it exits with
   `flag provided but not defined: -seed`. Use `up` (which already includes
   `000002`), or re-run `migrations/000002_seed_demo.up.sql` directly if you
