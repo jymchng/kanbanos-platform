@@ -74,8 +74,9 @@ Error semantics for `transition_task`:
 | `claim_task` | `task_id`, `expected_version` | Atomically claim an unassigned task for the authenticated agent + start an execution record. Lost race -> `concurrency_conflict`. Capability/concurrency-limit violations -> `forbidden`. |
 | `release_task` | `task_id`, `expected_version` | Release a claimed task back to the pool. |
 | `complete_task` | `task_id`, `note?` | Move the task to its terminal state via the full guard-checked flow (`invalid_transition` possible). |
-| `add_task_comment` | `task_id`, `body` (required), `internal?` | Add a comment; mentions notify identities. |
-| `list_task_comments` | `task_id` | Chronological comments. |
+| `add_task_comment` | `task_id`, `body` (required), `internal?`, `parent_comment_id?` | Add a comment or reply; `@username` mentions are resolved to tenant identities and notify them (self-mentions are skipped). |
+| `list_task_comments` | `task_id` | Threaded comments, replies nested under parents. |
+| `resolve_task_comment` | `task_id`, `comment_id`, `resolved?`, `note?` | Resolve (default) or reopen a comment; records who and when. |
 | `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references`. |
 | `list_task_relationships` | `task_id` | Relationships in both directions. |
 

@@ -467,21 +467,55 @@ func (s *Server) handleAddComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	var in struct {
-		Body     string   `json:"body"`
-		Internal bool     `json:"internal"`
-		Mentions []string `json:"mentions"`
-	}
+	var in apptask.CommentInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	comment, err := s.tasks.AddComment(r.Context(), tenantID, pathValue(r, "id"), in.Body, in.Internal, in.Mentions)
+	comment, err := s.tasks.AddComment(r.Context(), tenantID, pathValue(r, "id"), in)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeCreated(w, comment)
+}
+
+func (s *Server) handleResolveComment(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in struct {
+		Note string `json:"note"`
+	}
+	// An empty body is allowed for a plain resolve.
+	if r.ContentLength != 0 {
+		if err := decodeJSON(r, &in); err != nil {
+			writeError(w, err)
+			return
+		}
+	}
+	comment, err := s.tasks.ResolveComment(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "commentId"), in.Note)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, comment)
+}
+
+func (s *Server) handleUnresolveComment(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	comment, err := s.tasks.UnresolveComment(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "commentId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, comment)
 }
 
 func (s *Server) handleListTaskRelationships(w http.ResponseWriter, r *http.Request) {

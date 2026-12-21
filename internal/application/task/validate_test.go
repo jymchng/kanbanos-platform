@@ -22,7 +22,8 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
-	created []*dtask.Task
+	created  []*dtask.Task
+	comments []dtask.Comment
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -54,9 +55,47 @@ func (f *fakeTaskRepo) ListRelationships(context.Context, string, string) ([]dta
 	return []dtask.TaskRelationship{}, nil
 }
 func (f *fakeTaskRepo) DeleteRelationship(context.Context, string, string) error { return nil }
-func (f *fakeTaskRepo) AddComment(context.Context, *dtask.Comment) error         { return nil }
+func (f *fakeTaskRepo) AddComment(_ context.Context, c *dtask.Comment) error {
+	f.comments = append(f.comments, *c)
+	return nil
+}
+func (f *fakeTaskRepo) GetComment(_ context.Context, _, _, commentID string) (*dtask.Comment, error) {
+	for i := range f.comments {
+		if f.comments[i].ID == commentID {
+			cp := f.comments[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("comment not found")
+}
 func (f *fakeTaskRepo) ListComments(context.Context, string, string) ([]dtask.Comment, error) {
-	return []dtask.Comment{}, nil
+	out := make([]dtask.Comment, len(f.comments))
+	copy(out, f.comments)
+	return out, nil
+}
+func (f *fakeTaskRepo) UpdateCommentResolution(_ context.Context, c *dtask.Comment) error {
+	for i := range f.comments {
+		if f.comments[i].ID == c.ID {
+			f.comments[i] = *c
+			return nil
+		}
+	}
+	return apperrors.NotFound("comment not found")
+}
+func (f *fakeTaskRepo) CountComments(context.Context, string, string) (dtask.CommentStats, error) {
+	var s dtask.CommentStats
+	for _, c := range f.comments {
+		s.Total++
+		if c.ResolvedAt != nil {
+			s.Resolved++
+		} else {
+			s.Unresolved++
+		}
+		if c.ParentID != nil {
+			s.Replies++
+		}
+	}
+	return s, nil
 }
 func (f *fakeTaskRepo) AddAttachment(context.Context, *dtask.Attachment) error { return nil }
 func (f *fakeTaskRepo) ListAttachments(context.Context, string, string) ([]dtask.Attachment, error) {
@@ -169,7 +208,7 @@ func newTaskFixture() *taskFixture {
 		"leaf":     {Key: "leaf", Name: "Leaf", WorkflowKey: "software_dev", Active: true},
 	}}
 	wf := &fakeWorkflows{def: workflowDefinition()}
-	svc := apptask.NewService(repo, wf, types, enforcer, events, tx)
+	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil)
 	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, svc: svc}
 }
 
@@ -304,7 +343,7 @@ func TestTaskCreateBasicValidation(t *testing.T) {
 		{
 			"unpublished workflow",
 			func(f *taskFixture) {
-				f.svc = apptask.NewService(f.repo, &fakeWorkflows{}, f2TypesWith("task"), f.enforcer, f.events, f.tx)
+				f.svc = apptask.NewService(f.repo, &fakeWorkflows{}, f2TypesWith("task"), f.enforcer, f.events, f.tx, nil)
 			},
 			nil,
 			apperrors.CodeConfigurationInvalid, "unpublished workflow",
@@ -440,7 +479,7 @@ func TestTaskCreateAuthorizationDenial(t *testing.T) {
 	svc := apptask.NewService(repo, &fakeWorkflows{def: workflowDefinition()},
 		&fakeTaskTypes{types: map[string]*dtask.TaskType{
 			"task": {Key: "task", Name: "Task", WorkflowKey: "software_dev", Active: true},
-		}}, deny, events, tx)
+		}}, deny, events, tx, nil)
 
 	_, err := svc.Create(identityCtx(), createInput(json.RawMessage(`{"summary":"x"}`)))
 	if !apperrors.Is(err, apperrors.CodeForbidden) {

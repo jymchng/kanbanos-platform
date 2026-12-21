@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
@@ -88,6 +89,7 @@ func main() {
 	tagRepo := postgres.NewTagRepo(store)
 	entityRepo := postgres.NewEntityRepo(store)
 	agentRepo := postgres.NewAgentRepo(store)
+	activityRepo := postgres.NewActivityRepo(store)
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
 	auditRepo := postgres.NewAuditRepo(store)
@@ -104,11 +106,12 @@ func main() {
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
-	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store)
+	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc)
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events)
+	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo)
 	searchSvc := appsearch.NewService(searchAdapters{
@@ -133,7 +136,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, Activity: activitySvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})

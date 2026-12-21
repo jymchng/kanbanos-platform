@@ -649,9 +649,10 @@ func BuildTools(d ToolDeps) []Tool {
 			Name:        "add_task_comment",
 			Description: "Add a comment to a task. Comments appear in the activity timeline; mention identities to notify them.",
 			InputSchema: schema(map[string]any{
-				"task_id":  strProp("task id"),
-				"body":     strProp("comment text (1-10000 chars)"),
-				"internal": boolProp("internal note"),
+				"task_id":           strProp("task id"),
+				"body":              strProp("comment text (1-10000 chars)"),
+				"internal":          boolProp("internal note"),
+				"parent_comment_id": strProp("optional comment id to reply to"),
 			}, "task_id", "body"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -668,7 +669,41 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				return d.Tasks.AddComment(ctx, idn.TenantID, taskID, body, argBoolOr(a, "internal", false), nil)
+				return d.Tasks.AddComment(ctx, idn.TenantID, taskID, apptask.CommentInput{
+					Body:            body,
+					Internal:        argBoolOr(a, "internal", false),
+					ParentCommentID: argStringOr(a, "parent_comment_id", ""),
+				})
+			},
+		},
+		Tool{
+			Name:        "resolve_task_comment",
+			Description: "Resolve or unresolve a task comment thread entry, recording who and when.",
+			InputSchema: schema(map[string]any{
+				"task_id":    strProp("task id"),
+				"comment_id": strProp("comment id"),
+				"resolved":   boolProp("true to resolve (default), false to reopen"),
+				"note":       strProp("optional resolution note"),
+			}, "task_id", "comment_id"),
+			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
+				var a map[string]any
+				_ = json.Unmarshal(args, &a)
+				taskID, err := argString(a, "task_id")
+				if err != nil {
+					return nil, err
+				}
+				commentID, err := argString(a, "comment_id")
+				if err != nil {
+					return nil, err
+				}
+				idn, err := caller(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if argBoolOr(a, "resolved", true) {
+					return d.Tasks.ResolveComment(ctx, idn.TenantID, taskID, commentID, argStringOr(a, "note", ""))
+				}
+				return d.Tasks.UnresolveComment(ctx, idn.TenantID, taskID, commentID)
 			},
 		},
 		Tool{

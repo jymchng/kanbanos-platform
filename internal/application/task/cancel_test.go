@@ -83,6 +83,19 @@ func (r *cancelRepo) ListComments(context.Context, string, string) ([]dtask.Comm
 	}
 	return out, nil
 }
+func (r *cancelRepo) GetComment(_ context.Context, _, _, commentID string) (*dtask.Comment, error) {
+	for _, c := range r.comments {
+		if c.ID == commentID {
+			cp := *c
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("comment not found")
+}
+func (r *cancelRepo) UpdateCommentResolution(context.Context, *dtask.Comment) error { return nil }
+func (r *cancelRepo) CountComments(context.Context, string, string) (dtask.CommentStats, error) {
+	return dtask.CommentStats{Total: len(r.comments)}, nil
+}
 func (r *cancelRepo) AddAttachment(context.Context, *dtask.Attachment) error { return nil }
 func (r *cancelRepo) ListAttachments(context.Context, string, string) ([]dtask.Attachment, error) {
 	return []dtask.Attachment{}, nil
@@ -120,7 +133,7 @@ func newCancelFixture(state string, wf *dworkflow.Definition) *cancelFixture {
 	types := &fakeTaskTypes{types: map[string]*dtask.TaskType{
 		"task": {Key: "task", Name: "Task", WorkflowKey: "software_dev", Active: true},
 	}}
-	svc := apptask.NewService(repo, &fakeWorkflows{def: wf}, types, enforcer, events, tx)
+	svc := apptask.NewService(repo, &fakeWorkflows{def: wf}, types, enforcer, events, tx, nil)
 	return &cancelFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, wf: wf, svc: svc}
 }
 
@@ -271,7 +284,7 @@ func TestCancelRequiresPermission(t *testing.T) {
 	f := newCancelFixture("doing", archiveWorkflow())
 	f.svc = apptask.NewService(f.repo, &fakeWorkflows{def: archiveWorkflow()},
 		&fakeTaskTypes{types: map[string]*dtask.TaskType{"task": {Key: "task", WorkflowKey: "software_dev", Active: true}}},
-		&cancelDenyEnforcer{reason: "no archive permission"}, f.events, f.tx)
+		&cancelDenyEnforcer{reason: "no archive permission"}, f.events, f.tx, nil)
 
 	_, err := f.svc.Cancel(identityCtx(), "t1", "task-1", apptask.CancelInput{Reason: "duplicate"})
 	if !apperrors.Is(err, apperrors.CodeForbidden) {

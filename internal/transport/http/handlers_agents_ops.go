@@ -7,6 +7,7 @@ import (
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
+	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -219,15 +220,12 @@ func (s *Server) handleAgentAddComment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, errUnauthorized())
 		return
 	}
-	var in struct {
-		Body     string `json:"body"`
-		Internal bool   `json:"internal"`
-	}
+	var in apptask.CommentInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return
 	}
-	comment, err := s.tasks.AddComment(r.Context(), idn.TenantID, pathValue(r, "id"), in.Body, in.Internal, nil)
+	comment, err := s.tasks.AddComment(r.Context(), idn.TenantID, pathValue(r, "id"), in)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -436,8 +434,8 @@ func (s *Server) handleListNotifications(w http.ResponseWriter, r *http.Request)
 		writeError(w, errUnauthorized())
 		return
 	}
-	unreadOnly := r.URL.Query().Get("unread") == "true"
-	page, err := s.notifications.List(r.Context(), idn.TenantID, idn.ID, unreadOnly, pageFromRequest(r))
+	filter := inboxFilterFrom(r)
+	page, err := s.notifications.List(r.Context(), idn.TenantID, idn.ID, filter, pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return
@@ -451,7 +449,7 @@ func (s *Server) handleMarkNotificationRead(w http.ResponseWriter, r *http.Reque
 		writeError(w, errUnauthorized())
 		return
 	}
-	if err := s.notifications.MarkRead(r.Context(), idn.TenantID, pathValue(r, "id")); err != nil {
+	if err := s.notifications.MarkRead(r.Context(), idn.TenantID, idn.ID, pathValue(r, "id")); err != nil {
 		writeError(w, err)
 		return
 	}

@@ -306,6 +306,27 @@ func (s *Service) GetIdentity(ctx context.Context, tenantID, identityID string) 
 	return s.repo.GetIdentity(ctx, tenantID, identityID)
 }
 
+// ResolveUsernames maps @usernames to identity IDs within one tenant,
+// preserving input order and skipping names that do not exist. It is the
+// directory lookup the task engine uses for comment mentions.
+func (s *Service) ResolveUsernames(ctx context.Context, tenantID string, usernames []string) ([]string, error) {
+	if len(usernames) == 0 {
+		return nil, nil
+	}
+	ids := make([]string, 0, len(usernames))
+	for _, username := range usernames {
+		idn, err := s.repo.GetIdentityByUsername(ctx, tenantID, username)
+		if err != nil {
+			if apperrors.Is(err, apperrors.CodeNotFound) {
+				continue // unknown mention: ignore rather than fail the comment
+			}
+			return nil, err
+		}
+		ids = append(ids, idn.ID)
+	}
+	return ids, nil
+}
+
 func (s *Service) UpdateIdentity(ctx context.Context, tenantID, identityID string, in RegisterUserInput) (*didentity.Identity, error) {
 	idn, err := s.repo.GetIdentity(ctx, tenantID, identityID)
 	if err != nil {
