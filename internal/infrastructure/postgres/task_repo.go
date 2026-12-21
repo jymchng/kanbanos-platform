@@ -400,15 +400,27 @@ func (r *TaskRepo) CountComments(ctx context.Context, tenantID, taskID string) (
 func (r *TaskRepo) AddAttachment(ctx context.Context, a *dtask.Attachment) error {
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
-                INSERT INTO task_attachments (id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, uploaded_by, created_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		a.ID, a.TenantID, a.TaskID, a.FileName, a.ContentType, a.SizeBytes, a.StorageKey, a.UploadedBy, a.CreatedAt)
+                INSERT INTO task_attachments (id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, checksum, uploaded_by, created_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		a.ID, a.TenantID, a.TaskID, a.FileName, a.ContentType, a.SizeBytes, a.StorageKey, a.Checksum, a.UploadedBy, a.CreatedAt)
 	return wrapQuery(err, "add attachment")
+}
+
+func (r *TaskRepo) GetAttachment(ctx context.Context, tenantID, attachmentID string) (*dtask.Attachment, error) {
+	var a dtask.Attachment
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, checksum, uploaded_by, created_at
+                FROM task_attachments WHERE tenant_id=$1 AND id=$2`, tenantID, attachmentID).
+		Scan(&a.ID, &a.TenantID, &a.TaskID, &a.FileName, &a.ContentType, &a.SizeBytes, &a.StorageKey, &a.Checksum, &a.UploadedBy, &a.CreatedAt)
+	if err != nil {
+		return nil, wrapQuery(err, "attachment")
+	}
+	return &a, nil
 }
 
 func (r *TaskRepo) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
-                SELECT id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, uploaded_by, created_at
+                SELECT id, tenant_id, task_id, file_name, content_type, size_bytes, storage_key, checksum, uploaded_by, created_at
                 FROM task_attachments WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at ASC`, tenantID, taskID)
 	if err != nil {
 		return nil, wrapQuery(err, "list attachments")
@@ -417,7 +429,7 @@ func (r *TaskRepo) ListAttachments(ctx context.Context, tenantID, taskID string)
 	out := []dtask.Attachment{}
 	for rows.Next() {
 		var a dtask.Attachment
-		if err := rows.Scan(&a.ID, &a.TenantID, &a.TaskID, &a.FileName, &a.ContentType, &a.SizeBytes, &a.StorageKey, &a.UploadedBy, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.TenantID, &a.TaskID, &a.FileName, &a.ContentType, &a.SizeBytes, &a.StorageKey, &a.Checksum, &a.UploadedBy, &a.CreatedAt); err != nil {
 			return nil, wrapQuery(err, "attachment row")
 		}
 		out = append(out, a)
@@ -515,6 +527,29 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 		out = append(out, item)
 	}
 	return out, total, rows.Err()
+}
+
+// DeleteAttachment removes one tenant-scoped row and returns its storage key
+// so the caller can decide whether the blob is still referenced.
+func (r *TaskRepo) DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (string, error) {
+	var key string
+	err := r.store.db(ctx).QueryRow(ctx, `
+                DELETE FROM task_attachments WHERE tenant_id=$1 AND id=$2 RETURNING storage_key`,
+		tenantID, attachmentID).Scan(&key)
+	if err != nil {
+		return "", wrapQuery(err, "delete attachment")
+	}
+	return key, nil
+}
+
+// StorageKeyReferenced reports whether any attachment still points at a
+// content-addressed key. It intentionally spans tenants: deduplicated bytes
+// are shared, and only the reference count is consulted.
+func (r *TaskRepo) StorageKeyReferenced(ctx context.Context, storageKey string) (bool, error) {
+	var exists bool
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT EXISTS (SELECT 1 FROM task_attachments WHERE storage_key=$1)`, storageKey).Scan(&exists)
+	return exists, wrapQuery(err, "reference attachment storage key")
 }
 
 // TaskTypeRepo implements application/task.TaskTypeRepository.

@@ -145,7 +145,9 @@ type CommentStats struct {
 	Replies    int `json:"replies"`
 }
 
-// Attachment references stored file content (PRD 29.5).
+// Attachment references stored file content (PRD 29.5). StorageKey is an
+// internal content-addressed key and is never serialized; Checksum is its
+// sha256 hex digest and is safe to expose (it doubles as an ETag).
 type Attachment struct {
 	ID          string    `json:"id"`
 	TenantID    string    `json:"tenant_id"`
@@ -153,7 +155,8 @@ type Attachment struct {
 	FileName    string    `json:"file_name"`
 	ContentType string    `json:"content_type"`
 	SizeBytes   int64     `json:"size_bytes"`
-	StorageKey  string    `json:"storage_key"`
+	StorageKey  string    `json:"-"`
+	Checksum    string    `json:"checksum"`
 	UploadedBy  string    `json:"uploaded_by"`
 	CreatedAt   time.Time `json:"created_at"`
 }
@@ -236,6 +239,16 @@ type ReviewQueueItem struct {
 	TaskStateKey string   `json:"task_state_key"`
 	TaskPriority Priority `json:"task_priority,omitempty"`
 	BoardID      *string  `json:"board_id,omitempty"`
+}
+
+// IsImage reports whether the attachment is a supported screenshot type.
+func (a Attachment) IsImage() bool {
+	switch a.ContentType {
+	case "image/png", "image/jpeg", "image/webp", "image/gif":
+		return true
+	default:
+		return false
+	}
 }
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).

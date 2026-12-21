@@ -25,8 +25,8 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `REDIS_URL` | empty | reserved | not consumed by current code |
 | `WORKER_ENABLED` | `true` | reserved | worker behavior is a separate binary today |
 | `WORKER_POLL_INTERVAL` | `2s` | worker (hardcoded 2s today) | outbox polling cadence |
-| `STORAGE_DRIVER` | `local` | reserved | attachments file storage (not wired yet) |
-| `STORAGE_LOCAL_DIR` | `./data/attachments` | reserved | local storage path |
+| `STORAGE_DRIVER` | `local` | server | attachment storage driver (only `local` implemented) |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | server | content-addressed attachment root |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | reserved | S3-compatible storage (not wired yet) |
 | `LOG_LEVEL` | `info` | server | debug / info / warn / error |
 | `LOG_FORMAT` | `json` | reserved | slog JSON is hardcoded today |
@@ -39,10 +39,10 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `DEFAULT_PAGE_SIZE` | `50` | reserved | pagination default |
 | `MAX_PAGE_SIZE` | `200` | reserved | pagination cap |
 
-Honest note: `REDIS_URL`, `STORAGE_*`, `LOG_FORMAT` and the pagination vars
-are declared in `.env.example` as forward-looking configuration; the current
-code consumes the server/worker/MCP subset listed above. Metrics and tracing
-are documented in [operations/observability.md](../operations/observability.md).
+Honest note: `REDIS_URL`, `LOG_FORMAT` and the pagination vars are declared
+in `.env.example` as forward-looking configuration; the current code consumes
+the server/worker/MCP subset listed above. Metrics and tracing are documented
+in [operations/observability.md](../operations/observability.md).
 See [docs/COVERAGE.md](../COVERAGE.md) sections 30/33.
 
 ## Make targets
