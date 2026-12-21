@@ -1003,6 +1003,32 @@ paths:
     parameters: [{$ref: '#/components/parameters/id'}]
     get: {tags: [webhooks], summary: Get one delivery record, responses: {'200': {description: "The delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
+  /api/v1/inbox/groups:
+    get: {tags: [notifications], summary: "Group the caller's inbox by task/thread", description: "Aggregates notifications by resource with total and unread counts, newest group first.", responses: {'200': {description: "Groups for the authenticated identity.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/InboxGroup'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/inbox/groups/{resourceType}/{resourceId}/read:
+    parameters: [{name: resourceType, in: path, required: true, schema: {type: string}, description: "Resource kind, e.g. task."}, {name: resourceId, in: path, required: true, schema: {type: string}, description: "Resource id."}]
+    post: {tags: [notifications], summary: "Mark one resource group read", description: "Marks every unread notification of the caller for that resource read.", responses: {'200': {description: "Number of rows marked read.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {marked_read: {type: integer}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/inbox/stream:
+    get: {tags: [notifications], summary: "Live inbox stream (server-sent events)", description: "Streams the caller's new notifications as SSE. Reconnects should send Last-Event-ID (the id of the last event) or ?since=RFC3339; heartbeats keep the connection alive. Clients that cannot stream fall back to polling.", parameters: [{name: since, in: query, schema: {type: string, format: date-time}, description: "Replay notifications created at or after this time."}], responses: {'200': {description: "text/event-stream of `notification` events carrying a Notification, plus `error` events before the server closes.", content: {text/event-stream: {schema: {type: string}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/notification-preferences:
+    get: {tags: [notifications], summary: "List the caller's notification preferences", responses: {'200': {description: "Stored type/channel switches; missing rows default to deliver.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NotificationPreference'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+    put: {tags: [notifications], summary: "Upsert the caller's notification preferences", requestBody: {content: {application/json: {schema: {type: array, items: {type: object, required: [event_type, channel, enabled], properties: {event_type: {type: string, description: "Notification type such as comment.mentioned."}, channel: {type: string, enum: [in_app, email, webhook, websocket]}, enabled: {type: boolean}}}}}}}, responses: {'200': {description: "Resulting preference set.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NotificationPreference'}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/notification-preferences/{eventType}/{channel}:
+    parameters: [{name: eventType, in: path, required: true, schema: {type: string}, description: "Notification type."}, {name: channel, in: path, required: true, schema: {type: string, enum: [in_app, email, webhook, websocket]}, description: "Delivery channel."}]
+    delete: {tags: [notifications], summary: "Reset one preference to its default", responses: {'200': {description: "Deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  /api/v1/notification-mutes:
+    get: {tags: [notifications], summary: "List the caller's mutes and snoozes", responses: {'200': {description: "Mutes for the authenticated identity.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/NotificationMute'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+    post: {tags: [notifications], summary: "Mute or snooze a task/thread", requestBody: {content: {application/json: {schema: {type: object, required: [resource_type, resource_id], properties: {resource_type: {type: string, description: "Resource kind, e.g. task."}, resource_id: {type: string, description: "Resource id."}, until: {type: string, format: date-time, nullable: true, description: "Snooze deadline; omit for an indefinite mute."}}}}}}, responses: {'201': {description: "Created or replaced mute.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/NotificationMute'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/notification-mutes/{muteId}:
+    parameters: [{name: muteId, in: path, required: true, schema: {type: string, format: uuid}, description: "Mute id."}]
+    delete: {tags: [notifications], summary: "Unmute a task/thread", responses: {'200': {description: "Deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
   # ------------------------------------------------------------------ audit --
   /api/v1/activity:
     get: {tags: [audit], summary: Query activity stream, parameters: [{name: actor_id, in: query, schema: {type: string, format: uuid}, description: "Filter by acting identity."}, {name: resource_type, in: query, schema: {type: string}, description: "Filter by resource type, e.g. task or board."}, {name: resource_id, in: query, schema: {type: string, format: uuid}, description: "Filter by resource id."}, {name: action, in: query, schema: {type: string}, description: "Filter by action, e.g. task.transitioned."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated audit events, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AuditEvent'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -1352,6 +1378,21 @@ components:
       type: object
       description: Unread and per-category totals for one identity's inbox.
       properties: {total: {type: integer, description: "All notifications."}, unread: {type: integer, description: "Unread notifications."}, mentioned: {type: integer, description: "comment.mentioned/comment.created notifications."}, assigned: {type: integer, description: "task.assigned notifications."}, review_requested: {type: integer, description: "approval.requested notifications."}}
+
+    InboxGroup:
+      type: object
+      description: Notifications aggregated by one task/thread resource.
+      properties: {resource_type: {type: string, description: "Resource kind."}, resource_id: {type: string, description: "Resource id."}, total: {type: integer, description: "Notifications in the group."}, unread: {type: integer, description: "Unread notifications in the group."}, latest_at: {type: string, format: date-time, description: "Timestamp of the newest notification."}}
+
+    NotificationPreference:
+      type: object
+      description: Per-identity delivery switch for one notification type and channel.
+      properties: {event_type: {type: string, description: "Notification type."}, channel: {type: string, enum: [in_app, email, webhook, websocket], description: "Delivery channel."}, enabled: {type: boolean, description: "Whether delivery is enabled."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    NotificationMute:
+      type: object
+      description: Mute (no deadline) or snooze (until) suppressing notifications for one resource.
+      properties: {id: {type: string, format: uuid, description: "Mute identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, owner_id: {type: string, format: uuid, description: "Identity the mute belongs to."}, resource_type: {type: string, description: "Muted resource kind."}, resource_id: {type: string, description: "Muted resource id."}, until: {type: string, format: date-time, nullable: true, description: "Snooze deadline; null means indefinite."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
 
     NotificationRule:
       type: object
