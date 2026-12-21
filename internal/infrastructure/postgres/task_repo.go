@@ -425,6 +425,98 @@ func (r *TaskRepo) ListAttachments(ctx context.Context, tenantID, taskID string)
 	return out, rows.Err()
 }
 
+// Review workflow persistence (KOS-IMP-04).
+
+const reviewCols = `id, tenant_id, task_id, requested_by, reviewer_id, reviewer_type, status, verdict, summary, note, requested_at, decided_at`
+
+func scanReview(row pgxRow) (*dtask.ReviewRequest, error) {
+	var rr dtask.ReviewRequest
+	var decidedAt *time.Time
+	if err := row.Scan(&rr.ID, &rr.TenantID, &rr.TaskID, &rr.RequestedBy, &rr.ReviewerID, &rr.ReviewerType,
+		&rr.Status, &rr.Verdict, &rr.Summary, &rr.Note, &rr.RequestedAt, &decidedAt); err != nil {
+		return nil, wrapQuery(err, "task review")
+	}
+	rr.DecidedAt = decidedAt
+	return &rr, nil
+}
+
+// SaveReview upserts the single row per (task, reviewer). A re-request
+// reopens it (pending, cleared verdict); a verdict decides it.
+func (r *TaskRepo) SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error {
+	db := r.store.db(ctx)
+	_, err := db.Exec(ctx, `
+                INSERT INTO task_reviews (id, tenant_id, task_id, requested_by, reviewer_id, reviewer_type,
+                        status, verdict, summary, note, requested_at, decided_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+                ON CONFLICT (task_id, reviewer_id) DO UPDATE SET
+                        requested_by=EXCLUDED.requested_by, reviewer_type=EXCLUDED.reviewer_type,
+                        status=EXCLUDED.status, verdict=EXCLUDED.verdict, summary=EXCLUDED.summary,
+                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at`,
+		rr.ID, rr.TenantID, rr.TaskID, rr.RequestedBy, rr.ReviewerID, rr.ReviewerType,
+		rr.Status, rr.Verdict, rr.Summary, rr.Note, rr.RequestedAt, timePtr(rr.DecidedAt))
+	return wrapQuery(err, "save task review")
+}
+
+func (r *TaskRepo) GetPendingReview(ctx context.Context, tenantID, taskID, reviewerID string) (*dtask.ReviewRequest, error) {
+	return scanReview(r.store.db(ctx).QueryRow(ctx, `
+                SELECT `+reviewCols+` FROM task_reviews
+                WHERE tenant_id=$1 AND task_id=$2 AND reviewer_id=$3 AND status='pending'`,
+		tenantID, taskID, reviewerID))
+}
+
+func (r *TaskRepo) ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT `+reviewCols+` FROM task_reviews
+                WHERE tenant_id=$1 AND task_id=$2 ORDER BY requested_at ASC`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list task reviews")
+	}
+	defer rows.Close()
+	out := []dtask.ReviewRequest{}
+	for rows.Next() {
+		rr, err := scanReview(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *rr)
+	}
+	return out, rows.Err()
+}
+
+func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
+	db := r.store.db(ctx)
+	const where = `r.tenant_id=$1 AND r.reviewer_id=$2 AND r.status='pending' AND t.archived_at IS NULL`
+	const from = ` FROM task_reviews r JOIN tasks t ON t.id=r.task_id AND t.tenant_id=r.tenant_id WHERE `
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*)`+from+where, tenantID, reviewerID).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count review queue")
+	}
+	rows, err := db.Query(ctx, `
+                SELECT r.id, r.tenant_id, r.task_id, r.requested_by, r.reviewer_id, r.reviewer_type,
+                        r.status, r.verdict, r.summary, r.note, r.requested_at, r.decided_at,
+                        t.title, t.type_key, t.state_key, t.priority, t.board_id
+                FROM task_reviews r JOIN tasks t ON t.id=r.task_id AND t.tenant_id=r.tenant_id
+                WHERE `+where+` ORDER BY r.requested_at ASC LIMIT $3 OFFSET $4`,
+		tenantID, reviewerID, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "review queue")
+	}
+	defer rows.Close()
+	out := []dtask.ReviewQueueItem{}
+	for rows.Next() {
+		var item dtask.ReviewQueueItem
+		var decidedAt *time.Time
+		if err := rows.Scan(&item.ID, &item.TenantID, &item.TaskID, &item.RequestedBy, &item.ReviewerID, &item.ReviewerType,
+			&item.Status, &item.Verdict, &item.Summary, &item.Note, &item.RequestedAt, &decidedAt,
+			&item.TaskTitle, &item.TaskTypeKey, &item.TaskStateKey, &item.TaskPriority, &item.BoardID); err != nil {
+			return nil, 0, wrapQuery(err, "review queue row")
+		}
+		item.DecidedAt = decidedAt
+		out = append(out, item)
+	}
+	return out, total, rows.Err()
+}
+
 // TaskTypeRepo implements application/task.TaskTypeRepository.
 type TaskTypeRepo struct {
 	store *Store

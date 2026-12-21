@@ -444,7 +444,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
             }}
             onConfirm={(reason) => cancelMutation.mutate(reason)}
           />
-          {toast ? <Toast message={toast} onClose={() => setToast(null)} /> : null}
+          {toast ? <Toast message={toast} kind="success" onDismiss={() => setToast(null)} /> : null}
         </div>
       )}
     </Drawer>

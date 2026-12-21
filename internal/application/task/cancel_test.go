@@ -103,6 +103,16 @@ func (r *cancelRepo) ListAttachments(context.Context, string, string) ([]dtask.A
 func (r *cancelRepo) ClaimAtomic(context.Context, string, string, []string, int) (*dtask.Task, error) {
 	return nil, apperrors.ConcurrencyConflict("not used")
 }
+func (r *cancelRepo) SaveReview(context.Context, *dtask.ReviewRequest) error { return nil }
+func (r *cancelRepo) GetPendingReview(context.Context, string, string, string) (*dtask.ReviewRequest, error) {
+	return nil, apperrors.NotFound("no pending review")
+}
+func (r *cancelRepo) ListReviews(context.Context, string, string) ([]dtask.ReviewRequest, error) {
+	return []dtask.ReviewRequest{}, nil
+}
+func (r *cancelRepo) ReviewQueue(context.Context, string, string, pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
+	return []dtask.ReviewQueueItem{}, 0, nil
+}
 
 type cancelDenyEnforcer struct{ reason string }
 

@@ -80,7 +80,7 @@ func newPresenceFixture() (*appagent.Service, *fakePresenceRepo, *fakeEvents) {
 		boards:   map[string][]string{"task-1": {"b1"}},
 	}
 	events := &fakeEvents{}
-	return appagent.NewService(repo, nil, nil, nil, nil, events), repo, events
+	return appagent.NewService(repo, nil, nil, nil, nil, events, nil), repo, events
 }
 
 func TestHeartbeatRecordsPresenceEventAndDomainEvent(t *testing.T) {

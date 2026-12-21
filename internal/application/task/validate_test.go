@@ -23,6 +23,7 @@ import (
 
 type fakeTaskRepo struct {
 	created  []*dtask.Task
+	reviews  []dtask.ReviewRequest
 	comments []dtask.Comment
 }
 
@@ -191,6 +192,8 @@ type taskFixture struct {
 	enforcer *allowEnforcer
 	events   *fakeEvents
 	tx       *passthroughTx
+	types    *fakeTaskTypes
+	wf       *fakeWorkflows
 	svc      *apptask.Service
 }
 
@@ -209,7 +212,7 @@ func newTaskFixture() *taskFixture {
 	}}
 	wf := &fakeWorkflows{def: workflowDefinition()}
 	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil)
-	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, svc: svc}
+	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, types: types, wf: wf, svc: svc}
 }
 
 func identityCtx() context.Context {

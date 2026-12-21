@@ -8,6 +8,7 @@ import (
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
+	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
@@ -305,6 +306,15 @@ func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
 	writeCreated(w, task)
 }
 
+// taskPayload is the single-task representation: the task fields stay flat
+// (embedded) and the collaboration aggregates are additive keys, so existing
+// clients keep working.
+type taskPayload struct {
+	*dtask.Task
+	Reviews  dtask.ReviewSummary `json:"reviews"`
+	Handoffs []dagent.Handoff    `json:"handoffs"`
+}
+
 func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -316,7 +326,17 @@ func (s *Server) handleGetTask(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, task)
+	summary, err := s.tasks.ReviewSummary(r.Context(), tenantID, task.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	handoffs, err := s.agents.ListHandoffs(r.Context(), tenantID, task.ID)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, taskPayload{Task: task, Reviews: summary, Handoffs: handoffs})
 }
 
 func (s *Server) handleUpdateTask(w http.ResponseWriter, r *http.Request) {
