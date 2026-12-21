@@ -6,18 +6,24 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Least privilege by default. Jobs that need more (CodeQL) request it
+# explicitly; nothing here depends on repository or environment secrets, so
+# pull requests from forks run with the same read-only token.
 permissions:
   contents: read
 
+# Supersede in-flight runs for the same ref (new PR pushes, branch updates)
+# instead of paying for stale runs.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  go:
+    # REQUIRED CHECK - branch protection on main depends on this exact name.
     name: Build, vet and test
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -34,7 +40,7 @@ jobs:
           --health-retries 10
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -60,8 +66,11 @@ jobs:
       - name: Build
         run: go build ./...
 
-      - name: Unit and protocol tests
-        run: go test ./...
+      - name: Unit tests (with coverage)
+        shell: bash
+        run: |
+          set -o pipefail
+          go test ./... -covermode=atomic -coverprofile=coverage.out 2>&1 | tee unit-tests.log
 
       - name: Apply migrations
         env:
@@ -74,15 +83,30 @@ jobs:
         # which the migration step above applies.
         env:
           KANBANOS_INTEGRATION: "1"
-        run: go test ./tests/integration/... -v
+        shell: bash
+        run: |
+          set -o pipefail
+          go test ./tests/integration/... -v 2>&1 | tee integration.log
 
-  lint:
-    name: golangci-lint
+      - name: Upload Go diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-diagnostics
+          path: |
+            unit-tests.log
+            integration.log
+            coverage.out
+          if-no-files-found: ignore
+          retention-days: 7
+
+  race:
+    name: Race detector (subset)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -90,27 +114,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install golangci-lint
-        # The checked-in .golangci.yml uses the v1 configuration schema, and
-        # v1 binaries cannot analyze a Go 1.25 module. Install a v2 binary and
-        # migrate a throwaway copy of the config below.
-        uses: golangci/golangci-lint-action@v10.0.0
-        with:
-          version: v2.16.0
-          install-only: true
-          verify: false
-
-      - name: Migrate the v1 configuration
-        run: golangci-lint migrate
-
-      - name: Run golangci-lint
-        # Advisory for now: the 1.0.0 baseline does not pass its own lint
-        # configuration yet (docs/development/testing.md calls it advisory
-        # until enabled). Make this blocking once the backlog is cleared.
-        continue-on-error: true
-        run: golangci-lint run
+      # Race detection is expensive; run it over the pure-Go packages that
+      # exercise concurrency (no database, no service needed).
+      - name: go test -race ./internal/...
+        run: go test -race ./internal/...
 
   web:
+    # REQUIRED CHECK - branch protection on main depends on this exact name.
     name: Web build
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -119,7 +129,7 @@ jobs:
         working-directory: web
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -131,5 +141,179 @@ jobs:
       - name: Install
         run: npm ci --no-audit --no-fund
 
+      - name: Typecheck
+        run: npm run typecheck
+
       - name: Build
         run: npm run build
+
+      - name: Upload web build
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  docker:
+    name: Docker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Build image (no push)
+        run: docker build --progress=plain --tag kanbanos:ci .
+
+      - name: Inspect image
+        run: docker image inspect kanbanos:ci > /dev/null
+
+  lint:
+    name: golangci-lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install golangci-lint
+        # Pinned to the exact release: upstream has no moving `v10` major tag
+        # (only v9), and a missing tag fails the job before it starts.
+        uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16.0
+          install-only: true
+          verify: false
+
+      - name: Migrate the v1 configuration
+        # .golangci.yml still uses the v1 schema; v2 binaries need it migrated.
+        run: golangci-lint migrate
+
+      - name: Run golangci-lint
+        # Advisory for now: the 1.0.0 baseline does not pass its own lint
+        # configuration yet (docs/development/testing.md calls it advisory
+        # until enabled). Make this blocking once the backlog is cleared.
+        continue-on-error: true
+        run: golangci-lint run
+
+  govulncheck:
+    name: govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          # Scan with the current toolchain, not the go.mod minimum: stdlib
+          # advisories are fixed by upgrading Go itself, and the minimum
+          # patch version in go.mod may be past its support window.
+          go-version: stable
+          cache: true
+
+      - name: Install govulncheck
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Scan for known vulnerabilities
+        run: govulncheck ./...
+
+  dependency-review:
+    name: Dependency review
+    # Only meaningful on pull requests, where the base/head diff exists.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v5.0.1
+        with:
+          # The dependency graph is updated asynchronously after a push; wait
+          # for the head snapshot instead of failing on a transient error.
+          retry-on-snapshot-warnings: true
+          retry-on-snapshot-warnings-timeout: 120
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    # Fork PRs receive a read-only token, which cannot upload code scanning
+    # results. Analyze those on the next push to main instead of failing.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+      security-events: write
+    strategy:
+      # One language failing must not cancel the other analysis.
+      fail-fast: false
+      matrix:
+        language: [go, javascript-typescript]
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        if: matrix.language == 'go'
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+
+      - name: Autobuild
+        uses: github/codeql-action/autobuild@v4
+
+      - name: Analyze
+        uses: github/codeql-action/analyze@v4
+
+  gosec:
+    name: gosec (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Advisory: findings are reported as an artifact, never a merge blocker.
+    continue-on-error: true
+    steps:
+      - name: Check out
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install gosec
+        run: |
+          go install github.com/securego/gosec/v2/cmd/gosec@v2.31.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Run gosec
+        run: gosec -no-fail -fmt=sarif -out=gosec.sarif ./...
+
+      - name: Upload gosec report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: gosec-sarif
+          path: gosec.sarif
+          if-no-files-found: ignore
+          retention-days: 7
