@@ -50,6 +50,10 @@ GET|POST /tenants            GET|PUT /tenants/{id}
 GET|POST /workspaces         GET /workspaces/{id}
 ```
 
+Callers only see their own tenant (any other id is `404`), and `POST /tenants`
+is reserved for the platform operator. Required permissions for this section
+and the next: [authorization](authorization.md#tenant-administration).
+
 Tenant shape: `{id, name, slug, description, status, config}` -- `config`
 carries the terminology map/locale. Workspace: `{id, tenant_id, name, slug,
 description}`.

@@ -336,7 +336,10 @@ func (s *Service) owned(ctx context.Context, tenantID, subscriptionID string) (*
 func (s *Service) authorize(ctx context.Context, tenantID string, actions ...string) error {
 	reason := "no matching role permission"
 	for _, action := range actions {
-		dec := s.enforcer.Authorize(ctx, action, ResourceType, dpolicy.Resource{Type: ResourceType, TenantID: tenantID})
+		dec := s.enforcer.Authorize(ctx, action, ResourceType, dpolicy.Resource{
+			Type: ResourceType, TenantID: tenantID,
+			AnyMembership: true, // subscriptions belong to the caller, not to the tenant
+		})
 		if dec.Allowed {
 			return nil
 		}

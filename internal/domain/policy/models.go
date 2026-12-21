@@ -97,6 +97,11 @@ type Subject struct {
 }
 
 // Resource describes the target of an authorization decision.
+//
+// A resource with neither NodeID nor BoardID is tenant-level: only
+// tenant-scoped memberships count for it. Set AnyMembership when the resource
+// is not tenant administration but its node or board is unknown or absent
+// (board definitions, unplaced tasks, the caller's own subscriptions).
 type Resource struct {
 	Type       string         `json:"type"` // task | board | hierarchy_node | configuration | ...
 	ID         string         `json:"id"`
@@ -104,6 +109,9 @@ type Resource struct {
 	NodeID     *string        `json:"node_id,omitempty"` // owning hierarchy node
 	BoardID    *string        `json:"board_id,omitempty"`
 	Attributes map[string]any `json:"attributes,omitempty"` // assignee_ids, creator_id, ...
+	// AnyMembership lets a membership of any scope reach a resource that names
+	// no node and no board. It has no effect when NodeID or BoardID is set.
+	AnyMembership bool `json:"-"`
 }
 
 // Decision is an explainable authorization result (PRD 17.4).

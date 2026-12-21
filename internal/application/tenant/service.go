@@ -5,8 +5,11 @@ import (
 	"context"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtenant "github.com/kanbanos/platform/internal/domain/tenant"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -30,12 +33,33 @@ type Repository interface {
 	ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string, at time.Time) error
 }
 
-// Service implements tenant use cases.
+// Service implements tenant use cases. An identity only ever sees its own
+// tenant (others are reported as not found); tenant and workspace writes need
+// configure through a tenant-scoped membership.
 type Service struct {
-	repo Repository
+	repo     Repository
+	enforcer apppolicy.Enforcer
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
+	return &Service{repo: repo, enforcer: enforcer}
+}
+
+// requireOwnTenant hides every tenant but the caller's own.
+func requireOwnTenant(ctx context.Context, tenantID string) error {
+	if idn, _ := appctx.IdentityFrom(ctx); !appctx.IsSystem(ctx) && idn.TenantID != tenantID {
+		return apperrors.NotFound("tenant not found")
+	}
+	return nil
+}
+
+// requireConfigure authorizes a write on a tenant or on one of its workspaces.
+func (s *Service) requireConfigure(ctx context.Context, tenantID, resourceType string) error {
+	if err := requireOwnTenant(ctx, tenantID); err != nil {
+		return err
+	}
+	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, resourceType, tenantID)
+}
 
 // CreateTenantInput is the validated input for tenant creation.
 type CreateTenantInput struct {
@@ -52,7 +76,12 @@ type CreateWorkspaceInput struct {
 	Description string `json:"description"`
 }
 
+// CreateTenant provisions a tenant. It is a platform operation: no role inside
+// a tenant grants it, so only the system actor may call it.
 func (s *Service) CreateTenant(ctx context.Context, in CreateTenantInput) (*dtenant.Tenant, error) {
+	if !appctx.IsSystem(ctx) {
+		return nil, apperrors.Forbidden("forbidden: tenants are created by the platform operator")
+	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
@@ -82,14 +111,32 @@ func (s *Service) CreateTenant(ctx context.Context, in CreateTenantInput) (*dten
 }
 
 func (s *Service) GetTenant(ctx context.Context, tenantID string) (*dtenant.Tenant, error) {
+	if err := requireOwnTenant(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	return s.repo.GetTenant(ctx, tenantID)
 }
 
+// GetTenantBySlug resolves the tenant at login, before the caller is known. It
+// is not tenant-scoped; do not expose it on an authenticated route.
 func (s *Service) GetTenantBySlug(ctx context.Context, slug string) (*dtenant.Tenant, error) {
 	return s.repo.GetTenantBySlug(ctx, slug)
 }
 
+// ListTenants returns the caller's own tenant; the system actor sees all.
 func (s *Service) ListTenants(ctx context.Context, page pagination.PageRequest) (pagination.Page[dtenant.Tenant], error) {
+	if !appctx.IsSystem(ctx) {
+		idn, _ := appctx.IdentityFrom(ctx)
+		t, err := s.repo.GetTenant(ctx, idn.TenantID)
+		if err != nil {
+			return pagination.Page[dtenant.Tenant]{}, err
+		}
+		var items []dtenant.Tenant
+		if page.Normalize().Offset == 0 {
+			items = append(items, *t)
+		}
+		return pagination.NewPage(items, 1, page), nil
+	}
 	items, total, err := s.repo.ListTenants(ctx, page.Normalize())
 	if err != nil {
 		return pagination.Page[dtenant.Tenant]{}, err
@@ -98,6 +145,9 @@ func (s *Service) ListTenants(ctx context.Context, page pagination.PageRequest) 
 }
 
 func (s *Service) UpdateTenant(ctx context.Context, tenantID string, in CreateTenantInput) (*dtenant.Tenant, error) {
+	if err := s.requireConfigure(ctx, tenantID, "tenant"); err != nil {
+		return nil, err
+	}
 	t, err := s.repo.GetTenant(ctx, tenantID)
 	if err != nil {
 		return nil, err
@@ -118,10 +168,16 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantID string, in CreateTe
 }
 
 func (s *Service) ArchiveTenant(ctx context.Context, tenantID string) error {
+	if err := s.requireConfigure(ctx, tenantID, "tenant"); err != nil {
+		return err
+	}
 	return s.repo.ArchiveTenant(ctx, tenantID, clock.Now())
 }
 
 func (s *Service) CreateWorkspace(ctx context.Context, tenantID string, in CreateWorkspaceInput) (*dtenant.Workspace, error) {
+	if err := s.requireConfigure(ctx, tenantID, "workspace"); err != nil {
+		return nil, err
+	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
@@ -161,6 +217,9 @@ func (s *Service) ListWorkspaces(ctx context.Context, tenantID string, page pagi
 }
 
 func (s *Service) UpdateWorkspace(ctx context.Context, tenantID, workspaceID string, in CreateWorkspaceInput) (*dtenant.Workspace, error) {
+	if err := s.requireConfigure(ctx, tenantID, "workspace"); err != nil {
+		return nil, err
+	}
 	w, err := s.repo.GetWorkspace(ctx, tenantID, workspaceID)
 	if err != nil {
 		return nil, err
@@ -178,5 +237,8 @@ func (s *Service) UpdateWorkspace(ctx context.Context, tenantID, workspaceID str
 }
 
 func (s *Service) ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string) error {
+	if err := s.requireConfigure(ctx, tenantID, "workspace"); err != nil {
+		return err
+	}
 	return s.repo.ArchiveWorkspace(ctx, tenantID, workspaceID, clock.Now())
 }

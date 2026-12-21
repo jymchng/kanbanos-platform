@@ -83,6 +83,8 @@ func boardResource(tenantID, boardID, workspaceID string) dpolicy.Resource {
 		ID:         boardID,
 		TenantID:   tenantID,
 		Attributes: map[string]any{"workspace_id": workspaceID},
+		// Boards live in a workspace; they are not tenant administration.
+		AnyMembership: true,
 	}
 }
 
