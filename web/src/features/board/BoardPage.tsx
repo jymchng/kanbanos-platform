@@ -1,4 +1,4 @@
-import { DragEvent, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -17,6 +17,7 @@ import {
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
+import { useEvent } from "@/lib/useEvent";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
@@ -24,12 +25,14 @@ import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
-import { Toast, ToastKind } from "@/components/ui/Toast";
+import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
+import { VirtualizedCardList } from "./VirtualizedCardList";
+import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
   UNASSIGNED,
@@ -99,12 +102,6 @@ interface MoveMenuState {
   options: WorkflowTransition[];
 }
 
-interface ToastState {
-  id: number;
-  kind: ToastKind;
-  message: string;
-}
-
 interface TransitionInput {
   taskId: string;
   cardNumber: number;
@@ -144,6 +141,12 @@ interface RescheduleInput {
   dueDate: string | null;
 }
 
+/** The drawer, and the lazily imported timeline inside it, mount only on demand. */
+function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
+  if (!taskId) return null;
+  return <TaskDrawer taskId={taskId} onClose={onClose} />;
+}
+
 export default function BoardPage() {
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
@@ -162,17 +165,16 @@ export default function BoardPage() {
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const [cancelCard, setCancelCard] = useState<CardData | null>(null);
-  const [toast, setToast] = useState<ToastState | null>(null);
+  const { toast, pushToast: showToast, dismissToast } = useToastQueue();
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
 
-  const announce = (message: string) => setAnnouncement(message);
-  const showToast = (kind: ToastKind, message: string) => setToast({ id: Date.now(), kind, message });
-  const focusCard = (cardId: string) => {
+  const announce = useCallback((message: string) => setAnnouncement(message), []);
+  const focusCard = useCallback((cardId: string) => {
     window.setTimeout(() => {
       document.querySelector<HTMLElement>(`[data-card-id="${cardId}"]`)?.focus();
     }, 0);
-  };
+  }, []);
 
   const snapshotQuery = useQuery({
     queryKey: snapshotKey(boardId),
@@ -194,14 +196,23 @@ export default function BoardPage() {
 
   useEffect(() => {
     // "all" matches every tenant event so transitions done elsewhere still
-    // refresh this board; the handler filters by event type.
+    // refresh this board; the handler filters by event type. Bursts of task
+    // events are coalesced into one snapshot invalidation so a single change
+    // does not refetch (and re-render the board) once per event.
     wsClient.subscribe(["board", "task", "all"], boardId ? [boardId] : []);
+    let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const off = wsClient.onEvent((event: DomainEvent) => {
-      if (event.type.startsWith("task.") || event.type.startsWith("board.")) {
+      if (!event.type.startsWith("task.") && !event.type.startsWith("board.")) return;
+      if (flushTimer !== undefined) clearTimeout(flushTimer);
+      flushTimer = setTimeout(() => {
+        flushTimer = undefined;
         void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
-      }
+      }, 200);
     });
-    return off;
+    return () => {
+      off();
+      if (flushTimer !== undefined) clearTimeout(flushTimer);
+    };
   }, [boardId, queryClient]);
 
   // Presentation state (calendar month/week, anchor day) lives beside the
@@ -431,10 +442,12 @@ export default function BoardPage() {
     const snapshot = snapshotQuery.data;
     if (!snapshot) return [];
     const nameOf = (id: string) => nameById.get(id) ?? id;
-    return snapshot.columns.map((column) => ({
-      ...column,
-      cards: column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf })),
-    }));
+    return snapshot.columns.map((column) => {
+      const cards = column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf }));
+      // Reuse the snapshot object when nothing was filtered out so memoized
+      // columns and cards keep their identity across unrelated updates.
+      return cards.length === column.cards.length ? column : { ...column, cards };
+    });
   }, [snapshotQuery.data, filters, nameById]);
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
@@ -482,7 +495,7 @@ export default function BoardPage() {
     setMoveMenu({ card, options: candidates });
   };
 
-  const handleKeyboardMove = async (card: CardData, direction: KeyboardMoveDirection) => {
+  const handleKeyboardMove = useEvent(async (card: CardData, direction: KeyboardMoveDirection) => {
     let transitions: WorkflowTransition[];
     try {
       transitions = await loadTransitions(card.id);
@@ -532,28 +545,33 @@ export default function BoardPage() {
       }
     }
     showToast("info", `No adjacent column can receive #${card.number}.`);
-  };
+  });
 
-  const handleDragStart = (event: DragEvent<HTMLDivElement>, cardId: string) => {
+  const handleDragStart = useCallback((event: DragEvent<HTMLDivElement>, cardId: string) => {
     setDraggingCardId(cardId);
     event.dataTransfer.setData("text/plain", cardId);
     event.dataTransfer.effectAllowed = "move";
-  };
+  }, []);
 
-  const handleDragOverColumn = (event: DragEvent<HTMLElement>, column: ColumnWithCards) => {
+  const handleDragEnd = useCallback(() => {
+    setDraggingCardId(null);
+    setDragOverColumn(null);
+  }, []);
+
+  const handleDragOverColumn = useEvent((event: DragEvent<HTMLElement>, column: ColumnWithCards) => {
     if (!draggingCardId) return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (dragOverColumn !== column.column.key) setDragOverColumn(column.column.key);
-  };
+  });
 
-  const handleDragLeaveColumn = (event: DragEvent<HTMLElement>) => {
+  const handleDragLeaveColumn = useCallback((event: DragEvent<HTMLElement>) => {
     const related = event.relatedTarget as Node | null;
     if (related && event.currentTarget.contains(related)) return;
     setDragOverColumn(null);
-  };
+  }, []);
 
-  const handleDrop = (column: ColumnWithCards) => {
+  const handleDrop = useEvent((column: ColumnWithCards) => {
     const cardId = draggingCardId;
     setDraggingCardId(null);
     setDragOverColumn(null);
@@ -562,7 +580,28 @@ export default function BoardPage() {
     if (!card) return;
     if (column.column.state_keys.includes(card.state_key)) return;
     void requestMoveToColumn(card, column);
-  };
+  });
+
+  const handleOpenCard = useCallback((cardId: string) => setDrawerTaskId(cardId), []);
+  const handleCloseDrawer = useCallback(() => setDrawerTaskId(null), []);
+  const handleCancelCard = useCallback((card: CardData) => setCancelCard(card), []);
+  const cardKey = useCallback((card: CardData) => card.id, []);
+
+  const renderCard = useCallback(
+    (card: CardData) => (
+      <BoardCard
+        card={card}
+        nameById={nameById}
+        dragging={draggingCardId === card.id}
+        onOpen={handleOpenCard}
+        onDragStart={handleDragStart}
+        onDragEnd={handleDragEnd}
+        onKeyboardMove={handleKeyboardMove}
+        onCancel={handleCancelCard}
+      />
+    ),
+    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard],
+  );
 
   const changeFilters = (next: BoardFilters) => {
     setFilters(next);
@@ -773,26 +812,17 @@ export default function BoardPage() {
                   key={column.column.key}
                   column={column}
                   dragOver={dragOverColumn === column.column.key}
-                  onDragOver={(event) => handleDragOverColumn(event, column)}
+                  onDragOver={handleDragOverColumn}
                   onDragLeave={handleDragLeaveColumn}
-                  onDrop={() => handleDrop(column)}
+                  onDrop={handleDrop}
                 >
-                  {column.cards.map((card) => (
-                    <BoardCard
-                      key={card.id}
-                      card={card}
-                      dragging={draggingCardId === card.id}
-                      assigneeNames={(card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id)}
-                      onOpen={(cardId) => setDrawerTaskId(cardId)}
-                      onDragStart={handleDragStart}
-                      onDragEnd={() => {
-                        setDraggingCardId(null);
-                        setDragOverColumn(null);
-                      }}
-                      onKeyboardMove={(cardItem, direction) => void handleKeyboardMove(cardItem, direction)}
-                      onCancel={(cardItem) => setCancelCard(cardItem)}
-                    />
-                  ))}
+                  <VirtualizedCardList
+                    items={column.cards}
+                    itemKey={cardKey}
+                    renderItem={renderCard}
+                    label={`${column.column.label} cards`}
+                    estimateSize={104}
+                  />
                 </BoardColumn>
               ))}
             </div>
@@ -825,7 +855,7 @@ export default function BoardPage() {
         }}
       />
 
-      <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
+      <TaskDrawerMount taskId={drawerTaskId} onClose={handleCloseDrawer} />
       <CreateTaskDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
@@ -833,9 +863,7 @@ export default function BoardPage() {
         defaultBoardId={boardId}
       />
 
-      {toast ? (
-        <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
-      ) : null}
+      {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>
   );
 }
