@@ -6,6 +6,7 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"regexp"
 	"strings"
 	"time"
@@ -97,19 +98,56 @@ type MentionResolver interface {
 	ResolveUsernames(ctx context.Context, tenantID string, usernames []string) ([]string, error)
 }
 
-// Service implements task use cases.
-type Service struct {
-	repo      Repository
-	workflows WorkflowCoordinator
-	types     TaskTypeReader
-	enforcer  Enforcer
-	events    Events
-	tx        TxRunner
-	mentions  MentionResolver
+// BlobStore stores attachment bytes and returns a content-addressed key
+// (implemented by infrastructure/storage.Local).
+type BlobStore interface {
+	Put(ctx context.Context, data []byte) (key string, err error)
+	Get(ctx context.Context, key string) (io.ReadCloser, error)
+	Delete(ctx context.Context, key string) error
 }
 
-func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner, mentions MentionResolver) *Service {
-	return &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx, mentions: mentions}
+// AttachmentStore is the byte-backed half of attachment persistence
+// (implemented by infrastructure/postgres.TaskRepo). It is injected
+// separately so the core task Repository interface stays small.
+type AttachmentStore interface {
+	GetAttachment(ctx context.Context, tenantID, attachmentID string) (*dtask.Attachment, error)
+	DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (storageKey string, err error)
+	StorageKeyReferenced(ctx context.Context, storageKey string) (bool, error)
+}
+
+// Option customizes a Service at construction time without widening every
+// existing call site.
+type Option func(*Service)
+
+// WithBlobStore enables byte-backed attachment upload, download and delete.
+func WithBlobStore(blobs BlobStore) Option {
+	return func(s *Service) { s.blobs = blobs }
+}
+
+// WithAttachmentStore supplies attachment lookups and deletes.
+func WithAttachmentStore(store AttachmentStore) Option {
+	return func(s *Service) { s.attachments = store }
+}
+
+// Service implements task use cases.
+type Service struct {
+	repo        Repository
+	workflows   WorkflowCoordinator
+	types       TaskTypeReader
+	enforcer    Enforcer
+	events      Events
+	tx          TxRunner
+	mentions    MentionResolver
+	blobs       BlobStore
+	attachments AttachmentStore
+}
+
+func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner, mentions MentionResolver, opts ...Option) *Service {
+	s := &Service{repo: repo, workflows: workflows, types: types, enforcer: enforcer, events: events, tx: tx, mentions: mentions}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // require converts an authorization decision into an application error.
@@ -1051,8 +1089,11 @@ type AddAttachmentInput struct {
 	ContentType string `json:"content_type"`
 	SizeBytes   int64  `json:"size_bytes"`
 	StorageKey  string `json:"storage_key"`
+	Checksum    string `json:"checksum"`
 }
 
+// AddAttachment registers attachment metadata for bytes stored elsewhere.
+// Byte-backed uploads go through UploadAttachment.
 func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAttachmentInput) (*dtask.Attachment, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
@@ -1068,6 +1109,9 @@ func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAtta
 	if err := validateRequired("file_name", in.FileName); err != nil {
 		return nil, err
 	}
+	if err := validateRequired("storage_key", in.StorageKey); err != nil {
+		return nil, err
+	}
 	a := &dtask.Attachment{
 		ID:          id.NewID(),
 		TenantID:    tenantID,
@@ -1076,6 +1120,7 @@ func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAtta
 		ContentType: orDefault(in.ContentType, "application/octet-stream"),
 		SizeBytes:   in.SizeBytes,
 		StorageKey:  in.StorageKey,
+		Checksum:    in.Checksum,
 		UploadedBy:  idn.ID,
 		CreatedAt:   clock.Now(),
 	}

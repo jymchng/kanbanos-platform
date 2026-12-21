@@ -1,8 +1,13 @@
 package http
 
 import (
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -626,23 +631,127 @@ func (s *Server) handleAddAttachment(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	taskID := pathValue(r, "id")
+	// Base64 JSON is ~4/3 the raw size, so the request cap is twice the file
+	// limit; the service enforces the real 10 MiB limit on decoded bytes.
+	r.Body = http.MaxBytesReader(w, r.Body, 2*apptask.MaxAttachmentBytes)
+
+	if strings.HasPrefix(r.Header.Get("Content-Type"), "multipart/form-data") {
+		if err := r.ParseMultipartForm(2 * apptask.MaxAttachmentBytes); err != nil {
+			writeError(w, apperrors.Validation("invalid multipart upload: %v", err))
+			return
+		}
+		file, header, err := r.FormFile("file")
+		if err != nil {
+			writeError(w, apperrors.Validation("multipart field %q is required", "file"))
+			return
+		}
+		defer func() { _ = file.Close() }()
+		data, err := io.ReadAll(io.LimitReader(file, apptask.MaxAttachmentBytes+1))
+		if err != nil {
+			writeError(w, apperrors.Validation("failed to read uploaded file"))
+			return
+		}
+		att, err := s.tasks.UploadAttachment(r.Context(), tenantID, apptask.UploadAttachmentInput{
+			TaskID: taskID, FileName: header.Filename, ContentType: header.Header.Get("Content-Type"), Data: data,
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeCreated(w, att)
+		return
+	}
+
 	var in struct {
 		FileName    string `json:"file_name"`
 		ContentType string `json:"content_type"`
 		SizeBytes   int64  `json:"size_bytes"`
 		StorageKey  string `json:"storage_key"`
+		Checksum    string `json:"checksum"`
+		DataBase64  string `json:"data_base64"`
 	}
-	if err := decodeJSON(r, &in); err != nil {
-		writeError(w, err)
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, apperrors.Validation("invalid JSON body: %v", err))
 		return
 	}
-	att, err := s.tasks.AddAttachment(r.Context(), tenantID, apptask.AddAttachmentInput{
-		TaskID: pathValue(r, "id"), FileName: in.FileName, ContentType: in.ContentType,
-		SizeBytes: in.SizeBytes, StorageKey: in.StorageKey,
+	// Backward-compatible metadata registration for externally stored bytes.
+	if in.DataBase64 == "" {
+		att, err := s.tasks.AddAttachment(r.Context(), tenantID, apptask.AddAttachmentInput{
+			TaskID: taskID, FileName: in.FileName, ContentType: in.ContentType,
+			SizeBytes: in.SizeBytes, StorageKey: in.StorageKey, Checksum: in.Checksum,
+		})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeCreated(w, att)
+		return
+	}
+
+	raw := in.DataBase64
+	if strings.HasPrefix(raw, "data:") {
+		if comma := strings.IndexByte(raw, ','); comma >= 0 {
+			if in.ContentType == "" {
+				in.ContentType = raw[len("data:"):comma]
+			}
+			raw = raw[comma+1:]
+		}
+	}
+	data, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		writeError(w, apperrors.Validation("data_base64 is not valid base64"))
+		return
+	}
+	att, err := s.tasks.UploadAttachment(r.Context(), tenantID, apptask.UploadAttachmentInput{
+		TaskID: taskID, FileName: in.FileName, ContentType: in.ContentType, Data: data,
 	})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeCreated(w, att)
+}
+
+// handleGetAttachmentContent streams stored bytes with their validated
+// content type. Content is immutable (content-addressed), so it is cacheable
+// privately for a year.
+func (s *Server) handleGetAttachmentContent(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	att, content, err := s.tasks.GetAttachment(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	defer func() { _ = content.Close() }()
+
+	w.Header().Set("Content-Type", att.ContentType)
+	w.Header().Set("Content-Length", strconv.FormatInt(att.SizeBytes, 10))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": att.FileName}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	if att.Checksum != "" {
+		w.Header().Set("ETag", `"`+att.Checksum+`"`)
+	}
+	w.WriteHeader(http.StatusOK)
+	if _, err := io.Copy(w, content); err != nil {
+		s.logger.Warn("attachment stream failed", "attachment_id", att.ID, "error", err)
+	}
+}
+
+func (s *Server) handleDeleteAttachment(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.tasks.DeleteAttachment(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
