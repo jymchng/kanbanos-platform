@@ -12,7 +12,7 @@ import {
 } from "@/lib/api";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Spinner } from "@/components/ui/Spinner";
+import { Skeleton } from "@/components/ui/Skeleton";
 
 function formatWhen(iso?: string | null): string {
   if (!iso) return "";
@@ -119,8 +119,14 @@ export default function DashboardPage() {
       <section>
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">Boards</h2>
         {boardsQuery.isLoading ? (
-          <div className="flex justify-center py-8">
-            <Spinner />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 3 }).map((_, index) => (
+              <div key={index} className="rounded-lg border border-slate-800 bg-slate-900/70 p-4">
+                <Skeleton className="h-4 w-1/2" />
+                <Skeleton className="mt-3 h-3 w-full" />
+                <Skeleton className="mt-2 h-3 w-2/3" />
+              </div>
+            ))}
           </div>
         ) : boards.length === 0 ? (
           <EmptyState title="No boards yet" description="Create a board in the Board Designer to get started." />
@@ -172,9 +178,13 @@ export default function DashboardPage() {
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">Recent activity</h2>
         <Card>
           {activityQuery.isLoading ? (
-            <div className="flex justify-center py-6">
-              <Spinner />
-            </div>
+            <CardContent>
+              <div className="space-y-2">
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <Skeleton key={index} className="h-8 w-full" />
+                ))}
+              </div>
+            </CardContent>
           ) : (activityQuery.data ?? []).length === 0 ? (
             <CardContent>
               <p className="text-xs text-slate-500">No recent activity in this workspace.</p>
@@ -191,9 +201,9 @@ export default function DashboardPage() {
                         {event.resource_type} {event.resource_id.slice(0, 8)}
                       </span>
                     </p>
-                    <p className="mt-0.5 text-[10px] text-slate-600">{formatWhen(event.at)}</p>
+                    <p className="mt-0.5 text-[10px] text-slate-400">{formatWhen(event.at)}</p>
                   </div>
-                  <span className="shrink-0 text-[10px] text-slate-600">{formatRelative(event.at)}</span>
+                  <span className="shrink-0 text-[10px] text-slate-400">{formatRelative(event.at)}</span>
                 </div>
               ))}
             </div>

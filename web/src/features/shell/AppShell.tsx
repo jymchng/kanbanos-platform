@@ -6,7 +6,6 @@ import {
   getToken,
   getSessionIdentity,
   listBoards,
-  listNotifications,
   listWorkspaces,
   searchHierarchy,
   setActiveWorkspace,
@@ -16,8 +15,10 @@ import {
 } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
-import { Badge } from "@/components/ui/Badge";
+import { rememberWorkspaceId } from "@/lib/workspace";
+import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { Button } from "@/components/ui/Button";
+import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 
@@ -55,17 +56,6 @@ function NavSection({ title, children }: { title: string; children: ReactNode })
   );
 }
 
-function formatRelative(iso?: string | null): string {
-  if (!iso) return "";
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return "";
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (diffSeconds < 60) return "just now";
-  if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}m ago`;
-  if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}h ago`;
-  return `${Math.floor(diffSeconds / 86400)}d ago`;
-}
-
 export default function AppShell() {
   const params = useParams();
   const navigate = useNavigate();
@@ -75,11 +65,13 @@ export default function AppShell() {
 
   const identity = getSessionIdentity();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [bellOpen, setBellOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   // Header must be set before any workspace-scoped query fires.
   setActiveWorkspace(workspaceId);
+  useEffect(() => {
+    rememberWorkspaceId(workspaceId);
+  }, [workspaceId]);
 
   const workspacesQuery = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
   const workspaceQuery = useQuery({
@@ -96,10 +88,6 @@ export default function AppShell() {
     queryKey: ["hierarchy-roots", workspaceId],
     queryFn: () => searchHierarchy(workspaceId as string, "", { limit: 200 }),
     enabled: !!workspaceId,
-  });
-  const unreadQuery = useQuery({
-    queryKey: ["notifications", "unread"],
-    queryFn: () => listNotifications(true, 50),
   });
 
   useEffect(() => {
@@ -145,14 +133,18 @@ export default function AppShell() {
     ? [{ to: `/workspaces/${workspaceId}/automations`, label: "Automations" }]
     : [];
   const agentEntries: NavEntry[] = [
-    ...(workspaceId ? [{ to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry" }] : []),
+    ...(workspaceId
+      ? [
+          { to: `/workspaces/${workspaceId}/agent-dashboard`, label: "Agent Dashboard" },
+          { to: `/workspaces/${workspaceId}/review-queue`, label: "Review Queue" },
+          { to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry" },
+        ]
+      : []),
     { to: "/agents", label: "Agent Console" },
   ];
   const settingsEntries: NavEntry[] = workspaceId
     ? [{ to: `/workspaces/${workspaceId}/settings`, label: "Settings" }]
     : [];
-
-  const unreadCount = unreadQuery.data?.total ?? 0;
 
   const handleWorkspaceChange = (nextId: string) => {
     if (!nextId) return;
@@ -299,59 +291,13 @@ export default function AppShell() {
 
           <div className="flex-1" />
 
-          <div className="relative">
-            <button
-              type="button"
-              aria-label="Notifications"
-              onClick={() => {
-                setBellOpen((open) => !open);
-                setUserMenuOpen(false);
-              }}
-              className="relative rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-            >
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-5 w-5">
-                <path
-                  d="M10 3a4.5 4.5 0 0 0-4.5 4.5c0 3-1 4-1.5 4.5h12c-.5-.5-1.5-1.5-1.5-4.5A4.5 4.5 0 0 0 10 3zM8.5 15a1.5 1.5 0 0 0 3 0"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              {unreadCount > 0 ? (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-semibold text-white">
-                  {unreadCount > 99 ? "99+" : unreadCount}
-                </span>
-              ) : null}
-            </button>
-            {bellOpen ? (
-              <div className="absolute right-0 top-10 z-50 w-80 rounded-lg border border-slate-800 bg-slate-900 shadow-xl">
-                <div className="flex items-center justify-between border-b border-slate-800 px-3 py-2">
-                  <span className="text-xs font-semibold text-slate-300">Unread notifications</span>
-                  <Badge variant="slate">{unreadCount}</Badge>
-                </div>
-                <div className="max-h-72 overflow-y-auto">
-                  {(unreadQuery.data ?? []).slice(0, 8).map((notification) => (
-                    <div key={notification.id} className="border-b border-slate-800/60 px-3 py-2 last:border-0">
-                      <p className="text-xs font-medium text-slate-200">{notification.title}</p>
-                      {notification.body ? (
-                        <p className="mt-0.5 line-clamp-2 text-xs text-slate-500">{notification.body}</p>
-                      ) : null}
-                      <p className="mt-0.5 text-[10px] text-slate-600">{formatRelative(notification.created_at)}</p>
-                    </div>
-                  ))}
-                  {(unreadQuery.data ?? []).length === 0 ? (
-                    <p className="px-3 py-4 text-xs text-slate-500">No unread notifications</p>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-          </div>
+          <NotificationBell />
 
           <div className="relative">
             <button
               type="button"
               onClick={() => {
                 setUserMenuOpen((open) => !open);
-                setBellOpen(false);
               }}
               className="flex items-center gap-2 rounded-md border border-slate-800 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-slate-800"
             >
@@ -367,7 +313,7 @@ export default function AppShell() {
                   {identity?.username ? `@${identity.username}` : identity?.type}
                 </p>
                 {identity?.tenant_slug ? (
-                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-600">
+                  <p className="mt-0.5 text-[10px] uppercase tracking-wide text-slate-400">
                     tenant: {identity.tenant_slug}
                   </p>
                 ) : null}
@@ -380,7 +326,9 @@ export default function AppShell() {
         </header>
 
         <main className="min-h-0 flex-1 overflow-y-auto">
-          <Outlet />
+          <ErrorBoundary>
+            <Outlet />
+          </ErrorBoundary>
         </main>
       </div>
     </div>

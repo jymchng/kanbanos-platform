@@ -11,6 +11,8 @@ import AgentsAdminPage from "@/features/admin/AgentsAdminPage";
 import AutomationsPage from "@/features/admin/AutomationsPage";
 import SettingsPage from "@/features/admin/SettingsPage";
 import AgentConsolePage from "@/features/agent/AgentConsolePage";
+import AgentDashboardPage from "@/features/agents/AgentDashboardPage";
+import NotificationsPage from "@/features/notifications/NotificationsPage";
 import DashboardPage from "@/features/board/DashboardPage";
 import BoardPage from "@/features/board/BoardPage";
 import TaskListPage from "@/features/board/TaskListPage";
@@ -55,9 +57,12 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/entity-designer" element={<EntityDesignerPage />} />
         <Route path="/workspaces/:workspaceId/board-designer" element={<BoardDesignerPage />} />
         <Route path="/workspaces/:workspaceId/agents" element={<AgentsAdminPage />} />
+        <Route path="/workspaces/:workspaceId/agent-dashboard" element={<AgentDashboardPage />} />
+        <Route path="/workspaces/:workspaceId/review-queue" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
         <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
         <Route path="/agents" element={<AgentConsolePage />} />
+        <Route path="/notifications" element={<NotificationsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

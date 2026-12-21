@@ -615,8 +615,46 @@ export interface TaskComment {
   author_type: string;
   body: string;
   internal?: boolean;
+  mentions?: string[];
   created_at: string;
   updated_at: string;
+}
+
+export interface TaskHistoryEntry {
+  id?: string;
+  seq?: number;
+  tenant_id?: string;
+  task_id?: string;
+  workflow_key?: string;
+  workflow_version?: number;
+  transition_key?: string;
+  from_state?: string | null;
+  to_state?: string;
+  actor_id?: string;
+  actor_type?: string;
+  note?: string;
+  at: string;
+}
+
+/**
+ * Review verdicts and handoff notes are optional backend surfaces: the current
+ * API does not expose them, so the drawer renders them only when the endpoints
+ * answer. Fields stay optional so newer payload shapes do not break the UI.
+ */
+export interface TaskReview {
+  id: string;
+  verdict?: string;
+  reviewer_id?: string;
+  note?: string;
+  created_at?: string;
+}
+
+export interface TaskHandoff {
+  id: string;
+  from_id?: string;
+  to_id?: string;
+  note?: string;
+  created_at?: string;
 }
 
 export interface SearchHit {
@@ -908,8 +946,23 @@ export async function listTaskComments(taskId: string): Promise<Page<TaskComment
   return list<TaskComment>(`/tasks/${taskId}/comments`);
 }
 
-export async function addTaskComment(taskId: string, body: string): Promise<TaskComment> {
-  return request<TaskComment>(`/tasks/${taskId}/comments`, { method: "POST", body: { body } });
+export async function listTaskHistory(taskId: string): Promise<Page<TaskHistoryEntry>> {
+  return list<TaskHistoryEntry>(`/tasks/${taskId}/history`);
+}
+
+export async function addTaskComment(
+  taskId: string,
+  body: string,
+  options: { internal?: boolean; mentions?: string[] } = {},
+): Promise<TaskComment> {
+  return request<TaskComment>(`/tasks/${taskId}/comments`, {
+    method: "POST",
+    body: { body, internal: options.internal, mentions: options.mentions },
+  });
+}
+
+export async function markNotificationRead(notificationId: string): Promise<{ read: boolean }> {
+  return request<{ read: boolean }>(`/notifications/${notificationId}/read`, { method: "POST" });
 }
 
 export interface Role {
