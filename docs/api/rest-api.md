@@ -124,7 +124,7 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot
-GET|POST /views                     DELETE /views/{id}
+GET|POST /views                     PUT|DELETE /views/{id}
 ```
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
@@ -143,6 +143,14 @@ the policy reason in `details`.
 `name`, a published `workflow_key`, columns that project known workflow
 states, and `default_view`/`allowed_views`. A duplicate key in the workspace
 returns `409 conflict`.
+
+Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
+view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
+takes `board_id` and returns the caller's views plus views shared with
+`workspace`/`tenant`. `POST /views` creates one (owner = caller). `PUT
+/views/{id}` is a partial update (`name`, `view_type`, `config`, `sharing`,
+`shared_with`) allowed only for the owner. `DELETE /views/{id}` removes it,
+also owner-only.
 
 Snapshot:
 

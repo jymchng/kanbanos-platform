@@ -44,6 +44,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   dialog covers name, key, description, icon/color, board type, workflow, task
   types and owner node, shows field errors, updates the sidebar optimistically
   and navigates to the new board with a toast.
+- Saved-view web UI (KOS-IMP-23): the board Views menu saves, applies,
+  renames, shares and deletes named filter views, marks a per-board default
+  view, and keeps the active view plus filters in the URL for shareable
+  links. Views shared by other identities are read-only, and loading, error
+  and empty states (including the browser-storage fallback) are explicit.
+- `PUT /views/{id}` partially updates a saved view (`name`, `view_type`,
+  `config`, `sharing`, `shared_with`); `PUT` and `DELETE` are restricted to
+  the view's owner.
 
 ### Changed
 
