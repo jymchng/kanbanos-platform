@@ -75,8 +75,9 @@ func agentCtx(agentID string) context.Context {
 
 func newPresenceFixture() (*appagent.Service, *fakePresenceRepo, *fakeEvents) {
 	repo := &fakePresenceRepo{
-		profile: &dagent.Profile{ID: "a1", TenantID: "t1", Status: dagent.StatusBusy, ActiveTasks: 2},
-		boards:  map[string][]string{"task-1": {"b1"}},
+		profile:  &dagent.Profile{ID: "a1", TenantID: "t1", Status: dagent.StatusBusy, ActiveTasks: 2},
+		presence: &dagent.Presence{AgentID: "a1", TenantID: "t1", Status: dagent.StatusBusy, ActiveTaskCount: 2},
+		boards:   map[string][]string{"task-1": {"b1"}},
 	}
 	events := &fakeEvents{}
 	return appagent.NewService(repo, nil, nil, nil, nil, events), repo, events

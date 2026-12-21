@@ -14,8 +14,8 @@ func seedTask(f *taskFixture) {
 }
 
 func TestThreadCommentsNestsRepliesAtAnyDepth(t *testing.T) {
-	parent := "c1"
-	child := "c2"
+	parent := "root"
+	child := "c1"
 	flat := []dtask.Comment{
 		{ID: "root", Body: "root"},
 		{ID: "c1", ParentID: &parent, Body: "reply"},
