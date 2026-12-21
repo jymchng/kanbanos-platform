@@ -128,4 +128,7 @@ type Card struct {
 	Fields      json.RawMessage `json:"fields,omitempty"` // card fields projection
 	Position    float64         `json:"position"`
 	Version     int             `json:"version"`
+	// Cancellation metadata lets the board render cancelled cards distinctly.
+	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
+	CancelReason string     `json:"cancel_reason,omitempty"`
 }

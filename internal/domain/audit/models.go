@@ -41,6 +41,8 @@ const (
 	ActionCreate           = "create"
 	ActionUpdate           = "update"
 	ActionArchive          = "archive"
+	ActionRestore          = "restore"
+	ActionCancel           = "cancel"
 	ActionDelete           = "delete"
 	ActionTransition       = "transition"
 	ActionAssign           = "assign"

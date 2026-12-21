@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "./cn";
 
 export type ToastKind = "info" | "success" | "error";
@@ -29,7 +30,7 @@ export function Toast({ message, kind = "info", onDismiss, durationMs = 6000 }: 
     return () => window.clearTimeout(timer);
   }, [durationMs, message]);
 
-  return (
+  return createPortal(
     <div
       role={kind === "error" ? "alert" : "status"}
       aria-live={kind === "error" ? "assertive" : "polite"}
@@ -49,6 +50,7 @@ export function Toast({ message, kind = "info", onDismiss, durationMs = 6000 }: 
           <path d="M5 5l10 10M15 5L5 15" strokeLinecap="round" />
         </svg>
       </button>
-    </div>
+    </div>,
+    document.body,
   );
 }

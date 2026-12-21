@@ -21,3 +21,5 @@ export { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 export { Tabs } from "./Tabs";
 export type { TabItem, TabsProps } from "./Tabs";
 export { Textarea } from "./Textarea";
+export { Toast } from "./Toast";
+export type { ToastProps } from "./Toast";

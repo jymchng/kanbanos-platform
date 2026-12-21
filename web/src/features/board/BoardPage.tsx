@@ -5,6 +5,7 @@ import {
   ApiError,
   BoardSnapshot,
   Card as CardData,
+  cancelTask,
   ColumnWithCards,
   getBoardSnapshot,
   getTaskTransitions,
@@ -16,6 +17,7 @@ import {
 import { DomainEvent, wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
+import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
@@ -88,6 +90,7 @@ export default function BoardPage() {
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
+  const [cancelCard, setCancelCard] = useState<CardData | null>(null);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
@@ -159,6 +162,49 @@ export default function BoardPage() {
       void queryClient.invalidateQueries({ queryKey: ["task-transitions", input.taskId] });
     },
   });
+
+  // Cancellation removes the card from active work, so the board snapshot is
+  // updated optimistically and rolled back if the server rejects the call.
+  const cancelMutation = useMutation({
+    mutationFn: (input: { taskId: string; reason: string }) => cancelTask(input.taskId, input.reason),
+    onMutate: async (input) => {
+      await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
+      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
+      if (previous) {
+        queryClient.setQueryData<BoardSnapshot>(snapshotKey(boardId), {
+          ...previous,
+          columns: previous.columns.map((column) => ({
+            ...column,
+            cards: column.cards.filter((card) => card.id !== input.taskId),
+          })),
+          total: Math.max(0, previous.total - 1),
+        });
+      }
+      return { previous };
+    },
+    onError: (error, input, context) => {
+      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
+      const reason = error instanceof ApiError ? error.message : "Could not cancel the card";
+      showToast("error", reason);
+      focusCard(input.taskId);
+    },
+    onSuccess: (task) => {
+      setCancelCard(null);
+      showToast("success", `Card #${task.number} cancelled`);
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+    },
+  });
+
+  const cancelError =
+    cancelMutation.error instanceof ApiError
+      ? cancelMutation.error.message
+      : cancelMutation.error
+        ? "Could not cancel the card"
+        : null;
 
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -390,7 +436,10 @@ export default function BoardPage() {
   };
 
   return (
-    <div className="flex h-full flex-col" aria-busy={transitionMutation.isPending}>
+    <div
+      className="flex h-full flex-col"
+      aria-busy={transitionMutation.isPending || cancelMutation.isPending}
+    >
       <p id="board-card-help" className="sr-only">
         Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
         columns.
@@ -463,6 +512,7 @@ export default function BoardPage() {
                         setDragOverColumn(null);
                       }}
                       onKeyboardMove={(cardItem, direction) => void handleKeyboardMove(cardItem, direction)}
+                      onCancel={(cardItem) => setCancelCard(cardItem)}
                     />
                   ))}
                 </BoardColumn>
@@ -479,6 +529,22 @@ export default function BoardPage() {
         pending={transitionMutation.isPending}
         onChoose={handleChooseMove}
         onClose={closeMoveMenu}
+      />
+
+      <CancelTaskDialog
+        open={cancelCard !== null}
+        cardLabel={cancelCard ? `#${cancelCard.number} ${cancelCard.title}` : undefined}
+        pending={cancelMutation.isPending}
+        error={cancelError}
+        onClose={() => {
+          if (!cancelMutation.isPending) {
+            setCancelCard(null);
+            cancelMutation.reset();
+          }
+        }}
+        onConfirm={(reason) => {
+          if (cancelCard) cancelMutation.mutate({ taskId: cancelCard.id, reason });
+        }}
       />
 
       <TaskDrawer taskId={drawerTaskId} onClose={() => setDrawerTaskId(null)} />
