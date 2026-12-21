@@ -2,14 +2,14 @@ import React from "react";
 import { cn } from "./cn";
 
 const badgeVariants = {
-  default: "border-slate-700 bg-slate-800 text-slate-300",
-  indigo: "border-indigo-700/50 bg-indigo-500/15 text-indigo-300",
-  green: "border-emerald-700/50 bg-emerald-500/15 text-emerald-300",
-  red: "border-red-700/50 bg-red-500/15 text-red-300",
-  amber: "border-amber-700/50 bg-amber-500/15 text-amber-300",
-  blue: "border-sky-700/50 bg-sky-500/15 text-sky-300",
-  purple: "border-purple-700/50 bg-purple-500/15 text-purple-300",
-  slate: "border-slate-700 bg-slate-800/70 text-slate-400",
+  default: "border-slate-700 bg-slate-950 text-slate-300",
+  indigo: "border-indigo-700 bg-indigo-950 text-indigo-300",
+  green: "border-emerald-700 bg-emerald-950 text-emerald-300",
+  red: "border-red-700 bg-red-950 text-red-300",
+  amber: "border-amber-700 bg-amber-950 text-amber-300",
+  blue: "border-blue-700 bg-blue-950 text-blue-300",
+  purple: "border-purple-700 bg-purple-950 text-purple-300",
+  slate: "border-slate-700 bg-slate-950 text-slate-500",
 } as const;
 
 export type BadgeVariant = keyof typeof badgeVariants;
@@ -22,7 +22,7 @@ export function Badge({ variant = "default", className, children, ...rest }: Bad
   return (
     <span
       className={cn(
-        "inline-flex items-center whitespace-nowrap rounded border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide",
+        "inline-flex items-center whitespace-nowrap rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase leading-4 tracking-wide",
         badgeVariants[variant],
         className,
       )}
