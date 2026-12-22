@@ -26,6 +26,7 @@ import { TOGGLE_BOARD_FILTERS_EVENT } from "@/lib/commandEvents";
 import { useEvent } from "@/lib/useEvent";
 import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
+import { useFeatureFlag } from "@/lib/featureFlags";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
@@ -162,6 +163,7 @@ export default function BoardPage() {
   // Swimlane grouping is remembered per board and saved view. The ref skips
   // writing the old grouping into the newly selected view's slot.
   const swimlaneViewKey = activeViewId ?? "default";
+  const swimlanesEnabled = useFeatureFlag("board_swimlanes").enabled;
   const [swimlaneBy, setSwimlaneBy] = useState<SwimlaneGroup>(() => readSwimlane(boardId, swimlaneViewKey));
   const swimlaneScope = useRef(`${boardId}:${swimlaneViewKey}`);
   useEffect(() => {
@@ -1060,6 +1062,7 @@ export default function BoardPage() {
         onChangeView={changeView}
         swimlaneBy={swimlaneBy}
         onChangeSwimlane={changeSwimlane}
+        swimlanesEnabled={swimlanesEnabled}
         agingWarnHours={agingThresholds.warnHours}
         onAgingWarnHoursChange={changeAgingWarn}
         wipWarnRatio={wipThresholds.warnRatio}
@@ -1189,7 +1192,7 @@ export default function BoardPage() {
           onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
           onClearFilters={() => changeFilters(emptyFilters())}
         />
-      ) : swimlaneBy !== "none" ? (
+      ) : swimlanesEnabled && swimlaneBy !== "none" ? (
         <SwimlaneBoard
           columns={filteredColumns}
           group={swimlaneBy}
