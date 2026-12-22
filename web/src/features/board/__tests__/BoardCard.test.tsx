@@ -51,6 +51,7 @@ function Harness({ initial }: HarnessProps) {
           onDragEnd={noop}
           onKeyboardMove={noop}
           onCancel={noop}
+          onQuickEdit={noop}
         />
       ))}
     </div>
@@ -76,7 +77,7 @@ describe("BoardCard", () => {
     expect(screen.getByTitle("Grace Hopper")).toBeTruthy();
   });
 
-  it("keeps keyboard moves working", () => {
+  it("keeps keyboard moves working and opens quick edit on Enter", () => {
     const onOpen = vi.fn();
     const onKeyboardMove = vi.fn();
     render(
@@ -89,16 +90,104 @@ describe("BoardCard", () => {
         onDragEnd={noop}
         onKeyboardMove={onKeyboardMove}
         onCancel={noop}
+        onQuickEdit={noop}
       />,
     );
     const card = screen.getByRole("button", { name: /Task #1/ });
 
-    fireEvent.keyDown(card, { key: "Enter" });
+    fireEvent.keyDown(card, { key: "o" });
     fireEvent.keyDown(card, { key: "m" });
     fireEvent.keyDown(card, { key: "ArrowRight" });
     fireEvent.keyDown(card, { key: "ArrowLeft" });
+    fireEvent.keyDown(card, { key: "Enter" });
 
     expect(onOpen).toHaveBeenCalledWith("a");
     expect(onKeyboardMove.mock.calls.map((call) => call[1])).toEqual(["menu", "next", "previous"]);
+    expect(screen.getByLabelText("Card title")).toBeTruthy();
+  });
+
+  it("saves title, priority and due date from the inline editor", () => {
+    const onQuickEdit = vi.fn();
+    const card = makeCard("a", {
+      title: "Old title",
+      priority: "high",
+      due_date: "2026-12-01T12:00:00Z",
+    });
+    render(
+      <BoardCard
+        card={card}
+        nameById={nameById}
+        dragging={false}
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+        onQuickEdit={onQuickEdit}
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByText("Old title"));
+    fireEvent.change(screen.getByLabelText("Card title"), { target: { value: "New title" } });
+    fireEvent.change(screen.getByLabelText("Card priority"), { target: { value: "medium" } });
+    fireEvent.change(screen.getByLabelText("Card due date"), { target: { value: "2026-12-31" } });
+    fireEvent.submit(screen.getByLabelText("Card title").closest("form")!);
+
+    expect(onQuickEdit).toHaveBeenCalledWith(card, {
+      title: "New title",
+      priority: "medium",
+      due_date: new Date(2026, 11, 31).toISOString(),
+    });
+  });
+
+  it("cancels on Escape without saving", () => {
+    const onQuickEdit = vi.fn();
+    render(
+      <BoardCard
+        card={makeCard("a", { title: "Keep me" })}
+        nameById={nameById}
+        dragging={false}
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+        onQuickEdit={onQuickEdit}
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByText("Keep me"));
+    fireEvent.change(screen.getByLabelText("Card title"), { target: { value: "Discard me" } });
+    fireEvent.keyDown(screen.getByLabelText("Card title"), { key: "Escape" });
+
+    expect(onQuickEdit).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Card title")).toBeNull();
+    expect(screen.getByText("Keep me")).toBeTruthy();
+  });
+
+  it("saves when focus leaves the editor", () => {
+    const onQuickEdit = vi.fn();
+    render(
+      <BoardCard
+        card={makeCard("a", { title: "Blur me" })}
+        nameById={nameById}
+        dragging={false}
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+        onQuickEdit={onQuickEdit}
+      />,
+    );
+
+    fireEvent.doubleClick(screen.getByText("Blur me"));
+    const input = screen.getByLabelText("Card title");
+    fireEvent.change(input, { target: { value: "Saved on blur" } });
+    fireEvent.blur(input, { relatedTarget: document.body });
+
+    expect(onQuickEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), {
+      title: "Saved on blur",
+    });
   });
 });
