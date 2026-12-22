@@ -52,6 +52,9 @@ func (f *fakeTaskRepo) ListCursor(context.Context, string, dtask.Filter, paginat
 func (f *fakeTaskRepo) CountByStates(context.Context, string, string, []string) (int, error) {
 	return 0, nil
 }
+func (f *fakeTaskRepo) StateEnteredAt(context.Context, string, []string) (map[string]time.Time, error) {
+	return map[string]time.Time{}, nil
+}
 func (f *fakeTaskRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
 }

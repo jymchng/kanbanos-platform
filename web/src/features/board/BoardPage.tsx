@@ -59,6 +59,8 @@ import { useColumnPreferences } from "./useColumnPreferences";
 import { visibleItems } from "./columnPreferences";
 import { SwimlaneBoard } from "./SwimlaneBoard";
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
+import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
+import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
 import { CalendarView } from "@/features/calendar/CalendarView";
 
@@ -137,6 +139,27 @@ export default function BoardPage() {
   const changeSwimlane = (group: SwimlaneGroup) => {
     setSwimlaneBy(group);
     writeSwimlane(boardId, swimlaneViewKey, group);
+  };
+
+  // Alert thresholds are browser preferences per board, like the default view.
+  const [agingThresholds, setAgingThresholds] = useState<AgingThresholds>(() => readAgingThresholds(boardId));
+  const [wipThresholds, setWipThresholds] = useState<WipThresholds>(() => readWipThresholds(boardId));
+  const alertScope = useRef(boardId);
+  useEffect(() => {
+    if (alertScope.current === boardId) return;
+    alertScope.current = boardId;
+    setAgingThresholds(readAgingThresholds(boardId));
+    setWipThresholds(readWipThresholds(boardId));
+  }, [boardId]);
+  const changeAgingWarn = (hours: number) => {
+    const next = agingPreset(hours);
+    setAgingThresholds(next);
+    writeAgingThresholds(boardId, next);
+  };
+  const changeWipWarn = (ratio: number) => {
+    const next = { ...wipThresholds, warnRatio: ratio };
+    setWipThresholds(next);
+    writeWipThresholds(boardId, next);
   };
 
   // The command palette lives in AppShell; it asks this page to toggle the
@@ -602,9 +625,10 @@ export default function BoardPage() {
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
+        agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit],
+    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -775,6 +799,10 @@ export default function BoardPage() {
         onChangeView={changeView}
         swimlaneBy={swimlaneBy}
         onChangeSwimlane={changeSwimlane}
+        agingWarnHours={agingThresholds.warnHours}
+        onAgingWarnHoursChange={changeAgingWarn}
+        wipWarnRatio={wipThresholds.warnRatio}
+        onWipWarnRatioChange={changeWipWarn}
       />
 
       <CyclePanel
@@ -878,6 +906,7 @@ export default function BoardPage() {
           onDragOver={handleDragOverColumn}
           onDragLeave={handleDragLeaveColumn}
           onDrop={handleDrop}
+          wipThresholds={wipThresholds}
         />
       ) : (
         <div className="min-h-0 flex-1">
@@ -891,6 +920,7 @@ export default function BoardPage() {
                   onDragOver={handleDragOverColumn}
                   onDragLeave={handleDragLeaveColumn}
                   onDrop={handleDrop}
+                  wipThresholds={wipThresholds}
                 >
                   <VirtualizedCardList
                     items={column.cards}
