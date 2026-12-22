@@ -1,29 +1,31 @@
+import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import LoginPage from "@/features/auth/LoginPage";
 import AppShell from "@/features/shell/AppShell";
-import HierarchyPage from "@/features/hierarchy/HierarchyPage";
-import HierarchyDesignerPage from "@/features/admin/HierarchyDesignerPage";
-import WorkflowDesignerPage from "@/features/admin/WorkflowDesignerPage";
-import EntityDesignerPage from "@/features/admin/EntityDesignerPage";
-import BoardDesignerPage from "@/features/admin/BoardDesignerPage";
-import AgentsAdminPage from "@/features/admin/AgentsAdminPage";
-import AutomationsPage from "@/features/admin/AutomationsPage";
-import SettingsPage from "@/features/admin/SettingsPage";
-import AgentConsolePage from "@/features/agent/AgentConsolePage";
-import AgentEventsPage from "@/features/agent/AgentEventsPage";
-import MessagingPage from "@/features/messaging/MessagingPage";
-import AgentDashboardPage from "@/features/agents/AgentDashboardPage";
-import PresenceActivityPage from "@/features/agents/PresenceActivityPage";
-import NotificationsPage from "@/features/notifications/NotificationsPage";
-import NotificationSettingsPage from "@/features/notifications/NotificationSettingsPage";
-import DashboardPage from "@/features/board/DashboardPage";
-import BoardPage from "@/features/board/BoardPage";
-import TaskListPage from "@/features/board/TaskListPage";
-import TriagePage from "@/features/triage/TriagePage";
 import { getToken, listWorkspaces } from "@/lib/api";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
+
+const LoginPage = lazy(() => import("@/features/auth/LoginPage"));
+const HierarchyPage = lazy(() => import("@/features/hierarchy/HierarchyPage"));
+const HierarchyDesignerPage = lazy(() => import("@/features/admin/HierarchyDesignerPage"));
+const WorkflowDesignerPage = lazy(() => import("@/features/admin/WorkflowDesignerPage"));
+const EntityDesignerPage = lazy(() => import("@/features/admin/EntityDesignerPage"));
+const BoardDesignerPage = lazy(() => import("@/features/admin/BoardDesignerPage"));
+const AgentsAdminPage = lazy(() => import("@/features/admin/AgentsAdminPage"));
+const AutomationsPage = lazy(() => import("@/features/admin/AutomationsPage"));
+const SettingsPage = lazy(() => import("@/features/admin/SettingsPage"));
+const AgentConsolePage = lazy(() => import("@/features/agent/AgentConsolePage"));
+const AgentEventsPage = lazy(() => import("@/features/agent/AgentEventsPage"));
+const MessagingPage = lazy(() => import("@/features/messaging/MessagingPage"));
+const AgentDashboardPage = lazy(() => import("@/features/agents/AgentDashboardPage"));
+const PresenceActivityPage = lazy(() => import("@/features/agents/PresenceActivityPage"));
+const NotificationsPage = lazy(() => import("@/features/notifications/NotificationsPage"));
+const NotificationSettingsPage = lazy(() => import("@/features/notifications/NotificationSettingsPage"));
+const DashboardPage = lazy(() => import("@/features/board/DashboardPage"));
+const BoardPage = lazy(() => import("@/features/board/BoardPage"));
+const TaskListPage = lazy(() => import("@/features/board/TaskListPage"));
+const TriagePage = lazy(() => import("@/features/triage/TriagePage"));
 
 function WorkspaceRedirect() {
   const workspacesQuery = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
@@ -49,7 +51,14 @@ function WorkspaceRedirect() {
 
 export default function App() {
   return (
-    <Routes>
+    <Suspense
+      fallback={
+        <div className="flex h-full items-center justify-center p-8">
+          <Spinner />
+        </div>
+      }
+    >
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/" element={<AppShell />}>
         <Route index element={<WorkspaceRedirect />} />
@@ -75,6 +84,7 @@ export default function App() {
         <Route path="/notifications/settings" element={<NotificationSettingsPage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }

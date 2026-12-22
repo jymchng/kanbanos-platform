@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Web performance budgets in CI: route pages are lazy chunks, a Vite-manifest
+  based check enforces raw/gzip limits per route chunk and for total JS, and a
+  Vitest smoke budget bounds the render time of a 100-row board list. Reports
+  show actual vs limit, failures are non-zero, and intentional updates use
+  `npm run budget:web:update` / `npm run budget:render:update`.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
