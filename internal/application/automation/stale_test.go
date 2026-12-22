@@ -127,8 +127,12 @@ func TestStaleRuleDryRunDoesNotActOrRecord(t *testing.T) {
 	if len(preview.Matches[0].Actions) != 2 {
 		t.Errorf("planned actions = %v, want 2", preview.Matches[0].Actions)
 	}
-	if len(repo.runOrder) != 0 || len(exec.calls) != 0 {
-		t.Errorf("dry run recorded runs=%d actions=%d, want none", len(repo.runOrder), len(exec.calls))
+	if len(repo.runOrder) != 1 || len(exec.calls) != 0 {
+		t.Errorf("dry run recorded runs=%d actions=%d, want 1 dry run and no actions", len(repo.runOrder), len(exec.calls))
+	}
+	dry := repo.runs[repo.runOrder[0]]
+	if !dry.DryRun || dry.Status != "dry_run" || len(dry.ActionResults) != 2 {
+		t.Errorf("dry run = %+v, want dry_run status with 2 planned action results", dry)
 	}
 
 	// After a real scan the preview reports the entry as already fired.

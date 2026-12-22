@@ -10,7 +10,9 @@ import (
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
@@ -476,12 +478,45 @@ func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request
 		writeError(w, err)
 		return
 	}
-	page, err := s.automations.ListRuns(r.Context(), tenantID, pathValue(r, "id"), pageFromRequest(r))
+	filter, err := automationRunFilterFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.automations.ListRuns(r.Context(), tenantID, pathValue(r, "id"), filter, pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writePage(w, page)
+}
+
+// automationRunFilterFrom parses the run-history filters: status, trigger,
+// task_id, dry_run and the started_at from/to bounds.
+func automationRunFilterFrom(r *http.Request) (dautomation.RunFilter, error) {
+	q := r.URL.Query()
+	filter := dautomation.RunFilter{
+		Status:  q.Get("status"),
+		Trigger: q.Get("trigger"),
+		TaskID:  q.Get("task_id"),
+	}
+	if v := q.Get("dry_run"); v != "" {
+		dry := v == "true" || v == "1"
+		filter.DryRun = &dry
+	}
+	if filter.TaskID != "" && !id.IsValid(filter.TaskID) {
+		return filter, apperrors.Validation("task_id must be a UUID")
+	}
+	for name, target := range map[string]**time.Time{"from": &filter.From, "to": &filter.To} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return filter, apperrors.Validation("%s must be RFC3339", name)
+			}
+			*target = &t
+		}
+	}
+	return filter, nil
 }
 
 // Notifications.

@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
@@ -190,18 +191,24 @@ func (r *AutomationRepo) ListStaleTasks(
 func (r *AutomationRepo) HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error) {
 	var exists bool
 	err := r.store.db(ctx).QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=$1 AND trigger_event=$2)`,
+		`SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=$1 AND trigger_event=$2 AND dry_run=FALSE)`,
 		automationID, triggerEvent).Scan(&exists)
 	return exists, wrapQuery(err, "check automation run")
 }
 
 func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) error {
 	db := r.store.db(ctx)
+	var taskID any
+	if run.TaskID != "" {
+		taskID = run.TaskID
+	}
 	ct, err := db.Exec(ctx, `
-		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, trigger_type, task_id,
+			status, actions_run, error, dry_run, action_results, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
 		ON CONFLICT DO NOTHING`,
-		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.Status, run.ActionsRun, run.Error,
+		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.TriggerType, taskID,
+		run.Status, run.ActionsRun, run.Error, run.DryRun, jsonArray(mustJSON(run.ActionResults)),
 		run.StartedAt, timePtr(run.FinishedAt))
 	if err != nil {
 		return wrapQuery(err, "create automation run")
@@ -216,9 +223,10 @@ func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) er
 func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `
-		UPDATE automation_runs SET status=$3, actions_run=$4, error=$5, finished_at=$6
+		UPDATE automation_runs SET status=$3, actions_run=$4, error=$5, action_results=$6, finished_at=$7
 		WHERE tenant_id=$1 AND id=$2`,
-		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error, timePtr(run.FinishedAt))
+		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error,
+		jsonArray(mustJSON(run.ActionResults)), timePtr(run.FinishedAt))
 	if ct.RowsAffected() == 0 {
 		return errNotFound("automation run")
 	}
@@ -232,29 +240,68 @@ func (r *AutomationRepo) CountRunsSince(ctx context.Context, automationID string
 	return n, wrapQuery(err, "count automation runs")
 }
 
-func (r *AutomationRepo) ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
+func (r *AutomationRepo) ListRuns(
+	ctx context.Context,
+	tenantID, automationID string,
+	filter dautomation.RunFilter,
+	page pagination.PageRequest,
+) ([]dautomation.Run, int64, error) {
 	db := r.store.db(ctx)
+	where := `tenant_id=$1 AND automation_id=$2`
+	args := []any{tenantID, automationID}
+	add := func(clause string, value any) {
+		args = append(args, value)
+		where += fmt.Sprintf(clause, len(args))
+	}
+	if filter.Status != "" {
+		add(` AND status=$%d`, filter.Status)
+	}
+	if filter.Trigger != "" {
+		add(` AND (trigger_type=$%[1]d OR trigger_event ILIKE '%%'||$%[1]d||'%%')`, filter.Trigger)
+	}
+	if filter.TaskID != "" {
+		add(` AND task_id=$%d::uuid`, filter.TaskID)
+	}
+	if filter.DryRun != nil {
+		add(` AND dry_run=$%d`, *filter.DryRun)
+	}
+	if filter.From != nil {
+		add(` AND started_at >= $%d`, *filter.From)
+	}
+	if filter.To != nil {
+		add(` AND started_at < $%d`, *filter.To)
+	}
+
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND automation_id=$2`, tenantID, automationID).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count automation runs")
 	}
+	pageArgs := append(append([]any{}, args...), page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
-		SELECT id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at
-		FROM automation_runs WHERE tenant_id=$1 AND automation_id=$2
-		ORDER BY started_at DESC LIMIT $3 OFFSET $4`, tenantID, automationID, page.Limit, page.Offset)
+		SELECT id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
+		       error, dry_run, action_results, started_at, finished_at
+		FROM automation_runs WHERE `+where+`
+		ORDER BY started_at DESC, id DESC LIMIT $`+fmt.Sprint(len(pageArgs)-1)+` OFFSET $`+fmt.Sprint(len(pageArgs)), pageArgs...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list automation runs")
 	}
 	defer rows.Close()
-	var out []dautomation.Run
+	out := []dautomation.Run{}
 	for rows.Next() {
 		var run dautomation.Run
+		var taskID *string
 		var finishedAt *time.Time
-		if err := rows.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.Status,
-			&run.ActionsRun, &run.Error, &run.StartedAt, &finishedAt); err != nil {
+		var actionResults []byte
+		if err := rows.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.TriggerType,
+			&taskID, &run.Status, &run.ActionsRun, &run.Error, &run.DryRun, &actionResults,
+			&run.StartedAt, &finishedAt); err != nil {
 			return nil, 0, wrapQuery(err, "automation run row")
 		}
+		if taskID != nil {
+			run.TaskID = *taskID
+		}
 		run.FinishedAt = finishedAt
+		_ = jsonUnmarshal(actionResults, &run.ActionResults)
 		out = append(out, run)
 	}
 	return out, total, rows.Err()
