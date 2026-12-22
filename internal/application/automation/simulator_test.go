@@ -7,6 +7,7 @@ import (
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 func TestSimulateRoutingExplainsMatchAndFallback(t *testing.T) {
@@ -55,6 +56,20 @@ func TestSimulateRoutingExplainsMatchAndFallback(t *testing.T) {
 	}
 	if !foundFallback {
 		t.Errorf("fallback chain does not mark the fallback: %+v", sim.FallbackChain)
+	}
+}
+
+func TestSimulateRoutingRequiresConfigure(t *testing.T) {
+	def := alertDef(dautomation.ExecutionPolicy{
+		AlertRouting: []dautomation.AlertRoute{{Recipients: []string{"a1000000-0000-4000-8000-000000000002"}}},
+	})
+	repo := &fakeAutoRepo{enabled: []dautomation.Definition{def}}
+	svc := appautomation.NewService(repo, policytest.New(nil), &fakeExecutor{})
+
+	_, err := svc.SimulateRouting(policytest.Context("viewer"), "t1", def.ID,
+		dautomation.AlertTaskContext{Priority: "critical"})
+	if !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("err = %v, want forbidden for an identity without configure", err)
 	}
 }
 

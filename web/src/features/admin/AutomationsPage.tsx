@@ -580,7 +580,7 @@ export default function AutomationsPage() {
               channels={selected.alert_channels}
             />
           ) : null}
-          {simulatorFor && selected ? (
+          {simulatorFor && selected && simulatorFor === selected.id ? (
             <RoutingSimulatorCard
               key={simulatorFor}
               automationId={simulatorFor}
@@ -1332,10 +1332,24 @@ function RoutingSimulatorCard(props: { automationId: string; name: string }) {
         <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Matrix view</h3>
         <div className="mb-2 flex flex-wrap items-end gap-2">
           <Field label="Priorities">
-            <Input aria-label="Matrix priorities" value={matrixPriorities} onChange={(e) => setMatrixPriorities(e.target.value)} />
+            <Input
+              aria-label="Matrix priorities"
+              value={matrixPriorities}
+              onChange={(e) => {
+                setMatrixPriorities(e.target.value);
+                setMatrix([]);
+              }}
+            />
           </Field>
           <Field label="Task types">
-            <Input aria-label="Matrix task types" value={matrixTypes} onChange={(e) => setMatrixTypes(e.target.value)} />
+            <Input
+              aria-label="Matrix task types"
+              value={matrixTypes}
+              onChange={(e) => {
+                setMatrixTypes(e.target.value);
+                setMatrix([]);
+              }}
+            />
           </Field>
           <Button size="sm" variant="secondary" disabled={busy} onClick={() => void simulateMatrix()}>Run matrix</Button>
         </div>

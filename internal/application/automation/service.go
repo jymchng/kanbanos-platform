@@ -1274,6 +1274,9 @@ func (s *Service) SimulateRouting(
 	tenantID, automationID string,
 	task dautomation.AlertTaskContext,
 ) (*dautomation.RoutingSimulation, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
 	if err != nil {
 		return nil, err
