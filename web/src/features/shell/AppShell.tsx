@@ -194,7 +194,10 @@ export default function AppShell() {
     ? { to: `/workspaces/${workspaceId}/hierarchy`, label: "Hierarchy" }
     : null;
   const taskEntries: NavEntry[] = workspaceId
-    ? [{ to: `/workspaces/${workspaceId}/tasks`, label: `${terms.task}s` }]
+    ? [
+        { to: `/workspaces/${workspaceId}/tasks`, label: `${terms.task}s` },
+        { to: `/workspaces/${workspaceId}/triage`, label: "Triage Inbox" },
+      ]
     : [];
   const boardEntries: NavEntry[] = workspaceId
     ? (boardsQuery.data ?? []).map((board) => ({

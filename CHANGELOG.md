@@ -7,6 +7,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Triage inbox (card #47): new cards start pending and are listed by
+  `GET /triage` until a triager accepts, assigns, duplicates or declines
+  them through `POST /triage/actions` (single card or bulk selection).
+  Pending cards are excluded from board snapshots and board task listings;
+  accepted/assigned cards return to the board. The decision, note, actor and
+  timestamp persist on the task, the event stream carries `task.triaged`,
+  and the web UI adds a Triage Inbox page with per-card and bulk actions.
+  Migration `000022_triage_inbox`.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;

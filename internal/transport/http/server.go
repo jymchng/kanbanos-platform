@@ -196,6 +196,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /task-types", s.handleCreateTaskType)
 	api.HandleFunc("GET /tasks", s.handleListTasks)
 	api.HandleFunc("POST /tasks", s.handleCreateTask)
+	// Triage inbox: new cards wait here until accepted, assigned,
+	// duplicated or declined; boards hide them meanwhile.
+	api.HandleFunc("GET /triage", s.handleListTriage)
+	api.HandleFunc("POST /triage/actions", s.handleTriageActions)
 	api.HandleFunc("GET /tasks/{id}", s.handleGetTask)
 	api.HandleFunc("PUT /tasks/{id}", s.handleUpdateTask)
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)

@@ -96,6 +96,15 @@ type Task struct {
 	CancelledBy        string     `json:"cancelled_by,omitempty"`
 	CancelReason       string     `json:"cancel_reason,omitempty"`
 	CancelledFromState string     `json:"cancelled_from_state,omitempty"`
+
+	// Triage metadata (card #47). New cards start pending and are hidden from
+	// boards until accepted or assigned; duplicate/declined cards leave the
+	// inbox without becoming board work.
+	TriageState       TriageState `json:"triage_state"`
+	TriagedAt         *time.Time  `json:"triaged_at,omitempty"`
+	TriagedBy         string      `json:"triaged_by,omitempty"`
+	TriageNote        string      `json:"triage_note,omitempty"`
+	DuplicateOfTaskID *string     `json:"duplicate_of_task_id,omitempty"`
 }
 
 // IsCancelled reports whether the task carries cancellation metadata.
@@ -253,22 +262,23 @@ func (a Attachment) IsImage() bool {
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
 type Filter struct {
-	WorkspaceID string          `json:"workspace_id,omitempty"`
-	BoardID     *string         `json:"board_id,omitempty"`
-	NodeID      *string         `json:"node_id,omitempty"`
-	NodeIDs     []string        `json:"node_ids,omitempty"` // scope-restricted node set
-	TypeKeys    []string        `json:"type_keys,omitempty"`
-	StateKeys   []string        `json:"state_keys,omitempty"`
-	Priorities  []string        `json:"priorities,omitempty"`
-	AssigneeIDs []string        `json:"assignee_ids,omitempty"`
-	Unassigned  bool            `json:"unassigned,omitempty"`
-	CreatorID   string          `json:"creator_id,omitempty"`
-	ParentID    *string         `json:"parent_id,omitempty"`
-	Tags        []string        `json:"tags,omitempty"`
-	Search      string          `json:"search,omitempty"`
-	DueBefore   *time.Time      `json:"due_before,omitempty"`
-	DueAfter    *time.Time      `json:"due_after,omitempty"`
-	Attributes  json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
+	WorkspaceID  string          `json:"workspace_id,omitempty"`
+	BoardID      *string         `json:"board_id,omitempty"`
+	NodeID       *string         `json:"node_id,omitempty"`
+	NodeIDs      []string        `json:"node_ids,omitempty"` // scope-restricted node set
+	TypeKeys     []string        `json:"type_keys,omitempty"`
+	StateKeys    []string        `json:"state_keys,omitempty"`
+	Priorities   []string        `json:"priorities,omitempty"`
+	AssigneeIDs  []string        `json:"assignee_ids,omitempty"`
+	Unassigned   bool            `json:"unassigned,omitempty"`
+	CreatorID    string          `json:"creator_id,omitempty"`
+	ParentID     *string         `json:"parent_id,omitempty"`
+	Tags         []string        `json:"tags,omitempty"`
+	Search       string          `json:"search,omitempty"`
+	DueBefore    *time.Time      `json:"due_before,omitempty"`
+	DueAfter     *time.Time      `json:"due_after,omitempty"`
+	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
+	TriageStates []string        `json:"triage_states,omitempty"`
 
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".
