@@ -1,6 +1,14 @@
 // Typed REST client for the KanbanOS platform API (base path /api/v1).
 // Every response is enveloped as {data, meta?}; errors carry {error:{code,message,details}}.
 
+import {
+  MAX_AUTO_RETRY_WAIT_MS,
+  MAX_RATE_LIMIT_RETRIES,
+  isIdempotentMethod,
+  notifyRateLimit,
+  rateLimitDelayMs,
+} from "./rateLimit";
+
 const API_BASE = "/api/v1";
 
 export function apiBase(): string {
@@ -123,6 +131,32 @@ interface RequestOptions {
   ifNoneMatch?: string | null;
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Fetches once, then waits and retries only on 429 for idempotent requests.
+ * A 429 for POST/PATCH is returned to the caller untouched: the write may
+ * already have been applied, so repeating it is not safe. Every 429 is
+ * reported so the UI can explain the wait.
+ */
+async function fetchWithRateLimitRetry(url: string, init: RequestInit, path: string): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase();
+  let attempt = 0;
+  for (;;) {
+    const response = await fetch(url, init);
+    if (response.status !== 429) return response;
+    const retryAfter = response.headers.get("Retry-After");
+    const delay = rateLimitDelayMs(retryAfter, attempt + 1);
+    const canRetry = isIdempotentMethod(method) && attempt < MAX_RATE_LIMIT_RETRIES && delay <= MAX_AUTO_RETRY_WAIT_MS;
+    notifyRateLimit({ path, method, attempt: attempt + 1, retryAfterMs: delay, retried: canRetry });
+    if (!canRetry) return response;
+    attempt += 1;
+    await sleep(delay);
+  }
+}
+
 function buildQuery(query?: Record<string, QueryValue>): string {
   if (!query) return "";
   const params = new URLSearchParams();
@@ -150,11 +184,15 @@ async function requestRaw<T>(
   if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
   if (options.ifNoneMatch) headers["If-None-Match"] = options.ifNoneMatch;
 
-  const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
-    method: options.method ?? "GET",
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const response = await fetchWithRateLimitRetry(
+    `${API_BASE}${path}${buildQuery(options.query)}`,
+    {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    path,
+  );
   const etag = response.headers.get("ETag");
 
   if (response.status === 304) {
@@ -198,11 +236,15 @@ async function requestEnvelope(path: string, options: RequestOptions = {}): Prom
   if (token) headers.Authorization = `Bearer ${token}`;
   if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    method: options.method ?? "GET",
-    headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const response = await fetchWithRateLimitRetry(
+    `${API_BASE}${path}`,
+    {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    },
+    path,
+  );
 
   let payload: unknown = null;
   try {
@@ -1591,7 +1633,8 @@ export async function fetchAttachmentBlob(attachmentId: string): Promise<Blob> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
-  const response = await fetch(attachmentContentPath(attachmentId), { headers });
+  const path = attachmentContentPath(attachmentId);
+  const response = await fetchWithRateLimitRetry(path, { headers }, path);
   if (!response.ok) {
     throw new ApiError("Failed to load attachment", "attachment_fetch_failed", response.status);
   }
