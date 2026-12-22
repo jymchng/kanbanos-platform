@@ -76,11 +76,17 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
 
-  const workflowsQuery = useQuery({ queryKey: ["workflows"], queryFn: listWorkflows });
-  const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
+  const workflowsQuery = useQuery({
+    queryKey: ["workflows"],
+    queryFn: ({ signal }) => listWorkflows(signal),
+  });
+  const taskTypesQuery = useQuery({
+    queryKey: ["task-types"],
+    queryFn: ({ signal }) => listTaskTypes(signal),
+  });
   const nodesQuery = useQuery({
     queryKey: ["hierarchy-search", workspaceId, ""],
-    queryFn: () => searchHierarchy(workspaceId, "", { limit: 200 }),
+    queryFn: ({ signal }) => searchHierarchy(workspaceId, "", { limit: 200 }, signal),
   });
 
   const workflows = useMemo(() => workflowsQuery.data?.items ?? [], [workflowsQuery.data]);

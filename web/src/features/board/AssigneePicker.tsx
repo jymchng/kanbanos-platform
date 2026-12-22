@@ -72,8 +72,8 @@ export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerPr
 
   const matches = useInfiniteQuery({
     queryKey: ["assignee-search", search],
-    queryFn: ({ pageParam }) =>
-      searchIdentities({ q: search || undefined, limit: PAGE_SIZE, cursor: pageParam ?? undefined }),
+    queryFn: ({ pageParam, signal }) =>
+      searchIdentities({ q: search || undefined, limit: PAGE_SIZE, cursor: pageParam ?? undefined }, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor ?? undefined : undefined),
     enabled: open,

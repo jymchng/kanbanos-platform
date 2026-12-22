@@ -24,6 +24,7 @@ const (
 	TypeTaskCancelled       = "task.cancelled"
 	TypeTaskRestored        = "task.restored"
 	TypeTaskReopened        = "task.reopened"
+	TypeTaskTriaged         = "task.triaged"
 	TypeBoardCreated        = "board.created"
 	TypeBoardUpdated        = "board.updated"
 	TypeNodeCreated         = "hierarchy.node.created"
