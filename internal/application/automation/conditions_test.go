@@ -109,6 +109,14 @@ func (f *fakeAutoRepo) FinishRun(_ context.Context, r *dautomation.Run) error {
 	}
 	return nil
 }
+func (f *fakeAutoRepo) GetRun(_ context.Context, tenantID, runID string) (*dautomation.Run, error) {
+	r, ok := f.runs[runID]
+	if !ok || r.TenantID != tenantID {
+		return nil, apperrors.NotFound("run %q not found", runID)
+	}
+	cp := *r
+	return &cp, nil
+}
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil
 }

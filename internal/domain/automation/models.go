@@ -145,12 +145,19 @@ type Run struct {
 	Error         string         `json:"error,omitempty"`
 	DryRun        bool           `json:"dry_run"`
 	ActionResults []ActionResult `json:"action_results"`
-	StartedAt     time.Time      `json:"started_at"`
-	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
+	// OriginRunID links a retry/replay to the run it re-executes.
+	OriginRunID string     `json:"origin_run_id,omitempty"`
+	Kind        string     `json:"kind,omitempty"` // run | retry | replay
+	ActorID     string     `json:"actor_id,omitempty"`
+	StartedAt   time.Time  `json:"started_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 }
 
 // ActionResult is the audited outcome of one action inside a run.
 type ActionResult struct {
+	// Index is the action's position in the definition, so a retry can select
+	// exactly the failed actions even after a stop-on-error break.
+	Index      int        `json:"index"`
 	ActionType ActionType `json:"action_type"`
 	Status     string     `json:"status"` // completed | failed | skipped
 	Error      string     `json:"error,omitempty"`

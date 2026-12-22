@@ -461,6 +461,15 @@ func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Def
 	case "add_tag":
 		tagKey, _ := jsonStr(action.Config, "tag_key")
 		if tagKey != "" {
+			// Replays/retries must not fail (or duplicate) when the tag is
+			// already on the card.
+			if existing, err := e.tags.TagsForTarget(ctx, evt.TenantID, "task", evt.AggregateID); err == nil {
+				for _, key := range existing {
+					if key == tagKey {
+						return nil
+					}
+				}
+			}
 			return e.tags.TagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
 		}
 	case "remove_tag":
@@ -471,10 +480,31 @@ func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Def
 	case "create_comment":
 		body, _ := jsonStr(action.Config, "body")
 		if body != "" {
-			_, err := e.store.Exec(ctx, `
+			// The marker is derived from the original run and action index, so
+			// a retry/replay of the same action recognizes its earlier comment.
+			origin, index := automationMeta(evt)
+			marker := fmt.Sprintf("[automation:%s:%s:%d]", def.Key, origin, index)
+			var exists bool
+			rows, err := e.store.Query(ctx,
+				`SELECT EXISTS(SELECT 1 FROM task_comments WHERE tenant_id=$1 AND task_id=$2 AND strpos(body, $3) = 1)`,
+				evt.TenantID, evt.AggregateID, marker)
+			if err != nil {
+				return err
+			}
+			if rows.Next() {
+				if err := rows.Scan(&exists); err != nil {
+					rows.Close()
+					return err
+				}
+			}
+			rows.Close()
+			if exists {
+				return nil
+			}
+			_, err = e.store.Exec(ctx, `
 				INSERT INTO task_comments (id, tenant_id, task_id, author_id, author_type, body, internal, mentions, created_at, updated_at)
 				VALUES ($1,$2,$3,'system','system',$4,false,'[]'::jsonb,now(),now())`,
-				id.NewID(), evt.TenantID, evt.AggregateID, fmt.Sprintf("[automation:%s] %s", def.Key, body))
+				id.NewID(), evt.TenantID, evt.AggregateID, marker+" "+body)
 			return err
 		}
 	case "send_notification":
@@ -508,6 +538,21 @@ func jsonStr(raw json.RawMessage, key string) (string, error) {
 	}
 	v, _ := m[key].(string)
 	return v, nil
+}
+
+// automationMeta reads the idempotency identity the automation service adds to
+// every action event: the original run and the action's definition index.
+func automationMeta(evt devent.Event) (origin string, index int) {
+	var payload map[string]any
+	_ = json.Unmarshal(evt.Payload, &payload)
+	origin, _ = payload["_automation_origin"].(string)
+	if origin == "" {
+		origin = "unknown"
+	}
+	if v, ok := payload["_automation_action"].(float64); ok {
+		index = int(v)
+	}
+	return origin, index
 }
 
 func envOr(key, def string) string {

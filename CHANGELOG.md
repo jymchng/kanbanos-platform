@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run retry and replay: retrying re-executes only the failed
+  actions of a run, while replay previews as a dry run and then re-executes
+  every action on confirmation. Child runs link to the original, are guarded
+  against double clicks, and reuse the original action keys so comments and
+  tags are not duplicated.
 - Board template gallery in the Board Designer: a curated set of exported
   board configurations with columns, views and filter presets. Previews run
   the same dry-run import validation as a real import, and one click imports
