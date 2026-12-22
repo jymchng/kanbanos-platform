@@ -334,7 +334,7 @@ export default function BoardDesignerPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Boards ({boards.length})
           </h2>
@@ -365,7 +365,7 @@ export default function BoardDesignerPage() {
           )}
         </Card>
 
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           {!board ? (
             <EmptyState title="Select a board" description="Pick a board on the left, or create a new one." />
           ) : busy && !savedBoard ? (

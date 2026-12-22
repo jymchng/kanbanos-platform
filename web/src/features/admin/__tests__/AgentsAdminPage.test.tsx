@@ -104,6 +104,31 @@ describe("AgentsAdminPage agent list", () => {
     );
   });
 
+  it("keeps the memberships table inside a horizontal scroll container", async () => {
+    const membership: Membership = {
+      id: "membership-1",
+      tenant_id: "tenant-1",
+      identity_id: "agent-1",
+      resource_type: "tenant",
+      resource_id: null,
+      role_keys: ["tenant_admin"],
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    mocks.listMemberships.mockResolvedValue(page([membership]));
+    const view = render(<AgentsAdminPage />);
+    const revoke = await screen.findByRole("button", { name: "Revoke" });
+
+    const table = revoke.closest("table");
+    expect(table).toBeTruthy();
+    expect(table?.parentElement?.className).toContain("overflow-x-auto");
+    // The split layout must let both columns shrink below their content width.
+    const grid = view.container.querySelector('[class*="lg:grid-cols-[minmax(260px"]');
+    expect(grid).toBeTruthy();
+    for (const child of Array.from(grid?.children ?? [])) {
+      expect(child.className).toContain("min-w-0");
+    }
+  });
+
   it("moves selection and roving focus with the keyboard", async () => {
     render(<AgentsAdminPage />);
     await waitFor(() => expect(options().length).toBeGreaterThan(1));

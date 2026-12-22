@@ -291,7 +291,7 @@ export default function WorkflowDesignerPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(260px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Workflows ({configs.length})
           </h2>
@@ -328,7 +328,7 @@ export default function WorkflowDesignerPage() {
           )}
         </Card>
 
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           {!selected ? (
             <EmptyState title="Select a workflow" description="Pick a workflow on the left, or create a new one." />
           ) : busy && !doc ? (
@@ -598,6 +598,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
         {doc.transitions.length === 0 ? (
           <p className="mb-2 text-sm text-slate-500">No transitions defined yet.</p>
         ) : (
+          <div className="overflow-x-auto">
           <table className="mb-3 w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -657,6 +658,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
               ))}
             </tbody>
           </table>
+          </div>
         )}
         <div className="flex flex-wrap items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-2">
           <Field label="From">
