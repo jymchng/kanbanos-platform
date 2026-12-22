@@ -41,6 +41,7 @@ import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
 import { DependencyGraphView } from "./DependencyGraphView";
 import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
+import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -273,6 +274,10 @@ export default function BoardPage() {
     // The dependency graph owns its filter keys; a board-filter rewrite must
     // not drop them.
     for (const key of GRAPH_FILTER_PARAM_KEYS) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
+    for (const key of GRAPH_SNAPSHOT_PARAM_KEYS) {
       const value = searchParams.get(key);
       if (value) base.set(key, value);
     }

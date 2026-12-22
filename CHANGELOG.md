@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph export and sharing: the current graph view (filters,
+  focus and legend) can be downloaded as SVG or PNG, and a copyable snapshot
+  link stores the selected card, depth, expansions, filters and pan/zoom so
+  the same view opens again. Vitest covers URL serialization and export
+  dimensions.
 - Dependency graph filters: filter the graph by workflow state, assignee,
   priority and edge type, with the filter state kept in the URL. A legend
   matches the node/edge colors, and unrelated nodes are dimmed or hidden
