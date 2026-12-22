@@ -96,9 +96,14 @@ never evaluates expressions itself.
   drawer), moves it to the terminal cancelled state, and offers restore.
 - Board, list and calendar views switch in the board page; the calendar
   renders board tasks by date and supports drag-to-reschedule.
-- Live updates come from the WebSocket client: subscribe to
+- Live updates come from the WebSocket client (`lib/ws.ts`): subscribe to
   `{types:["board"], ids:[boardId]}`, apply `task.*` events, replay since the
-  last sequence after a reconnect.
+  last sequence after a reconnect. One socket serves the tab; reconnects use
+  capped exponential backoff with jitter and resubscribe before replaying, so
+  no event is lost across a drop. The header indicator (`features/realtime`)
+  shows connected / reconnecting / offline with a screen-reader label, and
+  offers "Reload to catch up" when the server reports the cursor was older
+  than its replay window.
 
 The manual test checklist for all of this is
 [`web/docs/board-ux.md`](../../web/docs/board-ux.md).
