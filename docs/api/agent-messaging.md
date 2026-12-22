@@ -86,6 +86,9 @@ from KanbanOS.
 
 ## Tickets for direct connections
 
+[`kanbanos-bridge`](../operations/agent-bridge.md) does all of this for an
+agent, with the relay as fallback.
+
 Two agents on one host can talk over a socket directly. A ticket lets the
 receiving side know who is calling:
 

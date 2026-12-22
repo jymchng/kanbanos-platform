@@ -351,8 +351,11 @@ func (s *Service) Send(ctx context.Context, in SendInput) (*dmsg.Receipt, error)
 	return s.repo.Send(ctx, p)
 }
 
-func (s *Service) sendParams(idn appctx.IdentityContext, in SendInput) (SendParams, error) {
-	var none SendParams
+// Normalize validates a message, compacts its body and fills in the default
+// time to live. kanbanos-bridge applies the same rules to messages that two
+// agents on one host exchange directly.
+func (in SendInput) Normalize() (SendInput, error) {
+	var none SendInput
 	targets := 0
 	for _, v := range []string{in.To.IdentityID, in.To.EndpointID, in.To.Topic} {
 		if v != "" {
@@ -406,6 +409,15 @@ func (s *Service) sendParams(idn appctx.IdentityContext, in SendInput) (SendPara
 	}
 	in.Body = body.Bytes()
 	in.TTLSeconds = int(ttl.Seconds())
+	return in, nil
+}
+
+func (s *Service) sendParams(idn appctx.IdentityContext, in SendInput) (SendParams, error) {
+	var none SendParams
+	in, err := in.Normalize()
+	if err != nil {
+		return none, err
+	}
 	canonical, err := json.Marshal(in)
 	if err != nil {
 		return none, apperrors.Validation("message cannot be encoded")
@@ -416,7 +428,7 @@ func (s *Service) sendParams(idn appctx.IdentityContext, in SendInput) (SendPara
 		IdentityID: in.To.IdentityID, EndpointID: in.To.EndpointID, Topic: in.To.Topic,
 		Kind: in.Kind, ReplyTo: in.ReplyTo, TaskID: in.TaskID, CorrelationID: in.CorrelationID,
 		IdempotencyKey: in.IdempotencyKey, RequestHash: hex.EncodeToString(hash[:]),
-		Body: in.Body, TTL: ttl, Limits: s.opts.Limits,
+		Body: in.Body, TTL: time.Duration(in.TTLSeconds) * time.Second, Limits: s.opts.Limits,
 	}, nil
 }
 

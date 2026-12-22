@@ -7,7 +7,8 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-server ./cmd/server \
  && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-worker ./cmd/worker \
  && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-mcp-stdio ./cmd/mcp-stdio \
- && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-migrate ./cmd/migrate
+ && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-migrate ./cmd/migrate \
+ && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-bridge ./cmd/bridge
 
 # Runtime stage
 FROM alpine:3.25
