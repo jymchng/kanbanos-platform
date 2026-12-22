@@ -32,8 +32,17 @@ type Store struct {
 	pool *pgxpool.Pool
 }
 
+// Option adjusts the pool configuration before it connects.
+type Option func(*pgxpool.Config)
+
+// WithQueryTracer installs a pgx query tracer. Tests use it to count and
+// inspect the statements a request issues; production leaves it unset.
+func WithQueryTracer(tracer pgx.QueryTracer) Option {
+	return func(cfg *pgxpool.Config) { cfg.ConnConfig.Tracer = tracer }
+}
+
 // New opens a connection pool.
-func New(ctx context.Context, databaseURL string) (*Store, error) {
+func New(ctx context.Context, databaseURL string, opts ...Option) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
 		return nil, apperrors.Internal("invalid DATABASE_URL: %v", err)
@@ -41,6 +50,9 @@ func New(ctx context.Context, databaseURL string) (*Store, error) {
 	cfg.MaxConns = 20
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = time.Hour
+	for _, opt := range opts {
+		opt(cfg)
+	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, apperrors.Internal("failed to connect to postgres: %v", err)

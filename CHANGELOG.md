@@ -30,6 +30,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   storage configuration fails startup with an error naming the variable.
   No schema change was needed: migration `000008_screenshot_attachments`
   already adds `checksum` and the storage-key/tenant indexes.
+- Performance regression guards (KOS-NEXT-10): a query-count budget test
+  built on a pgx query tracer pins a board activity request to one board
+  lookup, one load each of memberships/rules/roles and exactly one COUNT plus
+  one page query, and an authenticated request to its identity and membership
+  reads, so a second policy query or a duplicated activity COUNT fails CI;
+  benchmarks cover the policy check with and without the request memo and the
+  activity feed. An opt-in `PPROF_ADDR` debug listener exposes
+  `net/http/pprof` on its own port, off by default, with bearer
+  authentication and tenant-admin authorization (never on the API mux).
 - Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
   /agent/subscriptions` register identity-scoped event filters (event types
   with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
