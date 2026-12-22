@@ -62,7 +62,6 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
-import { RoutingJSONEditor } from "./RoutingJSONEditor";
 import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
@@ -1863,13 +1862,8 @@ function CreateAutomationDialog(props: {
                 changeRouting(value);
                 setImportPreview(null);
               }}
+              schema={routingSchema}
             />
-            <details className="mt-2">
-              <summary className="cursor-pointer text-[11px] text-slate-500">Raw JSON with schema hints</summary>
-              <div className="mt-1">
-                <RoutingJSONEditor value={alertRouting} onChange={changeRouting} schema={routingSchema} />
-              </div>
-            </details>
             <div className="mt-2">
               <RoutingTransferPanel
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
