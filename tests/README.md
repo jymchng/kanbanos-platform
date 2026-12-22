@@ -49,11 +49,18 @@ gofmt -l .
 ```sh
 export PATH=/home/z/tools/go/bin:$PATH
 export KANBANOS_INTEGRATION=1
-# Postgres expected at 127.0.0.1:5432 (kanbanos/kanbanos), database `kanbanos`,
-# with migrations/000001_init.up.sql and migrations/000002_seed_demo.up.sql
-# applied (e.g. `make migrate` + `make seed`, or cmd/migrate).
+# Required: an explicit throwaway database with the migrations (and demo seed
+# where noted) applied, e.g. `kanbanos_it`. The suite refuses a database named
+# `kanbanos` unless KANBANOS_ALLOW_DEPLOYED_DB=1 is set, so it cannot silently
+# write into the deployed dev database.
+export DATABASE_URL='postgres://kanbanos:kanbanos@127.0.0.1:5432/kanbanos_it?sslmode=disable'
+go run ./cmd/migrate -database "$DATABASE_URL" up
 go test ./tests/integration/... -v
 ```
+
+Every test that creates rows registers `t.Cleanup` to remove them, including
+the MCP cancel/reopen card (workflow instance/history, events, audit,
+notifications and the task itself).
 
 The stdio test mints a JWT in-process (`internal/shared/authx.IssueToken`)
 for the seeded `atlas` agent identity (sub
