@@ -35,6 +35,7 @@ import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelectio
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
+import { DependencyGraphView } from "./DependencyGraphView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -218,7 +219,7 @@ export default function BoardPage() {
   // its values into filter options.
   const snapshotColumns = useMemo(() => snapshotQuery.data?.columns ?? [], [snapshotQuery.data]);
   const columnKeys = useMemo(() => snapshotColumns.map((column) => column.column.key), [snapshotColumns]);
-  const columnPreferences = useColumnPreferences(boardId, identityId, columnKeys);
+  const columnPreferences = useColumnPreferences(boardId, identityId, activeViewId, columnKeys);
   const visibleSnapshotColumns = useMemo(
     () => visibleItems(snapshotColumns, (column) => column.column.key, columnPreferences.preferences),
     [snapshotColumns, columnPreferences.preferences],
@@ -853,6 +854,7 @@ export default function BoardPage() {
                   label: column.column.label,
                 }))}
                 controller={columnPreferences}
+                activeViewName={savedViews.views.find((view) => view.id === activeViewId)?.name ?? null}
               />
             ) : null}
             <SavedViewsMenu
@@ -980,6 +982,14 @@ export default function BoardPage() {
           assigneeName={(id) => nameById.get(id) ?? id}
           filtersActive={filtersActive}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          onClearFilters={() => changeFilters(emptyFilters())}
+        />
+      ) : activeView === "graph" ? (
+        <DependencyGraphView
+          cards={allFilteredCards}
+          dependencies={snapshotQuery.data?.dependencies}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
         />
       ) : activeView === "calendar" ? (

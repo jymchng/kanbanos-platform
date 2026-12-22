@@ -119,3 +119,55 @@ describe("column preference storage", () => {
     expect(() => clearColumnPreferences(null, "board-1", "user-1")).not.toThrow();
   });
 });
+
+describe("per-saved-view column preferences", () => {
+  it("overrides one view while the board default stays the fallback", () => {
+    const storage = memoryStorage();
+    const boardPrefs = toggleColumn(defaultColumnPreferences(keys), "review");
+    const viewPrefs = moveColumn(toggleColumn(defaultColumnPreferences(keys), "done"), "done", -1);
+    writeColumnPreferences(storage, "board-1", "user-1", boardPrefs);
+    writeColumnPreferences(storage, "board-1", "user-1", viewPrefs, "view-1");
+
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys)).toEqual(boardPrefs);
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-1")).toEqual(viewPrefs);
+    // A view without an override falls back to the board defaults.
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-2")).toEqual(boardPrefs);
+
+    clearColumnPreferences(storage, "board-1", "user-1", "view-1");
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-1")).toEqual(boardPrefs);
+  });
+
+  it("migrates a v1 board-level entry into the board defaults", () => {
+    const storage = memoryStorage({
+      [columnPreferenceKey("board-1", "user-1")]: JSON.stringify({
+        version: 1,
+        order: ["done", "todo", "doing", "review"],
+        hidden: ["doing"],
+      }),
+    });
+    const migrated = { version: 1, order: ["done", "todo", "doing", "review"], hidden: ["doing"] } as const;
+
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys)).toEqual(migrated);
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-1")).toEqual(migrated);
+
+    // The first view write keeps the migrated board defaults.
+    const viewPrefs = toggleColumn(defaultColumnPreferences(keys), "review");
+    writeColumnPreferences(storage, "board-1", "user-1", viewPrefs, "view-1");
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys)).toEqual(migrated);
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-1")).toEqual(viewPrefs);
+  });
+
+  it("ignores corrupt view entries inside an otherwise valid document", () => {
+    const storage = memoryStorage({
+      [columnPreferenceKey("board-1", "user-1")]: JSON.stringify({
+        version: 2,
+        board: { version: 1, order: ["done", "todo"], hidden: ["todo"] },
+        views: { "view-1": { version: 99, order: "nope" }, "view-2": "broken" },
+      }),
+    });
+    const board = readColumnPreferences(storage, "board-1", "user-1", keys);
+    expect(board.order).toEqual(["done", "todo", "doing", "review"]);
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-1")).toEqual(board);
+    expect(readColumnPreferences(storage, "board-1", "user-1", keys, "view-2")).toEqual(board);
+  });
+});

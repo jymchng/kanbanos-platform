@@ -15,6 +15,8 @@ export interface ColumnOption {
 export interface ColumnPreferencesMenuProps {
   columns: ColumnOption[];
   controller: ColumnPreferencesController;
+  /** Saved view being edited, if any; its name scopes the popover. */
+  activeViewName?: string | null;
 }
 
 function ArrowIcon({ direction }: { direction: "up" | "down" }) {
@@ -25,7 +27,7 @@ function ArrowIcon({ direction }: { direction: "up" | "down" }) {
   );
 }
 
-export function ColumnPreferencesMenu({ columns, controller }: ColumnPreferencesMenuProps) {
+export function ColumnPreferencesMenu({ columns, controller, activeViewName }: ColumnPreferencesMenuProps) {
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -80,9 +82,13 @@ export function ColumnPreferencesMenu({ columns, controller }: ColumnPreferences
           onKeyDown={onKeyDown}
           className="absolute right-0 z-40 mt-1 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-slate-800 bg-slate-900 p-2 shadow-2xl"
         >
-          <div className="flex items-center justify-between px-2 pb-2 pt-1">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Columns</p>
-            <Badge variant="slate">{ordered.length - hidden} shown</Badge>
+          <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+            <p className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+              Columns · {activeViewName ?? "Board"}
+            </p>
+            <Badge variant={activeViewName ? "indigo" : "slate"}>
+              {activeViewName ? "View" : "Default"} · {ordered.length - hidden} shown
+            </Badge>
           </div>
           <ul className="max-h-[45vh] space-y-0.5 overflow-y-auto">
             {ordered.map((column, index) => {
@@ -124,8 +130,13 @@ export function ColumnPreferencesMenu({ columns, controller }: ColumnPreferences
           </ul>
           <div className="mt-2 border-t border-slate-800 pt-2">
             <Button size="sm" variant="ghost" className="w-full" onClick={controller.reset}>
-              Reset to board defaults
+              Reset to board default
             </Button>
+            {activeViewName ? (
+              <p className="px-2 pt-1 text-center text-[10px] text-slate-500">
+                Removes this view’s column override; the board defaults return.
+              </p>
+            ) : null}
           </div>
         </div>
       ) : null}

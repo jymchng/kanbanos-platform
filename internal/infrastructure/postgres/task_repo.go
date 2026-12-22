@@ -701,6 +701,32 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 	return out, rows.Err()
 }
 
+// ListBoardDependencies returns blocks/depends_on edges whose two task ends
+// both belong to the board.
+func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
+		FROM task_relationships rel
+		JOIN tasks a ON a.id = rel.from_task_id AND a.tenant_id = rel.tenant_id
+		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
+		WHERE rel.tenant_id = $1 AND rel.type_key IN ('blocks', 'depends_on')
+		  AND a.board_id = $2 AND b.board_id = $2
+		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
+	if err != nil {
+		return nil, wrapQuery(err, "list board dependencies")
+	}
+	defer rows.Close()
+	out := []dtask.TaskRelationship{}
+	for rows.Next() {
+		var rel dtask.TaskRelationship
+		if err := rows.Scan(&rel.ID, &rel.TenantID, &rel.FromTaskID, &rel.ToTaskID, &rel.TypeKey, &rel.CreatedBy, &rel.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "board dependency row")
+		}
+		out = append(out, rel)
+	}
+	return out, rows.Err()
+}
+
 func (r *TaskRepo) GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error) {
 	var rel dtask.TaskRelationship
 	err := r.store.db(ctx).QueryRow(ctx, `

@@ -7,12 +7,32 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Incremental dependency graph exploration: selecting a card can expand its
+  upstream or downstream neighbors on demand, with a depth control, cached
+  expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
+  The node cap is enforced across expansions and covered by Vitest.
+- Automation run history: runs now record their trigger, task, dry-run flag,
+  per-action outcomes and timestamps. `GET /automations/{id}/runs` filters by
+  status, trigger, task, dry-run and date range, and the automations admin page
+  shows a paginated audit table with card links and errors. Dry runs are
+  recorded and labelled separately without executing actions.
+- Board dependency graph: a read-only Dependencies view draws cards as nodes
+  and `blocks`/`depends_on` relationships as directed edges. It supports
+  pan/zoom, highlights cycles and the upstream chain of a selected blocked
+  card, opens a card on click, and caps very large boards with a visible count.
+  The board snapshot now carries the dependency edges alongside its columns.
 - Stale-card automation rules: a `task_stale` trigger fires when a card has
   stayed in its current state past a configurable threshold (optionally scoped
   to a board and states). Rules reuse the automation engine for tag, comment,
   notification and `change_status` actions, fire once per card/state entry
   (enforced in the database across workers), and can be previewed with
   `POST /automations/{id}/dry-run`.
+- Per-saved-view column preferences on the board: switching views restores
+  that view's column order/visibility (or the board defaults when it has no
+  override), edits are scoped to the active view, and the Columns popover has
+  a Reset to board default action. Existing board-level preferences migrate
+  into the board defaults; the URL and app state stay in sync when views are
+  applied, detached, or changed with back/forward.
 - Card dependencies: tasks can be linked with the existing `blocks` and
   `depends_on` relationship types. Blocked cards are marked on the board,
   task list and drawer, the blocked state is filterable, dependency cycles are
