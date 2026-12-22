@@ -3,6 +3,7 @@ import { NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from "
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getWorkspace,
+  getTask,
   getToken,
   getSessionIdentity,
   listBoards,
@@ -30,6 +31,7 @@ import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
 import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
+import { PrefetchSettingsDialog } from "./PrefetchSettingsDialog";
 import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
@@ -132,6 +134,7 @@ export default function AppShell() {
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [shortcutSheetOpen, setShortcutSheetOpen] = useState(false);
+  const [prefetchSettingsOpen, setPrefetchSettingsOpen] = useState(false);
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
@@ -283,6 +286,14 @@ export default function AppShell() {
       });
     }
     items.push({
+      id: "action:prefetch-settings",
+      label: "Prefetch settings",
+      group: "Actions",
+      hint: "Preferences",
+      keywords: ["prefetch", "cache", "budget", "hover", "telemetry"],
+      run: () => setPrefetchSettingsOpen(true),
+    });
+    items.push({
       id: "action:shortcuts",
       label: "Keyboard shortcuts",
       group: "Actions",
@@ -309,6 +320,12 @@ export default function AppShell() {
         group: `${terms.board}s`,
         hint: board.key,
         keywords: ["board", board.key],
+        prefetch: () => {
+          void queryClient.prefetchQuery({
+            queryKey: snapshotKey(board.id),
+            queryFn: ({ client }) => fetchBoardSnapshot(client, board.id),
+          });
+        },
         run: () => navigate(`/workspaces/${workspaceId}/boards/${board.id}`),
       });
     }
@@ -320,6 +337,12 @@ export default function AppShell() {
         group: `Recently opened ${terms.task}s`,
         hint: task.stateKey,
         keywords: ["task", task.stateKey],
+        prefetch: () => {
+          void queryClient.prefetchQuery({
+            queryKey: ["task", task.id],
+            queryFn: ({ signal }) => getTask(task.id, signal),
+          });
+        },
         run: () => navigate(`/workspaces/${workspaceId}/tasks?task=${task.id}`),
       });
     }
@@ -653,6 +676,7 @@ export default function AppShell() {
       ) : null}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
       <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
+      <PrefetchSettingsDialog open={prefetchSettingsOpen} onClose={() => setPrefetchSettingsOpen(false)} />
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
       ) : null}

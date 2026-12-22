@@ -3,6 +3,7 @@ import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/components/ui/cn";
+import { useListPrefetch } from "@/lib/useListPrefetch";
 import { CommandItem, groupCommands } from "./commandPalette";
 
 export interface CommandPaletteProps {
@@ -32,6 +33,11 @@ export function CommandPalette({
   const visible = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const indexById = useMemo(() => new Map(visible.map((item, index) => [item.id, index])), [visible]);
   const activeItem = visible[activeIndex];
+  const prefetchers = useMemo(
+    () => new Map(items.filter((item) => item.prefetch).map((item) => [item.id, item.prefetch!])),
+    [items],
+  );
+  const listIntent = useListPrefetch((id) => prefetchers.get(id)?.());
 
   // Every open starts from a clean query and selection.
   useEffect(() => {
@@ -104,6 +110,7 @@ export function CommandPalette({
           id={listId}
           role="listbox"
           aria-label="Commands"
+          {...listIntent}
           className="max-h-[50vh] overflow-y-auto"
         >
           {groups.length === 0 ? (
@@ -134,6 +141,7 @@ export function CommandPalette({
                       role="option"
                       aria-selected={selected}
                       data-command-index={index}
+                      data-prefetch-id={item.prefetch ? item.id : undefined}
                       onMouseMove={() => setActiveIndex(index)}
                       onClick={() => choose(item)}
                       className={cn(

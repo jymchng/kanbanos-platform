@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { CommandPalette, useCommandPaletteHotkey } from "../CommandPalette";
@@ -119,5 +119,30 @@ describe("CommandPalette", () => {
     await user.type(screen.getByRole("combobox", { name: "Command search" }), "zzzz");
 
     expect(screen.getByRole("status").textContent).toContain("No matching commands");
+  });
+
+  it("prefetches a result row once on hover and cancels on leave", () => {
+    vi.useFakeTimers();
+    try {
+      const prefetch = vi.fn();
+      render(
+        <Harness
+          items={[{ id: "dashboard", label: "Dashboard", group: "Go to", prefetch, run: () => {} }]}
+        />,
+      );
+      fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+      const row = screen.getByText("Dashboard").closest('[role="option"]') as HTMLElement;
+
+      fireEvent.mouseOver(row);
+      act(() => vi.advanceTimersByTime(200));
+      expect(prefetch).toHaveBeenCalledTimes(1);
+
+      fireEvent.mouseOver(row);
+      fireEvent.mouseOut(row, { relatedTarget: document.body });
+      act(() => vi.advanceTimersByTime(200));
+      expect(prefetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
