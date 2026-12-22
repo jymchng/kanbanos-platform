@@ -7,6 +7,7 @@ import {
   parseViewConfig,
   sanitizeFilters,
   serializeViewConfig,
+  UNASSIGNED,
   type BoardFilters,
 } from "./boardFilters";
 
@@ -85,5 +86,19 @@ describe("saved view persistence", () => {
       expect(restored.tags).toEqual(["go"]);
       expect(params.get("view")).toBe("view-1");
     }
+  });
+
+  it("round-trips a preset id plus every filter group", () => {
+    const original = filters({
+      text: "login failure",
+      typeKeys: ["bug", "task"],
+      priorities: ["high", "critical"],
+      assigneeIds: ["u1", UNASSIGNED],
+      tags: ["go", "web"],
+      cancelled: "exclude",
+    });
+    const params = filtersToSearchParams(original, "preset-9");
+    expect(filtersFromSearchParams(params)).toEqual(original);
+    expect(params.get("view")).toBe("preset-9");
   });
 });

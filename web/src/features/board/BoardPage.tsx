@@ -53,6 +53,7 @@ import {
 } from "./boardFilters";
 import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
+import { FilterPresets } from "./FilterPresets";
 import { SwimlaneBoard } from "./SwimlaneBoard";
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
@@ -735,6 +736,14 @@ export default function BoardPage() {
             onDelete={handleDeleteView}
             onSetSharing={handleSetSharing}
             onCopyLink={handleCopyLink}
+          />
+        }
+        presetsBar={
+          <FilterPresets
+            views={savedViews.views}
+            activeViewId={activeViewId}
+            onApply={handleApplyView}
+            onRemove={(view) => void handleDeleteView(view.id)}
           />
         }
         views={views}
