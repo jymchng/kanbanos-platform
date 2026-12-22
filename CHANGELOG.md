@@ -12,6 +12,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
   missing recipients, a catch-all that is not last) are rejected on create and
   update, and the rule editor exposes the routing JSON and fallback list.
+- Graph note mentions and card links: `@username` and `#card-number` render
+  as chips in notes, with a mention picker backed by the identity directory.
+  Mentions navigate to that assignee's graph filter and card links focus the
+  referenced card. Unknown or deleted targets stay visible as disabled chips,
+  and Vitest covers parsing, rendering and navigation.
 - Automation alert digest and escalation: alerts can batch into hourly or
   daily digests, escalate once per unresolved alert period to extra recipients
   or webhooks, and respect quiet hours (sends suppressed, history and state
