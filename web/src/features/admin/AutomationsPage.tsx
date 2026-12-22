@@ -63,6 +63,7 @@ import {
   timelineActionTypes,
 } from "./runDiff";
 import { RoutingJSONEditor } from "./RoutingJSONEditor";
+import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
 import {
@@ -1855,8 +1856,20 @@ function CreateAutomationDialog(props: {
           <Field label="Fallback recipients (comma-separated ids, optional)">
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
-          <Field label="Alert routing rules (JSON array, ordered, optional)">
-            <RoutingJSONEditor value={alertRouting} onChange={changeRouting} schema={routingSchema} />
+          <Field label="Alert routing rules (ordered, optional)">
+            <RoutingRuleEditor
+              value={alertRouting}
+              onChange={(value) => {
+                changeRouting(value);
+                setImportPreview(null);
+              }}
+            />
+            <details className="mt-2">
+              <summary className="cursor-pointer text-[11px] text-slate-500">Raw JSON with schema hints</summary>
+              <div className="mt-1">
+                <RoutingJSONEditor value={alertRouting} onChange={changeRouting} schema={routingSchema} />
+              </div>
+            </details>
             <div className="mt-2">
               <RoutingTransferPanel
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
