@@ -7,6 +7,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Reconnect-safe live updates (KOS-NEXT-11): the web client keeps one socket
+  per tab, reconnects with capped exponential backoff and jitter,
+  resubscribes and replays from its last seen event cursor, and shows an
+  accessible connected/reconnecting/offline indicator with a reload action
+  when the server's replay window was exceeded. The server names the
+  5000-event replay window explicitly and sends `replay_window_exceeded`
+  (requested cursor, last sequence read, window size) only when events remain
+  beyond it, as documented in `docs/architecture/event-architecture.md`.
 - Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
   /agent/subscriptions` register identity-scoped event filters (event types
   with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
