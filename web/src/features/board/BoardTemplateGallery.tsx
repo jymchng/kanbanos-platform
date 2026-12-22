@@ -35,6 +35,7 @@ import {
   writeTemplatePreferences,
   type TemplatePreferenceStorage,
 } from "./templatePreferences";
+import { diffTemplateDocument } from "./templateUpgrade";
 
 export interface BoardTemplateGalleryProps {
   open: boolean;
@@ -177,6 +178,7 @@ export function BoardTemplateGallery({
 
   const document = selected?.document;
   const activeId = selected?.id ?? null;
+  const upgrade = useMemo(() => (document ? diffTemplateDocument(document) : null), [document]);
 
   return (
     <Dialog open={open} onClose={onClose} title="Board templates" widthClassName="max-w-5xl">
@@ -413,6 +415,67 @@ export function BoardTemplateGallery({
                           <li key={warning}>{warning}</li>
                         ))}
                       </ul>
+                    ) : null}
+
+                    {upgrade ? (
+                      <div
+                        aria-label="Upgrade preview"
+                        className="mb-2 rounded border border-slate-800 bg-slate-950/60 p-2"
+                      >
+                        <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                          <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                            Upgrade preview
+                          </h4>
+                          <Badge
+                            variant={
+                              upgrade.status === "blocked"
+                                ? "red"
+                                : upgrade.status === "upgrade"
+                                  ? "amber"
+                                  : "green"
+                            }
+                          >
+                            v{upgrade.fromVersion} → v{upgrade.toVersion} · {upgrade.status}
+                          </Badge>
+                          {upgrade.changes.length > 0 ? (
+                            <span className="text-[10px] text-slate-500">
+                              {upgrade.counts.renamed} renamed · {upgrade.counts.dropped} dropped ·{" "}
+                              {upgrade.counts.missing} missing
+                            </span>
+                          ) : null}
+                        </div>
+                        {upgrade.changes.length === 0 ? (
+                          <p className="text-[11px] text-emerald-300">
+                            This template already matches format v{upgrade.toVersion}.
+                          </p>
+                        ) : (
+                          <ul className="space-y-1 text-[11px]">
+                            {upgrade.changes.map((change, index) => (
+                              <li
+                                key={`${change.category}-${change.path}-${index}`}
+                                className="flex flex-wrap items-baseline gap-1.5"
+                              >
+                                <Badge
+                                  variant={
+                                    change.category === "renamed"
+                                      ? "blue"
+                                      : change.category === "dropped"
+                                        ? "amber"
+                                        : "red"
+                                  }
+                                >
+                                  {change.category}
+                                </Badge>
+                                <code className="text-slate-300">{change.path}</code>
+                                {change.replacement && change.replacement !== change.path ? (
+                                  <span className="text-slate-500">→ {change.replacement}</span>
+                                ) : null}
+                                <span className="text-slate-500">{change.suggestion}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
                     ) : null}
 
                     {!workspaceId ? (
