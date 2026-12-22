@@ -204,20 +204,35 @@ func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) er
 	}
 	ct, err := db.Exec(ctx, `
 		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, trigger_type, task_id,
-			status, actions_run, error, dry_run, action_results, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+			status, actions_run, error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 		ON CONFLICT DO NOTHING`,
 		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.TriggerType, taskID,
 		run.Status, run.ActionsRun, run.Error, run.DryRun, jsonArray(mustJSON(run.ActionResults)),
-		run.StartedAt, timePtr(run.FinishedAt))
+		interfaceOrNilRun(run.OriginRunID), defaultKind(run.Kind), run.ActorID, run.StartedAt, timePtr(run.FinishedAt))
 	if err != nil {
 		return wrapQuery(err, "create automation run")
 	}
 	if ct.RowsAffected() == 0 {
-		// Another worker recorded this stale run first (partial unique index).
+		// Another worker recorded this stale run first, or a retry/replay of
+		// the same run is already in flight (partial unique indexes).
 		return apperrors.Conflict("automation run already recorded")
 	}
 	return nil
+}
+
+func interfaceOrNilRun(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func defaultKind(kind string) string {
+	if kind == "" {
+		return "run"
+	}
+	return kind
 }
 
 func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) error {
@@ -278,8 +293,7 @@ func (r *AutomationRepo) ListRuns(
 	}
 	pageArgs := append(append([]any{}, args...), page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
-		SELECT id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
-		       error, dry_run, action_results, started_at, finished_at
+		SELECT `+runCols+`
 		FROM automation_runs WHERE `+where+`
 		ORDER BY started_at DESC, id DESC LIMIT $`+fmt.Sprint(len(pageArgs)-1)+` OFFSET $`+fmt.Sprint(len(pageArgs)), pageArgs...)
 	if err != nil {
@@ -288,23 +302,42 @@ func (r *AutomationRepo) ListRuns(
 	defer rows.Close()
 	out := []dautomation.Run{}
 	for rows.Next() {
-		var run dautomation.Run
-		var taskID *string
-		var finishedAt *time.Time
-		var actionResults []byte
-		if err := rows.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.TriggerType,
-			&taskID, &run.Status, &run.ActionsRun, &run.Error, &run.DryRun, &actionResults,
-			&run.StartedAt, &finishedAt); err != nil {
-			return nil, 0, wrapQuery(err, "automation run row")
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, 0, err
 		}
-		if taskID != nil {
-			run.TaskID = *taskID
-		}
-		run.FinishedAt = finishedAt
-		_ = jsonUnmarshal(actionResults, &run.ActionResults)
-		out = append(out, run)
+		out = append(out, *run)
 	}
 	return out, total, rows.Err()
+}
+
+const runCols = `id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
+	error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at`
+
+func scanRun(row pgxRow) (*dautomation.Run, error) {
+	var run dautomation.Run
+	var taskID, originRunID *string
+	var finishedAt *time.Time
+	var actionResults []byte
+	if err := row.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.TriggerType,
+		&taskID, &run.Status, &run.ActionsRun, &run.Error, &run.DryRun, &actionResults,
+		&originRunID, &run.Kind, &run.ActorID, &run.StartedAt, &finishedAt); err != nil {
+		return nil, wrapQuery(err, "automation run row")
+	}
+	if taskID != nil {
+		run.TaskID = *taskID
+	}
+	if originRunID != nil {
+		run.OriginRunID = *originRunID
+	}
+	run.FinishedAt = finishedAt
+	_ = jsonUnmarshal(actionResults, &run.ActionResults)
+	return &run, nil
+}
+
+func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error) {
+	return scanRun(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+runCols+` FROM automation_runs WHERE tenant_id=$1 AND id=$2`, tenantID, runID))
 }
 
 // NotificationRepo implements application/notification.Repository.

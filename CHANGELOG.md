@@ -7,6 +7,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph minimap and presets: the graph has a minimap with a
+  viewport indicator that can be clicked or dragged to navigate, and each
+  board can save focus/expansion presets (selected card, depth and expansion
+  filter) that restore exactly. Covered by Vitest for the minimap math and
+  preset round-trip.
+- Automation run retry and replay: retrying re-executes only the failed
+  actions of a run, while replay previews as a dry run and then re-executes
+  every action on confirmation. Child runs link to the original, are guarded
+  against double clicks, and reuse the original action keys so comments and
+  tags are not duplicated.
 - Incremental dependency graph exploration: selecting a card can expand its
   upstream or downstream neighbors on demand, with a depth control, cached
   expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
@@ -21,6 +31,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   pan/zoom, highlights cycles and the upstream chain of a selected blocked
   card, opens a card on click, and caps very large boards with a visible count.
   The board snapshot now carries the dependency edges alongside its columns.
+- Board configuration transfer: `GET /boards/{id}/export` produces portable
+  JSON with the board definition and your saved views (filter presets), no
+  ids/ownership/timestamps and no credential-looking values.
+  `POST /boards/import` validates the document, supports a dry-run diff and
+  rename/replace/skip conflict handling for the board and each saved view,
+  and never writes during a dry run.
 - Stale-card automation rules: a `task_stale` trigger fires when a card has
   stayed in its current state past a configurable threshold (optionally scoped
   to a board and states). Rules reuse the automation engine for tag, comment,

@@ -135,8 +135,18 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot
+GET /boards/{id}/export              # portable JSON: board + your saved views
+POST /boards/import                 # {workspace_id, conflict, dry_run, document}
 GET|POST /views                     PUT|DELETE /views/{id}
 ```
+
+**Board transfer (card #74).** `GET /boards/{id}/export` returns
+`{format:"kanbanos.board/v1", exported_at, board, saved_views}` with no ids,
+tenant/owner fields, timestamps or credential-looking config values.
+`POST /boards/import` validates the document (format, workflow, columns,
+views, sharing) and returns a dry-run diff or applies it. `conflict` is
+`rename` (default), `replace` or `skip`; each board/saved-view action is
+reported separately. Dry runs never write.
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
@@ -434,6 +444,8 @@ POST     /agent/tickets          POST /agent/tickets/verify
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
+POST     /automations/{id}/runs/{runId}/retry    # failed actions only
+POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
@@ -469,7 +481,11 @@ triage.
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
 `trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,
-error and timestamps) and the run's started/finished times.
+error and timestamps) and the run's started/finished times. `POST
+/automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
+run, and `/replay` re-executes all of them: it is a dry run unless
+`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
+and `kind`, and action side effects reuse the original run's idempotency keys.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`

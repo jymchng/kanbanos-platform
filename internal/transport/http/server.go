@@ -185,6 +185,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /boards/{id}", s.handleUpdateBoard)
 	api.HandleFunc("DELETE /boards/{id}", s.handleArchiveBoard)
 	api.HandleFunc("GET /boards/{id}/snapshot", s.handleBoardSnapshot)
+	api.HandleFunc("GET /boards/{id}/export", s.handleExportBoard)
+	api.HandleFunc("POST /boards/import", s.handleImportBoard)
 	// Cycles (sprints) over a board.
 	api.HandleFunc("GET /boards/{id}/cycles", s.handleListCycles)
 	api.HandleFunc("POST /boards/{id}/cycles", s.handleCreateCycle)
@@ -323,6 +325,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /automations/{id}", s.handleUpdateAutomation)
 	api.HandleFunc("DELETE /automations/{id}", s.handleDeleteAutomation)
 	api.HandleFunc("GET /automations/{id}/runs", s.handleListAutomationRuns)
+	api.HandleFunc("POST /automations/{id}/runs/{runId}/retry", s.handleRetryAutomationRun)
+	api.HandleFunc("POST /automations/{id}/runs/{runId}/replay", s.handleReplayAutomationRun)
 	api.HandleFunc("POST /automations/{id}/dry-run", s.handleDryRunAutomation)
 
 	// Notifications.
