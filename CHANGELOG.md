@@ -7,6 +7,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Attachment storage completion (KOS-IMP-18): `STORAGE_DRIVER` now selects
+  between the existing local content-addressed driver and a new
+  S3-compatible driver (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`,
+  `S3_ACCESS_KEY`, `S3_SECRET_KEY`) implemented with SigV4 over `net/http`
+  (no vendor SDK). Uploads enforce a per-tenant byte quota
+  (`STORAGE_TENANT_QUOTA_BYTES`) and a per-task cap
+  (`STORAGE_MAX_ATTACHMENTS_PER_TASK`), returning HTTP `413`
+  `quota_exceeded`. The worker garbage-collects orphaned blobs (including
+  those left by `ON DELETE CASCADE` when a task is deleted) every
+  `STORAGE_GC_INTERVAL` with a `STORAGE_GC_GRACE` safety window. Attachment
+  listing is now policy-checked, legacy metadata-only registration
+  normalizes its content type and derives a missing checksum, and bad
+  storage configuration fails startup with an error naming the variable.
+  No schema change was needed: migration `000008_screenshot_attachments`
+  already adds `checksum` and the storage-key/tenant indexes.
 - Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
   /agent/subscriptions` register identity-scoped event filters (event types
   with `task.*`-style wildcards and `board.activity`/`task.reviewed`/

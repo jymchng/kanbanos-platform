@@ -1,8 +1,8 @@
 # Attachments (screenshots)
 
 Screenshot attachments give UI changes visual evidence. Images are attached
-to tasks, stored by the local storage driver under content-addressed keys,
-and served back through an authenticated endpoint.
+to tasks, stored by the configured storage driver under content-addressed
+keys, and served back through an authenticated endpoint.
 
 Base path: `/api/v1`. Every response is enveloped (`{"data": ...}`) and every
 endpoint requires `Authorization: Bearer <jwt>`; records are always scoped to
@@ -65,12 +65,25 @@ internal and never serialized.
 
 - Allowed types: `image/png`, `image/jpeg`, `image/webp`, `image/gif`.
 - Maximum size: 10 MiB (10,485,760 bytes); empty files are rejected.
+- Tenant byte quota (`STORAGE_TENANT_QUOTA_BYTES`, `0` = unlimited) and the
+  per-task cap (`STORAGE_MAX_ATTACHMENTS_PER_TASK`, default `50`, `0` =
+  unlimited) are checked before any bytes are stored. Exceeding either returns
+  `413` with code `quota_exceeded` and `details.scope` set to `tenant` or
+  `task` (tenant errors also carry `limit_bytes`, `used_bytes` and
+  `requested_bytes`).
 - The content type is derived from the file's **magic bytes**
   (`http.DetectContentType`), not from the extension or declared MIME. A
   declared type that contradicts the bytes is rejected with
   `validation_failed`.
 - Filenames are display-only: path segments and control characters are
   stripped and the name is capped at 200 runes.
+
+| Status | Code | Meaning |
+|--------|------|---------|
+| `400` | `validation_failed` | Bad image type, empty/oversize file, bad base64 or missing metadata. |
+| `403` | `forbidden` | The caller lacks `view`, `attach` or `delete` on the task. |
+| `404` | `not_found` | Task or attachment does not exist in the caller's tenant, or the stored content is gone. |
+| `413` | `quota_exceeded` | Tenant byte quota or per-task attachment cap reached. |
 
 ## Download
 
@@ -99,11 +112,35 @@ the last attachment referencing that content-addressed key is deleted.
 
 ## Storage
 
-`STORAGE_DRIVER=local` (the only implemented driver) stores objects under
-`STORAGE_LOCAL_DIR` (default `./data/attachments`) as
-`<root>/<aa>/<bb>/<sha256>` where `aa`/`bb` are the first bytes of the digest.
-Keys are validated against `^[0-9a-f]{64}$` before any filesystem access, so a
-corrupted row cannot traverse paths.
+`STORAGE_DRIVER` selects the blob backend. Both drivers use the same
+content-addressed layout `<aa>/<bb>/<sha256>` and validate keys against
+`^[0-9a-f]{64}$` before any filesystem or network access, so a corrupted row
+cannot traverse paths.
+
+- `local` (default): files under `STORAGE_LOCAL_DIR` (default
+  `./data/attachments`), created on startup.
+- `s3`: objects in `S3_BUCKET` on `S3_ENDPOINT` using path-style requests and
+  AWS Signature Version 4 (`S3_REGION`, default `us-east-1`, with
+  `S3_ACCESS_KEY`/`S3_SECRET_KEY`). Works with AWS S3, MinIO, Ceph and other
+  S3-compatible stores; no vendor SDK is required.
+
+Misconfiguration fails startup with an error naming the variable, for
+example `storage: S3_BUCKET is required when STORAGE_DRIVER=s3` or
+`storage: unsupported STORAGE_DRIVER "ftp": use "local" or "s3"`. The server
+and worker must use the same driver settings; with the local driver that
+means a directory shared by both processes (the compose file mounts one
+`attachments` volume into each).
+
+### Garbage collection
+
+Deleting a task cascades its `task_attachments` rows (`ON DELETE CASCADE`),
+which can leave blobs with no metadata. The worker periodically lists the
+driver and deletes every key no attachment references, skipping objects
+younger than `STORAGE_GC_GRACE` (default `1h`) so an upload whose metadata
+transaction has not committed yet is never collected. `STORAGE_GC_INTERVAL`
+(default `6h`) sets the cadence and `STORAGE_GC_ENABLED=false` disables it.
+Identical bytes are shared, so a blob is removed only when its last
+reference is gone.
 
 ## Web UI
 

@@ -10,7 +10,7 @@ point-in-time-recovery (PITR) note, and a restore drill.
 |--------|--------|---------|
 | All tenant data, configuration, events, audit | `pg_dump` (custom format) | nightly base backup |
 | WAL segments | `pgBackRest` / `wal-g` / archive_command | continuous (enables PITR) |
-| Attachment files | filesystem copy or volume snapshot of `STORAGE_LOCAL_DIR` (default `./data/attachments`) | with each base backup (content-addressed image blobs) |
+| Attachment files | filesystem copy or volume snapshot of `STORAGE_LOCAL_DIR` (default `./data/attachments`), or bucket backup/versioning when `STORAGE_DRIVER=s3` | with each base backup (content-addressed image blobs) |
 
 ## pg_dump strategy
 
@@ -27,8 +27,9 @@ Notes:
   parallel restore (`pg_restore --jobs=4`).
 - Exclude nothing: even the outbox (`domain_events`) and MCP audit tables
   belong in backups -- they are part of the operational record. Attachment
-  blobs live outside PostgreSQL under `STORAGE_LOCAL_DIR`; copy that
-  directory (or snapshot its volume) in the same backup window.
+  blobs live outside PostgreSQL: copy `STORAGE_LOCAL_DIR` (or snapshot its
+  volume), or back up the `S3_BUCKET` when the S3 driver is used, in the same
+  backup window.
 - Demo seed (`000002_seed_demo`) should not exist in production; if it does
   (accidentally applied), a restore is also your cleanup path.
 - Retention: e.g. 7 daily + 4 weekly + 6 monthly, in immutable storage

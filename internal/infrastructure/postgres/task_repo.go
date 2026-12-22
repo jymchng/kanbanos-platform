@@ -669,6 +669,48 @@ func (r *TaskRepo) StorageKeyReferenced(ctx context.Context, storageKey string) 
 	return exists, wrapQuery(err, "reference attachment storage key")
 }
 
+// StorageUsage returns a tenant's logical attachment bytes and row count.
+// Identical content is deduplicated on disk but counted once per attachment
+// here, which is the quota the uploader sees.
+func (r *TaskRepo) StorageUsage(ctx context.Context, tenantID string) (int64, int, error) {
+	var bytes int64
+	var count int
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT COALESCE(SUM(size_bytes),0), count(*) FROM task_attachments WHERE tenant_id=$1`,
+		tenantID).Scan(&bytes, &count)
+	return bytes, count, wrapQuery(err, "attachment storage usage")
+}
+
+// TaskAttachmentCount is the number of attachments on one task.
+func (r *TaskRepo) TaskAttachmentCount(ctx context.Context, tenantID, taskID string) (int, error) {
+	var count int
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT count(*) FROM task_attachments WHERE tenant_id=$1 AND task_id=$2`,
+		tenantID, taskID).Scan(&count)
+	return count, wrapQuery(err, "count task attachments")
+}
+
+// ReferencedStorageKeys lists every key still pointed at by metadata. The
+// worker's garbage collector uses it to find orphaned blobs, including blobs
+// whose task rows were removed by ON DELETE CASCADE.
+func (r *TaskRepo) ReferencedStorageKeys(ctx context.Context) ([]string, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT DISTINCT storage_key FROM task_attachments WHERE storage_key <> ''`)
+	if err != nil {
+		return nil, wrapQuery(err, "list referenced storage keys")
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var key string
+		if err := rows.Scan(&key); err != nil {
+			return nil, wrapQuery(err, "referenced storage key row")
+		}
+		out = append(out, key)
+	}
+	return out, rows.Err()
+}
+
 // TaskTypeRepo implements application/task.TaskTypeRepository.
 type TaskTypeRepo struct {
 	store *Store
