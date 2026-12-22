@@ -12,6 +12,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   overlapping matches, a missing catch-all and a misplaced catch-all, with a
   readable explanation per warning. Warnings are advisory and never block
   saving, and a deterministic test matrix covers every conflict class.
+- Diff history filtering and bulk clear: search history by template name or
+  version, show pinned entries only, multi-select (including all visible) and
+  clear the selection or everything after an inline confirmation with counts.
+  Selection is id-based, so it survives reordering, and filtered-empty states
+  offer a clear-filters action.
+- Recent template diff history: the gallery keeps the last viewed template
+  diffs per user (capped), with format version, timestamp, reopen, pin/unpin
+  and clear actions. Pinned entries survive the cap, the history is stored in
+  localStorage across reloads, and corrupt entries fall back to an empty list.
 - Routing rule import/export: rules can be exported as JSON and imported in
   merge or replace mode after schema validation (errors carry JSON paths), a
   conflict preview, and catch-all invariant checks. A rejected import rolls
