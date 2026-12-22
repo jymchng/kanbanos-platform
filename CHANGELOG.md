@@ -7,6 +7,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Routing rule editor: an ordered list with drag-and-drop and keyboard move
+  up/down, kept in sync with the raw JSON tab. Validation runs live and a
+  catch-all cannot be dropped above another enabled rule.
 - Alert routing conflict detection: the admin rule editor can statically
   analyze ordered routing rules for unreachable rules, exact duplicates,
   overlapping matches, a missing catch-all and a misplaced catch-all, with a

@@ -522,7 +522,10 @@ suppresses sends while history and state continue to update.
 assignee_ids?, board_id?, recipients}` rules. The first enabled rule whose
 fields all match the task wins (values inside a field are ORed); disabled
 rules are skipped. `alert_fallback_recipients` (then the legacy
-`alert_recipients`, then the rule creator) is used when no rule matches.
+`alert_recipients`, then the rule creator) is used when no rule matches. The
+admin editor offers the ordered rules as a drag-and-drop (or keyboard
+move up/down) list and as raw JSON, kept in sync; a catch-all cannot be placed
+above another enabled rule.
 
 `POST /automations/routing-warnings` runs advisory static analysis over a
 policy's rules and returns `{warnings: [{code, rule_index, related_index,
