@@ -38,6 +38,7 @@ type fakeAutoRepo struct {
 	digestCalls     int
 	escalationOK    bool
 	escalationCalls int
+	taskContext     *dautomation.AlertTaskContext
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -238,6 +239,13 @@ func (f *fakeAutoRepo) ListAlerting(context.Context) ([]dautomation.Definition, 
 		return f.alerting, nil
 	}
 	return f.enabled, nil
+}
+func (f *fakeAutoRepo) TaskAlertContext(context.Context, string, string) (*dautomation.AlertTaskContext, error) {
+	if f.taskContext == nil {
+		return &dautomation.AlertTaskContext{}, nil
+	}
+	cp := *f.taskContext
+	return &cp, nil
 }
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil
@@ -739,6 +747,27 @@ func TestAutomationCreateValidatesInput(t *testing.T) {
 		}, apperrors.CodeValidation},
 		{"field condition without field", "", func(in appautomation.CreateInput) appautomation.CreateInput {
 			in.Conditions = []dautomation.Condition{{Type: "field", Op: dautomation.OpEquals}}
+			return in
+		}, apperrors.CodeValidation},
+		{"routing rule without recipients", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: []dautomation.AlertRoute{{Priorities: []string{"high"}}},
+			}
+			return in
+		}, apperrors.CodeValidation},
+		{"routing catch-all before another enabled rule", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: []dautomation.AlertRoute{
+					{Recipients: []string{"a1000000-0000-4000-8000-000000000001"}},
+					{Priorities: []string{"high"}, Recipients: []string{"a1000000-0000-4000-8000-000000000002"}},
+				},
+			}
+			return in
+		}, apperrors.CodeValidation},
+		{"routing recipient is not a UUID", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: []dautomation.AlertRoute{{Priorities: []string{"high"}, Recipients: []string{"nope"}}},
+			}
 			return in
 		}, apperrors.CodeValidation},
 	}
