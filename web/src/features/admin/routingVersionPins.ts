@@ -30,7 +30,9 @@ export interface RoutingVersion {
 }
 
 export const MAX_ROUTING_VERSIONS = 10;
-const STORAGE_PREFIX = "kanbanos.routing.versions";
+// Kept separate from routingVersions.ts: the two panels store different
+// record shapes for the same ruleset and must not overwrite each other.
+const STORAGE_PREFIX = "kanbanos.routing.pins";
 
 export function routingVersionKey(tenantId: string, rulesetKey: string): string {
   return `${STORAGE_PREFIX}.${tenantId}.${rulesetKey}`;
