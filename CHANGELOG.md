@@ -147,6 +147,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
+  event issues `pg_notify` in the same statement; the worker blocks on a
+  dedicated `LISTEN` connection, drains full batches without pausing and
+  polls every `WORKER_POLL_INTERVAL` (default `2s`, now honored) as a
+  fallback. `postgres.Listener` is reusable: several channels and waiters
+  share one connection, with reconnect and backoff.
+- Authorization loads memberships, rules and roles once per request
+  (KOS-IMP-35). Nothing is kept between requests, MCP messages or event
+  stream rounds, so revocations apply immediately.
 - Marking a notification read now requires it to belong to the caller;
   notification listing/counting is always recipient-scoped.
 - Documentation refresh (KOS-IMP-26): README, the new docs index, COVERAGE
@@ -175,6 +184,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- `GET /boards/{id}/activity` no longer fails with a 500 on every request
+  (KOS-IMP-35). Each source of the feed is now limited to the requested page
+  and read through the board's tasks, and the caller needs `view` on that
+  board; migration
+  `000012_domain_events_aggregate_idx` adds the index this needs.
 - `POST /boards` (and board update/archive) now authorize through the policy
   service instead of being open to any authenticated identity; reads require
   `view`, writes require `configure`/`archive`. Duplicate board keys and view

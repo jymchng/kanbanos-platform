@@ -75,7 +75,8 @@ err := s.store.InTx(ctx, func(tx context.Context) error {
 
 Long-running work never runs in HTTP handlers (PRD 27.8):
 
-- **Outbox consumption**: `worker` polls `ConsumeBatch(ctx, 50, handler)`
+- **Outbox consumption**: `worker` waits for a notification (or
+  `WORKER_POLL_INTERVAL`) and calls `ConsumeBatch(ctx, 50, handler)`,
   which `SELECT ... FOR UPDATE SKIP LOCKED` marks and processes batches of
   unpublished events; handlers run automations and notification dispatch.
   Any number of workers can run concurrently.

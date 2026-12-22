@@ -27,7 +27,7 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 | `MCP_RATE_LIMIT_BURST` | `100` | server, mcp-stdio | bucket burst size |
 | `REDIS_URL` | empty | reserved | not consumed by current code |
 | `WORKER_ENABLED` | `true` | reserved | worker behavior is a separate binary today |
-| `WORKER_POLL_INTERVAL` | `2s` | worker (hardcoded 2s today) | outbox polling cadence |
+| `WORKER_POLL_INTERVAL` | `2s` | worker | webhook check and fallback outbox poll |
 | `STORAGE_DRIVER` | `local` | server | attachment storage driver (only `local` implemented) |
 | `STORAGE_LOCAL_DIR` | `./data/attachments` | server | content-addressed attachment root |
 | `S3_ENDPOINT` / `S3_BUCKET` / `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | reserved | S3-compatible storage (not wired yet) |

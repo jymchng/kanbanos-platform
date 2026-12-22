@@ -117,9 +117,14 @@ func NewOutboxPublisher(store *Store) *OutboxPublisher { return &OutboxPublisher
 func (p *OutboxPublisher) Publish(ctx context.Context, evt devent.Event) error {
 	db := p.store.db(ctx)
 	workspaceID := interfaceOrNil(evt.WorkspaceID)
+	// The notification is part of the statement, so it is delivered if and
+	// only if the event is committed.
 	_, err := db.Exec(ctx, `
-                INSERT INTO domain_events (id, tenant_id, workspace_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
+                WITH inserted AS (
+                        INSERT INTO domain_events (id, tenant_id, workspace_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at)
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+                        RETURNING seq)
+                SELECT pg_notify('`+EventsChannel+`', '') FROM inserted`,
 		evt.ID, evt.TenantID, workspaceID, evt.Type, evt.AggregateType, evt.AggregateID,
 		evt.ActorType, evt.ActorID, jsonOrObject(evt.Payload), evt.OccurredAt)
 	if err != nil {

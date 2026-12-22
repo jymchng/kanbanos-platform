@@ -27,7 +27,7 @@ gofmt -l .
 
 ## Integration tests (opt-in)
 
-`tests/integration/` contains two files:
+`tests/integration/` contains three files:
 
 - `mcp_protocol_test.go` — pure protocol test. It drives
   `internal/transport/mcp.Server` directly (`HandleJSONRPC`, `AuthContext`)
@@ -38,6 +38,10 @@ gofmt -l .
   conversation (`initialize`, `tools/list`, `tools/call get_my_identity`)
   over stdin/stdout. It requires a **live PostgreSQL with migrations and the
   demo seed applied**, and is guarded by an environment variable:
+
+- `performance_test.go` — idle worker transaction rate and wake-up latency
+  (real worker binary), the `LISTEN` helper and the board activity feed. Same
+  requirements as the stdio test; no other worker may use the database.
 
 ```sh
 export PATH=/home/z/tools/go/bin:$PATH
