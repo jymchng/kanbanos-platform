@@ -12,6 +12,7 @@ Both features are opt-in/opt-out at runtime and degrade to no-ops:
 | Signal | Enabled by | Disabled by |
 |--------|------------|-------------|
 | Metrics | `METRICS_ADDR` (default `:9090`) | `METRICS_ADDR=off` (or empty/`disabled`) |
+| Profiling | `PPROF_ADDR` (default `off`) | `PPROF_ADDR=off` (or empty) |
 | Tracing | `OTEL_EXPORTER_OTLP_ENDPOINT` (or `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`) | leaving the endpoint empty, or `OTEL_SDK_DISABLED=true` |
 
 Instrumentation errors never fail a request: export is best-effort and
@@ -22,6 +23,7 @@ spans are dropped (and counted) if the exporter queue is full.
 | Variable | Default | Consumers | Description |
 |----------|---------|-----------|-------------|
 | `METRICS_ADDR` | `:9090` | server, worker | Listen address for the Prometheus `/metrics` endpoint. Each process exposes its own registry; use distinct ports when running both on one host, or `off` to disable. In Docker Compose every service has its own network namespace, so both can use `:9090`. |
+| `PPROF_ADDR` | `off` | server | Listen address for the admin-only Go profiling listener (`/debug/pprof/`). `off` or empty disables it. It is a separate server, never the API port. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | server, worker, mcp-stdio | OTLP/HTTP collector base URL (for example `http://localhost:4318`). Empty disables tracing. `/v1/traces` is appended unless already present; a scheme-less value gets `http://`. |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | empty | server, worker, mcp-stdio | Traces-specific override; when set it wins over the generic endpoint. |
 | `OTEL_SERVICE_NAME` | per binary | server, worker, mcp-stdio | Overrides the default resource `service.name` (`kanbanos-server`, `kanbanos-worker`, `kanbanos-mcp-stdio`). |
@@ -88,6 +90,15 @@ Quick check while developing:
 ```bash
 curl -s localhost:9090/metrics | grep '^kanbanos_'
 ```
+
+## Profiling
+
+`PPROF_ADDR` starts a separate debug listener serving Go's
+`net/http/pprof` endpoints (`/debug/pprof/`, `profile`, `trace`, `symbol`,
+`cmdline`). It is off by default, is never mounted on the public API mux, and
+every request needs a bearer token whose tenant-scoped role grants
+`configure` (tenant administrator). Bind it to localhost or a private
+interface and enable it only while investigating a problem.
 
 ## Tracing
 
