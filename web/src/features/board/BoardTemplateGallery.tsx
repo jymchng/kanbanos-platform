@@ -37,6 +37,16 @@ import {
 } from "./templatePreferences";
 import { diffTemplateDocument } from "./templateUpgrade";
 import { TemplateDiffViewer } from "./TemplateDiffViewer";
+import {
+  clearTemplateDiffHistory,
+  readTemplateDiffHistory,
+  recordTemplateDiff,
+  reopenTemplateDiff,
+  toggleTemplateDiffPin,
+  writeTemplateDiffHistory,
+  type TemplateDiffHistoryEntry,
+  type TemplateDiffHistoryStorage,
+} from "./templateDiffHistory";
 
 export interface BoardTemplateGalleryProps {
   open: boolean;
@@ -89,18 +99,25 @@ export function BoardTemplateGallery({
 }: BoardTemplateGalleryProps) {
   const queryClient = useQueryClient();
   const storage = useMemo(browserStorage, []);
+  const historyStorage = storage as TemplateDiffHistoryStorage | null;
   const userId = identityId ?? getSessionIdentity()?.id ?? "";
   const [preferences, setPreferences] = useState(() => readTemplatePreferences(storage, userId));
+  const [diffHistory, setDiffHistory] = useState<TemplateDiffHistoryEntry[]>(
+    () => readTemplateDiffHistory(historyStorage, userId).entries,
+  );
   const [selectedId, setSelectedId] = useState<string | null>(templates[0]?.id ?? null);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("all");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [conflict, setConflict] = useState<BoardImportConflict>("rename");
+  const [diffOpen, setDiffOpen] = useState(false);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
-    if (open) setPreferences(readTemplatePreferences(storage, userId));
-  }, [open, storage, userId]);
+    if (!open) return;
+    setPreferences(readTemplatePreferences(storage, userId));
+    setDiffHistory(readTemplateDiffHistory(historyStorage, userId).entries);
+  }, [open, storage, historyStorage, userId]);
 
   const categories = useMemo(() => templateCategories(templates), [templates]);
   const query: TemplateQuery = {
@@ -119,12 +136,47 @@ export function BoardTemplateGallery({
     [filtered, selectedId],
   );
 
+  // Viewing a template records it, so the history survives reloads.
+  useEffect(() => {
+    if (!open || !selected) return;
+    setDiffHistory((current) => {
+      const next = recordTemplateDiff(
+        current,
+        {
+          templateId: selected.id,
+          templateName: selected.name,
+          version: selected.document.format_version ?? 1,
+        },
+        new Date().toISOString(),
+      );
+      writeTemplateDiffHistory(historyStorage, userId, next);
+      return next;
+    });
+  }, [open, selected, historyStorage, userId]);
+
   const updatePreferences = (change: (current: typeof preferences) => typeof preferences) => {
     setPreferences((current) => {
       const next = change(current);
       writeTemplatePreferences(storage, userId, next);
       return next;
     });
+  };
+
+  const updateHistory = (change: (current: TemplateDiffHistoryEntry[]) => TemplateDiffHistoryEntry[]) => {
+    setDiffHistory((current) => {
+      const next = change(current);
+      writeTemplateDiffHistory(historyStorage, userId, next);
+      return next;
+    });
+  };
+
+  const reopenHistory = (templateId: string) => {
+    const result = reopenTemplateDiff(diffHistory, templateId, new Date().toISOString());
+    if (!result.entry) return;
+    setDiffHistory(result.history);
+    writeTemplateDiffHistory(historyStorage, userId, result.history);
+    setSelectedId(templateId);
+    setDiffOpen(true);
   };
 
   const preview = useQuery({
@@ -226,6 +278,57 @@ export function BoardTemplateGallery({
               </Button>
             ) : null}
           </div>
+
+          {diffHistory.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              <span className="font-semibold uppercase tracking-wide">Recent diffs</span>
+              {diffHistory.map((entry) => (
+                <span
+                  key={entry.templateId}
+                  className="inline-flex items-center overflow-hidden rounded-full border border-slate-700 bg-slate-900"
+                >
+                  <button
+                    type="button"
+                    onClick={() => reopenHistory(entry.templateId)}
+                    title={`${entry.templateName} v${entry.version} · ${new Date(entry.timestamp).toLocaleString()}`}
+                    className="px-2 py-0.5 text-slate-300 hover:text-slate-100"
+                  >
+                    {entry.templateName}
+                    <span className="ml-1 text-slate-500">v{entry.version}</span>
+                    <time dateTime={entry.timestamp} className="ml-1 text-slate-600">
+                      {new Date(entry.timestamp).toLocaleString([], {
+                        month: "short",
+                        day: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </time>
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`${entry.pinned ? "Unpin" : "Pin"} ${entry.templateName} diff`}
+                    aria-pressed={entry.pinned}
+                    onClick={() =>
+                      updateHistory((current) => toggleTemplateDiffPin(current, entry.templateId))
+                    }
+                    className="border-l border-slate-700/70 px-1.5 py-0.5 text-slate-500 hover:bg-slate-800 hover:text-amber-300"
+                  >
+                    {entry.pinned ? "★" : "☆"}
+                  </button>
+                </span>
+              ))}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  clearTemplateDiffHistory(historyStorage, userId);
+                  setDiffHistory([]);
+                }}
+              >
+                Clear
+              </Button>
+            </div>
+          ) : null}
 
           {recent.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
@@ -479,7 +582,11 @@ export function BoardTemplateGallery({
                       </div>
                     ) : null}
 
-                    <details className="mb-2 rounded border border-slate-800 bg-slate-950/40">
+                    <details
+                      open={diffOpen}
+                      onToggle={(event) => setDiffOpen(event.currentTarget.open)}
+                      className="mb-2 rounded border border-slate-800 bg-slate-950/40"
+                    >
                       <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-300">
                         Side-by-side JSON diff
                       </summary>
