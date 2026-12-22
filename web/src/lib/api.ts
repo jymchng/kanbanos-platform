@@ -1613,6 +1613,11 @@ export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
 }
 
+/** Published JSON schema for the ordered alert routing rules. */
+export async function getRoutingRuleSchema(): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>("/automations/routing-schema");
+}
+
 export interface RoutingWarning {
   code: string;
   rule_index: number;
@@ -2345,6 +2350,37 @@ export async function listRoutingAudit(
       offset: params.offset,
     },
   });
+}
+
+/** Downloads the filtered audit as a file blob (format csv or json). */
+export async function exportRoutingAudit(
+  automationId: string,
+  params: RoutingAuditParams & { format: "csv" | "json" },
+): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
+  const response = await fetch(
+    `${API_BASE}/automations/${encodeURIComponent(automationId)}/routing-audit/export` +
+      buildQuery({
+        actor: params.actor,
+        from: params.from,
+        to: params.to,
+        format: params.format,
+      }),
+    { headers },
+  );
+  if (!response.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw toApiError(response.status, payload);
+  }
+  return response.blob();
 }
 
 export async function getAutomationAlertState(automationId: string): Promise<AutomationAlertState> {
