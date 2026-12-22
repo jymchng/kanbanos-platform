@@ -28,7 +28,7 @@ describe("RoutingRuleEditor", () => {
   it("reorders with drag and drop", () => {
     render(<Harness initial={`[${rule(id(1))},${rule(id(2))}]`} />);
 
-    fireEvent.dragStart(screen.getByTestId("routing-rule-0"));
+    fireEvent.dragStart(screen.getByTestId("routing-rule-handle-0"));
     fireEvent.dragOver(screen.getByTestId("routing-rule-1"));
     fireEvent.drop(screen.getByTestId("routing-rule-1"));
 
@@ -39,7 +39,7 @@ describe("RoutingRuleEditor", () => {
   it("refuses to drop a catch-all above another enabled rule", () => {
     render(<Harness initial={`[${rule(id(1))},{"recipients":["${id(3)}"]}]`} />);
 
-    fireEvent.dragStart(screen.getByTestId("routing-rule-1"));
+    fireEvent.dragStart(screen.getByTestId("routing-rule-handle-1"));
     fireEvent.drop(screen.getByTestId("routing-rule-0"));
 
     expect(screen.getByRole("alert").textContent).toMatch(/Catch-all rule must stay last/);

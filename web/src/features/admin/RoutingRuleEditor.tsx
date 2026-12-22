@@ -58,7 +58,7 @@ export function RoutingRuleEditor({ value, onChange }: RoutingRuleEditorProps) {
     onChange(serializeRoutingRules(result.rules));
   };
 
-  const onDragStart = (event: DragEvent<HTMLLIElement>, index: number) => {
+  const onDragStart = (event: DragEvent<HTMLElement>, index: number) => {
     setDragIndex(index);
     event.dataTransfer?.setData("text/plain", String(index));
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "move";
@@ -108,19 +108,26 @@ export function RoutingRuleEditor({ value, onChange }: RoutingRuleEditorProps) {
             {rules.map((rule, index) => (
               <li
                 key={index}
-                draggable
                 data-testid={`routing-rule-${index}`}
-                onDragStart={(event) => onDragStart(event, index)}
                 onDragOver={(event) => event.preventDefault()}
                 onDrop={(event) => onDrop(event, index)}
-                onDragEnd={() => setDragIndex(null)}
                 className={
                   "rounded border bg-slate-900/60 p-2 " +
                   (dragIndex === index ? "border-indigo-500 opacity-60" : "border-slate-800")
                 }
               >
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
-                  <span aria-hidden="true" title="Drag to reorder" className="cursor-grab px-1 text-slate-500">⠿</span>
+                  <span
+                    draggable
+                    data-testid={`routing-rule-handle-${index}`}
+                    aria-hidden="true"
+                    title="Drag to reorder"
+                    onDragStart={(event) => onDragStart(event, index)}
+                    onDragEnd={() => setDragIndex(null)}
+                    className="cursor-grab px-1 text-slate-500"
+                  >
+                    ⠿
+                  </span>
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
                     Rule {index + 1}{isCatchAllRule(rule) ? " · catch-all" : ""}
                   </span>

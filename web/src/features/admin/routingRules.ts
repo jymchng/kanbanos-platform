@@ -16,7 +16,8 @@ export interface ParsedRoutingRules {
   error?: string;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// UUIDv4, matching the server's id.IsValid.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function emptyRoutingRule(): RoutingRuleDraft {
   return { enabled: true, priorities: "", typeKeys: "", assigneeIds: "", boardId: "", recipients: "" };
@@ -56,6 +57,18 @@ export function parseRoutingRules(raw: string): ParsedRoutingRules {
       return { rules: [], error: `Rule ${index + 1} must be a JSON object.` };
     }
     const rule = item as Record<string, unknown>;
+    if (rule.enabled !== undefined && typeof rule.enabled !== "boolean") {
+      return { rules: [], error: `Rule ${index + 1}: enabled must be a boolean.` };
+    }
+    for (const field of ["priorities", "type_keys", "assignee_ids", "recipients"] as const) {
+      const value = rule[field];
+      if (value !== undefined && (!Array.isArray(value) || value.some((entry) => typeof entry !== "string"))) {
+        return { rules: [], error: `Rule ${index + 1}: ${field} must be an array of strings.` };
+      }
+    }
+    if (rule.board_id !== undefined && typeof rule.board_id !== "string") {
+      return { rules: [], error: `Rule ${index + 1}: board_id must be a string.` };
+    }
     rules.push({
       enabled: rule.enabled !== false,
       priorities: joinList(rule.priorities),
@@ -152,6 +165,15 @@ export function moveRuleBy(rules: RoutingRuleDraft[], index: number, delta: numb
  * resulting order, conflict detection and an atomic bulk append.
  */
 
+/**
+ * API-shaped rule used by templates, bulk add and the routing preview.
+ *
+ * The editor above works on the camelCase `RoutingRuleDraft`; both models
+ * serialize to the same server JSON (`priorities`, `type_keys`,
+ * `assignee_ids`, `board_id`, `recipients`). Keep the two field lists and
+ * their catch-all semantics (`isCatchAllRule` / `isCatchAll`) in sync when the
+ * API model changes.
+ */
 export interface AlertRoute {
   enabled?: boolean;
   priorities?: string[];

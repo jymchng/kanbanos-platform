@@ -37,6 +37,23 @@ describe("routing rule model", () => {
     expect(parseRoutingRules(`[1]`).error).toMatch(/JSON object/);
   });
 
+  it("rejects non-string field values instead of silently dropping them", () => {
+    expect(parseRoutingRules(`[{"priorities":"high","recipients":[]}]`).error).toMatch(
+      /priorities must be an array of strings/,
+    );
+    expect(parseRoutingRules(`[{"recipients":[1]}]`).error).toMatch(/recipients must be an array of strings/);
+    expect(parseRoutingRules(`[{"board_id":7,"recipients":[]}]`).error).toMatch(/board_id must be a string/);
+  });
+
+  it("mirrors the server UUIDv4 pattern", () => {
+    const v1 = "a1000000-0000-1000-8000-000000000001";
+    const v4 = "a1000000-0000-4000-8000-000000000001";
+    expect(validateRoutingRules(parseRoutingRules(`[{"recipients":["${v1}"]}]`).rules)).toContain(
+      `Rule 1: recipient "${v1}" is not a UUID.`,
+    );
+    expect(validateRoutingRules(parseRoutingRules(`[{"recipients":["${v4}"]}]`).rules)).toEqual([]);
+  });
+
   it("validates recipients, board ids and catch-all placement", () => {
     const parsed = parseRoutingRules(
       `[{"recipients":[]},{"board_id":"nope","recipients":["bad"]},{"recipients":["a1000000-0000-4000-8000-000000000001"]}]`,
