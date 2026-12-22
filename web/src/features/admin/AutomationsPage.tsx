@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
@@ -1853,6 +1854,10 @@ function CreateAutomationDialog(props: {
               }}
             />
             <div className="mt-2">
+              <RoutingTransferPanel
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
               <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
               <RoutingVersionsPanel
                 value={alertRouting}
