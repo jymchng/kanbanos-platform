@@ -82,7 +82,7 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
   if (entries.length === 0) return null;
 
   return (
-    <details className="border-b border-slate-800 bg-slate-950/60 px-3 py-1.5 md:px-4">
+    <details data-tour="undo-redo" className="border-b border-slate-800 bg-slate-950/60 px-3 py-1.5 md:px-4">
       <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-label text-slate-500">
         History ({filtered.length}/{entries.length}) · ⌘Z / Ctrl Z
       </summary>

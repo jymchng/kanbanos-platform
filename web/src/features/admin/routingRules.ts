@@ -189,11 +189,82 @@ export async function applyRoutingAdd(
   }
 }
 
+// Mirrors internal/shared/id.UUIDPattern: lowercase canonical UUIDv4, the exact
+// set the automation policy validator accepts.
+export const ROUTING_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+const ROUTE_FIELDS = new Set([
+  "enabled", "priorities", "type_keys", "assignee_ids", "board_id", "recipients",
+]);
+
+function stringArray(value: unknown, field: string, index: number): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    throw new Error(`Rule ${index + 1}: ${field} must be an array of strings.`);
+  }
+  return value.map((entry) => entry.trim()).filter(Boolean);
+}
+
+/**
+ * Validates and normalizes one routing rule. Criteria and recipients must be
+ * string arrays, and a rule without a recipient can never notify anyone.
+ */
+export function normalizeAlertRoute(value: unknown, index = 0): AlertRoute {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Rule ${index + 1} must be an object.`);
+  }
+  const raw = value as Record<string, unknown>;
+  const unknown = Object.keys(raw).filter((key) => !ROUTE_FIELDS.has(key));
+  if (unknown.length > 0) {
+    throw new Error(`Rule ${index + 1}: unknown field(s) ${unknown.join(", ")}.`);
+  }
+  const uuidArray = (values: string[], field: string) => {
+    for (const entry of values) {
+      if (!ROUTING_UUID_PATTERN.test(entry)) {
+        throw new Error(`Rule ${index + 1}: ${field} entry "${entry}" is not a lowercase UUIDv4.`);
+      }
+    }
+  };
+  const recipients = stringArray(raw.recipients, "recipients", index);
+  if (!recipients || recipients.length === 0) {
+    throw new Error(`Rule ${index + 1}: recipients must be a non-empty array of strings.`);
+  }
+  uuidArray(recipients, "recipients");
+  const route: AlertRoute = { recipients };
+  const priorities = stringArray(raw.priorities, "priorities", index);
+  if (priorities?.length) route.priorities = priorities;
+  const typeKeys = stringArray(raw.type_keys, "type_keys", index);
+  if (typeKeys?.length) route.type_keys = typeKeys;
+  const assigneeIds = stringArray(raw.assignee_ids, "assignee_ids", index);
+  if (assigneeIds?.length) {
+    uuidArray(assigneeIds, "assignee_ids");
+    route.assignee_ids = assigneeIds;
+  }
+  if (raw.board_id !== undefined && raw.board_id !== null) {
+    if (typeof raw.board_id !== "string") throw new Error(`Rule ${index + 1}: board_id must be a string.`);
+    if (raw.board_id.trim()) {
+      if (!ROUTING_UUID_PATTERN.test(raw.board_id.trim())) {
+        throw new Error(`Rule ${index + 1}: board_id must be a lowercase UUIDv4.`);
+      }
+      route.board_id = raw.board_id.trim();
+    }
+  }
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled !== "boolean") throw new Error(`Rule ${index + 1}: enabled must be a boolean.`);
+    route.enabled = raw.enabled;
+  }
+  return route;
+}
+
+export function parseAlertRoutes(value: unknown): AlertRoute[] {
+  if (!Array.isArray(value)) throw new Error("Routing rules must be a JSON array.");
+  return value.map((entry, index) => normalizeAlertRoute(entry, index));
+}
+
 /** Parses the routing JSON blob; empty means no rules. Throws on invalid JSON. */
 export function parseRouting(value: string): AlertRoute[] {
   const trimmed = value.trim();
   if (!trimmed) return [];
-  const parsed: unknown = JSON.parse(trimmed);
-  if (!Array.isArray(parsed)) throw new Error("Routing rules must be a JSON array.");
-  return parsed as AlertRoute[];
+  return parseAlertRoutes(JSON.parse(trimmed) as unknown);
 }

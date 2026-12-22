@@ -14,6 +14,8 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingTransferPanel } from "./RoutingTransferPanel";
+import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
@@ -1856,10 +1858,19 @@ function CreateAutomationDialog(props: {
           <Field label="Alert routing rules (JSON array, ordered, optional)">
             <RoutingJSONEditor value={alertRouting} onChange={changeRouting} schema={routingSchema} />
             <div className="mt-2">
+              <RoutingTransferPanel
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
               <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
               <RoutingVersionsPanel
                 value={alertRouting}
                 onChange={changeRouting}
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
+              <RoutingPinsPanel
+                value={alertRouting}
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
                 rulesetKey={key.trim() || "new-automation"}
               />
