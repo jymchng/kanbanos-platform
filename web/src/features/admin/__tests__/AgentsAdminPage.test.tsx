@@ -1,0 +1,114 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AgentProfile, Identity, Membership, Page } from "@/lib/api";
+import AgentsAdminPage from "../AgentsAdminPage";
+
+const mocks = vi.hoisted(() => ({
+  listIdentities: vi.fn(),
+  listAgents: vi.fn(),
+  listMemberships: vi.fn(),
+}));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, ...mocks };
+});
+
+function page<T>(items: T[]): Page<T> {
+  return Object.assign(items, { total: items.length, items, limit: 500, offset: 0 });
+}
+
+function makeAgents(count: number): Identity[] {
+  return Array.from({ length: count }, (_, index) => {
+    const number = index + 1;
+    return {
+      id: `agent-${number}`,
+      tenant_id: "tenant-1",
+      type: "agent",
+      username: `agent${number}`,
+      display_name: `Agent ${number}`,
+      status: "active",
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+  });
+}
+
+const options = () => screen.getAllByRole("option");
+
+function scrollerOf(container: HTMLElement): HTMLElement {
+  const node = container.querySelector<HTMLElement>('[class*="overflow-y-auto"]');
+  if (!node) throw new Error("agent list scroll container not found");
+  return node;
+}
+
+describe("AgentsAdminPage agent list", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    mocks.listIdentities.mockReset().mockResolvedValue(page(makeAgents(500)));
+    mocks.listAgents.mockReset().mockResolvedValue(page<AgentProfile>([]));
+    mocks.listMemberships.mockReset().mockResolvedValue(page<Membership>([]));
+    // The page's role/capability catalogue goes through a raw fetch.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => ({ ok: true, json: async () => ({ data: [] }) })),
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("virtualizes 500 agents with bounded DOM and ARIA metadata", async () => {
+    const view = render(<AgentsAdminPage />);
+    await waitFor(() => expect(options().length).toBeGreaterThan(0));
+
+    expect(options()[0].getAttribute("aria-setsize")).toBe("500");
+    expect(options()[0].getAttribute("aria-posinset")).toBe("1");
+    expect(options()[0].getAttribute("aria-selected")).toBe("true");
+    expect(options().length).toBeLessThan(30);
+
+    const scroller = scrollerOf(view.container);
+    scroller.scrollTop = 56 * 200;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(screen.getByRole("option", { name: /Agent 201/ })).toBeTruthy());
+
+    const row201 = screen.getByRole("option", { name: /Agent 201/ });
+    expect(row201.getAttribute("aria-posinset")).toBe("201");
+    expect(row201.getAttribute("aria-setsize")).toBe("500");
+    expect(options().length).toBeLessThan(30);
+
+    // The active row stays mounted outside the window, and scrolling does not
+    // move the selection away from it.
+    expect(options().some((row) => row.getAttribute("aria-posinset") === "1")).toBe(true);
+    expect(screen.getByRole("heading", { name: "Agent 1" })).toBeTruthy();
+
+    // Back at the top, the original row is still the selected roving tab stop.
+    scroller.scrollTop = 0;
+    fireEvent.scroll(scroller);
+    await waitFor(() =>
+      expect(
+        options().find((row) => row.getAttribute("aria-posinset") === "1")?.getAttribute("aria-selected"),
+      ).toBe("true"),
+    );
+  });
+
+  it("moves selection and roving focus with the keyboard", async () => {
+    render(<AgentsAdminPage />);
+    await waitFor(() => expect(options().length).toBeGreaterThan(1));
+
+    options()[0].focus();
+    fireEvent.keyDown(options()[0], { key: "ArrowDown" });
+    await waitFor(() => expect(document.activeElement).toBe(options()[1]));
+    expect(options()[1].getAttribute("aria-selected")).toBe("true");
+    expect(options()[1].getAttribute("tabindex")).toBe("0");
+    expect(options()[0].getAttribute("tabindex")).toBe("-1");
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "End" });
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-posinset")).toBe("500"));
+    expect(document.activeElement?.getAttribute("aria-selected")).toBe("true");
+
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Home" });
+    await waitFor(() => expect(document.activeElement?.getAttribute("aria-posinset")).toBe("1"));
+  });
+});
