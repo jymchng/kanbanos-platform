@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, updateTask } from "./api";
+import { RATE_LIMIT_EVENT, type RateLimitNotice } from "./rateLimit";
 
 function respondWith(body: unknown) {
   vi.stubGlobal(
@@ -26,5 +27,86 @@ describe("API errors", () => {
   it("falls back to a generic error without an error body", async () => {
     respondWith(null);
     await expect(updateTask("t1", { title: "x" }, 1)).rejects.toMatchObject({ code: "internal_error", status: 409 });
+  });
+});
+
+describe("rate limiting", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const limited = (retryAfter = "0") =>
+    new Response(JSON.stringify({ error: { code: "rate_limited", message: "slow down" } }), {
+      status: 429,
+      headers: { "Retry-After": retryAfter },
+    });
+  const ok = () => new Response(JSON.stringify({ data: { value: 1 } }), { status: 200 });
+
+  function collectNotices(): { notices: RateLimitNotice[]; stop: () => void } {
+    const notices: RateLimitNotice[] = [];
+    const listener = (event: Event) => notices.push((event as CustomEvent<RateLimitNotice>).detail);
+    window.addEventListener(RATE_LIMIT_EVENT, listener);
+    return { notices, stop: () => window.removeEventListener(RATE_LIMIT_EVENT, listener) };
+  }
+
+  it("retries an idempotent request after 429", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(limited()).mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.get("/thing")).resolves.toEqual({ data: { value: 1 } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "GET" });
+  });
+
+  it("gives up after the retry budget and reports the 429", async () => {
+    const fetchMock = vi.fn(async () => limited());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.get("/thing")).rejects.toMatchObject({ status: 429, code: "rate_limited" });
+    expect(fetchMock).toHaveBeenCalledTimes(3); // initial attempt + 2 retries
+  });
+
+  it.each([
+    ["POST", () => api.post("/thing", { a: 1 })],
+    ["PATCH", () => api.patch("/thing", { a: 1 })],
+  ])("never retries a non-idempotent %s", async (_method, call) => {
+    const fetchMock = vi.fn(async () => limited());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(call()).rejects.toMatchObject({ status: 429 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not retry when Retry-After asks for a long wait", async () => {
+    const fetchMock = vi.fn(async () => limited("3600"));
+    vi.stubGlobal("fetch", fetchMock);
+    const { notices, stop } = collectNotices();
+
+    await expect(api.get("/thing")).rejects.toMatchObject({ status: 429 });
+    stop();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(notices[0]).toMatchObject({ retried: false, retryAfterMs: 30_000 });
+  });
+
+  it("announces the retry for idempotent requests", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(limited("2")).mockResolvedValueOnce(ok()));
+    const { notices, stop } = collectNotices();
+
+    await api.get("/thing");
+    stop();
+    expect(notices[0]).toMatchObject({
+      path: "/thing",
+      method: "GET",
+      attempt: 1,
+      retryAfterMs: 2000,
+      retried: true,
+    });
+  });
+
+  it("announces a 429 it will not retry for writes", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => limited("2")));
+    const { notices, stop } = collectNotices();
+
+    await expect(api.post("/thing", {})).rejects.toMatchObject({ status: 429 });
+    stop();
+    expect(notices[0]).toMatchObject({ method: "POST", retried: false, retryAfterMs: 2000 });
   });
 });

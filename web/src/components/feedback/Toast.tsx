@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/components/ui/cn";
+import { RATE_LIMIT_EVENT, type RateLimitNotice } from "@/lib/rateLimit";
 
 export type ToastVariant = "success" | "error" | "info";
 
@@ -66,6 +67,25 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       pending.clear();
     };
   }, []);
+
+  // The API client is not a React component: it publishes rate-limit notices
+  // as window events and the toast layer turns them into a visible message.
+  useEffect(() => {
+    const onRateLimit = (event: Event) => {
+      const detail = (event as CustomEvent<RateLimitNotice>).detail;
+      if (!detail) return;
+      const seconds = Math.max(1, Math.ceil(detail.retryAfterMs / 1000));
+      pushToast({
+        title: "Rate limited by the server",
+        description: detail.retried
+          ? `Retrying in ${seconds}s…`
+          : `Please wait ${seconds}s before trying again.`,
+        variant: "info",
+      });
+    };
+    window.addEventListener(RATE_LIMIT_EVENT, onRateLimit);
+    return () => window.removeEventListener(RATE_LIMIT_EVENT, onRateLimit);
+  }, [pushToast]);
 
   const value = useMemo(() => ({ pushToast }), [pushToast]);
 

@@ -110,6 +110,16 @@ export function BoardActivityFeed({
 
       <div className="flex flex-wrap items-end gap-2 border-b border-slate-800 px-4 py-2">
         <label className="flex flex-col gap-1 text-[10px] uppercase tracking-label text-slate-500">
+          Search
+          <Input
+            aria-label="Search activity"
+            className="w-56"
+            placeholder="Summary, action, actor…"
+            value={filters.text}
+            onChange={(event) => updateFilter("text", event.target.value)}
+          />
+        </label>
+        <label className="flex flex-col gap-1 text-[10px] uppercase tracking-label text-slate-500">
           Kind
           <Select
             aria-label="Activity kind"
@@ -176,12 +186,24 @@ export function BoardActivityFeed({
           />
         ) : filtered.length === 0 ? (
           <EmptyState
-            title="No entries match these filters"
-            description={`${entries.length} loaded of ${total} entries, none matching. Clear the filters or load more.`}
+            title={filters.text.trim() ? "No entries match this search" : "No entries match these filters"}
+            description={`${entries.length} loaded of ${total} entries, none matching. Clear the filters or load older entries.`}
             action={
-              <Button size="sm" variant="outline" onClick={() => setFilters(emptyActivityFilters)}>
-                Clear filters
-              </Button>
+              <div className="flex flex-wrap items-center justify-center gap-2">
+                <Button size="sm" variant="outline" onClick={() => setFilters(emptyActivityFilters)}>
+                  Clear filters
+                </Button>
+                {feedQuery.hasNextPage ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => void feedQuery.fetchNextPage()}
+                    disabled={feedQuery.isFetchingNextPage}
+                  >
+                    {feedQuery.isFetchingNextPage ? "Loading…" : "Load older"}
+                  </Button>
+                ) : null}
+              </div>
             }
           />
         ) : (
