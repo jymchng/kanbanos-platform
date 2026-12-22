@@ -10,15 +10,17 @@ import (
 )
 
 type fakeActivityRepo struct {
-	entries []dactivity.Entry
-	total   int64
-	page    pagination.PageRequest
-	boardID string
+	entries   []dactivity.Entry
+	total     int64
+	page      pagination.PageRequest
+	boardID   string
+	skipCount bool
 }
 
-func (f *fakeActivityRepo) BoardFeed(_ context.Context, _, boardID string, page pagination.PageRequest) ([]dactivity.Entry, int64, error) {
+func (f *fakeActivityRepo) BoardFeed(_ context.Context, _, boardID string, page pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
 	f.boardID = boardID
 	f.page = page
+	f.skipCount = skipCount
 	return f.entries, f.total, nil
 }
 
@@ -28,7 +30,7 @@ func TestBoardFeedNormalizesPagination(t *testing.T) {
 		total:   1,
 	}
 	svc := appactivity.NewService(repo)
-	page, err := svc.BoardFeed(context.Background(), "t1", "b1", pagination.PageRequest{Limit: 500, Offset: -2})
+	page, err := svc.BoardFeed(context.Background(), "t1", "b1", pagination.PageRequest{Limit: 500, Offset: -2}, true)
 	if err != nil {
 		t.Fatalf("BoardFeed: %v", err)
 	}
@@ -38,6 +40,9 @@ func TestBoardFeedNormalizesPagination(t *testing.T) {
 	if repo.page.Limit != pagination.MaxLimit || repo.page.Offset != 0 {
 		t.Errorf("pagination not normalized: %+v", repo.page)
 	}
+	if !repo.skipCount {
+		t.Error("skipCount was not forwarded to the repository")
+	}
 	if page.Total != 1 || page.Limit != pagination.MaxLimit || len(page.Items) != 1 {
 		t.Errorf("unexpected page: %+v", page)
 	}
@@ -45,7 +50,7 @@ func TestBoardFeedNormalizesPagination(t *testing.T) {
 
 func TestBoardFeedEmptyIsAnEmptySlice(t *testing.T) {
 	svc := appactivity.NewService(&fakeActivityRepo{})
-	page, err := svc.BoardFeed(context.Background(), "t1", "b1", pagination.PageRequest{})
+	page, err := svc.BoardFeed(context.Background(), "t1", "b1", pagination.PageRequest{}, false)
 	if err != nil {
 		t.Fatalf("BoardFeed: %v", err)
 	}

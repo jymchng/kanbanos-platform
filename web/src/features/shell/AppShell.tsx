@@ -6,7 +6,6 @@ import {
   getToken,
   getSessionIdentity,
   listBoards,
-  listTasks,
   listWorkspaces,
   searchHierarchy,
   setActiveWorkspace,
@@ -18,6 +17,7 @@ import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import { rememberWorkspaceId } from "@/lib/workspace";
+import { RECENT_TASKS_EVENT, readRecentTasks, type RecentTask } from "@/lib/recentTasks";
 import { requestToggleBoardFilters } from "@/lib/commandEvents";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { ConnectionStatus } from "@/features/realtime/ConnectionStatus";
@@ -30,6 +30,8 @@ import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
 import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
+import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
+import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
 
 interface NavEntry {
@@ -119,10 +121,20 @@ export default function AppShell() {
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutSheetOpen, setShortcutSheetOpen] = useState(false);
+  const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
   useCommandPaletteHotkey(togglePalette);
+  const openQuickAdd = useCallback(() => setCreateTaskOpen(true), []);
+  const toggleShortcutSheet = useCallback(() => setShortcutSheetOpen((open) => !open), []);
+  useGlobalShortcuts({
+    onQuickAdd: openQuickAdd,
+    onShortcutSheet: toggleShortcutSheet,
+    // While a dialog owns the screen its own keys (and text fields) win.
+    enabled: !paletteOpen && !createTaskOpen && !shortcutSheetOpen,
+  });
 
   // Header must be set before any workspace-scoped query fires.
   setActiveWorkspace(workspaceId);
@@ -146,14 +158,18 @@ export default function AppShell() {
     queryFn: () => searchHierarchy(workspaceId as string, "", { limit: 200 }),
     enabled: !!workspaceId,
   });
-  // Recent tasks only load once the palette is opened, so the shell does not
-  // pay for an extra request on every page.
-  const recentTasksQuery = useQuery({
-    queryKey: ["tasks", "recent", workspaceId],
-    queryFn: () => listTasks({ workspace_id: workspaceId as string, limit: 20 }),
-    enabled: paletteOpen && !!workspaceId,
-    staleTime: 30_000,
-  });
+  // Recently opened tasks are persisted by the task drawer, so the palette
+  // shows what this user actually opened instead of the newest updated tasks.
+  useEffect(() => {
+    if (!workspaceId) {
+      setRecentTasks([]);
+      return;
+    }
+    const sync = () => setRecentTasks(readRecentTasks(workspaceId));
+    sync();
+    window.addEventListener(RECENT_TASKS_EVENT, sync);
+    return () => window.removeEventListener(RECENT_TASKS_EVENT, sync);
+  }, [workspaceId]);
 
   useEffect(() => {
     const token = getToken();
@@ -227,14 +243,6 @@ export default function AppShell() {
 
   const { canCreate: canCreateBoard } = useCanCreateBoard(workspaceId);
 
-  const recentTasks = useMemo(
-    () =>
-      [...(recentTasksQuery.data ?? [])]
-        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))
-        .slice(0, 12),
-    [recentTasksQuery.data],
-  );
-
   const isBoardRoute = /\/boards\/[^/]+/.test(location.pathname);
   // Cmd on Apple platforms, Ctrl elsewhere; the palette accepts both.
   const isApplePlatform =
@@ -250,10 +258,20 @@ export default function AppShell() {
         label: `New ${terms.task}`,
         group: "Actions",
         hint: "Create",
+        shortcut: "c",
         keywords: ["create", "add", "task"],
         run: () => setCreateTaskOpen(true),
       });
     }
+    items.push({
+      id: "action:shortcuts",
+      label: "Keyboard shortcuts",
+      group: "Actions",
+      hint: "Help",
+      shortcut: "?",
+      keywords: ["keys", "help", "cheat sheet"],
+      run: () => setShortcutSheetOpen(true),
+    });
     if (isBoardRoute) {
       items.push({
         id: "action:toggle-filters",
@@ -280,9 +298,9 @@ export default function AppShell() {
       items.push({
         id: `task:${task.id}`,
         label: `#${task.number} ${task.title}`,
-        group: `Recent ${terms.task}s`,
-        hint: task.state_key,
-        keywords: ["task", task.type_key, task.state_key],
+        group: `Recently opened ${terms.task}s`,
+        hint: task.stateKey,
+        keywords: ["task", task.stateKey],
         run: () => navigate(`/workspaces/${workspaceId}/tasks?task=${task.id}`),
       });
     }
@@ -532,6 +550,16 @@ export default function AppShell() {
             <kbd className="hidden font-mono text-[10px] uppercase tracking-label md:inline">{paletteShortcut}</kbd>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShortcutSheetOpen(true)}
+            aria-label="Keyboard shortcuts"
+            aria-keyshortcuts="?"
+            className="flex h-7 w-7 items-center justify-center rounded border border-slate-800 bg-slate-900 font-mono text-[11px] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            ?
+          </button>
+
           <ConnectionStatus />
           <NotificationBell />
 
@@ -603,6 +631,7 @@ export default function AppShell() {
         />
       ) : null}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
+      <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
       ) : null}

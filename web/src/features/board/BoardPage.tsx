@@ -11,7 +11,6 @@ import {
   getSessionIdentity,
   getTaskTransitions,
   listTaskTypes,
-  transitionTask,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -32,6 +31,7 @@ import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
+import { useMoveCard } from "./useMoveCard";
 import { fetchBoardSnapshot, invalidateBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
 import {
@@ -53,41 +53,9 @@ import { CalendarView } from "@/features/calendar/CalendarView";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
-/**
- * Moves a card to `toState` in a snapshot copy, keeping WIP counters coherent.
- * Used for the optimistic update; the transition API remains the source of
- * truth and the previous snapshot is restored if it rejects.
- */
-function moveCardInSnapshot(snapshot: BoardSnapshot, cardId: string, toState: string): BoardSnapshot {
-  const columns = snapshot.columns.map((column) => ({ ...column, cards: [...column.cards] }));
-  const source = columns.find((column) => column.cards.some((card) => card.id === cardId));
-  const moved = source?.cards.find((card) => card.id === cardId);
-  if (!source || !moved || moved.state_key === toState) return snapshot;
-  const target = columns.find((column) => column.column.state_keys.includes(toState));
-  if (!target) return snapshot;
-
-  source.cards = source.cards.filter((card) => card.id !== cardId);
-  target.cards.push({ ...moved, state_key: toState });
-
-  for (const column of new Set([source, target])) {
-    column.wip_usage = column.cards.length;
-    column.over_limit =
-      column.wip_limit !== null && column.wip_limit !== undefined && column.cards.length > column.wip_limit;
-  }
-  return { ...snapshot, columns };
-}
-
 interface MoveMenuState {
   card: CardData;
   options: WorkflowTransition[];
-}
-
-interface TransitionInput {
-  taskId: string;
-  cardNumber: number;
-  transitionKey: string;
-  toState: string;
-  targetLabel: string;
 }
 
 /** Clipboard with a fallback for browsers without the async clipboard API. */
@@ -273,36 +241,17 @@ export default function BoardPage() {
     }
   }, [savedViews.views, savedViews.isLoading, savedViews.source, savedViews.isError, defaultViewId, boardId, identityId]);
 
-  const transitionMutation = useMutation({
-    mutationFn: (input: TransitionInput) => transitionTask(input.taskId, input.transitionKey),
-    onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
-      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
-      if (previous) {
-        queryClient.setQueryData(snapshotKey(boardId), moveCardInSnapshot(previous, input.taskId, input.toState));
-      }
-      return { previous };
-    },
-    onSuccess: (task, input) => {
-      // Keep the version current until the refetch below lands.
-      queryClient.setQueryData<BoardSnapshot>(
-        snapshotKey(boardId),
-        (snapshot) => snapshot && patchCardInSnapshot(snapshot, task.id, { version: task.version }),
-      );
+  const transitionMutation = useMoveCard({
+    boardId,
+    onMoved: (input) => {
       setMoveMenu(null);
       announce(`Moved #${input.cardNumber} to ${input.targetLabel}.`);
       focusCard(input.taskId);
     },
-    onError: (error, input, context) => {
-      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
+    onFailed: (message, input) => {
       setMoveMenu(null);
-      const reason = error instanceof ApiError ? error.message : "Could not move the card";
-      showToast("error", `Move of #${input.cardNumber} reverted: ${reason}`);
+      showToast("error", message);
       focusCard(input.taskId);
-    },
-    onSettled: (_task, _error, input) => {
-      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
-      void queryClient.invalidateQueries({ queryKey: ["task-transitions", input.taskId] });
     },
   });
 
