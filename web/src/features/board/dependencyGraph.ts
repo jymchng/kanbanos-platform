@@ -8,6 +8,8 @@ export interface DependencyGraphNode {
   number: number;
   title: string;
   stateKey: string;
+  priority: string;
+  assigneeIds: string[];
   blocked: boolean;
 }
 
@@ -60,6 +62,8 @@ export function buildDependencyGraph(
     number: card.number,
     title: card.title,
     stateKey: card.state_key,
+    priority: card.priority ?? "",
+    assigneeIds: card.assignee_ids ?? [],
     blocked: Boolean(card.blocked),
   }));
 
