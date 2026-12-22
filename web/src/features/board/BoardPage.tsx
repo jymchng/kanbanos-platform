@@ -54,6 +54,9 @@ import {
 import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
 import { FilterPresets } from "./FilterPresets";
+import { ColumnPreferencesMenu } from "./ColumnPreferencesMenu";
+import { useColumnPreferences } from "./useColumnPreferences";
+import { visibleItems } from "./columnPreferences";
 import { SwimlaneBoard } from "./SwimlaneBoard";
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
@@ -174,6 +177,18 @@ export default function BoardPage() {
     queryFn: ({ signal }) => listTaskTypes(signal),
   });
   const savedViews = useBoardSavedViews(boardId);
+
+  // Column visibility/order is a per-board, per-user preference. It applies
+  // to every board view (kanban, list, calendar, workload, swimlanes) and to
+  // the card set the filters are built from, so a hidden column cannot leak
+  // its values into filter options.
+  const snapshotColumns = useMemo(() => snapshotQuery.data?.columns ?? [], [snapshotQuery.data]);
+  const columnKeys = useMemo(() => snapshotColumns.map((column) => column.column.key), [snapshotColumns]);
+  const columnPreferences = useColumnPreferences(boardId, identityId, columnKeys);
+  const visibleSnapshotColumns = useMemo(
+    () => visibleItems(snapshotColumns, (column) => column.column.key, columnPreferences.preferences),
+    [snapshotColumns, columnPreferences.preferences],
+  );
 
   const views = allowedViewModes(snapshotQuery.data?.definition);
   // `view` is the saved-view id in the board page; the presentation is separate.
@@ -369,8 +384,8 @@ export default function BoardPage() {
   }, [snapshotQuery.data, taskTypesQuery.data, filters.typeKeys]);
 
   const allCards = useMemo(
-    () => snapshotQuery.data?.columns.flatMap((column) => column.cards) ?? [],
-    [snapshotQuery.data],
+    () => visibleSnapshotColumns.flatMap((column) => column.cards),
+    [visibleSnapshotColumns],
   );
 
   // Only the identities this board actually mentions are fetched. The full
@@ -422,16 +437,14 @@ export default function BoardPage() {
   }, [allCards, filters.tags]);
 
   const filteredColumns = useMemo(() => {
-    const snapshot = snapshotQuery.data;
-    if (!snapshot) return [];
     const nameOf = (id: string) => nameById.get(id) ?? id;
-    return snapshot.columns.map((column) => {
+    return visibleSnapshotColumns.map((column) => {
       const cards = column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf }));
       // Reuse the snapshot object when nothing was filtered out so memoized
       // columns and cards keep their identity across unrelated updates.
       return cards.length === column.cards.length ? column : { ...column, cards };
     });
-  }, [snapshotQuery.data, filters, nameById]);
+  }, [visibleSnapshotColumns, filters, nameById]);
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
   const totalCount = snapshotQuery.data?.total ?? 0;
@@ -442,7 +455,7 @@ export default function BoardPage() {
   const filtersActive = countActiveFilters(filters) > 0;
 
   const columnLabelByState = (state: string) =>
-    snapshotQuery.data?.columns.find((column) => column.column.state_keys.includes(state))?.column.label;
+    visibleSnapshotColumns.find((column) => column.column.state_keys.includes(state))?.column.label;
 
   const loadTransitions = (taskId: string) =>
     queryClient.fetchQuery({
@@ -724,19 +737,30 @@ export default function BoardPage() {
         panelOpen={filterPanelOpen}
         onTogglePanel={() => setFilterPanelOpen((open) => !open)}
         viewsMenu={
-          <SavedViewsMenu
-            controller={savedViews}
-            filters={filters}
-            activeViewId={activeViewId}
-            defaultViewId={defaultViewId}
-            onApply={handleApplyView}
-            onSetDefault={handleSetDefault}
-            onSave={handleSaveView}
-            onRename={handleRenameView}
-            onDelete={handleDeleteView}
-            onSetSharing={handleSetSharing}
-            onCopyLink={handleCopyLink}
-          />
+          <>
+            {snapshotColumns.length > 0 ? (
+              <ColumnPreferencesMenu
+                columns={snapshotColumns.map((column) => ({
+                  key: column.column.key,
+                  label: column.column.label,
+                }))}
+                controller={columnPreferences}
+              />
+            ) : null}
+            <SavedViewsMenu
+              controller={savedViews}
+              filters={filters}
+              activeViewId={activeViewId}
+              defaultViewId={defaultViewId}
+              onApply={handleApplyView}
+              onSetDefault={handleSetDefault}
+              onSave={handleSaveView}
+              onRename={handleRenameView}
+              onDelete={handleDeleteView}
+              onSetSharing={handleSetSharing}
+              onCopyLink={handleCopyLink}
+            />
+          </>
         }
         presetsBar={
           <FilterPresets
@@ -774,9 +798,33 @@ export default function BoardPage() {
             description={snapshotQuery.error instanceof ApiError ? snapshotQuery.error.message : "Failed to load board"}
           />
         </div>
+      ) : snapshotColumns.length > 0 && visibleSnapshotColumns.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <EmptyState
+            title="All columns are hidden"
+            description="Show a column from the Columns menu to see its cards again."
+            action={
+              <Button variant="secondary" onClick={columnPreferences.reset}>
+                Reset columns
+              </Button>
+            }
+          />
+        </div>
       ) : filteredColumns.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState title="This board has no columns" description="Configure its columns in the Board Designer." />
+        </div>
+      ) : visibleCount === 0 && totalCount > 0 && !filtersActive && columnPreferences.preferences.hidden.length > 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <EmptyState
+            title="No cards in the visible columns"
+            description="The remaining cards are in hidden columns."
+            action={
+              <Button variant="secondary" onClick={columnPreferences.reset}>
+                Reset columns
+              </Button>
+            }
+          />
         </div>
       ) : visibleCount === 0 && totalCount > 0 ? (
         <div className="flex flex-1 items-center justify-center p-6">
