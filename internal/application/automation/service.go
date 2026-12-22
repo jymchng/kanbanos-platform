@@ -34,6 +34,7 @@ type Repository interface {
 
 	CreateRun(ctx context.Context, r *dautomation.Run) error
 	FinishRun(ctx context.Context, r *dautomation.Run) error
+	GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error)
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
 	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
 	HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error)
@@ -203,6 +204,13 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 	return nil
 }
 
+// plannedAction pairs an action with its position in the definition, so a
+// retry can re-run exactly the failed positions and the audit keeps them.
+type plannedAction struct {
+	action dautomation.Action
+	index  int
+}
+
 // executeActions records a run and executes (or, for a dry run, only lists)
 // the definition's actions. Action failures are recorded on the run and do
 // not abort the remaining actions unless the policy says so.
@@ -213,6 +221,34 @@ func (s *Service) executeActions(
 	triggerEvent string,
 	dryRun bool,
 ) ([]dautomation.ActionType, error) {
+	plans := make([]plannedAction, len(def.Actions))
+	for i, action := range def.Actions {
+		plans[i] = plannedAction{action: action, index: i}
+	}
+	run, err := s.executePlan(ctx, def, evt, triggerEvent, dryRun, "run", "", plans)
+	if run == nil {
+		return nil, err
+	}
+	executed := make([]dautomation.ActionType, len(run.ActionResults))
+	for i, result := range run.ActionResults {
+		executed[i] = result.ActionType
+	}
+	return executed, err
+}
+
+// executePlan runs a selected set of actions as one audited run. originRunID
+// links a retry/replay to its source and also seeds the idempotency key the
+// executor uses for comments/tags, so re-running never duplicates them.
+func (s *Service) executePlan(
+	ctx context.Context,
+	def *dautomation.Definition,
+	evt devent.Event,
+	triggerEvent string,
+	dryRun bool,
+	kind string,
+	originRunID string,
+	plans []plannedAction,
+) (*dautomation.Run, error) {
 	run := &dautomation.Run{
 		ID:           appid.NewID(),
 		TenantID:     evt.TenantID,
@@ -221,27 +257,36 @@ func (s *Service) executeActions(
 		TriggerType:  string(def.Trigger.Type),
 		Status:       "running",
 		DryRun:       dryRun,
+		Kind:         kind,
+		OriginRunID:  originRunID,
+		ActorID:      evt.ActorID,
 		StartedAt:    time.Now().UTC(),
 	}
 	if evt.AggregateType == "task" {
 		run.TaskID = evt.AggregateID
 	}
+	origin := originRunID
+	if origin == "" {
+		origin = run.ID
+	}
 	if err := s.repo.CreateRun(ctx, run); err != nil {
 		return nil, err
 	}
-	executed := make([]dautomation.ActionType, 0, len(def.Actions))
 	failed := ""
-	for _, action := range def.Actions {
-		result := dautomation.ActionResult{ActionType: action.Type, StartedAt: time.Now().UTC()}
+	for _, plan := range plans {
+		actionEvt := evt
+		actionEvt.Payload = automationPayload(evt.Payload, run.ID, origin, plan.index)
+		result := dautomation.ActionResult{
+			Index: plan.index, ActionType: plan.action.Type, StartedAt: time.Now().UTC(),
+		}
 		if dryRun {
 			result.Status = "skipped"
 			finished := time.Now().UTC()
 			result.FinishedAt = &finished
 			run.ActionResults = append(run.ActionResults, result)
-			executed = append(executed, action.Type)
 			continue
 		}
-		err := s.executor.Execute(ctx, def, action, evt)
+		err := s.executor.Execute(ctx, def, plan.action, actionEvt)
 		finished := time.Now().UTC()
 		result.FinishedAt = &finished
 		if err != nil {
@@ -257,7 +302,6 @@ func (s *Service) executeActions(
 		result.Status = "completed"
 		run.ActionResults = append(run.ActionResults, result)
 		run.ActionsRun++
-		executed = append(executed, action.Type)
 	}
 	now := time.Now().UTC()
 	switch {
@@ -270,7 +314,94 @@ func (s *Service) executeActions(
 		run.Status = "completed"
 	}
 	run.FinishedAt = &now
-	return executed, s.repo.FinishRun(ctx, run)
+	return run, s.repo.FinishRun(ctx, run)
+}
+
+// automationPayload adds the run/action identity the executor needs for
+// idempotent side effects. The origin stays stable across retries/replays.
+func automationPayload(payload json.RawMessage, runID, origin string, index int) json.RawMessage {
+	m := map[string]any{}
+	_ = json.Unmarshal(payload, &m)
+	m["_automation_run"] = runID
+	m["_automation_origin"] = origin
+	m["_automation_action"] = index
+	m["_automation_key"] = fmt.Sprintf("%s:%d", origin, index)
+	raw, _ := json.Marshal(m)
+	return raw
+}
+
+func resumeEvent(run *dautomation.Run) devent.Event {
+	actor := run.ActorID
+	if actor == "" {
+		actor = "system"
+	}
+	return devent.Event{
+		ID:            appid.NewID(),
+		TenantID:      run.TenantID,
+		Type:          run.TriggerEvent,
+		AggregateType: "task",
+		AggregateID:   run.TaskID,
+		ActorType:     "system",
+		ActorID:       actor,
+		Payload:       mustJSON(map[string]any{"task_id": run.TaskID}),
+		OccurredAt:    time.Now().UTC(),
+	}
+}
+
+// RetryRun re-executes only the actions that failed in a finished run. The new
+// run is linked to the original and inherits its idempotency keys.
+func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	original, err := s.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if original.AutomationID != automationID {
+		return nil, apperrors.Validation("run %q does not belong to automation %q", runID, automationID)
+	}
+	if original.DryRun {
+		return nil, apperrors.Validation("a dry run has no executed actions to retry")
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	plans := []plannedAction{}
+	for _, result := range original.ActionResults {
+		if result.Status == "failed" && result.Index >= 0 && result.Index < len(def.Actions) {
+			plans = append(plans, plannedAction{action: def.Actions[result.Index], index: result.Index})
+		}
+	}
+	if len(plans) == 0 {
+		return nil, apperrors.Validation("run %q has no failed actions to retry", runID)
+	}
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, false, "retry", original.ID, plans)
+}
+
+// ReplayRun re-executes every action of a finished run. dryRun previews the
+// replay (recording a labelled dry run) before the caller confirms it.
+func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID string, dryRun bool) (*dautomation.Run, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	original, err := s.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if original.AutomationID != automationID {
+		return nil, apperrors.Validation("run %q does not belong to automation %q", runID, automationID)
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]plannedAction, len(def.Actions))
+	for i, action := range def.Actions {
+		plans[i] = plannedAction{action: action, index: i}
+	}
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", original.ID, plans)
 }
 
 // StaleMatch is one card a stale rule would act on (or did act on).
