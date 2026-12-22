@@ -252,9 +252,9 @@ func (r *AgentEventRepo) SubscriptionStats(ctx context.Context, tenantID, subscr
 	return pending, lag, nil
 }
 
-// FanOut inserts one delivery per matching active subscription. It runs in
-// the outbox consumer transaction so deliveries commit atomically with the
-// event being marked published.
+// FanOut inserts one delivery per matching active subscription. The deliveries
+// commit before the event is marked published; if the worker stops in between,
+// the event is consumed again and the existing deliveries are kept.
 func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, error) {
 	db := r.store.db(ctx)
 	boardID := ""
@@ -304,12 +304,6 @@ func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, err
 		}
 		if ct.RowsAffected() > 0 {
 			delivered++
-			if sub.Delivery != nil {
-				// Sent when this transaction commits, together with the row.
-				if err := r.notifyPush(ctx, sub.ID); err != nil {
-					return delivered, err
-				}
-			}
 		}
 	}
 	return delivered, nil

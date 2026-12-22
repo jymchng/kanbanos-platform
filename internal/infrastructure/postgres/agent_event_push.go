@@ -25,6 +25,19 @@ func (r *AgentEventRepo) notifyPush(ctx context.Context, subscriptionID string) 
 	return wrapQuery(err, "notify socket push")
 }
 
+// NotifyPushes wakes the pushers of all subscriptions with something to send
+// from fromSeq on. The worker calls it once a batch of events starting there is
+// marked published: before that PendingPushes holds the deliveries back.
+func (r *AgentEventRepo) NotifyPushes(ctx context.Context, fromSeq int64) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                SELECT pg_notify('`+AgentPushChannel+`', s.id::text)
+                FROM agent_event_subscriptions s
+                WHERE s.delivery_type IS NOT NULL AND EXISTS (
+                        SELECT 1 FROM agent_event_deliveries d
+                        WHERE d.subscription_id=s.id AND d.acked_at IS NULL AND d.event_seq >= $1)`, fromSeq)
+	return wrapQuery(err, "notify socket pushes")
+}
+
 // setPushTarget sets or clears the target and starts a new generation, which
 // ends any existing connection and invalidates its secret.
 func (r *AgentEventRepo) setPushTarget(ctx context.Context, sub *devent.Subscription) error {

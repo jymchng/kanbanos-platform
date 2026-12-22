@@ -107,10 +107,10 @@ func main() {
 			}
 		},
 		consume: func(ctx context.Context) (int, error) {
-			consumed := 0
+			consumed, firstSeq := 0, int64(0)
 			consumeStart := time.Now()
 			err := store.ConsumeBatch(ctx, outboxBatchSize, func(events []devent.Event) error {
-				consumed = len(events)
+				consumed, firstSeq = len(events), events[0].Seq
 				batchStart := time.Now()
 				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
 					observability.Int("outbox.batch_size", int64(len(events))))
@@ -157,6 +157,12 @@ func main() {
 			if err != nil && ctx.Err() == nil {
 				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
 				logger.Error("consume batch failed", "error", err)
+			}
+			if err == nil && consumed > 0 {
+				// Only a hint: the pushers also poll.
+				if err := agentEventRepo.NotifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
+					logger.Error("waking socket pushes failed", "error", err)
+				}
 			}
 			return consumed, err
 		},
