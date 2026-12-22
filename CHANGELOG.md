@@ -11,6 +11,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   email and webhook notices after a configurable number of consecutive
   failures, with a cooldown that dedupes repeats. Notices link to the failing
   run and a single recovery notice is sent when the rule succeeds again.
+- Dependency graph filters: filter the graph by workflow state, assignee,
+  priority and edge type, with the filter state kept in the URL. A legend
+  matches the node/edge colors, and unrelated nodes are dimmed or hidden
+  without clearing the current focus or saved presets. Presets now capture
+  the graph filters too, and Vitest covers filter combinations and empty
+  results.
 - Automation run diff and outcome timeline in the automations admin: an
   origin run is compared side by side with its retry/replay per action
   (outcome, error, timing), with a timeline of started/finished events that
@@ -25,6 +31,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   every action on confirmation. Child runs link to the original, are guarded
   against double clicks, and reuse the original action keys so comments and
   tags are not duplicated.
+- Board template gallery in the Board Designer: a curated set of exported
+  board configurations with columns, views and filter presets. Previews run
+  the same dry-run import validation as a real import, and one click imports
+  a template through the existing rename/replace/skip conflict flow.
 - Incremental dependency graph exploration: selecting a card can expand its
   upstream or downstream neighbors on demand, with a depth control, cached
   expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
