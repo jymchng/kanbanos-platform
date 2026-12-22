@@ -491,6 +491,22 @@ func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request
 	writePage(w, page)
 }
 
+// handleGetAutomationRun returns one run (used by the diff view to load the
+// origin run of a retry/replay).
+func (s *Server) handleGetAutomationRun(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	run, err := s.automations.GetRun(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "runId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
 // handleRetryAutomationRun re-executes only the failed actions of a run.
 func (s *Server) handleRetryAutomationRun(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)

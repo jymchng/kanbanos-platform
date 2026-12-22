@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run diff and outcome timeline in the automations admin: an
+  origin run is compared side by side with its retry/replay per action
+  (outcome, error, timing), with a timeline of started/finished events that
+  filters by phase, action and status.
 - Dependency graph minimap and presets: the graph has a minimap with a
   viewport indicator that can be clicked or dragged to navigate, and each
   board can save focus/expansion presets (selected card, depth and expansion
