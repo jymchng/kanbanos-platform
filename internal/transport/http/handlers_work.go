@@ -279,6 +279,17 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cursor != nil {
+		cursorSort, cursorOrder := cursor.Sort, cursor.Order
+		if cursorSort == "" {
+			cursorSort = string(dtask.SortNumber)
+		}
+		if cursorOrder == "" {
+			cursorOrder = string(dtask.SortDescending)
+		}
+		if cursorSort != string(f.Sort.Field) || cursorOrder != string(f.Sort.Order) {
+			writeError(w, apperrors.Validation("cursor does not match sort"))
+			return
+		}
 		// Keyset paging: offset is ignored, the cursor is the position.
 		result, total, err := s.tasks.ListCursor(r.Context(), tenantID, f,
 			pagination.NumberCursorRequest{Limit: page.Limit, Cursor: cursor})
@@ -301,7 +312,10 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	if items := result.Items; len(items) == page.Limit &&
 		int64(page.Offset+len(items)) < result.Total {
 		last := items[len(items)-1]
-		next = pagination.NumberCursor{Number: last.Number, ID: last.ID}.Encode()
+		next = pagination.NumberCursor{
+			Number: last.Number, ID: last.ID,
+			Sort: string(f.Sort.Field), Order: string(f.Sort.Order), Key: last.SortKey(f.Sort),
+		}.Encode()
 	}
 	writeTaskPage(w, result, next)
 }
@@ -349,6 +363,16 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 			return f, apperrors.Validation("due_after must be RFC3339")
 		}
 		f.DueAfter = &t
+	}
+	f.Sort = dtask.ListSort{
+		Field: dtask.SortField(q.Get("sort")),
+		Order: dtask.SortOrder(q.Get("order")),
+	}.Normalize()
+	if !f.Sort.Field.Valid() {
+		return f, apperrors.Validation("sort must be number, created_at or priority")
+	}
+	if !f.Sort.Order.Valid() {
+		return f, apperrors.Validation("order must be asc or desc")
 	}
 	// Board listings may report a planner-estimated total: the page is what
 	// the board renders, and an exact COUNT(*) over a large board doubles the

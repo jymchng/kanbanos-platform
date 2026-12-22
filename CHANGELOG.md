@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Task list sorting: `GET /tasks` accepts `sort=number|created_at|priority`
+  and `order=asc|desc` (default number descending). Keyset cursors are bound to
+  the sort/order that produced them and pages break ties on id in the same
+  direction, so a page walk cannot duplicate or skip rows.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;

@@ -4,6 +4,7 @@ package task
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 
 	"github.com/kanbanos/platform/internal/domain/entity"
@@ -37,6 +38,23 @@ func (p Priority) Valid() bool {
 		return true
 	}
 	return false
+}
+
+// Rank is the ordering weight of a priority: higher means more urgent. It is
+// the value the task list sorts on, and the SQL ORDER BY uses the same CASE.
+func (p Priority) Rank() int {
+	switch p {
+	case PriorityCritical:
+		return 4
+	case PriorityHigh:
+		return 3
+	case PriorityMedium:
+		return 2
+	case PriorityLow:
+		return 1
+	default:
+		return 0
+	}
 }
 
 // TaskType is a configurable task type definition (PRD 13.1).
@@ -251,6 +269,64 @@ func (a Attachment) IsImage() bool {
 	}
 }
 
+// SortField is the primary order of a task listing.
+type SortField string
+
+const (
+	SortNumber    SortField = "number"
+	SortCreatedAt SortField = "created_at"
+	SortPriority  SortField = "priority"
+)
+
+func (f SortField) Valid() bool {
+	switch f {
+	case SortNumber, SortCreatedAt, SortPriority:
+		return true
+	}
+	return false
+}
+
+// SortOrder is the direction applied to a SortField (and its id tiebreaker).
+type SortOrder string
+
+const (
+	SortAscending  SortOrder = "asc"
+	SortDescending SortOrder = "desc"
+)
+
+func (o SortOrder) Valid() bool { return o == SortAscending || o == SortDescending }
+
+// ListSort is the requested task order. The zero value keeps the historical
+// newest-number-first order.
+type ListSort struct {
+	Field SortField `json:"field,omitempty"`
+	Order SortOrder `json:"order,omitempty"`
+}
+
+// Normalize fills in the defaults: number descending.
+func (s ListSort) Normalize() ListSort {
+	if s.Field == "" {
+		s.Field = SortNumber
+	}
+	if s.Order == "" {
+		s.Order = SortDescending
+	}
+	return s
+}
+
+// SortKey renders the task's value for the primary sort column. It is the
+// payload of the keyset cursor, so it must round-trip through the SQL cast.
+func (t Task) SortKey(sort ListSort) string {
+	switch sort.Normalize().Field {
+	case SortCreatedAt:
+		return t.CreatedAt.UTC().Format(time.RFC3339Nano)
+	case SortPriority:
+		return strconv.Itoa(t.Priority.Rank())
+	default:
+		return strconv.FormatInt(t.Number, 10)
+	}
+}
+
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
 type Filter struct {
 	WorkspaceID string          `json:"workspace_id,omitempty"`
@@ -284,6 +360,10 @@ type Filter struct {
 	// this is a hint, not a guarantee. It is a query-planning concern and is
 	// never serialized as part of the filter itself.
 	ApproximateTotal bool `json:"-"`
+
+	// Sort is the requested list order. It does not affect the WHERE clause,
+	// only the ORDER BY and the keyset cursor.
+	Sort ListSort `json:"-"`
 }
 
 // FieldConflict is the submitted value and the currently stored value of one

@@ -251,7 +251,7 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	// caller renders, so skip the full COUNT(*) when nothing narrows the
 	// query and the total is allowed to be approximate.
 	if f.ApproximateTotal && !hasNarrowingTaskFilters(f) {
-		items, total, err := r.listApproximate(ctx, db, where, args, page)
+		items, total, err := r.listApproximate(ctx, db, where, args, page, f.Sort)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -264,7 +264,7 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	if err != nil {
 		return nil, 0, err
 	}
-	items, err := r.listTaskPage(ctx, db, where, args, page)
+	items, err := r.listTaskPage(ctx, db, where, args, page, f.Sort)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -275,12 +275,13 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 }
 
 // listTaskPage runs the ordered LIMIT/OFFSET query for one page.
-func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest) ([]dtask.Task, error) {
+func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest, sort dtask.ListSort) ([]dtask.Task, error) {
 	pageArgs := make([]any, 0, len(args)+2)
 	pageArgs = append(pageArgs, args...)
 	pageArgs = append(pageArgs, page.Limit, page.Offset)
+	orderBy, _, _ := taskSortSQL(sort)
 	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
-		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), pageArgs...)
+		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), pageArgs...)
 	if err != nil {
 		return nil, wrapQuery(err, "list tasks")
 	}
@@ -298,8 +299,8 @@ func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args
 
 // listApproximate returns a page and a total that is exact when the page is
 // the whole result set and planner-estimated otherwise.
-func (r *TaskRepo) listApproximate(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest) ([]dtask.Task, int64, error) {
-	items, err := r.listTaskPage(ctx, db, where, args, page)
+func (r *TaskRepo) listApproximate(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest, sort dtask.ListSort) ([]dtask.Task, int64, error) {
+	items, err := r.listTaskPage(ctx, db, where, args, page, sort)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -360,12 +361,33 @@ func parseEstimatedRows(plan string) (int64, error) {
 	return int64(rows), nil
 }
 
-// appendTaskCursor adds the keyset predicate for the (number DESC, id DESC)
-// order. The row comparison matches the multicolumn index, so it narrows the
-// index range instead of filtering rows the scan already read. The id is
-// validated as a UUID here because the predicate casts it in SQL: a forged
-// cursor must be a validation error (400), not a database error (500).
-func appendTaskCursor(where string, args []any, c *pagination.NumberCursor) (string, []any, error) {
+// taskSortSQL returns the ORDER BY clause, the primary key expression and the
+// SQL type its cursor value is cast to. The id tiebreaker follows the same
+// direction as the primary key so a keyset row comparison is a single range.
+func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
+	s := sort.Normalize()
+	switch s.Field {
+	case dtask.SortCreatedAt:
+		keyExpr, cast = "created_at", "timestamptz"
+	case dtask.SortPriority:
+		keyExpr = `CASE priority WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
+		cast = "int"
+	default:
+		keyExpr, cast = "number", "bigint"
+	}
+	dir := "DESC"
+	if s.Order == dtask.SortAscending {
+		dir = "ASC"
+	}
+	return keyExpr + " " + dir + ", id " + dir, keyExpr, cast
+}
+
+// appendTaskCursor adds the keyset predicate for the requested order. The id
+// is validated as a UUID here because the predicate casts it in SQL: a forged
+// cursor must be a validation error (400), not a database error (500). A
+// cursor carrying a different sort/order is rejected rather than paging the
+// wrong sequence.
+func appendTaskCursor(where string, args []any, c *pagination.NumberCursor, sort dtask.ListSort) (string, []any, error) {
 	if c == nil {
 		return where, args, nil
 	}
@@ -373,30 +395,63 @@ func appendTaskCursor(where string, args []any, c *pagination.NumberCursor) (str
 	if err := uuid.Scan(c.ID); err != nil {
 		return "", nil, apperrors.Validation("invalid cursor")
 	}
-	args = append(args, c.Number, c.ID)
-	return where + ` AND (number, id) < ($` + itoaArg(len(args)-1) + `, $` + itoaArg(len(args)) + `::uuid)`, args, nil
+	s := sort.Normalize()
+	cursorSort, cursorOrder := c.Sort, c.Order
+	if cursorSort == "" {
+		cursorSort = string(dtask.SortNumber)
+	}
+	if cursorOrder == "" {
+		cursorOrder = string(dtask.SortDescending)
+	}
+	if cursorSort != string(s.Field) || cursorOrder != string(s.Order) {
+		return "", nil, apperrors.Validation("cursor does not match sort")
+	}
+	key := c.Key
+	if key == "" {
+		key = strconv.FormatInt(c.Number, 10)
+	}
+	_, keyExpr, cast := taskSortSQL(s)
+	cmp := "<"
+	if s.Order == dtask.SortAscending {
+		cmp = ">"
+	}
+	args = append(args, key, c.ID)
+	return where + ` AND (` + keyExpr + `, id) ` + cmp + ` ($` + itoaArg(len(args)-1) + `::` + cast +
+		`, $` + itoaArg(len(args)) + `::uuid)`, args, nil
 }
 
-// ListCursor returns one keyset page of tasks ordered by number DESC, id DESC.
-// The cursor is optional (nil starts at the newest task), and the total is
-// still counted so the HTTP envelope keeps its existing shape. Pages are
-// stable under concurrent inserts: a new task has a higher number than the
-// cursor and never shifts rows into or out of a later page.
+// taskCursor is the keyset position of the last row of a page for the order
+// that produced it.
+func taskCursor(t dtask.Task, sort dtask.ListSort) *pagination.NumberCursor {
+	s := sort.Normalize()
+	return &pagination.NumberCursor{
+		Number: t.Number, ID: t.ID,
+		Sort: string(s.Field), Order: string(s.Order), Key: t.SortKey(s),
+	}
+}
+
+// ListCursor returns one keyset page of tasks in the requested order. The
+// cursor is optional (nil starts at the first page), and the total is still
+// counted so the HTTP envelope keeps its existing shape. The (sort key, id)
+// row comparison is stable across pages, including ties on created_at or
+// priority.
 func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	req = req.Normalize()
 	db := r.store.db(ctx)
+	sort := f.Sort.Normalize()
 	where, args := buildTaskWhere(tenantID, f)
+	cursorWhere, cursorArgs, err := appendTaskCursor(where, args, req.Cursor, sort)
+	if err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, err
+	}
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "count tasks")
 	}
-	where, args, err := appendTaskCursor(where, args, req.Cursor)
-	if err != nil {
-		return pagination.CursorPage[dtask.Task]{}, 0, err
-	}
-	args = append(args, req.Limit+1)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
-		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(args)), args...)
+	cursorArgs = append(cursorArgs, req.Limit+1)
+	orderBy, _, _ := taskSortSQL(sort)
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+cursorWhere+
+		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(cursorArgs)), cursorArgs...)
 	if err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
 	}
@@ -424,8 +479,7 @@ func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filt
 	}
 	var next *pagination.NumberCursor
 	if hasMore {
-		last := out[len(out)-1]
-		next = &pagination.NumberCursor{Number: last.Number, ID: last.ID}
+		next = taskCursor(out[len(out)-1], sort)
 	}
 	return pagination.NewNumberCursorPage(out, hasMore, next, req.Limit), total, nil
 }
