@@ -78,3 +78,36 @@ func TestTaskDependenciesBlockAndFilter(t *testing.T) {
 		t.Errorf("blocked ids after clearing = %v, want none", got)
 	}
 }
+
+func TestBoardDependenciesFeedTheGraph(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	board, taskIDs := fixtureBoard(t, ctx, store, 3)
+	repo := postgres.NewTaskRepo(store)
+	link := func(from, to, typeKey string) {
+		t.Helper()
+		if err := repo.CreateRelationship(ctx, &dtask.TaskRelationship{
+			ID: id.NewID(), TenantID: seedTenantID, FromTaskID: from, ToTaskID: to,
+			TypeKey: typeKey, CreatedBy: seedHumanID, CreatedAt: time.Now(),
+		}); err != nil {
+			t.Fatalf("create relationship: %v", err)
+		}
+	}
+	link(taskIDs[0], taskIDs[1], dtask.RelBlocks)
+	link(taskIDs[2], taskIDs[1], dtask.RelDependsOn)
+
+	rels, err := repo.ListBoardDependencies(ctx, seedTenantID, board)
+	if err != nil {
+		t.Fatalf("list board dependencies: %v", err)
+	}
+	if len(rels) != 2 {
+		t.Fatalf("board dependencies = %d, want 2: %+v", len(rels), rels)
+	}
+	got := map[string]bool{}
+	for _, rel := range rels {
+		got[rel.FromTaskID+"->"+rel.ToTaskID+":"+rel.TypeKey] = true
+	}
+	if !got[taskIDs[0]+"->"+taskIDs[1]+":"+dtask.RelBlocks] ||
+		!got[taskIDs[2]+"->"+taskIDs[1]+":"+dtask.RelDependsOn] {
+		t.Errorf("unexpected board dependencies: %+v", rels)
+	}
+}
