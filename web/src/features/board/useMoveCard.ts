@@ -1,5 +1,6 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, BoardSnapshot, Task, transitionTask } from "@/lib/api";
+import { useOfflineMutation } from "@/lib/offline";
 import { patchCardInSnapshot, snapshotKey } from "./useRescheduleCard";
 
 /**
@@ -60,7 +61,7 @@ export function useMoveCard({ boardId, onMoved, onFailed }: MoveCardOptions) {
   const queryClient = useQueryClient();
   const key = snapshotKey(boardId);
 
-  return useMutation({
+  return useOfflineMutation({
     // Every move bumps the task version; run them one at a time per board so
     // a quick second drag reads the snapshot the first response left behind.
     scope: { id: `move-card-${boardId}` },

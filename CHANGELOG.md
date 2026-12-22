@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   (`tasks`, `roll-forward`, `burndown`, plus `/boards/{id}/velocity`), with
   migration `000023_cycles` adding the `cycles` table and `tasks.cycle_id`.
   The board UI gets a cycle strip with picker, charts and card assignment.
+- The web shell shows an offline banner, and non-idempotent mutations pause
+  while offline and resume on reconnect. Repeated actions while offline queue
+  at most once per mutation hook, so a reconnect cannot replay duplicates.
 - Board and task requests now propagate an `AbortSignal` through the web API
   client and React Query hooks, so navigating away, closing the drawer or
   changing filters cancels in-flight reads. Aborted responses are ignored

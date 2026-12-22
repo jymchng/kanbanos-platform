@@ -1,6 +1,6 @@
 import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   BoardSnapshot,
@@ -15,6 +15,7 @@ import {
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
+import { useOfflineMutation } from "@/lib/offline";
 import { TOGGLE_BOARD_FILTERS_EVENT } from "@/lib/commandEvents";
 import { useEvent } from "@/lib/useEvent";
 import { useTerminology } from "@/lib/terminology";
@@ -27,6 +28,7 @@ import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
+import { WorkloadView } from "./WorkloadView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -272,7 +274,7 @@ export default function BoardPage() {
 
   // Cancellation removes the card from active work, so the board snapshot is
   // updated optimistically and rolled back if the server rejects the call.
-  const cancelMutation = useMutation({
+  const cancelMutation = useOfflineMutation({
     mutationFn: (input: { taskId: string; reason: string }) => cancelTask(input.taskId, input.reason),
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
@@ -750,6 +752,14 @@ export default function BoardPage() {
         <BoardListView
           columns={filteredColumns}
           assigneeNames={nameById}
+          filtersActive={filtersActive}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          onClearFilters={() => changeFilters(emptyFilters())}
+        />
+      ) : activeView === "workload" ? (
+        <WorkloadView
+          cards={allFilteredCards}
+          assigneeName={(id) => nameById.get(id) ?? id}
           filtersActive={filtersActive}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
           onClearFilters={() => changeFilters(emptyFilters())}

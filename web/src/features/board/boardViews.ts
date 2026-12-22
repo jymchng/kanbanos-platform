@@ -4,15 +4,16 @@
 
 import type { BoardDefinition } from "@/lib/api";
 
-export type BoardViewMode = "kanban" | "list" | "calendar";
+export type BoardViewMode = "kanban" | "list" | "calendar" | "workload";
 
 export const BOARD_VIEW_LABELS: Record<BoardViewMode, string> = {
   kanban: "Board",
   list: "List",
   calendar: "Calendar",
+  workload: "Workload",
 };
 
-export const BOARD_VIEW_ORDER: BoardViewMode[] = ["kanban", "list", "calendar"];
+export const BOARD_VIEW_ORDER: BoardViewMode[] = ["kanban", "list", "calendar", "workload"];
 
 /**
  * Maps `allowed_views` to implemented views. The list view renders the
@@ -25,6 +26,9 @@ export function allowedViewModes(definition?: BoardDefinition | null): BoardView
   if (allowed.includes("kanban")) modes.push("kanban");
   if (allowed.includes("list") || allowed.includes("table")) modes.push("list");
   if (allowed.includes("calendar")) modes.push("calendar");
+  // Workload is a web-side projection over the same snapshot, not a board
+  // presentation the server needs to allow.
+  modes.push("workload");
   return modes.length > 0 ? modes : ["kanban"];
 }
 
