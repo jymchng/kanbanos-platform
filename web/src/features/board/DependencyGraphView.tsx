@@ -43,6 +43,15 @@ import {
   readGraphSnapshot,
 } from "./dependencySnapshot";
 import {
+  annotationsFor,
+  createGraphAnnotation,
+  deleteGraphAnnotation,
+  loadGraphAnnotations,
+  persistGraphAnnotations,
+  updateGraphAnnotation,
+  type GraphAnnotation,
+} from "./dependencyAnnotations";
+import {
   buildGraphSVG,
   downloadBlob,
   exportDimensions,
@@ -116,6 +125,33 @@ export function DependencyGraphView({
   const [focusRootId, setFocusRootId] = useState<string | null>(initialSnapshot.focusRootId);
   const [expansions, setExpansions] = useState<ExpansionMap>(initialSnapshot.expansions);
   const [depth, setDepth] = useState(initialSnapshot.depth);
+  const [annotations, setAnnotations] = useState<GraphAnnotation[]>(() =>
+    searchParams.has("graph_notes") ? initialSnapshot.annotations : loadGraphAnnotations(boardId),
+  );
+  const [showAnnotations, setShowAnnotations] = useState(initialSnapshot.showAnnotations);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState("");
+  useEffect(() => {
+    setAnnotations(loadGraphAnnotations(boardId));
+    setSelectedEdgeId(null);
+  }, [boardId]);
+  const changeAnnotations = (next: GraphAnnotation[]) => {
+    setAnnotations(next);
+    persistGraphAnnotations(boardId, next);
+  };
+  const addNote = (targetType: "node" | "edge", targetId: string) => {
+    if (!noteDraft.trim()) return;
+    changeAnnotations([...annotations, createGraphAnnotation(boardId, targetType, targetId, noteDraft)]);
+    setNoteDraft("");
+  };
+  const saveNote = () => {
+    if (!editingNoteId) return;
+    changeAnnotations(updateGraphAnnotation(annotations, editingNoteId, editingNoteText));
+    setEditingNoteId(null);
+    setEditingNoteText("");
+  };
   const [presets, setPresets] = useState<GraphPreset[]>(() => loadGraphPresets(boardId));
   const [presetName, setPresetName] = useState("");
   const [activePresetId, setActivePresetId] = useState("");
@@ -155,6 +191,48 @@ export function DependencyGraphView({
     [graph, focusRootId, selectedId, visible.nodeIds],
   );
   const selectedNode = selectedId ? graph.nodes.find((node) => node.id === selectedId) : undefined;
+  const selectedEdge = selectedEdgeId ? graph.edges.find((edge) => edge.id === selectedEdgeId) : undefined;
+  const annotationTarget = selectedEdge
+    ? { type: "edge" as const, id: selectedEdge.id }
+    : selectedId
+      ? { type: "node" as const, id: selectedId }
+      : null;
+  const targetAnnotations = annotationTarget
+    ? annotationsFor(annotations, annotationTarget.type, annotationTarget.id)
+    : [];
+  const targetLabel = selectedEdge
+    ? `#${graph.nodes.find((node) => node.id === selectedEdge.from)?.number ?? "?"} → #${graph.nodes.find((node) => node.id === selectedEdge.to)?.number ?? "?"}`
+    : selectedNode
+      ? `#${selectedNode.number} ${selectedNode.title}`
+      : "";
+  const noteChips = useMemo(() => {
+    if (!showAnnotations) return [];
+    const nodeById = new Map(layout.nodes.map((node) => [node.id, node]));
+    const edgeById = new Map(layout.edges.map((edge) => [edge.id, edge]));
+    const slots = new Map<string, number>();
+    return annotations.flatMap((note) => {
+      const slotKey = `${note.targetType}:${note.targetId}`;
+      const slot = slots.get(slotKey) ?? 0;
+      slots.set(slotKey, slot + 1);
+      let x = 0;
+      let y = 0;
+      if (note.targetType === "node") {
+        const node = nodeById.get(note.targetId);
+        if (!node) return [];
+        x = node.x + 8;
+        y = node.y + GRAPH_NODE_HEIGHT + 6 + slot * 16;
+      } else {
+        const edge = edgeById.get(note.targetId);
+        const from = edge ? nodeById.get(edge.from) : undefined;
+        const to = edge ? nodeById.get(edge.to) : undefined;
+        if (!from || !to) return [];
+        x = (from.x + GRAPH_NODE_WIDTH + to.x) / 2;
+        y = (from.y + to.y) / 2 + GRAPH_NODE_HEIGHT / 2 + slot * 16;
+      }
+      const text = note.text.length > 30 ? `${note.text.slice(0, 29)}…` : note.text;
+      return [{ id: note.id, x, y, text, targetType: note.targetType }];
+    });
+  }, [annotations, layout, showAnnotations]);
   const [view, setView] = useState<ViewTransform>(initialSnapshot.view);
   const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -230,7 +308,7 @@ export function DependencyGraphView({
     ? `#${graph.nodes.find((node) => node.id === focusRootId)?.number ?? focusRootId.slice(0, 8)}`
     : "";
   const exportSVG = () =>
-    buildGraphSVG({ layout, cycles, chain, selectedId, filterResult, filters, focusLabel });
+    buildGraphSVG({ layout, cycles, chain, selectedId, filterResult, filters, focusLabel, annotations, showAnnotations });
   const downloadSVG = () => {
     downloadBlob(
       new Blob([exportSVG()], { type: "image/svg+xml;charset=utf-8" }),
@@ -249,7 +327,7 @@ export function DependencyGraphView({
   };
   const copySnapshot = async () => {
     const url = graphSnapshotUrl(window.location.href, {
-      selectedId, depth, focusRootId, expansions, filters, view,
+      selectedId, depth, focusRootId, expansions, filters, view, annotations, showAnnotations,
     });
     setSnapshotUrl(url);
     try {
@@ -517,6 +595,77 @@ export function DependencyGraphView({
         </div>
       ) : null}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-800 px-2 py-1.5">
+        <span className="text-xs text-slate-400">
+          {annotationTarget ? `Notes on ${targetLabel}` : "Select a card or edge to annotate"}
+        </span>
+        <Input
+          value={noteDraft}
+          onChange={(event) => setNoteDraft(event.target.value)}
+          placeholder="Short note…"
+          aria-label="New graph note"
+          disabled={!annotationTarget}
+          className="w-56"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!annotationTarget || !noteDraft.trim()}
+          onClick={() => annotationTarget && addNote(annotationTarget.type, annotationTarget.id)}
+        >
+          Add note
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setShowAnnotations((value) => !value)}>
+          {showAnnotations ? "Hide notes" : "Show notes"}
+        </Button>
+      </div>
+
+      {targetAnnotations.length > 0 ? (
+        <ul className="space-y-1">
+          {targetAnnotations.map((note) => (
+            <li key={note.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-800 px-2 py-1 text-xs">
+              {editingNoteId === note.id ? (
+                <>
+                  <Input
+                    value={editingNoteText}
+                    onChange={(event) => setEditingNoteText(event.target.value)}
+                    aria-label="Edit graph note"
+                    className="min-w-0 flex-1"
+                  />
+                  <Button size="sm" variant="primary" onClick={saveNote}>
+                    Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditingNoteId(null)}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <span className="min-w-0 flex-1 break-words text-slate-300">{note.text}</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditingNoteId(note.id);
+                      setEditingNoteText(note.text);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => changeAnnotations(deleteGraphAnnotation(annotations, note.id))}
+                  >
+                    Delete
+                  </Button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
       {visible.capped ? (
         <p className="rounded border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
           Showing {shownGraph.nodes.length} of {graph.totalNodes} cards (the graph is capped). Use the board filters or
@@ -609,9 +758,14 @@ export function DependencyGraphView({
                     d={edge.path}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={cyclic || chained ? 2.5 : 1.5}
+                    strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
                     opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
                     markerEnd={`url(#dep-arrow-${arrow})`}
+                    className="cursor-pointer"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedEdgeId(edge.id);
+                    }}
                   />
                 );
               })}
@@ -631,12 +785,14 @@ export function DependencyGraphView({
                     opacity={filterResult.dimmedNodeIds.has(node.id) ? 0.25 : 1}
                     className="cursor-pointer outline-none"
                     onClick={() => {
+                      setSelectedEdgeId(null);
                       setSelectedId(node.id);
                       onOpenCard?.(node.id);
                     }}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" && event.key !== " ") return;
                       event.preventDefault();
+                      setSelectedEdgeId(null);
                       setSelectedId(node.id);
                       onOpenCard?.(node.id);
                     }}
@@ -665,6 +821,17 @@ export function DependencyGraphView({
                         CYCLE
                       </text>
                     ) : null}
+                  </g>
+                );
+              })}
+              {noteChips.map((chip) => {
+                const width = Math.min(200, Math.max(48, chip.text.length * 5.5 + 10));
+                return (
+                  <g key={chip.id} transform={`translate(${chip.x} ${chip.y})`} opacity={0.95}>
+                    <rect width={width} height={14} rx={3} fill="#1e293b" stroke={chip.targetType === "edge" ? "#22d3ee" : "#64748b"} />
+                    <text x={5} y={10} fill="#cbd5e1" fontSize={9}>
+                      {chip.text}
+                    </text>
                   </g>
                 );
               })}

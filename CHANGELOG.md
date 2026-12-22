@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph annotations: short notes can be pinned to a graph node or
+  edge, edited and deleted, and are persisted per board in the browser. They
+  render in the graph, can be hidden with a toggle, and are included in SVG/PNG
+  exports and snapshot links. Vitest covers add/edit/delete, persistence and
+  export inclusion.
 - Automation alert history and mute controls: alert sends (failed, resolved
   and labelled test) are recorded with channels, recipients, suppression and
   a run link, and are paginated in the automations admin. Per-automation

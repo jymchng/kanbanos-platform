@@ -1,6 +1,7 @@
 import { GRAPH_NODE_HEIGHT, GRAPH_NODE_WIDTH, shortGraphTitle, type DependencyGraphLayout } from "./dependencyGraph";
 import type { GraphHighlight } from "./dependencyGraph";
 import type { GraphFilterResult, GraphFilters } from "./dependencyGraphFilters";
+import type { GraphAnnotation } from "./dependencyAnnotations";
 
 export const EXPORT_PADDING = 32;
 export const EXPORT_LEGEND_HEIGHT = 76;
@@ -26,6 +27,8 @@ export interface GraphExportInput {
   filters: GraphFilters;
   focusLabel?: string;
   title?: string;
+  annotations?: GraphAnnotation[];
+  showAnnotations?: boolean;
 }
 
 function escapeXML(value: string): string {
@@ -96,6 +99,38 @@ export function buildGraphSVG(input: GraphExportInput): string {
     })
     .join("");
 
+  const annotationChips = (() => {
+    if (!input.showAnnotations || !input.annotations?.length) return "";
+    const nodeById = new Map(input.layout.nodes.map((node) => [node.id, node]));
+    const edgeById = new Map(input.layout.edges.map((edge) => [edge.id, edge]));
+    const slots = new Map<string, number>();
+    return input.annotations
+      .map((note) => {
+        const slotKey = `${note.targetType}:${note.targetId}`;
+        const slot = slots.get(slotKey) ?? 0;
+        slots.set(slotKey, slot + 1);
+        let x = 0;
+        let y = 0;
+        if (note.targetType === "node") {
+          const node = nodeById.get(note.targetId);
+          if (!node) return "";
+          x = node.x + 8;
+          y = node.y + GRAPH_NODE_HEIGHT + 6 + slot * 16;
+        } else {
+          const edge = edgeById.get(note.targetId);
+          const from = edge ? nodeById.get(edge.from) : undefined;
+          const to = edge ? nodeById.get(edge.to) : undefined;
+          if (!from || !to) return "";
+          x = (from.x + GRAPH_NODE_WIDTH + to.x) / 2;
+          y = (from.y + to.y) / 2 + GRAPH_NODE_HEIGHT / 2 + slot * 16;
+        }
+        const text = note.text.length > 42 ? `${note.text.slice(0, 41)}…` : note.text;
+        const chipWidth = Math.min(240, Math.max(48, text.length * 5.5 + 10));
+        return `<g><rect x="${x}" y="${y}" width="${chipWidth}" height="14" rx="3" fill="#1e293b" stroke="#64748b"/><text x="${x + 5}" y="${y + 10}" fill="#cbd5e1" font-size="9">${escapeXML(text)}</text></g>`;
+      })
+      .join("");
+  })();
+
   const legendY = EXPORT_PADDING + input.layout.height + 16;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeXML(title)}">
   <defs>
@@ -105,10 +140,10 @@ export function buildGraphSVG(input: GraphExportInput): string {
     <marker id="arrow-chain" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#f59e0b"/></marker>
   </defs>
   <rect width="100%" height="100%" fill="#020617"/>
-  <g transform="translate(${EXPORT_PADDING} ${EXPORT_PADDING})">${edges}${nodes}</g>
+  <g transform="translate(${EXPORT_PADDING} ${EXPORT_PADDING})">${edges}${nodes}${annotationChips}</g>
   <g transform="translate(${EXPORT_PADDING} ${legendY})" font-family="ui-sans-serif, system-ui, sans-serif">
     <text fill="#e2e8f0" font-size="13" font-weight="700">${escapeXML(title)}</text>
-    <text y="17" fill="#94a3b8" font-size="11">${escapeXML(`${focus ? `Focus: ${focus} · ` : ""}${filterSummary(input.filters)}`)}</text>
+    <text y="17" fill="#94a3b8" font-size="11">${escapeXML(`${focus ? `Focus: ${focus} · ` : ""}${filterSummary(input.filters)}${input.showAnnotations && input.annotations?.length ? ` · ${input.annotations.length} notes` : ""}`)}</text>
     <g transform="translate(0 34)">
       ${swatch(0, 0, "#818cf8", "selected", "node")}
       ${swatch(82, 0, "#d97706", "blocked", "node")}
