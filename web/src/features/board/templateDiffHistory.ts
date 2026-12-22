@@ -47,6 +47,7 @@ function isEntry(value: unknown): value is TemplateDiffHistoryEntry {
     Number.isFinite(raw.version) &&
     typeof raw.timestamp === "string" &&
     raw.timestamp !== "" &&
+    !Number.isNaN(Date.parse(raw.timestamp)) &&
     typeof raw.pinned === "boolean"
   );
 }

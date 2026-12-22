@@ -77,6 +77,12 @@ export function presetSummary(config?: Record<string, unknown>): string {
   return parts.length > 0 ? parts.join(" · ") : "No filters";
 }
 
+/** History timestamps are validated on read, but render defensively anyway. */
+function historyTime(timestamp: string): string {
+  const date = new Date(timestamp);
+  return Number.isNaN(date.getTime()) ? "unknown time" : date.toLocaleString();
+}
+
 function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Unexpected error";
 }
@@ -136,23 +142,11 @@ export function BoardTemplateGallery({
     [filtered, selectedId],
   );
 
-  // Viewing a template records it, so the history survives reloads.
+  // Persist history from an effect: setState updaters must stay pure because
+  // StrictMode may invoke them twice.
   useEffect(() => {
-    if (!open || !selected) return;
-    setDiffHistory((current) => {
-      const next = recordTemplateDiff(
-        current,
-        {
-          templateId: selected.id,
-          templateName: selected.name,
-          version: selected.document.format_version ?? 1,
-        },
-        new Date().toISOString(),
-      );
-      writeTemplateDiffHistory(historyStorage, userId, next);
-      return next;
-    });
-  }, [open, selected, historyStorage, userId]);
+    writeTemplateDiffHistory(historyStorage, userId, diffHistory);
+  }, [diffHistory, historyStorage, userId]);
 
   const updatePreferences = (change: (current: typeof preferences) => typeof preferences) => {
     setPreferences((current) => {
@@ -163,18 +157,33 @@ export function BoardTemplateGallery({
   };
 
   const updateHistory = (change: (current: TemplateDiffHistoryEntry[]) => TemplateDiffHistoryEntry[]) => {
-    setDiffHistory((current) => {
-      const next = change(current);
-      writeTemplateDiffHistory(historyStorage, userId, next);
-      return next;
-    });
+    setDiffHistory(change);
+  };
+
+  // Explicit user selection: record the view only when the person picks a
+  // template, never when search/filtering changes the automatic selection.
+  const selectTemplate = (template: BoardTemplate) => {
+    setSelectedId(template.id);
+    setDiffHistory((current) =>
+      recordTemplateDiff(
+        current,
+        {
+          templateId: template.id,
+          templateName: template.name,
+          version: template.document.format_version ?? 1,
+        },
+        new Date().toISOString(),
+      ),
+    );
   };
 
   const reopenHistory = (templateId: string) => {
     const result = reopenTemplateDiff(diffHistory, templateId, new Date().toISOString());
     if (!result.entry) return;
+    // The entry may be hidden by the active search/category/favorites filters;
+    // clear them so the selected template is the one that actually opens.
+    clearFilters();
     setDiffHistory(result.history);
-    writeTemplateDiffHistory(historyStorage, userId, result.history);
     setSelectedId(templateId);
     setDiffOpen(true);
   };
@@ -290,18 +299,13 @@ export function BoardTemplateGallery({
                   <button
                     type="button"
                     onClick={() => reopenHistory(entry.templateId)}
-                    title={`${entry.templateName} v${entry.version} · ${new Date(entry.timestamp).toLocaleString()}`}
+                    title={`${entry.templateName} v${entry.version} · ${historyTime(entry.timestamp)}`}
                     className="px-2 py-0.5 text-slate-300 hover:text-slate-100"
                   >
                     {entry.templateName}
                     <span className="ml-1 text-slate-500">v{entry.version}</span>
                     <time dateTime={entry.timestamp} className="ml-1 text-slate-600">
-                      {new Date(entry.timestamp).toLocaleString([], {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
+                      {historyTime(entry.timestamp)}
                     </time>
                   </button>
                   <button
@@ -378,7 +382,7 @@ export function BoardTemplateGallery({
                           aria-label={`Preview ${template.name}`}
                           aria-pressed={active}
                           tabIndex={active ? 0 : -1}
-                          onClick={() => setSelectedId(template.id)}
+                          onClick={() => selectTemplate(template)}
                           className={cn(
                             "min-w-0 flex-1 rounded border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
                             active
