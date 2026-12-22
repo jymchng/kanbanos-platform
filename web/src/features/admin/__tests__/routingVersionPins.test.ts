@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   diffFromPinnedBaseline,
   MAX_ROUTING_VERSIONS,
+  normalizeRoutingVersions,
   readRoutingVersions,
+  routingVersionKey,
   RoutingRule,
   saveRoutingVersion,
   setRoutingVersionPinned,
@@ -118,5 +120,34 @@ describe("diffFromPinnedBaseline", () => {
 
     expect(diff?.baseline.name).toBe("second");
     expect(diff?.rows[0].fields).toEqual(["priorities"]);
+  });
+});
+
+describe("stored version validation", () => {
+  it("drops corrupt entries instead of crashing the panel", () => {
+    const valid = {
+      id: "ok", name: "keep", rules: [rule()], createdAt: "2026-01-01T00:00:00Z",
+      pinned: true, labels: ["prod", 7], note: "note",
+    };
+    const normalized = normalizeRoutingVersions([
+      null,
+      "nope",
+      { id: "bad-rules", name: "bad", rules: [{}] },
+      { id: "bad-rule-type", name: "bad", rules: [{ recipients: "agent-1" }] },
+      { id: "ok", name: "keep", rules: "nope" },
+      valid,
+      { ...valid, name: "duplicate id" },
+    ]);
+    expect(normalized).toHaveLength(1);
+    expect(normalized[0].id).toBe("ok");
+    expect(normalized[0].pinned).toBe(true);
+    expect(normalized[0].labels).toEqual(["prod"]);
+  });
+
+  it("reads corrupt storage as an empty history", () => {
+    window.localStorage.setItem(routingVersionKey(TENANT, KEY), JSON.stringify([null, { id: "x" }]));
+    expect(readRoutingVersions(TENANT, KEY)).toEqual([]);
+    window.localStorage.setItem(routingVersionKey(TENANT, KEY), "{not json");
+    expect(readRoutingVersions(TENANT, KEY)).toEqual([]);
   });
 });

@@ -1,9 +1,10 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input } from "@/components/ui";
 import {
   deleteRoutingVersion,
   diffFromPinnedBaseline,
   readRoutingVersions,
+  normalizeRoutingRules,
   RoutingRule,
   RoutingVersion,
   saveRoutingVersion,
@@ -22,8 +23,7 @@ function parseRules(value: string): RoutingRule[] | null {
   const trimmed = value.trim();
   if (!trimmed) return [];
   try {
-    const parsed: unknown = JSON.parse(trimmed);
-    return Array.isArray(parsed) ? (parsed as RoutingRule[]) : null;
+    return normalizeRoutingRules(JSON.parse(trimmed) as unknown);
   } catch {
     return null;
   }
@@ -58,6 +58,16 @@ export function RoutingPinsPanel({ value, tenantId, rulesetKey }: RoutingPinsPan
   const [baselineId, setBaselineId] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // The ruleset key follows the automation key field, so reload whenever the
+  // panel is pointed at another tenant or ruleset.
+  useEffect(() => {
+    setVersions(readRoutingVersions(tenantId, rulesetKey));
+    setEditingId(null);
+    setBaselineId(undefined);
+    setError(null);
+    setNotice(null);
+  }, [tenantId, rulesetKey]);
 
   const current = parseRules(value);
   const baselineDiff = useMemo(

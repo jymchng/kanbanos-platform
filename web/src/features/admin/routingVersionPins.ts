@@ -1,9 +1,9 @@
 /**
  * Pinning, labels and baseline comparison for named routing-rule versions.
  *
- * Versions are tenant/ruleset scoped. Pinned versions are exempt from the cap:
- * the budget only evicts unpinned entries, so pinning immediately changes how
- * many slots are available. This module is self-contained on main and uses the
+ * Versions are tenant/ruleset scoped. Pinned versions are exempt from
+ * eviction, but they still occupy cap slots, so pinning reduces the room left
+ * for unpinned entries. This module is self-contained on main and uses the
  * same storage namespace as the version-history work so the two can be
  * reconciled when both land.
  */
@@ -23,7 +23,7 @@ export interface RoutingVersion {
   name: string;
   rules: RoutingRule[];
   createdAt: string;
-  /** Pinned versions are never evicted and do not count against the cap. */
+  /** Pinned versions are never evicted, but they do occupy cap slots. */
   pinned?: boolean;
   labels?: string[];
   note?: string;
@@ -55,11 +55,48 @@ function newVersionId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function ruleStringArray(value: unknown, field: string, index: number): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    throw new Error(`Rule ${index + 1}: ${field} must be an array of strings.`);
+  }
+  return value.map((entry) => entry.trim()).filter(Boolean);
+}
+
 /**
- * Applies the cap. Every pinned version is kept (even past the cap, which only
- * happens if the user pins more than the cap allows); unpinned versions fill
- * the remaining slots, newest first.
+ * Validates and normalizes routing rules. This mirrors the routing editor's
+ * parser so pinning never stores or reads a malformed rule.
  */
+export function normalizeRoutingRules(value: unknown): RoutingRule[] {
+  if (!Array.isArray(value)) throw new Error("Routing rules must be a JSON array.");
+  return value.map((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Rule ${index + 1} must be an object.`);
+    }
+    const raw = entry as Record<string, unknown>;
+    const recipients = ruleStringArray(raw.recipients, "recipients", index);
+    if (!recipients || recipients.length === 0) {
+      throw new Error(`Rule ${index + 1}: recipients must be a non-empty array of strings.`);
+    }
+    const rule: RoutingRule = { recipients };
+    const priorities = ruleStringArray(raw.priorities, "priorities", index);
+    if (priorities?.length) rule.priorities = priorities;
+    const typeKeys = ruleStringArray(raw.type_keys, "type_keys", index);
+    if (typeKeys?.length) rule.type_keys = typeKeys;
+    const assigneeIds = ruleStringArray(raw.assignee_ids, "assignee_ids", index);
+    if (assigneeIds?.length) rule.assignee_ids = assigneeIds;
+    if (raw.board_id !== undefined && raw.board_id !== null) {
+      if (typeof raw.board_id !== "string") throw new Error(`Rule ${index + 1}: board_id must be a string.`);
+      if (raw.board_id.trim()) rule.board_id = raw.board_id.trim();
+    }
+    if (raw.enabled !== undefined) {
+      if (typeof raw.enabled !== "boolean") throw new Error(`Rule ${index + 1}: enabled must be a boolean.`);
+      rule.enabled = raw.enabled;
+    }
+    return rule;
+  });
+}
+
 export function capRoutingVersions(
   versions: RoutingVersion[],
   max: number = MAX_ROUTING_VERSIONS,
@@ -70,12 +107,44 @@ export function capRoutingVersions(
   return [...pinned, ...unpinned.slice(0, room)];
 }
 
+/** Validates stored versions and drops anything corrupt. */
+export function normalizeRoutingVersions(value: unknown): RoutingVersion[] {
+  if (!Array.isArray(value)) return [];
+  const out: RoutingVersion[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.id !== "string" || !raw.id || seen.has(raw.id)) continue;
+    if (typeof raw.name !== "string" || !raw.name) continue;
+    if (!Array.isArray(raw.rules)) continue;
+    let rules: RoutingRule[];
+    try {
+      rules = normalizeRoutingRules(raw.rules);
+    } catch {
+      continue;
+    }
+    seen.add(raw.id);
+    out.push({
+      id: raw.id,
+      name: raw.name,
+      rules,
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+      pinned: raw.pinned === true,
+      labels: Array.isArray(raw.labels)
+        ? normalizeLabels(raw.labels.filter((label): label is string => typeof label === "string"))
+        : undefined,
+      note: typeof raw.note === "string" ? raw.note : undefined,
+    });
+  }
+  return out;
+}
+
 export function readRoutingVersions(tenantId: string, rulesetKey: string): RoutingVersion[] {
   const raw = storage()?.getItem(routingVersionKey(tenantId, rulesetKey));
   if (!raw) return [];
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as RoutingVersion[]) : [];
+    return normalizeRoutingVersions(JSON.parse(raw));
   } catch {
     return [];
   }
