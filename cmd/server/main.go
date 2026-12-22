@@ -285,7 +285,15 @@ func envInt64(key string, def int64) int64 {
 }
 
 func envInt(key string, def int) int {
-	return int(envInt64(key, int64(def)))
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
 }
 
 func newLogger(level string) *slog.Logger {
