@@ -9,6 +9,7 @@ import EntityDesignerPage from "@/features/admin/EntityDesignerPage";
 import BoardDesignerPage from "@/features/admin/BoardDesignerPage";
 import AgentsAdminPage from "@/features/admin/AgentsAdminPage";
 import AutomationsPage from "@/features/admin/AutomationsPage";
+import FeatureFlagsPage from "@/features/admin/FeatureFlagsPage";
 import SettingsPage from "@/features/admin/SettingsPage";
 import AgentConsolePage from "@/features/agent/AgentConsolePage";
 import AgentEventsPage from "@/features/agent/AgentEventsPage";
@@ -22,6 +23,7 @@ import BoardPage from "@/features/board/BoardPage";
 import TaskListPage from "@/features/board/TaskListPage";
 import TriagePage from "@/features/triage/TriagePage";
 import { getToken, listWorkspaces } from "@/lib/api";
+import { FeatureGate } from "@/lib/featureFlags";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -67,6 +69,17 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/agent-dashboard" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/review-queue" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
+        <Route
+          path="/workspaces/:workspaceId/feature-flags"
+          element={
+            <FeatureGate
+              flag="admin_feature_flags"
+              fallback={<div className="p-4 text-sm text-slate-400">Feature flags are disabled for this tenant.</div>}
+            >
+              <FeatureFlagsPage />
+            </FeatureGate>
+          }
+        />
         <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
         <Route path="/agents" element={<AgentConsolePage />} />
         <Route path="/agents/messages" element={<MessagingPage />} />
