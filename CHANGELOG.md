@@ -189,6 +189,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   may not create a cycle. `DELETE /task-relationships/{id}` requires `edit` on
   the source task. The calendar, task drawer and agent console send the latest
   version and explain a conflict.
+- The web client reads the server's error envelope (`{"data": {"error": ...}}`),
+  so error messages and codes such as `concurrency_conflict` reach the UI
+  instead of a generic "Request failed (409)" (KOS-IMP-33).
 - The shared `Select` no longer clips its label text: a fixed `h-9` combined
   with the forms plugin's vertical padding left an 18px content box for a
   20px line. It also respects caller widths such as `w-56` instead of always

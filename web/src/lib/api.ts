@@ -85,6 +85,18 @@ interface Envelope<T> {
   error?: { code?: string; message?: string; details?: unknown };
 }
 
+/** The server wraps errors like any other payload: `{data: {error: {...}}}`. */
+function toApiError(status: number, payload: unknown): ApiError {
+  const envelope = payload as Envelope<Envelope<unknown> | null> | null;
+  const err = envelope?.data?.error ?? envelope?.error;
+  return new ApiError(
+    err?.message ?? `Request failed (${status})`,
+    err?.code ?? "internal_error",
+    status,
+    err?.details,
+  );
+}
+
 export interface Page<T> extends Array<T> {
   total: number;
   /** Object-style access to the same array (both shapes are supported). */
@@ -149,13 +161,7 @@ async function requestRaw<T>(
   }
 
   if (!response.ok) {
-    const err = payload?.error;
-    throw new ApiError(
-      err?.message ?? `Request failed (${response.status})`,
-      err?.code ?? "internal_error",
-      response.status,
-      err?.details,
-    );
+    throw toApiError(response.status, payload);
   }
 
   if (payload !== null && payload.data !== undefined) {
@@ -195,13 +201,7 @@ async function requestEnvelope(path: string, options: RequestOptions = {}): Prom
     payload = null;
   }
   if (!response.ok) {
-    const err = (payload as Envelope<unknown> | null)?.error;
-    throw new ApiError(
-      err?.message ?? `Request failed (${response.status})`,
-      err?.code ?? "internal_error",
-      response.status,
-      err?.details,
-    );
+    throw toApiError(response.status, payload);
   }
   return payload;
 }
