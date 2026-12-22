@@ -28,6 +28,7 @@ import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
+import { WorkloadView } from "./WorkloadView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
@@ -742,6 +743,14 @@ export default function BoardPage() {
         <BoardListView
           columns={filteredColumns}
           assigneeNames={nameById}
+          filtersActive={filtersActive}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          onClearFilters={() => changeFilters(emptyFilters())}
+        />
+      ) : activeView === "workload" ? (
+        <WorkloadView
+          cards={allFilteredCards}
+          assigneeName={(id) => nameById.get(id) ?? id}
           filtersActive={filtersActive}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
           onClearFilters={() => changeFilters(emptyFilters())}
