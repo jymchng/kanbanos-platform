@@ -14,7 +14,7 @@
  * scaffold client (which also has no generic `api` export), so they go
  * through a local rawCall() mirroring the client conventions.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getToken, listAgents, listIdentities, listMemberships } from "@/lib/api";
 import type { AgentProfile, Identity, Membership } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -25,6 +25,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
+import { VirtualList } from "@/components/ui/VirtualList";
 
 // ---------------------------------------------------------------- helpers
 
@@ -46,6 +47,9 @@ interface RegisterResult {
 }
 
 const RESOURCE_TYPES = ["tenant", "workspace", "hierarchy_node", "board"];
+
+/** Estimated height of one agent row before VirtualList measures it. */
+const AGENT_ROW_HEIGHT = 56;
 
 /** Raw REST call mirroring the scaffold client conventions (see file header). */
 async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -115,6 +119,62 @@ export default function AgentsAdminPage() {
     [profiles, selectedId],
   );
 
+  // The identity list is a single-select listbox: the selected row is also the
+  // roving tab stop, so virtualization can keep the focused row mounted.
+  const selectedIndex = Math.max(0, identities.findIndex((i) => i.id === selectedId));
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const pendingRowFocus = useRef<number | null>(null);
+  // Bumped on every keyboard move so a move that lands on the already-focused
+  // index still runs the focus effect.
+  const [focusRequest, setFocusRequest] = useState(0);
+
+  useEffect(() => {
+    const target = pendingRowFocus.current;
+    if (target === null) return;
+    const node = rowRefs.current[target];
+    if (!node) return; // VirtualList mounts the active row on the next pass
+    pendingRowFocus.current = null;
+    node.focus();
+  }, [focusRequest, identities.length]);
+
+  const selectAgent = (index: number, moveFocus = false) => {
+    if (index < 0 || index >= identities.length) return;
+    setSelectedId(identities[index].id);
+    if (moveFocus) {
+      pendingRowFocus.current = index;
+      setFocusRequest((version) => version + 1);
+    }
+  };
+
+  const onAgentListKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (identities.length === 0) return;
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        selectAgent(Math.min(selectedIndex + 1, identities.length - 1), true);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        selectAgent(Math.max(selectedIndex - 1, 0), true);
+        break;
+      case "Home":
+        event.preventDefault();
+        selectAgent(0, true);
+        break;
+      case "End":
+        event.preventDefault();
+        selectAgent(identities.length - 1, true);
+        break;
+      case "Enter":
+      case " ":
+        event.preventDefault();
+        selectAgent(selectedIndex);
+        break;
+      default:
+        break;
+    }
+  };
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -167,36 +227,62 @@ export default function AgentsAdminPage() {
           ) : identities.length === 0 ? (
             <EmptyState title="No agents" description="Register the first agent identity." />
           ) : (
-            <ul className="space-y-1">
-              {identities.map((i) => {
-                const prof = profiles.find((p) => p.id === i.id);
-                return (
-                  <li key={i.id}>
-                    <button
-                      type="button"
-                      onClick={() => setSelectedId(i.id)}
+            <div
+              role="listbox"
+              aria-label="Agent identities"
+              onKeyDown={onAgentListKeyDown}
+            >
+              <VirtualList
+                items={identities}
+                getKey={(identity) => identity.id}
+                activeIndex={identities.length > 0 ? selectedIndex : undefined}
+                estimateSize={AGENT_ROW_HEIGHT}
+                overscan={4}
+                className="max-h-[60vh]"
+                renderItem={(identity, index) => {
+                  const prof = profiles.find((p) => p.id === identity.id);
+                  const isSelected = identity.id === selectedId;
+                  return (
+                    <div
+                      ref={(node) => {
+                        rowRefs.current[index] = node;
+                      }}
+                      role="option"
+                      aria-selected={isSelected}
+                      aria-posinset={index + 1}
+                      aria-setsize={identities.length}
+                      aria-label={`${identity.display_name || identity.username} (@${identity.username || identity.id.slice(0, 8)}), ${prof?.status ?? identity.status}`}
+                      tabIndex={index === selectedIndex ? 0 : -1}
+                      onClick={() => selectAgent(index)}
+                      onFocus={() => {
+                        if (index !== selectedIndex) selectAgent(index);
+                      }}
                       className={
-                        "w-full rounded px-2 py-1.5 text-left " +
-                        (i.id === selectedId ? "bg-indigo-950/70 ring-1 ring-indigo-800" : "hover:bg-slate-900")
+                        "mx-0.5 cursor-pointer rounded px-2 py-1.5 text-left outline-none " +
+                        (isSelected
+                          ? "bg-indigo-950/70 ring-1 ring-indigo-800"
+                          : "hover:bg-slate-900 focus-visible:ring-1 focus-visible:ring-slate-600")
                       }
                     >
                       <div className="flex items-center gap-2">
-                        <span className="truncate text-sm text-slate-200">{i.display_name || i.username}</span>
-                        <Badge className="ml-auto shrink-0 normal-case">{prof?.status ?? i.status}</Badge>
+                        <span className="truncate text-sm text-slate-200">
+                          {identity.display_name || identity.username}
+                        </span>
+                        <Badge className="ml-auto shrink-0 normal-case">{prof?.status ?? identity.status}</Badge>
                       </div>
                       <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                        <span className="font-mono">@{i.username || i.id.slice(0, 8)}</span>
+                        <span className="font-mono">@{identity.username || identity.id.slice(0, 8)}</span>
                         {prof ? (
                           <span className="ml-auto truncate">
                             {prof.provider ?? "-"}/{prof.model ?? "-"}
                           </span>
                         ) : null}
                       </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                    </div>
+                  );
+                }}
+              />
+            </div>
           )}
         </Card>
 
