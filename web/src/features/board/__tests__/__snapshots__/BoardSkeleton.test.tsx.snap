@@ -1,0 +1,298 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
+<div>
+  <div
+    aria-busy="true"
+    aria-label="Loading board"
+    class="min-h-0 flex-1"
+    role="status"
+  >
+    <span
+      class="sr-only"
+    >
+      Loading board…
+    </span>
+    <div
+      class="h-full overflow-x-auto p-4"
+    >
+      <div
+        class="flex h-full min-w-max gap-4"
+      >
+        <section
+          aria-hidden="true"
+          class="flex h-full flex-col rounded border border-slate-800 bg-slate-900/40 w-[min(17rem,85vw)] shrink-0 sm:w-72"
+          data-testid="board-column-skeleton"
+        >
+          <div
+            class="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-3 py-2"
+          >
+            <div
+              aria-hidden="true"
+              class="animate-pulse rounded bg-slate-800/80 h-2 w-2 shrink-0"
+            />
+            <div
+              aria-hidden="true"
+              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-20"
+            />
+            <div
+              aria-hidden="true"
+              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-4"
+            />
+          </div>
+          <div
+            class="min-h-0 flex-1 space-y-2 overflow-hidden p-2"
+          >
+            <div
+              aria-hidden="true"
+              class="rounded border border-slate-800 bg-slate-900 p-3 shadow-sm"
+              data-testid="board-card-skeleton"
+              style="height: 104px;"
+            >
+              <div
+                class="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5"
+              >
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                />
+                <div
+                  class="flex flex-wrap items-center justify-end gap-1"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                  />
+                </div>
+              </div>
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+              />
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+              />
+              <div
+                class="mt-3 flex items-center justify-between"
+              >
+                <div
+                  class="flex -space-x-1.5"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                />
+              </div>
+            </div>
+            <div
+              aria-hidden="true"
+              class="rounded border border-slate-800 bg-slate-900 p-3 shadow-sm"
+              data-testid="board-card-skeleton"
+              style="height: 104px;"
+            >
+              <div
+                class="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5"
+              >
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                />
+                <div
+                  class="flex flex-wrap items-center justify-end gap-1"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                  />
+                </div>
+              </div>
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+              />
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+              />
+              <div
+                class="mt-3 flex items-center justify-between"
+              >
+                <div
+                  class="flex -space-x-1.5"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+        <section
+          aria-hidden="true"
+          class="flex h-full flex-col rounded border border-slate-800 bg-slate-900/40 w-[min(17rem,85vw)] shrink-0 sm:w-72"
+          data-testid="board-column-skeleton"
+        >
+          <div
+            class="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-3 py-2"
+          >
+            <div
+              aria-hidden="true"
+              class="animate-pulse rounded bg-slate-800/80 h-2 w-2 shrink-0"
+            />
+            <div
+              aria-hidden="true"
+              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-20"
+            />
+            <div
+              aria-hidden="true"
+              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-4"
+            />
+          </div>
+          <div
+            class="min-h-0 flex-1 space-y-2 overflow-hidden p-2"
+          >
+            <div
+              aria-hidden="true"
+              class="rounded border border-slate-800 bg-slate-900 p-3 shadow-sm"
+              data-testid="board-card-skeleton"
+              style="height: 104px;"
+            >
+              <div
+                class="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5"
+              >
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                />
+                <div
+                  class="flex flex-wrap items-center justify-end gap-1"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                  />
+                </div>
+              </div>
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+              />
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+              />
+              <div
+                class="mt-3 flex items-center justify-between"
+              >
+                <div
+                  class="flex -space-x-1.5"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                />
+              </div>
+            </div>
+            <div
+              aria-hidden="true"
+              class="rounded border border-slate-800 bg-slate-900 p-3 shadow-sm"
+              data-testid="board-card-skeleton"
+              style="height: 104px;"
+            >
+              <div
+                class="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5"
+              >
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                />
+                <div
+                  class="flex flex-wrap items-center justify-end gap-1"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                  />
+                </div>
+              </div>
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+              />
+              <div
+                aria-hidden="true"
+                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+              />
+              <div
+                class="mt-3 flex items-center justify-between"
+              >
+                <div
+                  class="flex -space-x-1.5"
+                >
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                  <div
+                    aria-hidden="true"
+                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                  />
+                </div>
+                <div
+                  aria-hidden="true"
+                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                />
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+`;

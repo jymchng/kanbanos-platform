@@ -58,28 +58,34 @@ func (feedPolicies) SubtreeIDs(_ context.Context, _, rootID string, _ int) ([]st
 
 func (feedPolicies) AncestorIDs(context.Context, string, string) ([]string, error) { return nil, nil }
 
-type countingFeed struct{ queries int }
+type countingFeed struct {
+	queries  int
+	lastSkip bool
+}
 
-func (f *countingFeed) BoardFeed(context.Context, string, string, pagination.PageRequest) ([]dactivity.Entry, int64, error) {
+func (f *countingFeed) BoardFeed(_ context.Context, _, _ string, _ pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
 	f.queries++
+	f.lastSkip = skipCount
 	return nil, 0, nil
 }
 
 func TestBoardActivityRequiresAccessToTheBoard(t *testing.T) {
 	for _, tc := range []struct {
-		caller, board string
-		want          int
+		caller, board, query string
+		want                 int
+		wantSkip             bool
 	}{
-		{"tenant-viewer", "board-1", http.StatusOK},
-		{"board-1-viewer", "board-1", http.StatusOK},
-		{"node-1-viewer", "board-1", http.StatusOK},
-		{"board-2-viewer", "board-1", http.StatusForbidden},
-		{"node-1-viewer", "board-2", http.StatusForbidden},
-		{"tenant-no-role", "board-1", http.StatusForbidden},
-		{"stranger", "board-1", http.StatusForbidden},
-		{"tenant-viewer", "missing", http.StatusNotFound},
+		{"tenant-viewer", "board-1", "", http.StatusOK, true},
+		{"tenant-viewer", "board-1", "?count=exact", http.StatusOK, false},
+		{"board-1-viewer", "board-1", "", http.StatusOK, true},
+		{"node-1-viewer", "board-1", "", http.StatusOK, true},
+		{"board-2-viewer", "board-1", "", http.StatusForbidden, false},
+		{"node-1-viewer", "board-2", "", http.StatusForbidden, false},
+		{"tenant-no-role", "board-1", "", http.StatusForbidden, false},
+		{"stranger", "board-1", "", http.StatusForbidden, false},
+		{"tenant-viewer", "missing", "", http.StatusNotFound, false},
 	} {
-		t.Run(tc.caller+" reads "+tc.board, func(t *testing.T) {
+		t.Run(tc.caller+" reads "+tc.board+tc.query, func(t *testing.T) {
 			feed := &countingFeed{}
 			h := NewServer(Config{AuthSecret: "test"}, ServerDeps{
 				Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -92,7 +98,7 @@ func TestBoardActivityRequiresAccessToTheBoard(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/boards/"+tc.board+"/activity", nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/boards/"+tc.board+"/activity"+tc.query, nil)
 			req.Header.Set("Authorization", "Bearer "+token)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, req)
@@ -105,6 +111,9 @@ func TestBoardActivityRequiresAccessToTheBoard(t *testing.T) {
 			}
 			if feed.queries != wantQueries {
 				t.Errorf("feed queries = %d, want %d", feed.queries, wantQueries)
+			}
+			if wantQueries > 0 && feed.lastSkip != tc.wantSkip {
+				t.Errorf("skipCount = %v, want %v", feed.lastSkip, tc.wantSkip)
 			}
 		})
 	}
