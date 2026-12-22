@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation alert history and mute controls: alert sends (failed, resolved
+  and labelled test) are recorded with channels, recipients, suppression and
+  a run link, and are paginated in the automations admin. Per-automation
+  snoozes have an expiry and a reason; muting suppresses sends while failures
+  and recoveries still update state and are recorded as suppressed history.
 - Automation failure alerts: a rule's execution policy can opt into in-app,
   email and webhook notices after a configurable number of consecutive
   failures, with a cooldown that dedupes repeats. Notices link to the failing
