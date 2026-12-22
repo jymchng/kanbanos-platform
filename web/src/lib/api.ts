@@ -2287,6 +2287,37 @@ export async function sendTestAutomationAlert(automationId: string): Promise<Aut
   return request<AutomationAlertHistory>(`/automations/${automationId}/test-alert`, { method: "POST" });
 }
 
+export interface RoutingCandidate {
+  source: string;
+  recipients: string[];
+  used: boolean;
+  reason: string;
+}
+
+export interface RoutingSimulation {
+  task: {
+    task_id?: string;
+    board_id?: string;
+    priority?: string;
+    type_key?: string;
+    assignee_ids?: string[];
+  };
+  matched_rule: number;
+  recipients: string[];
+  channels: string[];
+  fallback_chain: RoutingCandidate[];
+}
+
+export async function simulateAutomationRouting(
+  automationId: string,
+  task: { priority?: string; type_key?: string; assignee_ids?: string[]; board_id?: string },
+): Promise<RoutingSimulation> {
+  return request<RoutingSimulation>(`/automations/${automationId}/simulate-routing`, {
+    method: "POST",
+    body: task,
+  });
+}
+
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */
 export async function replayAutomationRun(
   automationId: string,

@@ -1266,6 +1266,79 @@ func (s *Service) GetRun(ctx context.Context, tenantID, automationID, runID stri
 	return run, nil
 }
 
+// SimulateRouting explains how a hypothetical task would be routed by the same
+// resolver real alerts use, including each rule's outcome and the fallback
+// chain.
+func (s *Service) SimulateRouting(
+	ctx context.Context,
+	tenantID, automationID string,
+	task dautomation.AlertTaskContext,
+) (*dautomation.RoutingSimulation, error) {
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	matchedIndex, _ := dautomation.MatchAlertRoute(def.Policy, task)
+	recipients := dautomation.ResolveAlertRecipients(def.Policy, task)
+	chain := []dautomation.RoutingCandidate{}
+
+	for i, route := range def.Policy.AlertRouting {
+		reason := "no match"
+		switch {
+		case !route.IsEnabled():
+			reason = "disabled"
+		case len(route.Recipients) == 0:
+			reason = "no recipients"
+		case i == matchedIndex:
+			reason = "first match"
+		case route.Matches(task):
+			reason = "matches but an earlier rule won"
+		}
+		chain = append(chain, dautomation.RoutingCandidate{
+			Source: fmt.Sprintf("rule %d", i+1), Recipients: route.Recipients,
+			Used: i == matchedIndex, Reason: reason,
+		})
+	}
+	appendFallback := func(source string, values []string) {
+		if len(values) == 0 {
+			return
+		}
+		used := matchedIndex < 0 && len(recipients) > 0 && equalStrings(recipients, values)
+		reason := "not reached: a rule matched"
+		if matchedIndex < 0 {
+			reason = "no rule matched"
+			if !used {
+				reason = "shadowed by a higher fallback"
+			}
+		}
+		chain = append(chain, dautomation.RoutingCandidate{Source: source, Recipients: values, Used: used, Reason: reason})
+	}
+	appendFallback("fallback recipients", def.Policy.AlertFallbackRecipients)
+	appendFallback("legacy alert recipients", def.Policy.AlertRecipients)
+	if len(recipients) == 0 && def.CreatedBy != "" {
+		recipients = []string{def.CreatedBy}
+		chain = append(chain, dautomation.RoutingCandidate{
+			Source: "rule creator", Recipients: recipients, Used: true, Reason: "no routing or fallback recipients",
+		})
+	}
+	return &dautomation.RoutingSimulation{
+		Task: task, MatchedRule: matchedIndex, Recipients: recipients,
+		Channels: def.Policy.AlertChannels, FallbackChain: chain,
+	}, nil
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 func mustJSON(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {
