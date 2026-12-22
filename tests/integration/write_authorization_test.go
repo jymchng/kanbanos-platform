@@ -28,7 +28,8 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 		workspace = "b0000000-0000-4000-8000-000000000001"
 		schema    = "c0000000-0000-4000-8000-000000000001"
 	)
-	orgNode, teamNode := "d0000000-0000-4000-8000-000000000002", "d0000000-0000-4000-8000-000000000004"
+	// The seeded tasks are below another team than teamNode.
+	orgNode, teamNode := "d0000000-0000-4000-8000-000000000002", "d0000000-0000-4000-8000-000000000005"
 	as := func(identity string) context.Context {
 		return appctx.WithIdentity(ctx, appctx.IdentityContext{ID: identity, TenantID: seedTenantID, Type: appctx.ActorHuman})
 	}
@@ -109,7 +110,8 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 	if _, err := tags.UpsertTag(as(seedHumanID), apptag.UpsertTagInput{Key: tagKey, Name: "T"}); err != nil {
 		t.Fatalf("tenant admin creates a tag: %v", err)
 	}
-	task := scalar[string](ctx, t, store, `SELECT id::text FROM tasks WHERE tenant_id=$1 AND board_id IS NOT NULL LIMIT 1`, seedTenantID)
+	task := scalar[string](ctx, t, store, `SELECT id::text FROM tasks WHERE tenant_id=$1 AND board_id IS NOT NULL
+		AND node_id='d0000000-0000-4000-8000-000000000006' LIMIT 1`, seedTenantID)
 	res, err := tagRepo.TargetResource(ctx, seedTenantID, string(dtag.TargetTask), task)
 	if err != nil || res.BoardID == nil || res.Attributes["creator_id"] == "" {
 		t.Fatalf("TargetResource(task) = %+v, %v", res, err)
