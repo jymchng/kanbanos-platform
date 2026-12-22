@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"io"
 	"io/fs"
@@ -52,6 +53,9 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 	if s.blobs == nil {
 		return nil, apperrors.Internal("attachment storage is not configured")
 	}
+	if s.attachments == nil {
+		return nil, apperrors.Internal("attachment repository is not configured")
+	}
 	t, err := s.repo.Get(ctx, tenantID, in.TaskID)
 	if err != nil {
 		return nil, err
@@ -76,6 +80,9 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 		return nil, apperrors.Validation("declared content type %q does not match the file contents (%q)", declared, detected)
 	}
 	fileName := sanitizeFileName(in.FileName)
+	if err := s.checkAttachmentLimits(ctx, tenantID, in.TaskID, int64(len(in.Data))); err != nil {
+		return nil, err
+	}
 
 	key, err := s.blobs.Put(ctx, in.Data)
 	if err != nil {
@@ -183,6 +190,52 @@ func (s *Service) DeleteAttachment(ctx context.Context, tenantID, attachmentID s
 		}
 	}
 	return nil
+}
+
+// checkAttachmentLimits enforces the configured per-task count and tenant
+// byte quota before any bytes are stored. A zero limit is disabled.
+func (s *Service) checkAttachmentLimits(ctx context.Context, tenantID, taskID string, add int64) error {
+	limits := s.attachmentLimits
+	if limits.MaxPerTask <= 0 && limits.TenantQuotaBytes <= 0 {
+		return nil
+	}
+	if s.attachments == nil {
+		return apperrors.Internal("attachment repository is not configured")
+	}
+	if limits.MaxPerTask > 0 {
+		count, err := s.attachments.TaskAttachmentCount(ctx, tenantID, taskID)
+		if err != nil {
+			return err
+		}
+		if count >= limits.MaxPerTask {
+			return apperrors.QuotaExceeded("task attachment limit reached (%d)", limits.MaxPerTask).
+				WithDetail("scope", "task").
+				WithDetail("limit", limits.MaxPerTask)
+		}
+	}
+	if limits.TenantQuotaBytes > 0 && add > 0 {
+		used, _, err := s.attachments.StorageUsage(ctx, tenantID)
+		if err != nil {
+			return err
+		}
+		if used+add > limits.TenantQuotaBytes {
+			return apperrors.QuotaExceeded("tenant attachment storage quota exceeded").
+				WithDetail("scope", "tenant").
+				WithDetail("limit_bytes", limits.TenantQuotaBytes).
+				WithDetail("used_bytes", used).
+				WithDetail("requested_bytes", add)
+		}
+	}
+	return nil
+}
+
+// isSHA256Hex reports whether value is a lowercase sha256 hex digest.
+func isSHA256Hex(value string) bool {
+	if len(value) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(value)
+	return err == nil
 }
 
 // normalizeMediaType lowercases a media type and drops parameters.

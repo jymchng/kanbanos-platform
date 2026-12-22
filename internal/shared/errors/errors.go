@@ -22,6 +22,7 @@ const (
 	CodeTenantMismatch       Code = "tenant_mismatch"
 	CodeConcurrencyConflict  Code = "concurrency_conflict"
 	CodeRateLimited          Code = "rate_limited"
+	CodeQuotaExceeded        Code = "quota_exceeded"
 	CodeInternal             Code = "internal_error"
 )
 
@@ -45,6 +46,20 @@ func (e *AppError) WithDetail(key string, value any) *AppError {
 		e.Details = map[string]any{}
 	}
 	e.Details[key] = value
+	return e
+}
+
+// WithDetails merges a set of diagnostic details into the error and returns it.
+func (e *AppError) WithDetails(details map[string]any) *AppError {
+	if len(details) == 0 {
+		return e
+	}
+	if e.Details == nil {
+		e.Details = map[string]any{}
+	}
+	for key, value := range details {
+		e.Details[key] = value
+	}
 	return e
 }
 
@@ -92,6 +107,10 @@ func ConcurrencyConflict(format string, args ...any) *AppError {
 
 func RateLimited(format string, args ...any) *AppError {
 	return New(CodeRateLimited, format, args...)
+}
+
+func QuotaExceeded(format string, args ...any) *AppError {
+	return New(CodeQuotaExceeded, format, args...)
 }
 
 func Internal(format string, args ...any) *AppError {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
@@ -32,6 +33,7 @@ type ToolDeps struct {
 	TaskTypes  *apptask.TaskTypeService
 	Agents     *appagent.Service
 	Search     *appsearch.Service
+	Messages   *appagentmsg.Service
 }
 
 // args helpers.
@@ -998,5 +1000,5 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 	)
 
-	return tools
+	return append(tools, messageTools(d)...)
 }

@@ -23,6 +23,8 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/infrastructure/storage"
+	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
@@ -34,7 +36,8 @@ const outboxBatchSize = 50
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	databaseURL := envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable")
-	pollInterval := pollIntervalFromEnv(logger)
+	pollInterval := durationFromEnv(logger, "WORKER_POLL_INTERVAL", 2*time.Second)
+	messageRetention := durationFromEnv(logger, "AGENT_MESSAGE_RETENTION", 24*time.Hour)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -65,7 +68,9 @@ func main() {
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
 	tagRepo := postgres.NewTagRepo(store)
+	agentMessageRepo := postgres.NewAgentMessageRepo(store)
 	agentEventRepo := postgres.NewAgentEventRepo(store)
+	taskRepo := postgres.NewTaskRepo(store)
 	agentEventDispatcher := appagentevents.NewDispatcher(agentEventRepo, logger, appagentevents.DispatcherOptions{})
 
 	webhookConfig := appnotification.DefaultWebhookConfig()
@@ -76,6 +81,32 @@ func main() {
 	}
 	notificationSvc := appnotification.NewService(notificationRepo, apppolicy.NewService(postgres.NewPolicyRepo(store)),
 		appnotification.WithWebhookConfig(webhookConfig))
+
+	// Attachment storage is shared with the server. The worker only needs it
+	// to garbage-collect orphaned blobs left behind by cascade-deleted tasks.
+	blobStore, err := storage.New(storage.Config{
+		Driver:   envOr("STORAGE_DRIVER", storage.DriverLocal),
+		LocalDir: envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
+		S3: storage.S3Config{
+			Endpoint:  os.Getenv("S3_ENDPOINT"),
+			Bucket:    os.Getenv("S3_BUCKET"),
+			Region:    os.Getenv("S3_REGION"),
+			AccessKey: os.Getenv("S3_ACCESS_KEY"),
+			SecretKey: os.Getenv("S3_SECRET_KEY"),
+		},
+	})
+	if err != nil {
+		logger.Error("attachment storage init failed", "error", err)
+		os.Exit(1)
+	}
+	lister, ok := blobStore.(storage.ListerDeleter)
+	if !ok {
+		logger.Error("attachment storage driver cannot list objects; garbage collection disabled")
+	}
+	gcTick, gcRun := attachmentGC(lister, taskRepo, logger)
+	if gcRun != nil {
+		go gcRun(ctx) // one pass at startup, then on every tick
+	}
 
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
@@ -91,10 +122,11 @@ func main() {
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
-	listener := store.NewListener(logger, postgres.EventsChannel)
+	listener := store.NewListener(logger, postgres.EventsChannel, postgres.AgentPushChannel)
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
 	go listener.Run(ctx)
+	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
 	(&loop{
 		batchSize:    outboxBatchSize,
@@ -103,20 +135,23 @@ func main() {
 		webhookTick:  webhookTicker.C,
 		webhooks:     func(ctx context.Context) { drainWebhooks(ctx, notificationSvc, logger) },
 		dueTick:      dueTicker.C,
+		gcTick:       gcTick,
+		gc:           gcRun,
 		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
 			runDueDateScan(scanCtx, store, notificationSvc, logger)
 			scanSpan.End()
 			metrics.IncDueScan()
+			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
 		},
 		consume: func(ctx context.Context) (int, error) {
-			consumed := 0
+			consumed, firstSeq := 0, int64(0)
 			consumeStart := time.Now()
 			err := store.ConsumeBatch(ctx, outboxBatchSize, func(events []devent.Event) error {
-				consumed = len(events)
+				consumed, firstSeq = len(events), events[0].Seq
 				batchStart := time.Now()
 				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
 					observability.Int("outbox.batch_size", int64(len(events))))
@@ -164,20 +199,112 @@ func main() {
 				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
 				logger.Error("consume batch failed", "error", err)
 			}
+			if err == nil && consumed > 0 {
+				// Only a hint: the pushers also poll.
+				if err := agentEventRepo.NotifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
+					logger.Error("waking socket pushes failed", "error", err)
+				}
+			}
 			return consumed, err
 		},
 	}).run(ctx)
 	logger.Info("worker stopping")
 }
 
-// pollIntervalFromEnv reads WORKER_POLL_INTERVAL: how often the worker checks
-// for due webhook deliveries, and for events when no notification arrives.
-func pollIntervalFromEnv(logger *slog.Logger) time.Duration {
-	raw := envOr("WORKER_POLL_INTERVAL", "2s")
+// durationFromEnv reads a positive Go duration, or returns def.
+func durationFromEnv(logger *slog.Logger, key string, def time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
 	d, err := time.ParseDuration(raw)
 	if err != nil || d <= 0 {
-		logger.Warn("invalid WORKER_POLL_INTERVAL, using the default", "value", raw, "default", "2s")
-		return 2 * time.Second
+		logger.Warn("invalid "+key+", using the default", "value", raw, "default", def.String())
+		return def
+	}
+	return d
+}
+
+// startPusher pushes agent events to Unix domain sockets (KOS-IMP-38) next to
+// the outbox loop, never inside it. The returned function waits until all
+// connections have ended, which happens once ctx is cancelled.
+func startPusher(ctx context.Context, store *postgres.Store, repo *postgres.AgentEventRepo, listener *postgres.Listener, logger *slog.Logger) (wait func()) {
+	sockets, err := agentsocket.FromEnv(os.Getenv)
+	master := os.Getenv("AUTH_SECRET")
+	switch {
+	case err != nil:
+		logger.Error("socket delivery is off: invalid configuration", "error", err)
+		return func() {}
+	case sockets == nil:
+		return func() {}
+	case master == "":
+		logger.Error("socket delivery is off: AUTH_SECRET is not set")
+		return func() {}
+	}
+	pusher := appagentevents.NewPusher(repo, apppolicy.NewService(postgres.NewPolicyRepo(store)), sockets.Dial, master,
+		func(match func(string) bool) (<-chan struct{}, func()) {
+			sub := listener.Subscribe(postgres.AgentPushChannel, match)
+			return sub.C(), sub.Close
+		}, logger, appagentevents.PusherOptions{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pusher.Run(ctx)
+	}()
+	logger.Info("socket delivery enabled")
+	return func() { <-done }
+}
+
+// pruneAgentMessages deletes agent messages past their retention, bounded per
+// run so the worker stays responsive.
+func pruneAgentMessages(ctx context.Context, repo *postgres.AgentMessageRepo, retain time.Duration, logger *slog.Logger) {
+	const batch = 1000
+	for i := 0; i < 10; i++ {
+		n, err := repo.PruneAgentMessages(ctx, retain, batch)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("agent message cleanup failed", "error", err)
+			}
+			return
+		}
+		if n < batch {
+			return
+		}
+	}
+}
+
+// attachmentGC builds the periodic orphan-blob collector. A nil function
+// means collection is disabled or the driver cannot list objects.
+func attachmentGC(store storage.ListerDeleter, refs storage.ReferenceSource, logger *slog.Logger) (<-chan time.Time, func(context.Context)) {
+	if store == nil || envOr("STORAGE_GC_ENABLED", "true") == "false" {
+		return nil, nil
+	}
+	every := envDuration(logger, "STORAGE_GC_INTERVAL", 6*time.Hour)
+	grace := envDuration(logger, "STORAGE_GC_GRACE", time.Hour)
+	ticker := time.NewTicker(every)
+	return ticker.C, func(ctx context.Context) {
+		res, err := storage.RunGC(ctx, store, refs, storage.GCConfig{Grace: grace})
+		if err != nil && ctx.Err() == nil {
+			logger.Error("attachment garbage collection failed", "error", err)
+		}
+		if res.Deleted > 0 {
+			logger.Info("attachment garbage collection removed orphaned blobs",
+				"deleted", res.Deleted, "freed_bytes", res.FreedBytes, "scanned", res.Scanned)
+		}
+	}
+}
+
+// envDuration reads a Go duration setting, falling back to def when it is
+// unset, invalid or non-positive.
+func envDuration(logger *slog.Logger, key string, def time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		logger.Warn("invalid duration setting, using the default", "key", key, "value", raw, "default", def.String())
+		return def
 	}
 	return d
 }

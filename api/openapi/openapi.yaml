@@ -454,11 +454,11 @@ paths:
         '200': {description: "Updated task with incremented version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '409':
-          description: Version mismatch.
+          description: Version mismatch. The body carries the current version, the winning actor and time, and a per-field diff of the submitted values against the stored row.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
-              example: {data: {error: {code: concurrency_conflict, message: "task was modified concurrently", details: {expected_version: 6, actual_version: 7}}}}
+              example: {data: {error: {code: concurrency_conflict, message: "task was modified concurrently (expected version 6, current version 7)", details: {expected_version: 6, current_version: 7, actor: {id: 1f0e8c2a-1111-4111-8111-111111111111, type: human}, timestamp: "2026-12-21T10:11:12Z", field_diff: {title: {submitted: "My title", current: "Their title"}, priority: {submitted: high, current: low}}, winning_event: task.updated, winning_fields: [title]}}}}
         '404': {$ref: '#/components/responses/NotFound'}
     delete: {tags: [tasks], summary: Archive task, responses: {'204': {description: "Task archived."}, '404': {$ref: '#/components/responses/NotFound'}}}
 
@@ -544,6 +544,10 @@ paths:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get: {tags: [tasks], summary: Task transition history, description: "Newest-first keyset-paginated transition history. Pass the previous response's meta.next_cursor as cursor; meta.has_more is false on the last page.", parameters: [{$ref: '#/components/parameters/cursorLimit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Chronological transition audit entries.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {seq: {type: integer, format: int64, description: "Global domain event sequence."}, transition_key: {type: string, description: "Executed transition, empty for creation."}, from_state: {type: string, nullable: true}, to_state: {type: string}, actor_id: {type: string, format: uuid}, actor_type: {type: string, enum: [human, agent, service_account, system]}, note: {type: string}, at: {type: string, format: date-time}}}}, meta: {$ref: '#/components/schemas/CursorMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
+  /api/v1/tasks/{taskId}/versions:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get: {tags: [tasks], summary: Task version timeline, description: "Newest-first offset-paginated timeline projected from the task's transactional domain events. Each entry carries the actor, the version and the fields that changed, so clients can show who changed what and re-apply an edit. Authorized like a read of the task.", parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Version timeline page.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {version: {type: integer, description: "Task version after the event; 0 when the payload has none."}, event_id: {type: string, format: uuid}, event_type: {type: string, example: task.updated}, actor_id: {type: string, format: uuid}, actor_type: {type: string, enum: [human, agent, service_account, system]}, changed_fields: {type: array, items: {type: string}}, occurred_at: {type: string, format: date-time}, payload: {type: object, additionalProperties: true}}}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+
   /api/v1/tasks/{taskId}/comments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get: {tags: [tasks], summary: List task comment threads, description: "Keyset-paginated discussion, oldest first. Pages are cut on top-level comments so every reply subtree is complete in one page; data is a flat chronological list (parent_comment_id threads it client-side). Pass the previous response's meta.next_cursor as cursor.", parameters: [{$ref: '#/components/parameters/cursorLimit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Comment page oldest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Comment'}}, meta: {$ref: '#/components/schemas/CursorMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
@@ -568,8 +572,8 @@ paths:
 
   /api/v1/tasks/{taskId}/attachments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [tasks], summary: List task attachments, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Attachment metadata records.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Attachment'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    post: {tags: [tasks], summary: Upload an attachment, description: "Accepts multipart/form-data with a `file` part (preferred) or JSON with `data_base64`. PNG/JPEG/WebP/GIF only, max 10 MiB, magic-byte validated.", requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary, description: "Image file."}}}}, application/json: {schema: {type: object, properties: {file_name: {type: string}, content_type: {type: string}, data_base64: {type: string, description: "Base64 bytes or a data URL."}, size_bytes: {type: integer, format: int64}, storage_key: {type: string, description: "Legacy metadata-only registration for externally stored bytes."}, checksum: {type: string}}}}}}, responses: {'201': {description: "Attachment stored.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [tasks], summary: List task attachments, description: "Returns every attachment on the task, oldest first. Requires the view policy action; the per-task cap bounds the list.", responses: {'200': {description: "Attachment metadata records.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Attachment'}}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [tasks], summary: Upload an attachment, description: "Accepts multipart/form-data with a `file` part (preferred) or JSON with `data_base64`. PNG/JPEG/WebP/GIF only, max 10 MiB, magic-byte validated. Tenant byte quotas and the per-task attachment cap are enforced before bytes are stored.", requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary, description: "Image file."}}}}, application/json: {schema: {type: object, properties: {file_name: {type: string}, content_type: {type: string}, data_base64: {type: string, description: "Base64 bytes or a data URL."}, size_bytes: {type: integer, format: int64}, storage_key: {type: string, description: "Legacy metadata-only registration for externally stored bytes."}, checksum: {type: string}}}}}}, responses: {'201': {description: "Attachment stored.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '413': {$ref: '#/components/responses/PayloadTooLarge'}}}
 
   /api/v1/attachments/{attachmentId}/content:
     parameters: [{name: attachmentId, in: path, required: true, schema: {type: string, format: uuid}}]
@@ -722,6 +726,42 @@ paths:
 
   /api/v1/agent/tasks:
     get: {tags: [agents], summary: Discover available work, description: Capability-matched discovery per the DiscoveryQuery shape; unassigned tasks the agent could claim by default, optionally including already-assigned work., parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Scope discovery to a workspace."}, {name: include_assigned, in: query, schema: {type: boolean}, description: "Include tasks already assigned to this agent."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Discoverable tasks.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post:
+      tags: [agents]
+      summary: File a card for outstanding work
+      description: Creates a card as the calling agent (reporter and creator come from the bearer token). Tenant comes from the token; workspace is derived from parent_id, board_id or the selected workspace, never from the body. kind classifies the follow-up. Requires create on tasks and view on the board.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, type_key, kind]
+              properties:
+                title: {type: string, description: "2-300 characters."}
+                description: {type: string}
+                type_key: {type: string, description: "Configured task type."}
+                priority: {type: string, enum: [critical, high, medium, low]}
+                board_id: {type: string, format: uuid, description: "Board the card appears on; must be visible to the caller."}
+                parent_id: {type: string, format: uuid, description: "Origin task being worked. The card becomes its child and gets a references relationship to it."}
+                tags: {type: array, items: {type: string}}
+                kind: {type: string, enum: [follow_up, blocker, cleanup, investigation]}
+                blocked_reason: {type: string, maxLength: 2000}
+      responses:
+        '201':
+          description: Card created with its filed provenance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/FiledCard'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/tasks/filed:
+    get: {tags: [agents], summary: List cards the caller filed, description: Newest first; scoped to the caller identity and tenant., parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated filed cards with their tasks.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/FiledCard'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
 
   /api/v1/agent/tasks/{taskId}/claim:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -852,7 +892,7 @@ paths:
     post:
       tags: [agents]
       summary: Create an event subscription
-      description: The subscription belongs to the token identity and starts at the tenant's latest event sequence. expires_at defaults to 7 days and is capped at 30 days. Event types accept exact names, "prefix.*" wildcards and the aliases board.activity, task.reviewed and task.commented.
+      description: The subscription belongs to the token identity and starts at the tenant's latest event sequence. expires_at defaults to 7 days and is capped at 30 days. Event types accept exact names, "prefix.*" wildcards and the aliases board.activity, task.reviewed and task.commented. With delivery the worker also pushes events to a Unix domain socket on its own host; the response then carries delivery.secret, which is not shown again.
       requestBody:
         required: true
         content:
@@ -877,7 +917,7 @@ paths:
     patch:
       tags: [agents]
       summary: Update a subscription
-      description: Only present fields are applied. Empty board_id/task_id clear the filter; clear_expires_at removes the expiry; cursor rewinds or advances the replay position.
+      description: Only present fields are applied. Empty board_id/task_id clear the filter; clear_expires_at removes the expiry; cursor rewinds or advances the replay position. delivery sets or replaces the socket target and returns a new delivery.secret once; null stops pushing.
       requestBody:
         content:
           application/json:
@@ -940,6 +980,177 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
+  # ------------------------------------------------------- agent messaging --
+  /api/v1/agent/endpoints:
+    put:
+      tags: [agents]
+      summary: Publish or renew an endpoint
+      description: "Creates the caller's endpoint identified by kind, host_id and session_label, or replaces it and renews its lease. Repeat the call before the lease ends as the heartbeat. Requires the comment permission. The server never opens a published address."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentEndpointInput'}
+      responses:
+        '200': {description: "The live endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentEndpoint'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: "The identity already has the maximum of 32 live endpoints.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    get:
+      tags: [agents]
+      summary: Look up live endpoints
+      description: Endpoints of the caller's tenant whose lease has not expired.
+      parameters:
+        - {name: identity_id, in: query, schema: {type: string, format: uuid}}
+        - {name: username, in: query, schema: {type: string}}
+        - {name: host_id, in: query, schema: {type: string}}
+        - {name: capability, in: query, schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string, enum: [uds, relay]}}
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/offset'}
+      responses:
+        '200': {description: "Paginated endpoints.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentEndpoint'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/endpoints/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    delete:
+      tags: [agents]
+      summary: Withdraw one of the caller's endpoints
+      responses:
+        '204': {description: "Endpoint removed."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/topics:
+    get:
+      tags: [agents]
+      summary: List the caller's topic subscriptions
+      responses:
+        '200': {description: "Topics.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentTopic'}}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/topics/{topic}:
+    parameters: [{name: topic, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'}}]
+    put:
+      tags: [agents]
+      summary: Subscribe the caller to a topic
+      description: Idempotent. Any identity that can view the tenant can subscribe to any topic.
+      responses:
+        '200': {description: "The subscription.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentTopic'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: "The identity already has the maximum of 100 topics.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      tags: [agents]
+      summary: Unsubscribe the caller from a topic
+      responses:
+        '204': {description: "Not subscribed any more."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/messages:
+    post:
+      tags: [agents]
+      summary: Send a message
+      description: "Sends to one identity, one live endpoint or the subscribers of a topic, inside the tenant. The sender is always the caller. Requires the comment permission, and view on task_id when set."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentMessageInput'}
+      responses:
+        '201': {description: "Message stored for its recipients.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentMessageReceipt'}}}}}}
+        '200': {description: "The idempotency key matched an earlier, identical message; nothing was sent.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentMessageReceipt'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: "The idempotency key was used for a different message.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {description: "The sender's rate limit is used up or the recipient's mailbox is full; details.limit is sender_rate or mailbox.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    get:
+      tags: [agents]
+      summary: Read the caller's messages
+      description: "Unacknowledged, unexpired messages in seq order. Without a cursor every such message is returned again, until it is acknowledged."
+      parameters:
+        - {name: cursor, in: query, schema: {type: integer, format: int64, minimum: 0, default: 0}, description: "Skip messages up to this seq."}
+        - {name: limit, in: query, schema: {type: integer, default: 50, maximum: 100}}
+        - {name: wait_seconds, in: query, schema: {type: integer, minimum: 0, maximum: 30, default: 0}, description: "Wait this long for a message when there is none."}
+        - {name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "One of the caller's endpoints: leaves out messages addressed to the caller's other endpoints."}
+      responses:
+        '200': {description: "Messages; empty when the wait ended without one.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentMessagePage'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/messages/stream:
+    get:
+      tags: [agents]
+      summary: Stream the caller's messages (Server-Sent Events)
+      description: "Sends every unacknowledged message, then new ones. Each has id (seq), event message and data (AgentMessage JSON). Keep-alive comments every 15s. Last-Event-ID is ignored, so unacknowledged messages are sent again after a reconnect; pass cursor to skip. An event named error ends the stream when the token or the permission is no longer valid."
+      parameters:
+        - {name: cursor, in: query, schema: {type: integer, format: int64, minimum: 0, default: 0}}
+        - {name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "One of the caller's endpoints: leaves out messages addressed to the caller's other endpoints."}
+      responses:
+        '200': {description: "SSE stream.", content: {text/event-stream: {schema: {type: string}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/messages/{id}/ack:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      tags: [agents]
+      summary: Acknowledge a received message
+      description: The message is not delivered to the caller again. Idempotent. Messages of other identities are not found.
+      responses:
+        '200': {description: "Acknowledged.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {message_id: {type: string, format: uuid}, acked_at: {type: string, format: date-time}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/tickets:
+    post:
+      tags: [agents]
+      summary: Request a direct-connection ticket
+      description: "Returns a signed proof of the caller's identity for one live endpoint, valid for 60 seconds. It is not a login token. Requires the comment permission."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [endpoint_id], properties: {endpoint_id: {type: string, format: uuid}}}
+      responses:
+        '201': {description: "The ticket.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentTicket'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/tickets/verify:
+    post:
+      tags: [agents]
+      summary: Verify a ticket presented to one of the caller's endpoints
+      description: Only the owner of the target endpoint can verify a ticket. Every reason for refusal gives the same 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [endpoint_id, ticket], properties: {endpoint_id: {type: string, format: uuid, description: "The caller's endpoint the ticket was presented to."}, ticket: {type: string}}}
+      responses:
+        '200': {description: "Who presented the ticket.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentTicketVerification'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
   # ------------------------------------------------------------- automations --
   /api/v1/automations:
     get: {tags: [automations], summary: List automations, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated automation definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -983,25 +1194,25 @@ paths:
 
   # ------------------------------------------------------------- webhooks --
   /api/v1/webhooks:
-    get: {tags: [webhooks], summary: List webhook endpoints, responses: {'200': {description: "The tenant's endpoints (secrets omitted).", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
-    post: {tags: [webhooks], summary: Create a webhook endpoint, description: "The HMAC signing secret is generated server-side and returned exactly once in this response.", requestBody: {content: {application/json: {schema: {type: object, required: [url], properties: {url: {type: string, format: uri, description: "http(s) receiver URL."}, events: {type: array, items: {type: string}, description: "Subscribed event types; empty means all."}}}}}}, responses: {'201': {description: "Endpoint created; the secret is shown once.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {endpoint: {$ref: '#/components/schemas/WebhookEndpoint'}, secret: {type: string, description: "HMAC-SHA256 signing secret; store it, it is not retrievable later."}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+    get: {tags: [webhooks], summary: List webhook endpoints, responses: {'200': {description: "The tenant's endpoints (secrets omitted).", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+    post: {tags: [webhooks], summary: Create a webhook endpoint, description: "The HMAC signing secret is generated server-side and returned exactly once in this response.", requestBody: {content: {application/json: {schema: {type: object, required: [url], properties: {url: {type: string, format: uri, description: "http(s) receiver URL without credentials. Deliveries only reach public addresses unless WEBHOOK_ALLOWED_CIDRS opts a range in."}, events: {type: array, items: {type: string}, description: "Subscribed event types; empty means all."}}}}}}, responses: {'201': {description: "Endpoint created; the secret is shown once.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {endpoint: {$ref: '#/components/schemas/WebhookEndpoint'}, secret: {type: string, description: "HMAC-SHA256 signing secret; store it, it is not retrievable later."}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}}}
 
   /api/v1/webhooks/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
-    get: {tags: [webhooks], summary: Get a webhook endpoint, responses: {'200': {description: "The endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    patch: {tags: [webhooks], summary: Update or enable/disable a webhook endpoint, requestBody: {content: {application/json: {schema: {type: object, properties: {url: {type: string, format: uri}, events: {type: array, items: {type: string}}, active: {type: boolean, description: "false disables delivery for the endpoint."}}}}}}, responses: {'200': {description: "Updated endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
-    delete: {tags: [webhooks], summary: Delete a webhook endpoint, responses: {'200': {description: "Endpoint deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [webhooks], summary: Get a webhook endpoint, responses: {'200': {description: "The endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    patch: {tags: [webhooks], summary: Update or enable/disable a webhook endpoint, requestBody: {content: {application/json: {schema: {type: object, properties: {url: {type: string, format: uri}, events: {type: array, items: {type: string}}, active: {type: boolean, description: "false disables delivery for the endpoint."}}}}}}, responses: {'200': {description: "Updated endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    delete: {tags: [webhooks], summary: Delete a webhook endpoint, responses: {'200': {description: "Endpoint deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/webhooks/{id}/test:
     parameters: [{$ref: '#/components/parameters/id'}]
-    post: {tags: [webhooks], summary: Queue a test delivery, description: "Enqueues a signed webhook.test delivery; the worker sends it and records the result.", responses: {'201': {description: "Queued delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [webhooks], summary: Queue a test delivery, description: "Enqueues a signed webhook.test delivery; the worker sends it and records the result.", responses: {'201': {description: "Queued delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/webhooks/deliveries:
-    get: {tags: [webhooks], summary: List webhook delivery records, parameters: [{name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "Filter by endpoint."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated delivery records, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookDelivery'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    get: {tags: [webhooks], summary: List webhook delivery records, parameters: [{name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "Filter by endpoint."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated delivery records, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookDelivery'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
 
   /api/v1/webhooks/deliveries/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
-    get: {tags: [webhooks], summary: Get one delivery record, responses: {'200': {description: "The delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [webhooks], summary: Get one delivery record, responses: {'200': {description: "The delivery record.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/WebhookDelivery'}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/inbox/groups:
     get: {tags: [notifications], summary: "Group the caller's inbox by task/thread", description: "Aggregates notifications by resource with total and unread counts, newest group first.", responses: {'200': {description: "Groups for the authenticated identity.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/InboxGroup'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
@@ -1090,6 +1301,7 @@ components:
     Forbidden: {description: "Authenticated but policy denies the action.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: forbidden, message: "membership does not grant this action"}}}}}}
     NotFound: {description: "Resource does not exist in the caller tenant.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: not_found, message: "resource not found"}}}}}}
     Conflict: {description: "Uniqueness or state conflict.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: conflict, message: "duplicate key"}}}}}}
+    PayloadTooLarge: {description: "The upload exceeds a configured attachment limit (per-file size, per-task count or tenant byte quota).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: quota_exceeded, message: "tenant attachment storage quota exceeded", details: {scope: tenant, limit_bytes: 1073741824, used_bytes: 1073741000, requested_bytes: 48213}}}}}}}
 
   schemas:
     Error:
@@ -1103,7 +1315,7 @@ components:
               type: object
               required: [code, message]
               properties:
-                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict], description: "Stable machine-readable error code."}
+                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, internal_error], description: "Stable machine-readable error code."}
                 message: {type: string, description: "Human-readable summary safe to surface in UIs."}
                 details: {type: object, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
 
@@ -1308,17 +1520,29 @@ components:
       type: object
       description: Identity-scoped filter over the domain event outbox with a replay cursor.
       required: [id, tenant_id, identity_id, status, cursor]
-      properties: {id: {type: string, format: uuid, description: "Subscription identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, identity_id: {type: string, format: uuid, description: "Identity that owns the subscription (the token identity)."}, name: {type: string, description: "Display label."}, event_types: {type: array, items: {type: string}, description: "Event-type filters; empty means all. Supports exact names, prefix.* wildcards and aliases board.activity, task.reviewed, task.commented."}, board_id: {type: string, format: uuid, nullable: true, description: "Only deliver events on this board."}, task_id: {type: string, format: uuid, nullable: true, description: "Only deliver events for this task."}, cursor: {type: integer, format: int64, description: "Last acknowledged event sequence."}, status: {type: string, enum: [active, paused], description: "Paused subscriptions keep their deliveries but receive no new ones."}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time, nullable: true, description: "When the subscription is dropped by the worker."}, pending_deliveries: {type: integer, description: "Unacknowledged deliveries."}, lag_events: {type: integer, description: "Newest delivery sequence minus cursor."}}
+      properties: {id: {type: string, format: uuid, description: "Subscription identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, identity_id: {type: string, format: uuid, description: "Identity that owns the subscription (the token identity)."}, name: {type: string, description: "Display label."}, event_types: {type: array, items: {type: string}, description: "Event-type filters; empty means all. Supports exact names, prefix.* wildcards and aliases board.activity, task.reviewed, task.commented."}, board_id: {type: string, format: uuid, nullable: true, description: "Only deliver events on this board."}, task_id: {type: string, format: uuid, nullable: true, description: "Only deliver events for this task."}, cursor: {type: integer, format: int64, description: "Last acknowledged event sequence."}, status: {type: string, enum: [active, paused], description: "Paused subscriptions keep their deliveries but receive no new ones."}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time, nullable: true, description: "When the subscription is dropped by the worker."}, pending_deliveries: {type: integer, description: "Unacknowledged deliveries."}, lag_events: {type: integer, description: "Newest delivery sequence minus cursor."}, delivery: {$ref: '#/components/schemas/AgentEventDeliveryTarget'}}
 
     AgentEventSubscriptionInput:
       type: object
       description: Subscription registration. Only the caller's identity is accepted; identity is taken from the token.
-      properties: {name: {type: string, maxLength: 200}, event_types: {type: array, maxItems: 50, items: {type: string}, example: [task.created, task.transitioned, board.activity]}, board_id: {type: string, format: uuid}, task_id: {type: string, format: uuid}, status: {type: string, enum: [active, paused], default: active}, expires_at: {type: string, format: date-time, description: "Defaults to now+7d; at most now+30d."}}
+      properties: {name: {type: string, maxLength: 200}, event_types: {type: array, maxItems: 50, items: {type: string}, example: [task.created, task.transitioned, board.activity]}, board_id: {type: string, format: uuid}, task_id: {type: string, format: uuid}, status: {type: string, enum: [active, paused], default: active}, expires_at: {type: string, format: date-time, description: "Defaults to now+7d; at most now+30d."}, delivery: {$ref: '#/components/schemas/AgentEventDeliveryInput'}}
+
+    AgentEventDeliveryInput:
+      type: object
+      description: Push target. Refused with 400 when the server has no AGENT_EVENT_SOCKET_DIRS, or when the path does not name a socket below one of them that is owned by an allowed user.
+      required: [type, path]
+      properties: {type: {type: string, enum: [uds]}, path: {type: string, maxLength: 107, example: /run/kanbanos-agents/atlas.sock, description: "Absolute path without '..' of a socket the agent is already listening on."}}
+
+    AgentEventDeliveryTarget:
+      type: object
+      description: Push target and the state of its connection. Absent when the subscription is only polled or streamed.
+      required: [type, path, state]
+      properties: {type: {type: string, enum: [uds]}, path: {type: string}, state: {type: string, enum: [pending, connected, retrying, stopped], description: "pending: waiting for the worker; connected: handshake done; retrying: the last connection failed or was lost; stopped: paused, expired or owner not active."}, connected_at: {type: string, format: date-time, description: "Last completed handshake."}, last_error: {type: string, description: "Why the last connection failed or ended."}, secret: {type: string, description: "Handshake secret. Only in the response that set the target."}}
 
     AgentEventSubscriptionPatch:
       type: object
       description: Partial update; absent fields are untouched.
-      properties: {name: {type: string}, event_types: {type: array, maxItems: 50, items: {type: string}}, board_id: {type: string, description: "UUID to set, empty string to clear."}, task_id: {type: string, description: "UUID to set, empty string to clear."}, status: {type: string, enum: [active, paused]}, expires_at: {type: string, format: date-time}, clear_expires_at: {type: boolean}, cursor: {type: integer, format: int64, minimum: 0}}
+      properties: {name: {type: string}, event_types: {type: array, maxItems: 50, items: {type: string}}, board_id: {type: string, description: "UUID to set, empty string to clear."}, task_id: {type: string, description: "UUID to set, empty string to clear."}, status: {type: string, enum: [active, paused]}, expires_at: {type: string, format: date-time}, clear_expires_at: {type: boolean}, cursor: {type: integer, format: int64, minimum: 0}, delivery: {nullable: true, allOf: [{$ref: '#/components/schemas/AgentEventDeliveryInput'}], description: "Object to set or replace the target (new secret), null to stop pushing."}}
 
     AgentEventDelivery:
       type: object
@@ -1331,6 +1555,59 @@ components:
       description: Replay page of deliveries with the cursor to continue from.
       properties: {subscription_id: {type: string, format: uuid}, events: {type: array, items: {$ref: '#/components/schemas/AgentEventDelivery'}}, next_cursor: {type: integer, format: int64, description: "Pass as cursor to continue; equals the last delivery sequence."}, has_more: {type: boolean, description: "More deliveries exist beyond this page."}}
 
+    AgentEndpointInput:
+      type: object
+      required: [kind, host_id]
+      properties:
+        kind: {type: string, enum: [uds, relay], description: "uds is a Unix domain socket on the host; relay is reachable only through KanbanOS."}
+        address: {type: string, maxLength: 107, description: "For uds the absolute, normalized socket path, at most 107 bytes. Empty for relay."}
+        host_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: "Stable id of the machine. Endpoints with the same host_id can connect directly."}
+        session_label: {type: string, maxLength: 128, description: "Tells several sessions of one identity on one host apart."}
+        capabilities: {type: array, maxItems: 32, items: {type: string, maxLength: 128}}
+        lease_seconds: {type: integer, minimum: 10, maximum: 600, default: 60}
+
+    AgentEndpoint:
+      type: object
+      description: A published address. It is untrusted data written by its owner.
+      properties: {id: {type: string, format: uuid}, tenant_id: {type: string, format: uuid}, identity_id: {type: string, format: uuid}, identity_type: {type: string}, username: {type: string}, display_name: {type: string}, kind: {type: string, enum: [uds, relay]}, address: {type: string}, host_id: {type: string}, session_label: {type: string}, capabilities: {type: array, items: {type: string}}, created_at: {type: string, format: date-time}, renewed_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}}
+
+    AgentTopic:
+      type: object
+      properties: {topic: {type: string}, created_at: {type: string, format: date-time}}
+
+    AgentMessageInput:
+      type: object
+      required: [to, kind, body]
+      properties:
+        to: {type: object, description: "Exactly one of the fields.", minProperties: 1, maxProperties: 1, properties: {identity_id: {type: string, format: uuid}, endpoint_id: {type: string, format: uuid}, topic: {type: string}}}
+        kind: {type: string, enum: [request, reply, event]}
+        body: {description: "Any JSON value, at most 64 KiB without insignificant whitespace."}
+        reply_to: {type: string, format: uuid, description: "Id of the message this answers. Required for a reply."}
+        correlation_id: {type: string, maxLength: 128}
+        task_id: {type: string, format: uuid, description: "Related task; the sender must be able to view it."}
+        ttl_seconds: {type: integer, minimum: 1, maximum: 604800, default: 86400}
+        idempotency_key: {type: string, maxLength: 128, description: "Resending the same message with the same key does not send it twice."}
+
+    AgentMessageReceipt:
+      type: object
+      properties: {id: {type: string, format: uuid}, created_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}, recipients: {type: integer}, skipped: {type: integer, description: "Topic subscribers left out because their mailbox was full."}, duplicate: {type: boolean}}
+
+    AgentMessage:
+      type: object
+      properties: {id: {type: string, format: uuid}, seq: {type: integer, format: int64, description: "Position in the recipient's mailbox; the cursor."}, kind: {type: string, enum: [request, reply, event]}, sender: {type: object, properties: {identity_id: {type: string, format: uuid}, username: {type: string}, display_name: {type: string}, type: {type: string}}}, endpoint_id: {type: string, format: uuid, description: "Set when the message was sent to one endpoint."}, topic: {type: string}, reply_to: {type: string, format: uuid}, correlation_id: {type: string}, task_id: {type: string, format: uuid}, idempotency_key: {type: string, description: "The sender's key."}, body: {description: "Any JSON value."}, created_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}}
+
+    AgentMessagePage:
+      type: object
+      properties: {messages: {type: array, items: {$ref: '#/components/schemas/AgentMessage'}}, next_cursor: {type: integer, format: int64}, has_more: {type: boolean}}
+
+    AgentTicket:
+      type: object
+      properties: {ticket: {type: string}, endpoint_id: {type: string, format: uuid}, expires_at: {type: string, format: date-time}}
+
+    AgentTicketVerification:
+      type: object
+      properties: {ticket_id: {type: string, format: uuid, description: "Unique per ticket; remember it until expires_at to refuse a second use."}, endpoint_id: {type: string, format: uuid}, sender: {type: object, properties: {identity_id: {type: string, format: uuid}, username: {type: string}, display_name: {type: string}, type: {type: string}}}, issued_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}}
+
     ActivityEntry:
       type: object
       description: One merged item in a board activity stream.
@@ -1342,6 +1619,12 @@ components:
       description: Attachment metadata for content-addressed stored bytes; the checksum doubles as an ETag.
       required: [id, tenant_id, task_id, file_name, content_type, size_bytes, checksum]
       properties: {id: {type: string, format: uuid, description: "Attachment identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Task the attachment belongs to."}, file_name: {type: string, description: "Sanitized original file name."}, content_type: {type: string, enum: [image/png, image/jpeg, image/webp, image/gif], description: "MIME type derived from magic bytes."}, size_bytes: {type: integer, format: int64, description: "Object size in bytes (max 10 MiB)."}, checksum: {type: string, description: "Lowercase sha256 hex digest of the bytes."}, uploaded_by: {type: string, format: uuid, nullable: true, description: "Uploading identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    FiledCard:
+      type: object
+      description: Provenance of a card an agent filed, together with the created task.
+      required: [id, tenant_id, agent_id, task_id, kind, created_at]
+      properties: {id: {type: string, format: uuid, description: "Filed-card record id."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, agent_id: {type: string, format: uuid, description: "Agent identity that filed the card."}, task_id: {type: string, format: uuid, description: "Created task."}, origin_task_id: {type: string, format: uuid, nullable: true, description: "Task the card was filed from."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the card was filed on."}, kind: {type: string, enum: [follow_up, blocker, cleanup, investigation], description: "Why the card was filed."}, blocked_reason: {type: string, description: "What is blocking the agent, when kind is blocker."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, task: {$ref: '#/components/schemas/Task'}}
 
     AgentProfile:
       type: object

@@ -15,6 +15,8 @@ import {
   TaskReview,
   transitionTask,
   updateTask,
+  versionConflictDetails,
+  VersionConflictDetails,
 } from "@/lib/api";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { Drawer } from "@/components/ui/Drawer";
@@ -30,6 +32,7 @@ import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from 
 import { TaskThread } from "./TaskThread";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
+import { VersionConflictDialog } from "./VersionConflictDialog";
 import {
   asRecordList,
   flattenCommentPages,
@@ -66,6 +69,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const screenshotUploads = useScreenshotUploads(taskId);
   const [reopenOpen, setReopenOpen] = useState(false);
+  const [conflict, setConflict] = useState<VersionConflictDetails | null>(null);
+  const [conflictOpen, setConflictOpen] = useState(false);
 
   const taskQuery = useQuery({
     queryKey: ["task", taskId],
@@ -204,20 +209,67 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       setDescriptionDraft(null);
       toast({ variant: "success", title: "Task updated" });
     },
-    onError: async (error: unknown) => {
+    onError: (error: unknown) => {
       if (error instanceof ApiError && error.code === "concurrency_conflict") {
-        // Save stays disabled until the current version is loaded.
-        await queryClient.invalidateQueries({ queryKey: ["task", taskId] });
-        toast({
-          variant: "error",
-          title: "This card changed while you were editing",
-          description: "The latest version is loaded and your draft is kept. Check it, then save again.",
-        });
+        // Show the structured diff instead of silently reloading: the user
+        // chooses whether to reload or re-apply on top of the new version.
+        setConflict(versionConflictDetails(error));
+        setConflictOpen(true);
         return;
       }
       toast({ variant: "error", title: "Could not save task", description: errorText(error, "Save failed") });
     },
   });
+
+  // Re-apply the pending draft on top of the version the server holds now.
+  // It re-reads the task first so the write carries the fresh version.
+  const reapplyMutation = useMutation({
+    mutationFn: async () => {
+      if (!taskId) throw new Error("Task is not loaded");
+      const draft: { title?: string; description?: string } = {};
+      if (titleDraft !== null) draft.title = titleDraft;
+      if (descriptionDraft !== null) draft.description = descriptionDraft;
+      const latest = await getTask(taskId);
+      return updateTask(latest.id, draft, latest.version);
+    },
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      invalidateTaskCore();
+      invalidateBoard();
+      setTitleDraft(null);
+      setDescriptionDraft(null);
+      setConflictOpen(false);
+      setConflict(null);
+      toast({ variant: "success", title: "Edit re-applied on the latest version" });
+    },
+    onError: (error: unknown) => {
+      const latestConflict = versionConflictDetails(error);
+      if (latestConflict) {
+        // The card moved again while re-applying: keep the dialog with the
+        // newer diff rather than dropping the draft.
+        setConflict(latestConflict);
+        return;
+      }
+      toast({ variant: "error", title: "Could not re-apply the edit", description: errorText(error, "Save failed") });
+    },
+  });
+
+  const reloadLatest = useCallback(async () => {
+    if (!taskId) return;
+    try {
+      const latest = await getTask(taskId);
+      queryClient.setQueryData(["task", taskId], latest);
+      setConflictOpen(false);
+      setConflict(null);
+      toast({
+        variant: "success",
+        title: "Latest version loaded",
+        description: "Your draft is kept. Check it, then save again.",
+      });
+    } catch (error) {
+      toast({ variant: "error", title: "Could not reload the card", description: errorText(error, "Reload failed") });
+    }
+  }, [queryClient, taskId, toast]);
 
   const transitionMutation = useMutation({
     mutationFn: (key: string) => {
@@ -631,6 +683,23 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   }
                 }}
                 onConfirm={(note) => reopenMutation.mutate(note)}
+              />
+
+              <VersionConflictDialog
+                open={conflictOpen}
+                details={conflict}
+                cardLabel={`#${task.number} ${task.title}`}
+                pending={reapplyMutation.isPending}
+                error={
+                  reapplyMutation.error && !versionConflictDetails(reapplyMutation.error)
+                    ? "Could not re-apply the edit"
+                    : null
+                }
+                onReload={() => void reloadLatest()}
+                onReapply={() => reapplyMutation.mutate()}
+                onClose={() => {
+                  if (!reapplyMutation.isPending) setConflictOpen(false);
+                }}
               />
             </div>
           ) : null}

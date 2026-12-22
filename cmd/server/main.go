@@ -10,12 +10,14 @@ import (
 	nethttp "net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
+	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -32,22 +34,27 @@ import (
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
+	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
+	"github.com/kanbanos/platform/internal/transport/pprof"
 	"github.com/kanbanos/platform/internal/transport/websocket"
 )
 
 // config carries runtime configuration (environment variables, PRD 4.1).
 type config struct {
-	HTTPAddr    string
-	DatabaseURL string
-	AuthSecret  string
-	MCPEnabled  bool
-	MCPAddr     string
-	MetricsAddr string
-	LogLevel    string
-	StorageDir  string
+	HTTPAddr                   string
+	DatabaseURL                string
+	AuthSecret                 string
+	MCPEnabled                 bool
+	MCPAddr                    string
+	MetricsAddr                string
+	PProfAddr                  string
+	LogLevel                   string
+	Storage                    storage.Config
+	AttachmentTenantQuotaBytes int64
+	MaxAttachmentsPerTask      int
 }
 
 func loadConfig() config {
@@ -58,8 +65,21 @@ func loadConfig() config {
 		MCPEnabled:  envOr("MCP_HTTP_ENABLED", "false") == "true",
 		MCPAddr:     envOr("MCP_HTTP_ADDR", ":8081"),
 		MetricsAddr: envOr("METRICS_ADDR", ":9090"),
+		PProfAddr:   envOr("PPROF_ADDR", "off"),
 		LogLevel:    envOr("LOG_LEVEL", "info"),
-		StorageDir:  envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
+		Storage: storage.Config{
+			Driver:   envOr("STORAGE_DRIVER", storage.DriverLocal),
+			LocalDir: envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
+			S3: storage.S3Config{
+				Endpoint:  os.Getenv("S3_ENDPOINT"),
+				Bucket:    os.Getenv("S3_BUCKET"),
+				Region:    os.Getenv("S3_REGION"),
+				AccessKey: os.Getenv("S3_ACCESS_KEY"),
+				SecretKey: os.Getenv("S3_SECRET_KEY"),
+			},
+		},
+		AttachmentTenantQuotaBytes: envInt64("STORAGE_TENANT_QUOTA_BYTES", 0),
+		MaxAttachmentsPerTask:      envInt("STORAGE_MAX_ATTACHMENTS_PER_TASK", 50),
 	}
 	if cfg.AuthSecret == "" {
 		fmt.Fprintln(os.Stderr, "AUTH_SECRET must be set (see .env.example)")
@@ -70,7 +90,7 @@ func loadConfig() config {
 
 // listenChannels are the PostgreSQL channels this process waits on. They all
 // share the one listener connection created in main.
-var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel}
+var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
 
 func main() {
 	cfg := loadConfig()
@@ -128,7 +148,7 @@ func main() {
 	// Cross-cutting adapters.
 	auditService := appaudit.NewService(auditRepo)
 	events := postgres.NewOutboxPublisher(store)
-	blobStore, err := storage.NewLocal(cfg.StorageDir)
+	blobStore, err := storage.New(cfg.Storage)
 	if err != nil {
 		logger.Error("attachment storage init failed", "error", err)
 		os.Exit(1)
@@ -142,12 +162,28 @@ func main() {
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
-	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithBlobStore(blobStore), apptask.WithAttachmentStore(taskRepo))
+	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc,
+		apptask.WithBlobStore(blobStore), apptask.WithAttachmentStore(taskRepo),
+		apptask.WithAttachmentLimits(apptask.AttachmentLimits{
+			TenantQuotaBytes: cfg.AttachmentTenantQuotaBytes,
+			MaxPerTask:       cfg.MaxAttachmentsPerTask,
+		}),
+		apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
-	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
+	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
+		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
 	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
+	listener := store.NewListener(logger, listenChannels...)
+	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, cfg.AuthSecret, appagentmsg.Options{
+		Limits: appagentmsg.LimitsFromEnv(), Wakeups: listener.AgentMessageWakeups, Stopping: ctx.Done(),
+	})
+	if sockets, err := agentsocket.FromEnv(os.Getenv); err != nil {
+		logger.Error("socket delivery is off: invalid configuration", "error", err)
+	} else if sockets != nil {
+		agentEventSvc.EnableSocketDelivery(appagentevents.SocketDelivery{Check: sockets.Check, MasterSecret: cfg.AuthSecret})
+	}
 	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc)
@@ -166,7 +202,6 @@ func main() {
 	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
 	automationSvc = appautomation.NewService(automationRepo, executor)
 
-	listener := store.NewListener(logger, listenChannels...)
 	go listener.Run(ctx)
 
 	// WebSocket hub: tails the event log and the notifications table.
@@ -178,7 +213,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, Activity: activitySvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})
@@ -193,7 +228,7 @@ func main() {
 		Tools: mcpserver.BuildTools(mcpserver.ToolDeps{
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
-			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
 		}),
 		Resources: mcpserver.StaticResources(),
 		Prompts:   mcpserver.BuildPrompts(),
@@ -203,7 +238,7 @@ func main() {
 		ToolsDeps: mcpserver.ToolDeps{
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
-			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
 		},
 	})
 
@@ -219,6 +254,23 @@ func main() {
 			logger.Info("mcp http listening", "addr", cfg.MCPAddr)
 			if err := nethttp.ListenAndServe(cfg.MCPAddr, mcpHandler); err != nil {
 				logger.Error("mcp http server failed", "error", err)
+			}
+		}()
+	}
+
+	// Profiling on a separate debug listener, never the public API port.
+	// Off by default; every request is authenticated and tenant-admin only.
+	var pprofServer *nethttp.Server
+	if cfg.PProfAddr != "" && cfg.PProfAddr != "off" {
+		pprofServer = &nethttp.Server{Addr: cfg.PProfAddr, Handler: pprof.Handler(pprof.Config{
+			AuthSecret:  cfg.AuthSecret,
+			Enforcer:    policySvc,
+			Credentials: identitySvc,
+		})}
+		go func() {
+			logger.Info("pprof debug listening (tenant-admin only)", "addr", cfg.PProfAddr)
+			if err := pprofServer.ListenAndServe(); err != nil && err != nethttp.ErrServerClosed {
+				logger.Error("pprof debug server failed", "error", err)
 			}
 		}()
 	}
@@ -241,6 +293,9 @@ func main() {
 		logger.Warn("websocket connections did not close in time", "error", err)
 	}
 	_ = httpServer.Shutdown(shutdownCtx)
+	if pprofServer != nil {
+		_ = pprofServer.Shutdown(shutdownCtx)
+	}
 }
 
 func envOr(key, def string) string {
@@ -248,6 +303,32 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envInt64 reads a non-negative integer setting, falling back to def when it
+// is unset or invalid.
+func envInt64(key string, def int64) int64 {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
+}
+
+func envInt(key string, def int) int {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
 }
 
 func newLogger(level string) *slog.Logger {

@@ -342,6 +342,9 @@ Agent API (identity from token; agents call these themselves):
 ```
 GET  /agent/me
 GET  /agent/tasks?workspace_id=&include_assigned=
+POST /agent/tasks   {title, description, type_key, priority, board_id,
+                     parent_id, tags, kind, blocked_reason}
+GET  /agent/tasks/filed?limit=&offset=
 POST /agent/tasks/{id}/claim    {expected_version}   -> {task, execution}
 POST /agent/tasks/{id}/release  {expected_version}
 POST /agent/tasks/{id}/complete {note}
@@ -354,7 +357,7 @@ POST /agent/executions/{id}/complete {output_refs, token_usage, cost_info}
 POST /agent/executions/{id}/fail    {error}
 POST /agent/presence {status, active_task_count, task_ids, metadata}
 GET  /agent/presence?active_within_seconds=&status=
-POST /agent/subscriptions {name, event_types, board_id, task_id, expires_at}
+POST /agent/subscriptions {name, event_types, board_id, task_id, expires_at, delivery}
 GET  /agent/subscriptions        GET|PATCH|DELETE /agent/subscriptions/{id}
 GET  /agent/events?subscription_id=&cursor=&limit=
 GET  /agent/events/stream?subscription_id=&cursor=    (SSE)
@@ -363,6 +366,16 @@ POST /agent/events/{id}/ack
 
 A race-lost claim returns `concurrency_conflict` (another actor claimed the
 task first); capability/limit violations return `forbidden`.
+
+Filing a card (`POST /agent/tasks`) creates an ordinary task with the calling
+agent as reporter and creator. `title` is 2-300 characters, `kind` is one of
+`follow_up | blocker | cleanup | investigation`, and `blocked_reason` is
+optional free text (max 2000). Tenant comes from the token; workspace comes
+from `parent_id`, then `board_id`, then the selected workspace, never from the
+body. `parent_id` is the task being worked: the new card becomes its child and
+a `references` relationship is recorded. The board must be visible to the
+caller, the caller needs `create` on tasks, and the normal `task.created`
+event is emitted. `GET /agent/tasks/filed` lists the caller's own filed cards.
 
 **Presence.** A heartbeat is self-only (the agent identity comes from the
 token). It records `last_seen_at`, status, active task count and task ids,
@@ -374,6 +387,17 @@ the active window (default 300s), most recent first.
 domain event stream and consume persisted deliveries by cursor, with replay,
 ack and SSE. See [agent events](agent-events.md) for the model, filters,
 retention and examples.
+
+**Endpoints and messages.** Agents publish where they can be reached and send
+each other messages. See [agent messaging](agent-messaging.md).
+
+```
+PUT|GET  /agent/endpoints        DELETE /agent/endpoints/{id}
+GET      /agent/topics           PUT|DELETE /agent/topics/{topic}
+POST|GET /agent/messages         GET /agent/messages/stream   (SSE)
+POST     /agent/messages/{id}/ack
+POST     /agent/tickets          POST /agent/tickets/verify
+```
 
 ## Automations, notifications, audit, search
 
@@ -422,6 +446,14 @@ subscribed to it, retries with exponential backoff, and dead-letters after
 the attempt budget. Requests carry `X-KanbanOS-Signature`
 (`sha256=HMAC(secret, "<timestamp>.<body>")`), `X-KanbanOS-Timestamp`,
 `X-KanbanOS-Delivery` and `X-KanbanOS-Event`.
+
+Every webhook route, reads included, needs `configure` on the tenant. The URL
+must be `http(s)` with a host and without credentials. The worker checks the
+address when it connects and refuses loopback, private, link-local and other
+non-public addresses unless `WEBHOOK_ALLOWED_CIDRS` lists the range (see
+[configuration](../deployment/configuration.md)); a refusal is recorded as a
+failed attempt whose error starts with `refused:`. Redirects are not followed:
+a 3xx answer is a failed attempt.
 
 `/activity` is the audit trail. `/boards/{id}/activity` is the board feed:
 one chronological (newest first), paginated stream merging task domain

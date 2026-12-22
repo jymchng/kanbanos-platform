@@ -45,13 +45,23 @@ type Repository interface {
 	CreateSubscription(ctx context.Context, sub *devent.Subscription) error
 	GetSubscription(ctx context.Context, tenantID, subscriptionID string) (*devent.Subscription, error)
 	ListSubscriptions(ctx context.Context, tenantID, identityID string, page pagination.PageRequest) ([]devent.Subscription, int64, error)
-	UpdateSubscription(ctx context.Context, sub *devent.Subscription) error
+	// UpdateSubscription saves the filters, status and expiry. The cursor and
+	// the push target are written only when change says so, because the pusher
+	// updates them concurrently.
+	UpdateSubscription(ctx context.Context, sub *devent.Subscription, change SubscriptionChange) error
+	CountPushTargets(ctx context.Context, tenantID, identityID, exceptID string) (int, error)
 	DeleteSubscription(ctx context.Context, tenantID, subscriptionID, identityID string) error
 
 	LatestEventSeq(ctx context.Context, tenantID string) (int64, error)
 	ListDeliveries(ctx context.Context, tenantID, subscriptionID string, cursor int64, limit int) ([]devent.Delivery, error)
 	AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string) (*devent.Delivery, error)
 	SubscriptionStats(ctx context.Context, tenantID, subscriptionID string) (pending, lag int64, err error)
+}
+
+// SubscriptionChange names the optional parts of an update.
+type SubscriptionChange struct {
+	Cursor   bool
+	Delivery bool
 }
 
 // FanOutStore is the dispatcher side: matching subscriptions receive
@@ -72,12 +82,17 @@ type Service struct {
 	repo     Repository
 	enforcer Enforcer
 	now      func() time.Time
+	sockets  *SocketDelivery
 }
 
 // NewService constructs the subscription service.
 func NewService(repo Repository, enforcer Enforcer) *Service {
 	return &Service{repo: repo, enforcer: enforcer, now: clock.Now}
 }
+
+// EnableSocketDelivery lets subscriptions name a Unix domain socket. Without
+// it such requests are refused.
+func (s *Service) EnableSocketDelivery(d SocketDelivery) { s.sockets = &d }
 
 // CreateInput registers a subscription for the caller.
 type CreateInput struct {
@@ -87,6 +102,8 @@ type CreateInput struct {
 	TaskID     string     `json:"task_id"`
 	Status     string     `json:"status"`
 	ExpiresAt  *time.Time `json:"expires_at"`
+
+	Delivery *DeliveryInput `json:"delivery"`
 }
 
 // UpdateInput patches a subscription. Pointer fields are only applied when
@@ -101,6 +118,8 @@ type UpdateInput struct {
 	ExpiresAt   *time.Time `json:"expires_at"`
 	ClearExpiry bool       `json:"clear_expires_at"`
 	Cursor      *int64     `json:"cursor"`
+
+	Delivery DeliveryPatch `json:"delivery"`
 }
 
 // EventPage is one poll/replay slice of deliveries.
@@ -142,8 +161,13 @@ func (s *Service) Create(ctx context.Context, tenantID string, in CreateInput) (
 	if err != nil {
 		return nil, err
 	}
+	subID := id.NewID()
+	target, err := s.pushTarget(ctx, tenantID, idn.ID, subID, in.Delivery)
+	if err != nil {
+		return nil, err
+	}
 	sub := &devent.Subscription{
-		ID:         id.NewID(),
+		ID:         subID,
 		TenantID:   tenantID,
 		IdentityID: idn.ID,
 		Name:       strings.TrimSpace(in.Name),
@@ -155,11 +179,17 @@ func (s *Service) Create(ctx context.Context, tenantID string, in CreateInput) (
 		CreatedAt:  now,
 		UpdatedAt:  now,
 		ExpiresAt:  expires,
+		Delivery:   target,
 	}
 	if err := s.repo.CreateSubscription(ctx, sub); err != nil {
 		return nil, err
 	}
-	return s.repo.GetSubscription(ctx, tenantID, sub.ID)
+	created, err := s.repo.GetSubscription(ctx, tenantID, sub.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.revealSecret(created, sub.Delivery)
+	return created, nil
 }
 
 // List returns the caller's subscriptions with delivery lag/pending counts.
@@ -243,13 +273,22 @@ func (s *Service) Update(ctx context.Context, tenantID, subscriptionID string, i
 		}
 		sub.Cursor = *in.Cursor
 	}
+	if in.Delivery.Set {
+		if sub.Delivery, err = s.pushTarget(ctx, tenantID, sub.IdentityID, sub.ID, in.Delivery.Target); err != nil {
+			return nil, err
+		}
+	}
 	sub.UpdatedAt = now
-	if err := s.repo.UpdateSubscription(ctx, sub); err != nil {
+	change := SubscriptionChange{Cursor: in.Cursor != nil, Delivery: in.Delivery.Set}
+	if err := s.repo.UpdateSubscription(ctx, sub, change); err != nil {
 		return nil, err
 	}
 	updated, err := s.repo.GetSubscription(ctx, tenantID, sub.ID)
 	if err != nil {
 		return nil, err
+	}
+	if in.Delivery.Set {
+		s.revealSecret(updated, sub.Delivery)
 	}
 	updated.PendingDeliveries, updated.LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, sub.ID)
 	return updated, nil

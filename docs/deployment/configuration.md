@@ -16,10 +16,23 @@ Complete environment variable reference. Sources of truth:
 | `MCP_RATE_LIMIT_ENABLED` | `true` | server, mcp-stdio | Token-bucket limiter around MCP `tools/call`, keyed per identity/session. Set `false` to disable. |
 | `MCP_RATE_LIMIT_RPS` | `50` | server, mcp-stdio | Tokens refilled per second per identity/session. |
 | `MCP_RATE_LIMIT_BURST` | `100` | server, mcp-stdio | Maximum burst size of the bucket. |
+| `AGENT_MESSAGE_RATE_PER_MINUTE` | `120` | server, mcp-stdio | Agent messages one identity can send per minute, sustained. Shared by all processes through the database. |
+| `AGENT_MESSAGE_BURST` | `60` | server, mcp-stdio | Agent messages one identity can send at once. |
+| `AGENT_MAILBOX_LIMIT` | `1000` | server, mcp-stdio | Unacknowledged agent messages one identity can hold. |
 | `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
-| `STORAGE_DRIVER` | `local` | server | Attachment storage driver. Only `local` is implemented. |
-| `STORAGE_LOCAL_DIR` | `./data/attachments` | server | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. |
+| `STORAGE_DRIVER` | `local` | server, worker | Attachment blob driver: `local` (filesystem) or `s3` (any S3-compatible object store). An unknown value fails startup with the supported names. |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | server, worker | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. Ignored by the S3 driver. |
+| `S3_ENDPOINT` | empty | server, worker | S3-compatible endpoint URL, e.g. `http://minio:9000`. Required when `STORAGE_DRIVER=s3`. |
+| `S3_BUCKET` | empty | server, worker | Bucket holding attachment objects. Required for the S3 driver. |
+| `S3_REGION` | `us-east-1` | server, worker | SigV4 signing region. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | server, worker | Credentials for the S3 driver. Required together. |
+| `STORAGE_TENANT_QUOTA_BYTES` | `0` | server | Logical attachment bytes allowed per tenant (`0` disables the quota). Logical means one count per attachment row even when identical bytes are deduplicated on disk. Exceeding it returns HTTP `413` with code `quota_exceeded`. |
+| `STORAGE_MAX_ATTACHMENTS_PER_TASK` | `50` | server | Attachment rows allowed per task (`0` disables the cap). |
+| `STORAGE_GC_ENABLED` | `true` | worker | Enable garbage collection of blobs no attachment references (including blobs orphaned by cascade-deleted tasks). |
+| `STORAGE_GC_INTERVAL` | `6h` | worker | How often the worker runs a collection pass. |
+| `STORAGE_GC_GRACE` | `1h` | worker | Objects modified more recently than this are never collected, protecting uploads whose metadata transaction has not committed yet. |
 | `METRICS_ADDR` | `:9090` | server, worker | Prometheus `/metrics` listen address. `off` disables it. Each process has its own registry; use distinct ports when both run on one host. |
+| `PPROF_ADDR` | `off` | server | Listen address for the Go profiling endpoints (`/debug/pprof/`). `off` (or empty) disables the listener. It is a separate debug server, never the public API port, and every request needs a bearer token whose tenant-scoped role grants `configure` (tenant administrator). Prefer binding it to a private interface or localhost. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | server, worker, mcp-stdio | OTLP/HTTP collector base URL; empty disables tracing (no-op tracer). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | empty | server, worker, mcp-stdio | Traces-specific override of the OTLP endpoint. |
 | `OTEL_SERVICE_NAME` | per binary | server, worker, mcp-stdio | Resource `service.name` override. |
@@ -34,6 +47,36 @@ Worker-adjacent:
 | Variable | Default | Consumers | Description |
 |----------|---------|-----------|-------------|
 | `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook deliveries, and for events when no notification arrives. Events normally wake it at once. |
+| `AGENT_MESSAGE_RETENTION` | `24h` | worker | Go duration. How long agent messages are kept after they were sent, once they are acknowledged or expired. Also how long an idempotency key is remembered. |
+| `WEBHOOK_ALLOWED_CIDRS` | empty | worker | Comma-separated CIDR ranges that webhook deliveries may reach although they are not public, for example `10.20.0.0/16,fd00:1::/32`. By default loopback, private, link-local, carrier-grade NAT, multicast and reserved addresses are refused. List only the receivers' ranges: whoever can configure webhooks can make the worker call any port there and read up to 4 KiB of the answer. An invalid value stops the worker at startup. |
+
+Webhook deliveries connect directly: `HTTP_PROXY` and `HTTPS_PROXY` are ignored.
+
+Agent event push (see [agent events](../api/agent-events.md#push-to-a-unix-domain-socket)).
+Set the same values for the server, which checks a path at registration, and
+the worker, which connects and whose check decides. An invalid value is logged
+and leaves the feature off. The worker also needs the server's `AUTH_SECRET`.
+
+| Variable | Default | Consumers | Description |
+|----------|---------|-----------|-------------|
+| `AGENT_EVENT_SOCKET_DIRS` | empty (feature off) | server, worker | Comma-separated absolute directories in which agents may offer sockets. Only sockets below them are ever connected to. |
+| `AGENT_EVENT_SOCKET_UIDS` | empty | server, worker | Comma-separated numeric user ids that may own a socket and run its listener, besides the service's own user. |
+
+Setting up the directory:
+
+- Use a directory made for this purpose, for example `/run/kanbanos-agents`.
+  Never list a directory that holds other services' sockets, such as `/run`.
+- Agents running as the services' user: `install -d -m 0700 -o <service user> /run/kanbanos-agents`.
+- Agents running as other users: give each its own subdirectory (owned by the
+  agent, group of the service, mode `2750`), let the agent make its socket
+  group-writable (mode `0660`), and list the agents' ids in
+  `AGENT_EVENT_SOCKET_UIDS`. Connecting needs write permission on the socket.
+- `/run` is emptied at boot; recreate the directory with `tmpfiles.d` or
+  systemd's `RuntimeDirectory=`.
+- In Docker a socket is reachable only if its directory is mounted, at the same
+  path, into both the server and the worker container. The image runs as user
+  65534, so the agents' user ids must be listed.
+- Requires Linux 5.6 or later (`openat2`) and a mounted `/proc`.
 
 stdio token (not an env of the platform services, but of the MCP client
 session):
@@ -48,7 +91,6 @@ session):
 |----------|---------|-------------------|--------|
 | `REDIS_URL` | empty | caching / pubsub | Not used by current code (outbox + Postgres cover events). |
 | `WORKER_ENABLED` | `true` | process supervision | The worker is a separate binary; this flag has no effect today. |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved; the local driver is the only implemented attachment backend. |
 | `LOG_FORMAT` | `json` | logger | slog JSON handler is hardcoded; the knob is reserved. |
 | `DEFAULT_PAGE_SIZE` | `50` | pagination | Pagination defaults are `50`/`200` in the shared pagination package. |
 | `MAX_PAGE_SIZE` | `200` | pagination | Reserved as an env knob. |
@@ -89,7 +131,9 @@ session):
 
 ## Guidance
 
-- Use long random `AUTH_SECRET` values (32+ bytes); rotate deliberately.
+- Use long random `AUTH_SECRET` values (32+ bytes); rotate deliberately. A
+  rotation also changes the handshake secrets of socket subscriptions: agents
+  must set `delivery` again to get new ones.
 - Keep `LOG_LEVEL=info` in production; `debug` is noisy and can log
   identifiers.
 - Only enable `MCP_HTTP_ENABLED` where agents should reach the platform;

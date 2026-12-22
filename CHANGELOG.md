@@ -7,6 +7,69 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Agent-filed follow-up cards (KOS-IMP-30): `POST /agent/tasks` lets an agent
+  file a card for work it cannot finish now. The agent identity from the token
+  is the reporter and creator; tenant comes from the token and workspace from
+  the origin task or board, never from the body. Cards carry a `kind`
+  (`follow_up`, `blocker`, `cleanup`, `investigation`), an optional
+  `blocked_reason`, and are linked to their origin with `parent_id` plus a
+  `references` relationship. Creation goes through the normal task engine, so
+  the `task.created` event is emitted, and the board must be visible to the
+  agent. `GET /agent/tasks/filed` lists the caller's own filed cards. No new
+  MCP tool: `create_task` already covers creation for agents. Migration
+  `000015_agent_filed_cards`.
+- Agent endpoints and messaging (KOS-IMP-36): agents on different machines can
+  find and talk to each other. `PUT/GET/DELETE /agent/endpoints` is a registry
+  of leased addresses; `POST/GET /agent/messages` sends to an identity, an
+  endpoint or a topic and reads with a cursor, a long poll of up to 30 s or
+  Server-Sent Events, at least once until `POST /agent/messages/{id}/ack`.
+  `/agent/topics` manages topic subscriptions and `/agent/tickets` issues and
+  verifies short-lived tickets for direct connections. New MCP tools
+  `list_agent_endpoints`, `send_agent_message`, `receive_agent_messages` and
+  `ack_agent_message`; the MCP audit trail does not record the body. New
+  settings `AGENT_MESSAGE_RATE_PER_MINUTE`, `AGENT_MESSAGE_BURST`,
+  `AGENT_MAILBOX_LIMIT` and `AGENT_MESSAGE_RETENTION`. Migration
+  `000014_agent_messaging`. See `docs/api/agent-messaging.md`.
+- Push to Unix domain sockets (KOS-IMP-38): an agent event subscription can set
+  `delivery: {"type":"uds","path":"/abs/path.sock"}`, and the worker connects
+  to that socket and pushes matching events in order, at least once, with
+  acknowledgements on the same connection. Both sides authenticate with an HMAC
+  handshake; the secret is returned once. Off unless `AGENT_EVENT_SOCKET_DIRS`
+  is set; `AGENT_EVENT_SOCKET_UIDS` allows further socket owners. Migration
+  `000013_agent_event_socket_push`; example listener in
+  `examples/uds-listener`.
+- Reconnect-safe live updates (KOS-NEXT-11): the web client keeps one socket
+  per tab, reconnects with capped exponential backoff and jitter,
+  resubscribes and replays from its last seen event cursor, and shows an
+  accessible connected/reconnecting/offline indicator with a reload action
+  when the server's replay window was exceeded. The server names the
+  5000-event replay window explicitly and sends `replay_window_exceeded`
+  (requested cursor, last sequence read, window size) only when events remain
+  beyond it, as documented in `docs/architecture/event-architecture.md`.
+- Attachment storage completion (KOS-IMP-18): `STORAGE_DRIVER` now selects
+  between the existing local content-addressed driver and a new
+  S3-compatible driver (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`,
+  `S3_ACCESS_KEY`, `S3_SECRET_KEY`) implemented with SigV4 over `net/http`
+  (no vendor SDK). Uploads enforce a per-tenant byte quota
+  (`STORAGE_TENANT_QUOTA_BYTES`) and a per-task cap
+  (`STORAGE_MAX_ATTACHMENTS_PER_TASK`), returning HTTP `413`
+  `quota_exceeded`. The worker garbage-collects orphaned blobs (including
+  those left by `ON DELETE CASCADE` when a task is deleted) every
+  `STORAGE_GC_INTERVAL` with a `STORAGE_GC_GRACE` safety window. Attachment
+  listing is now policy-checked, legacy metadata-only registration
+  normalizes its content type and derives a missing checksum, and bad
+  storage configuration fails startup with an error naming the variable.
+  No schema change was needed: migration `000008_screenshot_attachments`
+  already adds `checksum` and the storage-key/tenant indexes.
+- Performance regression guards (KOS-NEXT-10): a query-count budget test
+  built on a pgx query tracer pins a board activity request to one board
+  lookup, one load each of memberships/rules/roles and exactly one COUNT plus
+  one page query, and an authenticated request to its identity and membership
+  reads, so a second policy query or a duplicated activity COUNT fails CI;
+  benchmarks cover the policy check with and without the request memo and the
+  activity feed. An opt-in `PPROF_ADDR` debug listener exposes
+  `net/http/pprof` on its own port, off by default, with bearer
+  authentication and tenant-admin authorization (never on the API mux).
 - Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
   /agent/subscriptions` register identity-scoped event filters (event types
   with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
@@ -165,6 +228,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Webhook administration is authorized and deliveries can no longer reach
+  internal services (KOS-IMP-32). Before, any authenticated identity could
+  register a receiver for every tenant event, and could make the worker request
+  internal addresses and read the answer. All `/webhooks` routes and other
+  owners' notification rules now need `configure`. The worker checks the
+  address it connects to and refuses everything that is not public, does not
+  follow redirects and ignores proxy variables. **Upgrade note:** receivers on
+  an internal network stop getting deliveries until their range is listed in
+  the new worker setting `WEBHOOK_ALLOWED_CIDRS`.
 - Identity, credential, membership, tenant and workspace administration is now
   authorized (KOS-IMP-30). Before, any authenticated identity, including a
   `viewer`, could grant itself `tenant_admin`. Identity, credential and

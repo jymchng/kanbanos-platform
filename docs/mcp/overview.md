@@ -17,7 +17,7 @@ Protocol: JSON-RPC 2.0, `protocolVersion 2024-11-05`, server
 
 | Capability | Supported | Notes |
 |------------|-----------|-------|
-| `tools` | yes | 35 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
+| `tools` | yes | 41 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
 | `resources` | yes (read) | URIs under `platform://...`, `subscribe: false`, `listChanged: true` |
 | `prompts` | yes | 6 prompts, `listChanged: true` |
 | `logging` | yes | `logging/setLevel` sets the floor; messages arrive as `notifications/message` |
@@ -58,7 +58,7 @@ HTTP they are delivered on the `GET /mcp` SSE stream (`Accept:
 text/event-stream` with `Mcp-Session-Id`); without an open stream they stay
 queued (bounded) until one connects.
 
-## Tool catalogue (35 tools, capability groups)
+## Tool catalogue (41 tools, capability groups)
 
 Grouping follows PRD 19.5 as implemented in `BuildTools`:
 
@@ -70,6 +70,7 @@ Grouping follows PRD 19.5 as implemented in `BuildTools`:
 | **F. Workflows** | `list_workflows`, `get_available_transitions`, `transition_task` |
 | **G. Tasks** | `list_my_tasks`, `list_available_tasks`, `search_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `release_task`, `complete_task`, `add_task_comment`, `list_task_comments`, `resolve_task_comment`, `create_task_relationship`, `list_task_relationships` |
 | **I. Agents** | `list_agents`, `get_agent`, `delegate_task`, `complete_agent_execution`, `fail_agent_execution`, `add_execution_progress` |
+| **J. Agent messaging** | `list_agent_endpoints`, `send_agent_message`, `receive_agent_messages`, `ack_agent_message` |
 | **K. Search and catalogue** | `search_everything`, `list_task_types` |
 
 Full per-tool reference: [tools.md](tools.md). Resources: [resources.md](resources.md).
@@ -86,7 +87,8 @@ Prompts: [prompts.md](prompts.md).
    identity comes exclusively from the authenticated token context; no tool
    accepts "who am I" or "act as" parameters.
 3. **Audit everything.** Each `tools/call` records an invocation row
-   (`mcp_tool_invocations`: tool, args, status, error, duration) and each
+   (`mcp_tool_invocations`: tool, args, status, error, duration; not the body
+   of `send_agent_message`) and each
    `resources/read` records access (`mcp_resource_access`), via the optional
    `Recorder` (wired in the API server process).
 4. **Explainable failures.** Domain errors surface with their codes -- e.g.

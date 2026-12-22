@@ -153,6 +153,39 @@ func (s *Server) handleAgentDiscoverTasks(w http.ResponseWriter, r *http.Request
 	writePage(w, page)
 }
 
+func (s *Server) handleAgentFileTask(w http.ResponseWriter, r *http.Request) {
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in appagent.FileTaskInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	filed, err := s.agents.FileTask(r.Context(), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	_ = s.audit.Record(r.Context(), auditEventFor(idn.TenantID, "create", "task", filed.TaskID))
+	writeCreated(w, filed)
+}
+
+func (s *Server) handleAgentListFiledTasks(w http.ResponseWriter, r *http.Request) {
+	if _, ok := identityFrom(r); !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	page, err := s.agents.ListFiled(r.Context(), pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
 func (s *Server) handleAgentClaimTask(w http.ResponseWriter, r *http.Request) {
 	idn, ok := identityFrom(r)
 	if !ok {
