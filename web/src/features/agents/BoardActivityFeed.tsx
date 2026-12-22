@@ -32,6 +32,9 @@ export interface BoardActivityFeedProps {
   boardId: string;
   onBoardChange: (boardId: string) => void;
   onOpenTask: (taskId: string) => void;
+  /** Optional controlled filters; the page backs them with the URL. */
+  filters?: ActivityFilters;
+  onFiltersChange?: (filters: ActivityFilters) => void;
 }
 
 /**
@@ -45,8 +48,12 @@ export function BoardActivityFeed({
   boardId,
   onBoardChange,
   onOpenTask,
+  filters: controlledFilters,
+  onFiltersChange,
 }: BoardActivityFeedProps) {
-  const [filters, setFilters] = useState<ActivityFilters>(emptyActivityFilters);
+  const [localFilters, setLocalFilters] = useState<ActivityFilters>(emptyActivityFilters);
+  const filters = controlledFilters ?? localFilters;
+  const setFilters = onFiltersChange ?? setLocalFilters;
 
   const feedQuery = useInfiniteQuery({
     queryKey: ["board-activity", boardId],
@@ -68,7 +75,7 @@ export function BoardActivityFeed({
   const filtersActive = hasActiveActivityFilters(filters);
 
   const updateFilter = <K extends keyof ActivityFilters>(key: K, value: ActivityFilters[K]) =>
-    setFilters((current) => ({ ...current, [key]: value }));
+    setFilters({ ...filters, [key]: value });
 
   return (
     <Card className="flex min-w-0 flex-col">

@@ -3,6 +3,9 @@ import type { BoardActivityEntry } from "@/lib/api";
 import {
   activityActorLabel,
   activityDetail,
+  activityFiltersFromSearchParams,
+  activityFiltersToSearchParams,
+  resolveActivityBoardId,
   activityKindLabel,
   emptyActivityFilters,
   filterActivity,
@@ -140,5 +143,30 @@ describe("small labels", () => {
     expect(activityActorLabel(entry({}))).toBe("system");
     expect(activityKindLabel("task_event")).toBe("Task event");
     expect(activityKindLabel("comment")).toBe("Comment");
+  });
+});
+
+describe("activity URL state", () => {
+  it("round-trips filters and keeps unrelated query keys", () => {
+    const base = new URLSearchParams("board=b1&tab=feed");
+    const filters = { kind: "comment" as const, actor: "Alice", task: "#12", text: "login" };
+    const params = activityFiltersToSearchParams(filters, base);
+    expect(params.get("board")).toBe("b1");
+    expect(params.get("tab")).toBe("feed");
+    expect(params.get("kind")).toBe("comment");
+    expect(params.get("q")).toBe("login");
+    expect(activityFiltersFromSearchParams(params)).toEqual(filters);
+  });
+
+  it("drops defaults and ignores an unknown kind", () => {
+    const params = activityFiltersToSearchParams(emptyActivityFilters, new URLSearchParams("board=b1&kind=bogus"));
+    expect(params.toString()).toBe("board=b1");
+    expect(activityFiltersFromSearchParams(new URLSearchParams("kind=bogus")).kind).toBe("all");
+  });
+
+  it("resolves the requested board only when it exists", () => {
+    expect(resolveActivityBoardId("b2", ["b1", "b2"])).toBe("b2");
+    expect(resolveActivityBoardId("gone", ["b1", "b2"])).toBe("b1");
+    expect(resolveActivityBoardId(null, [])).toBe("");
   });
 });
