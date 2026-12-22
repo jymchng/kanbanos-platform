@@ -37,7 +37,7 @@ import { VirtualizedCardList } from "./VirtualizedCardList";
 import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
 import { useQuickEditCard, type QuickEditPatch } from "./useQuickEditCard";
 import { useMoveCard } from "./useMoveCard";
-import { fetchBoardSnapshot } from "./boardSnapshot";
+import { fetchBoardSnapshot, invalidateBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
@@ -195,6 +195,9 @@ export default function BoardPage() {
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       flushTimer = setTimeout(() => {
         flushTimer = undefined;
+        // Detach any in-flight snapshot request first: it may have started
+        // before this update and must not be reused or cache a stale ETag.
+        invalidateBoardSnapshot(boardId);
         void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       }, 200);
     });
