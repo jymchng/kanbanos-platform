@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,11 +100,17 @@ func get(t *testing.T, h http.Handler, path, tok string) *httptest.ResponseRecor
 // a duplicated activity COUNT pushes it over the budget.
 func TestBoardActivityQueryBudget(t *testing.T) {
 	counter := &statementCounter{}
-	_, store := requireDatabase(t, postgres.WithQueryTracer(counter))
+	ctx, store := requireDatabase(t, postgres.WithQueryTracer(counter))
 	h := budgetServer(t, store)
 
+	boardID, taskIDs := fixtureBoard(t, ctx, store, 3)
+	for _, taskID := range taskIDs {
+		mustExec(ctx, t, store, `INSERT INTO domain_events (id, tenant_id, type, aggregate_type, aggregate_id, occurred_at, published_at)
+			VALUES ($1,$2,'task.updated','task',$3,now(),now())`, id.NewID(), seedTenantID, taskID)
+	}
+
 	counter.reset()
-	rec := get(t, h, "/api/v1/boards/e0000000-0000-4000-8000-000000000001/activity?limit=20", seededToken(t))
+	rec := get(t, h, fmt.Sprintf("/api/v1/boards/%s/activity?limit=20", boardID), seededToken(t))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("activity status = %d: %s", rec.Code, rec.Body)
 	}
@@ -131,11 +138,12 @@ func TestBoardActivityQueryBudget(t *testing.T) {
 	}
 }
 
-// BenchmarkBoardActivityFeed measures the repository hot path against the
-// seeded demo board. It needs the integration database, like the tests above.
+// BenchmarkBoardActivityFeed measures the repository hot path against a
+// fixture board with its own tasks, not the demo seed. It needs the
+// integration database, like the tests above.
 func BenchmarkBoardActivityFeed(b *testing.B) {
 	if os.Getenv("KANBANOS_INTEGRATION") != "1" {
-		b.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated+seeded Postgres) to run this benchmark")
+		b.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated Postgres) to run this benchmark")
 	}
 	ctx := context.Background()
 	store, err := postgres.New(ctx, databaseURL())
@@ -143,11 +151,18 @@ func BenchmarkBoardActivityFeed(b *testing.B) {
 		b.Fatalf("connect: %v", err)
 	}
 	b.Cleanup(store.Close)
+	boardID, taskIDs := fixtureBoard(b, ctx, store, 50)
+	for _, taskID := range taskIDs {
+		if _, err := store.Exec(ctx, `INSERT INTO domain_events (id, tenant_id, type, aggregate_type, aggregate_id, occurred_at, published_at)
+			VALUES ($1,$2,'task.updated','task',$3,now(),now())`, id.NewID(), seedTenantID, taskID); err != nil {
+			b.Fatalf("seed activity: %v", err)
+		}
+	}
 	repo := postgres.NewActivityRepo(store)
 	page := pagination.PageRequest{Limit: 20}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := repo.BoardFeed(ctx, seedTenantID, "e0000000-0000-4000-8000-000000000001", page); err != nil {
+		if _, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, page); err != nil {
 			b.Fatal(err)
 		}
 	}
