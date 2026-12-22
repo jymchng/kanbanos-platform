@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run retry and replay: retrying re-executes only the failed
+  actions of a run, while replay previews as a dry run and then re-executes
+  every action on confirmation. Child runs link to the original, are guarded
+  against double clicks, and reuse the original action keys so comments and
+  tags are not duplicated.
 - Automation run history: runs now record their trigger, task, dry-run flag,
   per-action outcomes and timestamps. `GET /automations/{id}/runs` filters by
   status, trigger, task, dry-run and date range, and the automations admin page

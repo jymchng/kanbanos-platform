@@ -2095,6 +2095,7 @@ export async function createBoard(input: CreateBoardInput): Promise<BoardDefinit
 }
 
 export interface AutomationActionResult {
+  index?: number;
   action_type: string;
   status: string;
   error?: string;
@@ -2114,6 +2115,9 @@ export interface AutomationRun {
   error?: string;
   dry_run?: boolean;
   action_results?: AutomationActionResult[];
+  origin_run_id?: string;
+  kind?: string;
+  actor_id?: string;
   started_at?: string;
   finished_at?: string | null;
 }
@@ -2134,6 +2138,23 @@ export async function listAutomationRuns(
   params: AutomationRunParams = {},
 ): Promise<Page<AutomationRun>> {
   return list<AutomationRun>(`/automations/${automationId}/runs`, { query: { ...params } as Record<string, QueryValue> });
+}
+
+/** Re-executes only the failed actions of a run. */
+export async function retryAutomationRun(automationId: string, runId: string): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}/retry`, { method: "POST" });
+}
+
+/** Replays every action; dryRun defaults to true so a real replay is explicit. */
+export async function replayAutomationRun(
+  automationId: string,
+  runId: string,
+  dryRun = true,
+): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}/replay`, {
+    method: "POST",
+    query: dryRun ? {} : { dry_run: "false" },
+  });
 }
 
 export async function revokeMembership(membershipId: string): Promise<void> {

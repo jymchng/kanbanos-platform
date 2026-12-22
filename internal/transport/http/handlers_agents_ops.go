@@ -491,6 +491,38 @@ func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request
 	writePage(w, page)
 }
 
+// handleRetryAutomationRun re-executes only the failed actions of a run.
+func (s *Server) handleRetryAutomationRun(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	run, err := s.automations.RetryRun(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "runId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+// handleReplayAutomationRun re-executes every action. It defaults to a dry run;
+// ?dry_run=false is the explicit confirmation that performs the actions.
+func (s *Server) handleReplayAutomationRun(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	dryRun := r.URL.Query().Get("dry_run") != "false"
+	run, err := s.automations.ReplayRun(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "runId"), dryRun)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
 // automationRunFilterFrom parses the run-history filters: status, trigger,
 // task_id, dry_run and the started_at from/to bounds.
 func automationRunFilterFrom(r *http.Request) (dautomation.RunFilter, error) {

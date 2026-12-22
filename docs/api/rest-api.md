@@ -434,6 +434,8 @@ POST     /agent/tickets          POST /agent/tickets/verify
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
+POST     /automations/{id}/runs/{runId}/retry    # failed actions only
+POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
@@ -469,7 +471,11 @@ triage.
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
 `trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,
-error and timestamps) and the run's started/finished times.
+error and timestamps) and the run's started/finished times. `POST
+/automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
+run, and `/replay` re-executes all of them: it is a dry run unless
+`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
+and `kind`, and action side effects reuse the original run's idempotency keys.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
