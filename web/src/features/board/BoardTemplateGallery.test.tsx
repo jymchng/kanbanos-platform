@@ -1,0 +1,118 @@
+import type { ComponentProps } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BoardTemplateGallery } from "./BoardTemplateGallery";
+import type { BoardTemplate } from "./templates";
+
+const { importBoardConfig } = vi.hoisted(() => ({ importBoardConfig: vi.fn() }));
+
+vi.mock("@/lib/api", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/api")>();
+  return { ...actual, importBoardConfig };
+});
+
+const template: BoardTemplate = {
+  id: "template-1",
+  name: "Delivery board",
+  description: "A small delivery flow.",
+  document: {
+    format: "kanbanos.board/v1",
+    board: {
+      key: "delivery",
+      name: "Delivery",
+      workflow_key: "software_dev",
+      columns: [
+        { key: "backlog", label: "Backlog", state_keys: ["backlog"], position: 0 },
+        { key: "done", label: "Done", state_keys: ["completed"], position: 1 },
+      ],
+      default_view: "kanban",
+      allowed_views: ["kanban", "list"],
+    },
+    saved_views: [
+      { name: "Urgent", view_type: "kanban", config: { version: 1, filters: { priorities: ["critical"] } } },
+    ],
+  },
+};
+
+function renderGallery(props: Partial<ComponentProps<typeof BoardTemplateGallery>> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <QueryClientProvider client={client}>
+      <BoardTemplateGallery open workspaceId="workspace-1" templates={[template]} onClose={vi.fn()} {...props} />
+    </QueryClientProvider>,
+  );
+}
+
+const dryRunResult = {
+  dry_run: true,
+  actions: [{ item: "board", name: "delivery", target: "delivery", action: "create", conflict: false }],
+  created: 1,
+  replaced: 0,
+  renamed: 0,
+  skipped: 0,
+};
+
+beforeEach(() => {
+  importBoardConfig.mockReset();
+});
+
+describe("BoardTemplateGallery", () => {
+  it("previews columns, views and presets through the import dry run", async () => {
+    importBoardConfig.mockResolvedValue(dryRunResult);
+    renderGallery();
+
+    expect(await screen.findByText(/Backlog/)).toBeTruthy();
+    expect(screen.getByText(/Done/)).toBeTruthy();
+    expect(screen.getByText(/kanban, list/)).toBeTruthy();
+    expect(screen.getByText(/Urgent/)).toBeTruthy();
+    expect(screen.getByText(/priority: critical/)).toBeTruthy();
+    await waitFor(() =>
+      expect(importBoardConfig).toHaveBeenCalledWith({
+        workspace_id: "workspace-1",
+        conflict: "rename",
+        dry_run: true,
+        document: template.document,
+      }),
+    );
+  });
+
+  it("shows an empty state when there are no templates", () => {
+    renderGallery({ templates: [] });
+    expect(screen.getByText("No templates yet")).toBeTruthy();
+    expect(importBoardConfig).not.toHaveBeenCalled();
+  });
+
+  it("shows a validation error with a retry action", async () => {
+    importBoardConfig.mockRejectedValue(new Error("board.workflow_key is required"));
+    const user = userEvent.setup();
+    renderGallery();
+
+    expect(await screen.findByText("Template could not be validated")).toBeTruthy();
+    expect(screen.getByText("board.workflow_key is required")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(importBoardConfig).toHaveBeenCalledTimes(2));
+  });
+
+  it("imports the previewed template with one click", async () => {
+    importBoardConfig
+      .mockResolvedValueOnce(dryRunResult)
+      .mockResolvedValueOnce({ ...dryRunResult, dry_run: false, board_id: "board-new" });
+    const onImported = vi.fn();
+    const onClose = vi.fn();
+    const user = userEvent.setup();
+    renderGallery({ onImported, onClose });
+
+    await screen.findByText(/Backlog/);
+    await user.click(screen.getByRole("button", { name: "Use template" }));
+    await waitFor(() => expect(onImported).toHaveBeenCalledWith(expect.objectContaining({ board_id: "board-new" })));
+    expect(importBoardConfig).toHaveBeenLastCalledWith({
+      workspace_id: "workspace-1",
+      conflict: "rename",
+      dry_run: false,
+      document: template.document,
+    });
+    expect(onClose).toHaveBeenCalled();
+  });
+});
