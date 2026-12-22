@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Graph note mentions and card links: `@username` and `#card-number` render
+  as chips in notes, with a mention picker backed by the identity directory.
+  Mentions navigate to that assignee's graph filter and card links focus the
+  referenced card. Unknown or deleted targets stay visible as disabled chips,
+  and Vitest covers parsing, rendering and navigation.
 - Side-by-side template diff viewer: incoming and current-format JSON are
   aligned by exact JSON path, with renamed/dropped/missing fields highlighted,
   JSON-path search, collapsed unchanged runs, copy-path actions and

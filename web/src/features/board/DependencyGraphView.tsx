@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { Card, TaskDependency } from "@/lib/api";
+import { useQuery } from "@tanstack/react-query";
+import { listIdentities, type Card, type TaskDependency } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -61,6 +62,8 @@ import {
   exportDimensions,
   svgToPngBlob,
 } from "./dependencyExport";
+import { NoteText } from "./NoteText";
+import { activeMentionQuery, completeMention, type MentionTarget } from "./noteLinks";
 import {
   loadGraphPresets,
   makeGraphPreset,
@@ -143,6 +146,10 @@ export function DependencyGraphView({
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editingNoteText, setEditingNoteText] = useState("");
   const [noteFilters, setNoteFilters] = useState<AnnotationFilters>(emptyAnnotationFilters());
+  const identitiesQuery = useQuery({
+    queryKey: ["identities", "graph-mentions"],
+    queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
+  });
   useEffect(() => {
     setAnnotations(loadGraphAnnotations(boardId));
     setSelectedEdgeId(null);
@@ -215,6 +222,49 @@ export function DependencyGraphView({
     : [];
   const filteredNotes = useMemo(() => filterAnnotations(annotations, noteFilters), [annotations, noteFilters]);
   const noteAuthors = useMemo(() => annotationAuthors(annotations), [annotations]);
+  const mentionByUsername = useMemo(() => {
+    const map = new Map<string, MentionTarget>();
+    for (const identity of identitiesQuery.data ?? []) {
+      if (!identity.username) continue;
+      map.set(identity.username.toLowerCase(), {
+        id: identity.id,
+        username: identity.username,
+        displayName: identity.display_name || identity.username,
+      });
+    }
+    return map;
+  }, [identitiesQuery.data]);
+  const mentionOf = (username: string) => mentionByUsername.get(username.toLowerCase());
+  const cardByNumber = useMemo(() => new Map(graph.nodes.map((node) => [node.number, node])), [graph]);
+  const cardOf = (number: number) => {
+    const node = cardByNumber.get(number);
+    return node ? { id: node.id, number: node.number, title: node.title } : undefined;
+  };
+  const mentionQuery = activeMentionQuery(noteDraft);
+  const mentionOptions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const query = mentionQuery.toLowerCase();
+    return (identitiesQuery.data ?? [])
+      .filter((identity) => identity.username)
+      .filter(
+        (identity) =>
+          identity.username!.toLowerCase().startsWith(query) ||
+          (identity.display_name ?? "").toLowerCase().includes(query),
+      )
+      .slice(0, 6);
+  }, [identitiesQuery.data, mentionQuery]);
+  const navigateCard = (target: { id: string }) => {
+    setSelectedEdgeId(null);
+    setSelectedId(target.id);
+    if (!shownGraph.nodes.some((node) => node.id === target.id)) {
+      setFocusRootId(target.id);
+      setFilters(emptyGraphFilters());
+    }
+    setTimeout(() => document.querySelector<SVGGElement>(`[data-node-id="${target.id}"]`)?.focus(), 0);
+  };
+  const navigateMention = (target: MentionTarget) => {
+    setFilters({ ...filters, assigneeId: target.id });
+  };
   const noteTargetLabel = (note: GraphAnnotation): string => {
     if (note.targetType === "node") {
       const node = graph.nodes.find((entry) => entry.id === note.targetId);
@@ -665,6 +715,23 @@ export function DependencyGraphView({
         </Button>
       </div>
 
+      {mentionQuery !== null && mentionOptions.length > 0 ? (
+        <div role="listbox" aria-label="Mention suggestions" className="flex flex-wrap gap-1">
+          {mentionOptions.map((identity) => (
+            <button
+              key={identity.id}
+              type="button"
+              role="option"
+              aria-selected="false"
+              onClick={() => setNoteDraft(completeMention(noteDraft, identity.username!))}
+              className="rounded border border-indigo-800 bg-indigo-950/60 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 hover:border-indigo-600"
+            >
+              @{identity.username} <span className="font-sans text-indigo-400/80">{identity.display_name}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
       {targetAnnotations.length > 0 ? (
         <ul className="space-y-1">
           {targetAnnotations.map((note) => (
@@ -686,7 +753,14 @@ export function DependencyGraphView({
                 </>
               ) : (
                 <>
-                  <span className="min-w-0 flex-1 break-words text-slate-300">{note.text}</span>
+                  <NoteText
+                    text={note.text}
+                    mentionOf={mentionOf}
+                    cardOf={cardOf}
+                    onMention={navigateMention}
+                    onCard={navigateCard}
+                    className="min-w-0 flex-1 break-words text-slate-300"
+                  />
                   <Button
                     size="sm"
                     variant="ghost"
@@ -767,9 +841,14 @@ export function DependencyGraphView({
           <ul className="max-h-40 space-y-1 overflow-y-auto">
             {filteredNotes.map((note) => (
               <li key={note.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-800 px-2 py-1 text-xs">
-                <span className="min-w-0 flex-1 truncate text-slate-300" title={note.text}>
-                  {note.text}
-                </span>
+                <NoteText
+                  text={note.text}
+                  mentionOf={mentionOf}
+                  cardOf={cardOf}
+                  onMention={navigateMention}
+                  onCard={navigateCard}
+                  className="min-w-0 flex-1 truncate text-slate-300"
+                />
                 <Badge variant="slate">{noteTargetLabel(note)}</Badge>
                 <span className="text-[10px] text-slate-500">
                   {note.authorName || note.authorId || "unknown"} · {note.createdAt.slice(0, 10)}
