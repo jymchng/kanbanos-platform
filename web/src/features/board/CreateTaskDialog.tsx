@@ -31,17 +31,17 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
 
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
-    queryFn: listTaskTypes,
+    queryFn: ({ signal }) => listTaskTypes(signal),
     enabled: open,
   });
   const boardsQuery = useQuery({
     queryKey: ["boards", workspaceId],
-    queryFn: () => listBoards(workspaceId),
+    queryFn: ({ signal }) => listBoards(workspaceId, signal),
     enabled: open && workspaceId !== "",
   });
   const nodesQuery = useQuery({
     queryKey: ["hierarchy-search", workspaceId, ""],
-    queryFn: () => searchHierarchy(workspaceId, "", { limit: 200 }),
+    queryFn: ({ signal }) => searchHierarchy(workspaceId, "", { limit: 200 }, signal),
     enabled: open && workspaceId !== "",
   });
 

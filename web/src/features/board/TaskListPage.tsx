@@ -75,7 +75,7 @@ export default function TaskListPage() {
 
   const tasksQuery = useQuery({
     queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, search],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
         type: typeFilter ? [typeFilter] : undefined,
@@ -83,14 +83,20 @@ export default function TaskListPage() {
         priority: priorityFilter ? [priorityFilter] : undefined,
         q: search.trim() || undefined,
         limit: 100,
-      }),
+      }, signal),
     enabled: workspaceId !== "",
   });
-  const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
-  const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
+  const taskTypesQuery = useQuery({
+    queryKey: ["task-types"],
+    queryFn: ({ signal }) => listTaskTypes(signal),
+  });
+  const identitiesQuery = useQuery({
+    queryKey: ["identities"],
+    queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
+  });
   const boardsQuery = useQuery({
     queryKey: ["boards", workspaceId],
-    queryFn: () => listBoards(workspaceId),
+    queryFn: ({ signal }) => listBoards(workspaceId, signal),
     enabled: workspaceId !== "",
   });
 
