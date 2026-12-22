@@ -27,6 +27,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
   hook that hides disabled features cleanly. Board swimlanes respect the
   `board_swimlanes` flag.
+- Template diff report export: the JSON diff viewer can copy or download the
+  current filtered view as Markdown or JSON, including the format version,
+  warnings, per-path values, states and suggested fixes. Collapsed unchanged
+  sections stay out of the report until expanded.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
