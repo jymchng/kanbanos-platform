@@ -16,7 +16,6 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
-import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
