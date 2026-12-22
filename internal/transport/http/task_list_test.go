@@ -21,19 +21,22 @@ type listTaskRepo struct {
 	total       int64
 	gotPage     pagination.PageRequest
 	gotCursor   pagination.NumberCursorRequest
+	gotFilter   dtask.Filter
 	listCalls   int
 	cursorCalls int
 }
 
-func (r *listTaskRepo) List(_ context.Context, _ string, _ dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
+func (r *listTaskRepo) List(_ context.Context, _ string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
 	r.gotPage = page
+	r.gotFilter = f
 	r.listCalls++
 	return r.items, r.total, nil
 }
 
-func (r *listTaskRepo) ListCursor(_ context.Context, _ string, _ dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+func (r *listTaskRepo) ListCursor(_ context.Context, _ string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	r.cursorCalls++
 	r.gotCursor = req
+	r.gotFilter = f
 	next := &pagination.NumberCursor{Number: 7, ID: "9f8e7d6c-0000-4000-8000-000000000007"}
 	return pagination.NewNumberCursorPage(r.items, true, next, req.Limit), r.total, nil
 }
@@ -156,5 +159,45 @@ func TestTaskListRejectsNonUUIDCursorBeforeQuerying(t *testing.T) {
 	}
 	if repo.listCalls != 0 || repo.cursorCalls != 0 {
 		t.Errorf("repository called (list=%d, cursor=%d) for a non-UUID cursor", repo.listCalls, repo.cursorCalls)
+	}
+}
+
+func TestTaskListRejectsUnknownSortAndOrder(t *testing.T) {
+	for _, url := range []string{"/api/v1/tasks?sort=title", "/api/v1/tasks?order=sideways"} {
+		repo := &listTaskRepo{}
+		rec := serveTaskList(t, listServer(t, repo), url)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: status = %d, want 400: %s", url, rec.Code, rec.Body)
+		}
+		if repo.listCalls != 0 || repo.cursorCalls != 0 {
+			t.Errorf("%s: repository called (list=%d, cursor=%d)", url, repo.listCalls, repo.cursorCalls)
+		}
+	}
+}
+
+func TestTaskListCursorMustMatchSort(t *testing.T) {
+	repo := &listTaskRepo{}
+	token := pagination.NumberCursor{Number: 8, ID: "9f8e7d6c-0000-4000-8000-000000000008"}.Encode()
+	rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?sort=priority&cursor="+token)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body)
+	}
+	if repo.listCalls != 0 || repo.cursorCalls != 0 {
+		t.Errorf("repository called (list=%d, cursor=%d) for a cursor from another sort", repo.listCalls, repo.cursorCalls)
+	}
+}
+
+func TestTaskListPassesSortToRepository(t *testing.T) {
+	repo := &listTaskRepo{items: []dtask.Task{{ID: "9f8e7d6c-0000-4000-8000-000000000007", Number: 7}}, total: 1}
+	token := pagination.NumberCursor{
+		ID:   "9f8e7d6c-0000-4000-8000-000000000008",
+		Sort: "created_at", Order: "asc", Key: "2026-01-02T03:04:05Z",
+	}.Encode()
+	rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?sort=created_at&order=asc&cursor="+token)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if repo.gotFilter.Sort != (dtask.ListSort{Field: dtask.SortCreatedAt, Order: dtask.SortAscending}) {
+		t.Errorf("filter sort = %+v, want created_at asc", repo.gotFilter.Sort)
 	}
 }
