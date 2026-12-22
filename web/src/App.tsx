@@ -2,7 +2,9 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import AppShell from "@/features/shell/AppShell";
+
 import { getToken, listWorkspaces } from "@/lib/api";
+import { FeatureGate } from "@/lib/featureFlags";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
 
@@ -14,6 +16,7 @@ const EntityDesignerPage = lazy(() => import("@/features/admin/EntityDesignerPag
 const BoardDesignerPage = lazy(() => import("@/features/admin/BoardDesignerPage"));
 const AgentsAdminPage = lazy(() => import("@/features/admin/AgentsAdminPage"));
 const AutomationsPage = lazy(() => import("@/features/admin/AutomationsPage"));
+const FeatureFlagsPage = lazy(() => import("@/features/admin/FeatureFlagsPage"));
 const SettingsPage = lazy(() => import("@/features/admin/SettingsPage"));
 const AgentConsolePage = lazy(() => import("@/features/agent/AgentConsolePage"));
 const AgentEventsPage = lazy(() => import("@/features/agent/AgentEventsPage"));
@@ -76,6 +79,17 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/agent-dashboard" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/review-queue" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
+        <Route
+          path="/workspaces/:workspaceId/feature-flags"
+          element={
+            <FeatureGate
+              flag="admin_feature_flags"
+              fallback={<div className="p-4 text-sm text-slate-400">Feature flags are disabled for this tenant.</div>}
+            >
+              <FeatureFlagsPage />
+            </FeatureGate>
+          }
+        />
         <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
         <Route path="/agents" element={<AgentConsolePage />} />
         <Route path="/agents/messages" element={<MessagingPage />} />
