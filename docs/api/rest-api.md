@@ -515,6 +515,12 @@ admin editor offers the ordered rules as a drag-and-drop (or keyboard
 move up/down) list and as raw JSON, kept in sync; a catch-all cannot be placed
 above another enabled rule.
 
+Routing rules can be exported and imported as JSON in the admin editor. Imports
+are schema-validated (issues carry JSON paths such as `[0].recipients[1]`),
+preview conflicts, and apply in `merge` or `replace` mode; a merge keeps the
+catch-all last, and an import that would violate the catch-all invariant rolls
+back to the previous list.
+
 Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
 test, channels, recipients, suppressed flag, run link, timestamp; paginated).
 `GET /automations/{id}/alert-state` returns the open/resolved state and any
