@@ -260,13 +260,41 @@ func AnalyzeAlertRouting(policy ExecutionPolicy) []RoutingWarning {
 	return warnings
 }
 
+// MatchAlertRoute returns the first enabled rule with recipients that matches
+// the task, or (-1, nil). Callers that only need the recipients should use
+// ResolveAlertRecipients, which applies the fallback chain on top.
+func MatchAlertRoute(policy ExecutionPolicy, task AlertTaskContext) (int, *AlertRoute) {
+	for i := range policy.AlertRouting {
+		route := &policy.AlertRouting[i]
+		if route.IsEnabled() && len(route.Recipients) > 0 && route.Matches(task) {
+			return i, route
+		}
+	}
+	return -1, nil
+}
+
+// RoutingCandidate is one entry in the simulated fallback chain.
+type RoutingCandidate struct {
+	Source     string   `json:"source"`
+	Recipients []string `json:"recipients"`
+	Used       bool     `json:"used"`
+	Reason     string   `json:"reason"`
+}
+
+// RoutingSimulation explains how a hypothetical task would be routed.
+type RoutingSimulation struct {
+	Task          AlertTaskContext   `json:"task"`
+	MatchedRule   int                `json:"matched_rule"` // -1 when no rule matched
+	Recipients    []string           `json:"recipients"`
+	Channels      []string           `json:"channels"`
+	FallbackChain []RoutingCandidate `json:"fallback_chain"`
+}
+
 // ResolveAlertRecipients applies first-match-wins routing, then the configured
 // fallback list (AlertRecipients is the legacy fallback field).
 func ResolveAlertRecipients(policy ExecutionPolicy, task AlertTaskContext) []string {
-	for _, route := range policy.AlertRouting {
-		if route.IsEnabled() && len(route.Recipients) > 0 && route.Matches(task) {
-			return route.Recipients
-		}
+	if _, route := MatchAlertRoute(policy, task); route != nil {
+		return route.Recipients
 	}
 	if len(policy.AlertFallbackRecipients) > 0 {
 		return policy.AlertFallbackRecipients
