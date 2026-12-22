@@ -321,6 +321,8 @@ paths:
                 data:
                   definition:
                     id: 8bd3a0e2-1111-4111-8111-111111111111
+                    tenant_id: 22222222-2222-4222-8222-222222222222
+                    workspace_id: 33333333-3333-4333-8333-333333333333
                     key: delivery
                     name: Delivery Board
                     workflow_key: software_delivery
@@ -712,7 +714,7 @@ paths:
   /api/v1/tasks/{taskId}/relationships:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get: {tags: [tasks], summary: List task relationships, responses: {'200': {description: "Every typed relationship touching this task, in either direction.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/TaskRelationship'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    post: {tags: [tasks], summary: Create task relationship, description: "The task in the path is the source. blocks and depends_on reject an edge that would close a dependency cycle.", requestBody: {content: {application/json: {schema: {type: object, required: [to_task_id, type_key], properties: {to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references]}}}}}}}, responses: {'201': {description: "Relationship created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/TaskRelationship'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [tasks], summary: Create task relationship, description: "The task in the path is the source. blocks and depends_on reject an edge that would close a dependency cycle.", requestBody: {content: {application/json: {schema: {type: object, required: [to_task_id, type_key], properties: {to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references]}}}}}}, responses: {'201': {description: "Relationship created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/TaskRelationship'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/task-relationships/{relId}:
     parameters: [{$ref: '#/components/parameters/relId'}]
@@ -935,6 +937,8 @@ paths:
                 data:
                   task:
                     id: 1f0e8c2a-3333-4333-8333-333333333331
+                    tenant_id: 22222222-2222-4222-8222-222222222222
+                    workspace_id: 33333333-3333-4333-8333-333333333333
                     number: 42
                     title: Fix claim race on hot path
                     type_key: bug
@@ -946,6 +950,7 @@ paths:
                     version: 8
                   execution:
                     id: e5d1a444-6666-4666-8666-666666666666
+                    tenant_id: 22222222-2222-4222-8222-222222222222
                     agent_id: 9c037222-5555-4555-8555-555555555555
                     task_id: 1f0e8c2a-3333-4333-8333-333333333331
                     status: running
