@@ -22,6 +22,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   fallback chain with why each candidate was used or skipped. A matrix view
   runs priority × type combinations, and the test-alert action requires an
   explicit second confirmation before sending.
+- Template diff deep links and highlighting: search matches are highlighted in
+  JSON paths, each change can copy a shareable `#template-diff=<path>` link,
+  and opening one expands the relevant unchanged section, scrolls to the row
+  and focuses it.
 - Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
   with deterministic tenant bucketing, a process cache invalidated on every
   admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
