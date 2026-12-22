@@ -24,6 +24,7 @@ import { DomainEvent, wsClient } from "@/lib/ws";
 import { useOfflineMutation } from "@/lib/offline";
 import { TOGGLE_BOARD_FILTERS_EVENT } from "@/lib/commandEvents";
 import { useEvent } from "@/lib/useEvent";
+import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
@@ -217,6 +218,23 @@ export default function BoardPage() {
     queryFn: ({ client, signal }) => fetchBoardSnapshot(client, boardId, signal),
     enabled: boardId !== "",
   });
+  // Idle warmup for the queries a user is most likely to open next: the
+  // drawer data of the first visible cards. Opt-in via prefetch settings.
+  const idleWarmupJobs: IdleWarmupJob[] = useMemo(() => {
+    const cards = snapshotQuery.data?.columns.flatMap((column) => column.cards) ?? [];
+    return cards.slice(0, 2).flatMap((card) => [
+      {
+        queryKey: ["task", card.id],
+        queryFn: ({ signal }) => getTask(card.id, signal),
+      },
+      {
+        queryKey: ["task-transitions", card.id],
+        queryFn: ({ signal }) => getTaskTransitions(card.id, signal),
+      },
+    ]);
+  }, [snapshotQuery.data]);
+  useIdleWarmup(queryClient, idleWarmupJobs);
+
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
     queryFn: ({ signal }) => listTaskTypes(signal),
