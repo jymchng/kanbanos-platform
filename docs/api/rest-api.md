@@ -15,7 +15,12 @@ Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
 [authentication](authentication.md)). Optional `X-Workspace-ID` header adds
 workspace context. List endpoints accept `limit`/`offset` (default limit 50,
-max 200) and return `meta: {total, limit, offset}`.
+max 200) and return `meta: {total, limit, offset}`. `GET /tasks` also accepts
+an opaque `cursor`: when present, `offset` is ignored and the page is
+keyset-paginated over `(number DESC, id DESC)`, returning
+`meta: {total, limit, has_more, next_cursor}`. Offset task pages include
+`next_cursor` for their last row, so a client can switch to keyset paging for
+deep pages.
 
 ## Auth and self
 

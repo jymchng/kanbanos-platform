@@ -62,13 +62,19 @@ type CursorRequest struct {
 
 // Normalize clamps the request to sane bounds.
 func (p CursorRequest) Normalize() CursorRequest {
-	if p.Limit <= 0 {
-		p.Limit = DefaultCursorLimit
-	}
-	if p.Limit > MaxLimit {
-		p.Limit = MaxLimit
-	}
+	p.Limit = normalizeLimit(p.Limit)
 	return p
+}
+
+// normalizeLimit applies the cursor defaults shared by every keyset request.
+func normalizeLimit(limit int) int {
+	if limit <= 0 {
+		return DefaultCursorLimit
+	}
+	if limit > MaxLimit {
+		return MaxLimit
+	}
+	return limit
 }
 
 // CursorPage is one page of a keyset-paginated result. NextCursor is empty
@@ -83,12 +89,21 @@ type CursorPage[T any] struct {
 // NewCursorPage assembles a page. It assumes the caller already trimmed the
 // extra look-ahead item used to detect more results.
 func NewCursorPage[T any](items []T, hasMore bool, next *Cursor, limit int) CursorPage[T] {
+	var token string
+	if next != nil {
+		token = next.Encode()
+	}
+	return newCursorPage(items, hasMore, token, limit)
+}
+
+// newCursorPage is the shared assembly behind the typed cursor constructors.
+func newCursorPage[T any](items []T, hasMore bool, token string, limit int) CursorPage[T] {
 	if items == nil {
 		items = []T{}
 	}
 	page := CursorPage[T]{Items: items, HasMore: hasMore, Limit: limit}
-	if hasMore && next != nil {
-		page.NextCursor = next.Encode()
+	if hasMore && token != "" {
+		page.NextCursor = token
 	} else {
 		page.HasMore = false
 	}
