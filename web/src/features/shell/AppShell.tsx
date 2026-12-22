@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -132,6 +132,8 @@ export default function AppShell() {
 
   const identity = getSessionIdentity();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const mobileNavRef = useRef<HTMLElement>(null);
+  const navToggleRef = useRef<HTMLButtonElement>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
@@ -202,11 +204,19 @@ export default function AppShell() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       setUserMenuOpen(false);
+      if (mobileNavOpen) navToggleRef.current?.focus();
       setMobileNavOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [userMenuOpen, mobileNavOpen]);
+
+  // The mobile drawer sits before the header in the DOM, so opening it must
+  // move focus into it; otherwise Tab walks past the links into the page.
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    mobileNavRef.current?.querySelector<HTMLElement>("a, button")?.focus();
+  }, [mobileNavOpen]);
 
   const workspaceOptions = useMemo(() => workspacesQuery.data ?? [], [workspacesQuery.data]);
 
@@ -421,11 +431,18 @@ export default function AppShell() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-950 text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[70] focus:rounded focus:border focus:border-slate-700 focus:bg-slate-900 focus:px-3 focus:py-2 focus:text-sm focus:text-slate-100"
+      >
+        Skip to main content
+      </a>
       {mobileNavOpen ? (
         <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setMobileNavOpen(false)} />
       ) : null}
 
       <aside
+        ref={mobileNavRef}
         className={cn(
           "z-40 flex w-[min(18rem,86vw)] shrink-0 flex-col border-r border-slate-800 bg-slate-900 md:w-64",
           mobileNavOpen ? "fixed inset-y-0 left-0 animate-drawer-in" : "hidden md:flex",
@@ -443,7 +460,19 @@ export default function AppShell() {
           </div>
         </div>
 
-        <nav data-tour="board-navigation" className="flex-1 overflow-y-auto py-1" onClick={() => setMobileNavOpen(false)}>
+        <nav
+          aria-label="Primary"
+          data-tour="board-navigation"
+          className="flex-1 overflow-y-auto py-1"
+          onClick={(event) => {
+            if (!mobileNavOpen) return;
+            const followedLink = (event.target as HTMLElement).closest("a");
+            setMobileNavOpen(false);
+            // After following a link the drawer is hidden; leave focus on the
+            // destination instead of the now-invisible link.
+            if (followedLink) window.setTimeout(() => document.getElementById("main-content")?.focus(), 0);
+          }}
+        >
           {overviewEntry ? (
             <NavSection title="Overview">
               <NavItem entry={overviewEntry} />
@@ -547,6 +576,7 @@ export default function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-slate-800 bg-slate-900 px-3 md:gap-3 md:px-4">
           <button
+            ref={navToggleRef}
             type="button"
             aria-label="Toggle navigation"
             aria-expanded={mobileNavOpen}
@@ -677,7 +707,7 @@ export default function AppShell() {
 
         <OfflineBanner />
 
-        <main className="min-h-0 flex-1 overflow-y-auto" onClick={closeMenus}>
+        <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto" onClick={closeMenus}>
           <ErrorBoundary>
             <Outlet />
           </ErrorBoundary>
