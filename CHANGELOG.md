@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run diff and outcome timeline in the automations admin: an
+  origin run is compared side by side with its retry/replay per action
+  (outcome, error, timing), with a timeline of started/finished events that
+  filters by phase, action and status.
 - Automation run retry and replay: retrying re-executes only the failed
   actions of a run, while replay previews as a dry run and then re-executes
   every action on confirmation. Child runs link to the original, are guarded
