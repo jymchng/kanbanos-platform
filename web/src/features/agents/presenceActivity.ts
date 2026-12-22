@@ -192,3 +192,45 @@ export function nextActivityOffset(loaded: number, total: number): number | unde
   if (!Number.isFinite(total) || total <= 0) return undefined;
   return loaded < total ? loaded : undefined;
 }
+
+const ACTIVITY_QUERY_KEYS = { kind: "kind", actor: "actor", task: "task", text: "q" } as const;
+
+/** Reads feed filters from the URL so they survive reloads and paging. */
+export function activityFiltersFromSearchParams(params: URLSearchParams): ActivityFilters {
+  const requested = params.get(ACTIVITY_QUERY_KEYS.kind) ?? "all";
+  const kind = ACTIVITY_KIND_OPTIONS.some((option) => option.value === requested)
+    ? (requested as ActivityKindFilter)
+    : "all";
+  return {
+    kind,
+    actor: params.get(ACTIVITY_QUERY_KEYS.actor) ?? "",
+    task: params.get(ACTIVITY_QUERY_KEYS.task) ?? "",
+    text: params.get(ACTIVITY_QUERY_KEYS.text) ?? "",
+  };
+}
+
+/**
+ * Writes filters back to a URLSearchParams, keeping unrelated keys (the board
+ * selection) and dropping defaults so the URL stays clean.
+ */
+export function activityFiltersToSearchParams(
+  filters: ActivityFilters,
+  base: URLSearchParams = new URLSearchParams(),
+): URLSearchParams {
+  const next = new URLSearchParams(base);
+  const write = (key: string, value: string) => {
+    if (value) next.set(key, value);
+    else next.delete(key);
+  };
+  write(ACTIVITY_QUERY_KEYS.kind, filters.kind === "all" ? "" : filters.kind);
+  write(ACTIVITY_QUERY_KEYS.actor, filters.actor);
+  write(ACTIVITY_QUERY_KEYS.task, filters.task);
+  write(ACTIVITY_QUERY_KEYS.text, filters.text);
+  return next;
+}
+
+/** The board to show: the requested one when it exists, else the first. */
+export function resolveActivityBoardId(requested: string | null, boardIds: string[]): string {
+  if (requested && boardIds.includes(requested)) return requested;
+  return boardIds[0] ?? "";
+}
