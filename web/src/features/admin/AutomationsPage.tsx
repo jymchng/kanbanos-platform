@@ -25,6 +25,7 @@ import {
   getAutomationAlertState,
   getSessionIdentity,
   getAutomationRun,
+  getRoutingRuleSchema,
   listAutomationAlerts,
   listAutomationRuns,
   listAutomations,
@@ -61,6 +62,7 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
 import {
@@ -1578,6 +1580,7 @@ function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [routingSchema, setRoutingSchema] = useState<Record<string, unknown> | null>(null);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState<ImportMode>("merge");
   const [importPreview, setImportPreview] = useState<ApplyResult | null>(null);
@@ -1670,6 +1673,14 @@ function CreateAutomationDialog(props: {
       setImportNotice("Clipboard unavailable; use the JSON field directly.");
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    getRoutingRuleSchema()
+      .then((schema) => { if (active) setRoutingSchema(schema); })
+      .catch(() => { if (active) setRoutingSchema(null); });
+    return () => { active = false; };
+  }, []);
 
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
@@ -1844,16 +1855,14 @@ function CreateAutomationDialog(props: {
           <Field label="Fallback recipients (comma-separated ids, optional)">
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
-          <Field label="Alert routing rules (JSON array, ordered, optional)">
-            <Textarea
-              rows={4}
-              className="font-mono"
-              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
+          <Field label="Alert routing rules (ordered, optional)">
+            <RoutingRuleEditor
               value={alertRouting}
-              onChange={(e) => {
-                changeRouting(e.target.value);
+              onChange={(value) => {
+                changeRouting(value);
                 setImportPreview(null);
               }}
+              schema={routingSchema}
             />
             <div className="mt-2">
               <RoutingTransferPanel

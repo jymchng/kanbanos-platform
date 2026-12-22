@@ -1284,6 +1284,11 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, f
 	return pagination.NewPage(items, total, page), nil
 }
 
+// RoutingSchema returns the published JSON schema for routing rules.
+func (s *Service) RoutingSchema() map[string]any {
+	return RoutingRuleSchema()
+}
+
 // AnalyzeRouting returns non-blocking warnings for an ordered rule list.
 // It is authorized like the other automation administration endpoints.
 func (s *Service) AnalyzeRouting(ctx context.Context, tenantID string, policy dautomation.ExecutionPolicy) ([]dautomation.RoutingWarning, error) {
@@ -1387,4 +1392,32 @@ func mustJSON(v any) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return b
+}
+
+// ExportRoutingAudit walks the filtered audit in pages so an export is not
+// limited to one API page. max bounds the work (default 10000).
+func (s *Service) ExportRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, max int) ([]dautomation.RoutingAudit, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	if max <= 0 || max > 10000 {
+		max = 10000
+	}
+	const batch = 200
+	out := []dautomation.RoutingAudit{}
+	for offset := 0; offset < max; offset += batch {
+		items, total, err := s.repo.ListRoutingAudit(ctx, tenantID, automationID, filter,
+			pagination.PageRequest{Limit: batch, Offset: offset})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, items...)
+		if len(out) >= int(total) || len(items) < batch {
+			break
+		}
+	}
+	if len(out) > max {
+		out = out[:max]
+	}
+	return out, nil
 }

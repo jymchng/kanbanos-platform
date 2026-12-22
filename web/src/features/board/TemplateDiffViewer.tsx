@@ -273,11 +273,11 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [activePath, setActivePath] = useState<string | null>(null);
   const [copied, setCopied] = useState<{ kind: "path" | "link"; path: string } | null>(null);
+  const [exportCopied, setExportCopied] = useState<"markdown" | "json" | null>(null);
   const pendingFocus = useRef<string | null>(null);
   const handledHash = useRef("");
   const containerRef = useRef<HTMLElement | null>(null);
   const [hash, setHash] = useState(() => window.location.hash);
-  const [exportCopied, setExportCopied] = useState<"markdown" | "json" | null>(null);
 
   const diff = useMemo(() => diffTemplateDocument(document), [document]);
   const current = useMemo(() => upgradeTemplateDocument(document), [document]);

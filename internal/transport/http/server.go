@@ -330,6 +330,7 @@ func (s *Server) Handler() http.Handler {
 
 	// Automations.
 	api.HandleFunc("GET /automations", s.handleListAutomations)
+	api.HandleFunc("GET /automations/routing-schema", s.handleAutomationRoutingSchema)
 	api.HandleFunc("POST /automations", s.handleCreateAutomation)
 	api.HandleFunc("POST /automations/routing-warnings", s.handleAnalyzeAutomationRouting)
 	api.HandleFunc("GET /automations/{id}", s.handleGetAutomation)
@@ -343,6 +344,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /automations/{id}/alert-state", s.handleGetAutomationAlertState)
 	api.HandleFunc("GET /automations/{id}/alerts", s.handleListAutomationAlerts)
 	api.HandleFunc("GET /automations/{id}/routing-audit", s.handleListRoutingAudit)
+	api.HandleFunc("GET /automations/{id}/routing-audit/export", s.handleExportRoutingAudit)
 	api.HandleFunc("POST /automations/{id}/alert-mute", s.handleMuteAutomationAlerts)
 	api.HandleFunc("DELETE /automations/{id}/alert-mute", s.handleUnmuteAutomationAlerts)
 	api.HandleFunc("POST /automations/{id}/test-alert", s.handleTestAutomationAlert)
