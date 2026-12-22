@@ -2,7 +2,7 @@ import { DragEvent, useMemo, useState } from "react";
 import { Button, Input, Textarea } from "@/components/ui";
 import {
   emptyRoutingRule,
-  isCatchAll,
+  isCatchAllRule,
   moveRule,
   moveRuleBy,
   parseRoutingRules,
@@ -122,7 +122,7 @@ export function RoutingRuleEditor({ value, onChange }: RoutingRuleEditorProps) {
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                   <span aria-hidden="true" title="Drag to reorder" className="cursor-grab px-1 text-slate-500">⠿</span>
                   <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-                    Rule {index + 1}{isCatchAll(rule) ? " · catch-all" : ""}
+                    Rule {index + 1}{isCatchAllRule(rule) ? " · catch-all" : ""}
                   </span>
                   <label className="flex items-center gap-1 text-[11px] text-slate-400">
                     <input

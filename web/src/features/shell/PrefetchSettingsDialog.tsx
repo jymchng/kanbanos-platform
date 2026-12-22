@@ -62,6 +62,22 @@ export function PrefetchSettingsDialog({ open, onClose }: PrefetchSettingsDialog
           </span>
         </label>
 
+        <label className="flex items-start gap-2">
+          <input
+            type="checkbox"
+            checked={settings.idleWarmup}
+            disabled={!settings.enabled}
+            onChange={(event) => writePrefetchSettings({ idleWarmup: event.target.checked })}
+            className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+          />
+          <span>
+            Warm likely next queries when idle
+            <span className="mt-0.5 block text-xs text-slate-500">
+              Opt-in. Uses spare browser time, respects data saver and offline mode, and stays inside the cache budget.
+            </span>
+          </span>
+        </label>
+
         {import.meta.env.DEV ? (
           <section aria-label="Prefetch telemetry" className="rounded border border-slate-800 bg-slate-950/60 p-3">
             <p className="font-mono text-[10px] uppercase tracking-label text-slate-500">Dev telemetry</p>
