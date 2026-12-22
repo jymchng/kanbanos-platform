@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Incremental dependency graph exploration: selecting a card can expand its
+  upstream or downstream neighbors on demand, with a depth control, cached
+  expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
+  The node cap is enforced across expansions and covered by Vitest.
 - Automation run history: runs now record their trigger, task, dry-run flag,
   per-action outcomes and timestamps. `GET /automations/{id}/runs` filters by
   status, trigger, task, dry-run and date range, and the automations admin page
