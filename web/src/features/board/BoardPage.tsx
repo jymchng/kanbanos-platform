@@ -34,12 +34,15 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
+import { ActionHistoryPanel } from "./ActionHistoryPanel";
 import { BulkUndoToast } from "./BulkUndoToast";
 import { InlineUndoToast } from "./InlineUndoToast";
 import { BulkAction, BulkOutcome, BulkRedoOutcome, BulkUndoStep, runBulkAction, runBulkRedo, runBulkUndo } from "./bulkActions";
 import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
 import { useBulkUndo } from "./useBulkUndo";
 import { useRedoWindow } from "./useRedoWindow";
+import { useActionHistory } from "./useActionHistory";
+import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
@@ -148,6 +151,12 @@ export default function BoardPage() {
   const [bulkOutcomes, setBulkOutcomes] = useState<BulkOutcome[]>([]);
   const [redoOutcomes, setRedoOutcomes] = useState<BulkRedoOutcome[]>([]);
   const selectionAnchor = useRef<string | null>(null);
+  const {
+    entries: historyEntries,
+    push: pushHistory,
+    recordConflicts: recordHistoryConflicts,
+    clear: clearHistory,
+  } = useActionHistory(boardId);
 
   // Swimlane grouping is remembered per board and saved view. The ref skips
   // writing the old grouping into the newly selected view's slot.
@@ -772,6 +781,39 @@ export default function BoardPage() {
     setRedoOutcomes([]);
   }, [dismissUndo, redoWindow]);
 
+  // Feed the history panel from the reversible offers and their results.
+  useEffect(() => {
+    if (!undoOffer) return;
+    pushHistory("bulk", `Bulk action · ${undoOffer.steps.length} card${undoOffer.steps.length === 1 ? "" : "s"}`);
+  }, [undoOffer, pushHistory]);
+  useEffect(() => {
+    const offer = quickEdit.undoOffer;
+    if (!offer) return;
+    pushHistory("inline", `Inline edit #${offer.number}: ${offer.fields.join(", ")}`);
+  }, [quickEdit.undoOffer, pushHistory]);
+  useEffect(() => {
+    if (undoOutcomes.length > 0) recordHistoryConflicts("bulk", undoOutcomes.filter((outcome) => !outcome.ok).length);
+  }, [undoOutcomes, recordHistoryConflicts]);
+  useEffect(() => {
+    if (redoOutcomes.length > 0) recordHistoryConflicts("bulk", redoOutcomes.filter((outcome) => !outcome.ok).length);
+  }, [redoOutcomes, recordHistoryConflicts]);
+  useEffect(() => {
+    if (quickEdit.undoOutcome) recordHistoryConflicts("inline", quickEdit.undoOutcome.conflicts.length);
+  }, [quickEdit.undoOutcome, recordHistoryConflicts]);
+  useEffect(() => {
+    if (quickEdit.redoOutcome) recordHistoryConflicts("inline", quickEdit.redoOutcome.conflicts.length);
+  }, [quickEdit.redoOutcome, recordHistoryConflicts]);
+
+  const undoLast = useEvent(() => {
+    if (undoOffer) requestUndo();
+    else if (quickEdit.undoOffer) quickEdit.undo();
+  });
+  const redoLast = useEvent(() => {
+    if (redoWindow.offer) redoWindow.redo();
+    else if (quickEdit.redoOffer) quickEdit.redo();
+  });
+  useHistoryShortcuts({ onUndo: undoLast, onRedo: redoLast });
+
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
       const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));
@@ -1031,6 +1073,9 @@ export default function BoardPage() {
           onCancel={(reason) => bulkMutation.mutate({ type: "cancel", reason })}
           onClear={clearSelection}
         />
+      ) : null}
+      {activeView === "kanban" ? (
+        <ActionHistoryPanel entries={historyEntries} onClear={clearHistory} />
       ) : null}
 
       <CyclePanel
