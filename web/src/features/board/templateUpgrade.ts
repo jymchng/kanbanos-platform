@@ -87,6 +87,102 @@ function normalizePath(path: string): string {
   return path.replace(/\[\d+\]/g, "[]");
 }
 
+/** Turns board.columns[].state_keys into board.columns[0].state_keys. */
+function exactReplacement(fullPath: string, normalizedTarget: string): string {
+  const indexes = fullPath.match(/\[\d+\]/g) ?? [];
+  let next = 0;
+  return normalizedTarget.replace(/\[\]/g, () => indexes[next++] ?? "[]");
+}
+
+type PathToken = string | number;
+
+/** Parses board.columns[0].state_keys into ["board","columns",0,"state_keys"]. */
+export function parseJSONPath(path: string): PathToken[] {
+  const tokens: PathToken[] = [];
+  for (const part of path.split(".")) {
+    const match = /^([^[]*)((?:\[\d+\])*)$/.exec(part);
+    if (!match) continue;
+    if (match[1]) tokens.push(match[1]);
+    for (const index of match[2].match(/\d+/g) ?? []) tokens.push(Number(index));
+  }
+  return tokens;
+}
+
+function getAtPath(root: unknown, tokens: PathToken[]): unknown {
+  let current: unknown = root;
+  for (const token of tokens) {
+    if (typeof token === "number") {
+      if (!Array.isArray(current)) return undefined;
+      current = current[token];
+    } else {
+      if (!current || typeof current !== "object" || Array.isArray(current)) return undefined;
+      current = (current as Record<string, unknown>)[token];
+    }
+  }
+  return current;
+}
+
+function setAtPath(root: unknown, tokens: PathToken[], value: unknown): void {
+  if (tokens.length === 0) return;
+  let current: any = root;
+  for (let i = 0; i < tokens.length - 1; i++) {
+    const token = tokens[i];
+    const next = tokens[i + 1];
+    if (typeof token === "number") {
+      if (!Array.isArray(current)) return;
+      if (current[token] === undefined) current[token] = typeof next === "number" ? [] : {};
+      current = current[token];
+    } else {
+      if (!current || typeof current !== "object") return;
+      if (current[token] === undefined) current[token] = typeof next === "number" ? [] : {};
+      current = current[token];
+    }
+  }
+  const last = tokens[tokens.length - 1];
+  if (typeof last === "number") {
+    if (Array.isArray(current)) current[last] = value;
+  } else if (current && typeof current === "object") {
+    current[last] = value;
+  }
+}
+
+function deleteAtPath(root: unknown, tokens: PathToken[]): void {
+  if (tokens.length === 0) return;
+  const parent = getAtPath(root, tokens.slice(0, -1));
+  const last = tokens[tokens.length - 1];
+  if (typeof last === "number") {
+    if (Array.isArray(parent)) parent[last] = undefined;
+  } else if (parent && typeof parent === "object" && !Array.isArray(parent)) {
+    delete (parent as Record<string, unknown>)[last];
+  }
+}
+
+/**
+ * Applies the safe part of the upgrade in memory: legacy fields move to their
+ * current paths, unsupported fields are dropped, and the format/version are
+ * stamped. Missing required fields are left absent so the viewer can show
+ * them as missing rather than inventing values.
+ */
+export function upgradeTemplateDocument(document: BoardExportDocument): BoardExportDocument {
+  const clone = JSON.parse(JSON.stringify(document)) as BoardExportDocument;
+  const diff = diffTemplateDocument(document);
+  // A future format is blocked, not downgraded to what this version knows.
+  if (diff.status === "blocked") return clone;
+  for (const change of diff.changes) {
+    if (change.category === "renamed" && change.replacement && change.replacement !== change.path) {
+      const value = getAtPath(clone, parseJSONPath(change.path));
+      if (value === undefined) continue;
+      deleteAtPath(clone, parseJSONPath(change.path));
+      setAtPath(clone, parseJSONPath(change.replacement), value);
+    } else if (change.category === "dropped") {
+      deleteAtPath(clone, parseJSONPath(change.path));
+    }
+  }
+  clone.format = "kanbanos.board";
+  clone.format_version = CURRENT_TEMPLATE_VERSION;
+  return clone;
+}
+
 function valueAt(root: Record<string, unknown>, path: string): unknown {
   const parts = path.split(".");
   let current: unknown = root;
@@ -113,12 +209,13 @@ function diffFields(
     const lookup = normalizePath(full);
     const replacement = RENAMES[lookup];
     if (replacement && replacement !== lookup) {
+      const exact = exactReplacement(full, replacement);
       changes.push({
         category: "renamed",
         path: full,
-        replacement,
+        replacement: exact,
         detail: `${full} is no longer the current field name.`,
-        suggestion: `Move it to ${replacement}.`,
+        suggestion: `Move it to ${exact}.`,
       });
       continue;
     }
