@@ -251,7 +251,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Board reads keep their newest-first order from a new partial composite
   index, `tasks_board_column_idx` on `tasks(tenant_id, board_id, number DESC)
-  WHERE archived_at IS NULL` (migration `000019_board_column_index`). The
+  WHERE archived_at IS NULL` (migration `000020_board_column_index`). The
   existing board index cannot order by card number, and a `state_key` column
   before `number` cannot satisfy the production `state_key = ANY($n)` filter
   without a sort. Integration EXPLAIN tests assert neither page sorts, and

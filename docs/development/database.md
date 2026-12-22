@@ -53,7 +53,7 @@ Representative indexes from `000001_init.up.sql`:
   archived_at)`, `identities(tenant_id, type)`,
   `memberships(tenant_id, resource_type, resource_id)`.
 - **Board reads**: `tasks(tenant_id, board_id, number DESC) WHERE
-  archived_at IS NULL` (000019) is the ordered path for board-scoped queries
+  archived_at IS NULL` (000020) is the ordered path for board-scoped queries
   -- one board's live cards, newest first. State filters arrive as
   `state_key = ANY($n)` and are applied to the indexed rows in number order
   instead of forcing a sort. When `workspace_id` is also present (the board

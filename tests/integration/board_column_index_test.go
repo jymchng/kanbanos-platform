@@ -12,7 +12,7 @@ import (
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
-// These tests guard migration 000019_board_column_index: board reads fetch one
+// These tests guard migration 000020_board_column_index: board reads fetch one
 // board's live cards newest first, and state filters arrive as
 // state_key = ANY($n). They need the integration database
 // (KANBANOS_INTEGRATION=1 + a migrated Postgres), like the other tests in this
