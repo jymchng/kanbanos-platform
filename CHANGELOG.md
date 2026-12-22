@@ -7,6 +7,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Alert routing conflict detection: the admin rule editor can statically
+  analyze ordered routing rules for unreachable rules, exact duplicates,
+  overlapping matches, a missing catch-all and a misplaced catch-all, with a
+  readable explanation per warning. Warnings are advisory and never block
+  saving, and a deterministic test matrix covers every conflict class.
+- Routing rule import/export: rules can be exported as JSON and imported in
+  merge or replace mode after schema validation (errors carry JSON paths), a
+  conflict preview, and catch-all invariant checks. A rejected import rolls
+  back to the previous rule list.
+- Alert routing simulator in the automations admin: a hypothetical task
+  (priority, type, assignee, board) resolves through the same routing function
+  as real alerts, showing the matched rule, recipients, channels and the full
+  fallback chain with why each candidate was used or skipped. A matrix view
+  runs priority × type combinations, and the test-alert action requires an
+  explicit second confirmation before sending.
 - Template diff deep links and highlighting: search matches are highlighted in
   JSON paths, each change can copy a shareable `#template-diff=<path>` link,
   and opening one expands the relevant unchanged section, scrolls to the row

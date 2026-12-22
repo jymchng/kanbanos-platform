@@ -1613,6 +1613,26 @@ export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
 }
 
+export interface RoutingWarning {
+  code: string;
+  rule_index: number;
+  related_index: number;
+  message: string;
+}
+
+/** Advisory static analysis for unsaved ordered routing rules. */
+export async function analyzeAutomationRouting(policy: {
+  alert_routing?: unknown;
+  alert_fallback_recipients?: string[];
+  alert_recipients?: string[];
+}): Promise<RoutingWarning[]> {
+  const result = await request<{ warnings: RoutingWarning[] }>("/automations/routing-warnings", {
+    method: "POST",
+    body: policy,
+  });
+  return result.warnings;
+}
+
 export async function listTags(q?: string): Promise<Page<Tag>> {
   return list<Tag>("/tags", { query: { q } });
 }
@@ -2258,6 +2278,45 @@ export interface AutomationAlertHistory {
   created_at: string;
 }
 
+export interface AutomationRoutingSnapshot {
+  alert_routing: Array<Record<string, unknown>>;
+  alert_fallback_recipients: string[];
+}
+
+export interface AutomationRoutingAudit {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  actor_id: string;
+  actor_type?: string;
+  before: AutomationRoutingSnapshot;
+  after: AutomationRoutingSnapshot;
+  changed_at: string;
+}
+
+export interface RoutingAuditParams {
+  actor?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function listRoutingAudit(
+  automationId: string,
+  params: RoutingAuditParams = {},
+): Promise<Page<AutomationRoutingAudit>> {
+  return list<AutomationRoutingAudit>(`/automations/${automationId}/routing-audit`, {
+    query: {
+      actor: params.actor,
+      from: params.from,
+      to: params.to,
+      limit: params.limit,
+      offset: params.offset,
+    },
+  });
+}
+
 export async function getAutomationAlertState(automationId: string): Promise<AutomationAlertState> {
   return request<AutomationAlertState>(`/automations/${automationId}/alert-state`);
 }
@@ -2285,6 +2344,37 @@ export async function unmuteAutomationAlerts(automationId: string): Promise<Auto
 
 export async function sendTestAutomationAlert(automationId: string): Promise<AutomationAlertHistory> {
   return request<AutomationAlertHistory>(`/automations/${automationId}/test-alert`, { method: "POST" });
+}
+
+export interface RoutingCandidate {
+  source: string;
+  recipients: string[];
+  used: boolean;
+  reason: string;
+}
+
+export interface RoutingSimulation {
+  task: {
+    task_id?: string;
+    board_id?: string;
+    priority?: string;
+    type_key?: string;
+    assignee_ids?: string[];
+  };
+  matched_rule: number;
+  recipients: string[];
+  channels: string[];
+  fallback_chain: RoutingCandidate[];
+}
+
+export async function simulateAutomationRouting(
+  automationId: string,
+  task: { priority?: string; type_key?: string; assignee_ids?: string[]; board_id?: string },
+): Promise<RoutingSimulation> {
+  return request<RoutingSimulation>(`/automations/${automationId}/simulate-routing`, {
+    method: "POST",
+    body: task,
+  });
 }
 
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */

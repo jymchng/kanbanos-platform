@@ -42,7 +42,11 @@ export function useActionHistory(boardId: string) {
     setEntries((current) => recordHistoryConflicts(current, kind, conflicts));
   }, []);
 
+  const remove = useCallback((entryId: string) => {
+    setEntries((current) => current.filter((entry) => entry.id !== entryId));
+  }, []);
+
   const clear = useCallback(() => setEntries([]), []);
 
-  return { entries, push, recordConflicts, clear };
+  return { entries, push, recordConflicts, remove, clear };
 }
