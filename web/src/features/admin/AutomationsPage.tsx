@@ -34,7 +34,7 @@ const TRIGGER_TYPES = [
   "entity_created", "entity_updated", "entity_archived", "task_assigned",
   "workflow_transition", "due_date_approaching", "due_date_exceeded",
   "wip_limit_exceeded", "agent_execution_started", "agent_execution_completed",
-  "agent_execution_failed", "scheduled", "webhook_received",
+  "agent_execution_failed", "scheduled", "webhook_received", "task_stale",
 ] as const;
 
 const CONDITION_TYPES = ["field", "tag_present", "assignee_is", "state_in"] as const;

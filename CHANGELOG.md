@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Stale-card automation rules: a `task_stale` trigger fires when a card has
+  stayed in its current state past a configurable threshold (optionally scoped
+  to a board and states). Rules reuse the automation engine for tag, comment,
+  notification and `change_status` actions, fire once per card/state entry
+  (enforced in the database across workers), and can be previewed with
+  `POST /automations/{id}/dry-run`.
 - Board cards show an aging badge with the time spent in their current
   workflow state, using configurable warning/stale/critical thresholds stored
   per board; the tooltip gives the full duration and since timestamp.

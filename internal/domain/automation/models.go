@@ -6,6 +6,7 @@ package automation
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -26,6 +27,7 @@ const (
 	TriggerAgentExecFailed    TriggerType = "agent_execution_failed"
 	TriggerScheduled          TriggerType = "scheduled"
 	TriggerWebhookReceived    TriggerType = "webhook_received"
+	TriggerTaskStale          TriggerType = "task_stale"
 )
 
 func (t TriggerType) Valid() bool {
@@ -34,7 +36,7 @@ func (t TriggerType) Valid() bool {
 		TriggerTaskAssigned, TriggerWorkflowTransition, TriggerDueDateApproaching,
 		TriggerDueDateExceeded, TriggerWIPLimitExceeded, TriggerAgentExecStarted,
 		TriggerAgentExecCompleted, TriggerAgentExecFailed, TriggerScheduled,
-		TriggerWebhookReceived:
+		TriggerWebhookReceived, TriggerTaskStale:
 		return true
 	}
 	return false
@@ -141,4 +143,45 @@ type Run struct {
 	Error        string     `json:"error,omitempty"`
 	StartedAt    time.Time  `json:"started_at"`
 	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+}
+
+// StaleTriggerConfig configures a task_stale trigger: how long a card must
+// stay in its current state, and optionally which board/states to watch.
+type StaleTriggerConfig struct {
+	Threshold string   `json:"threshold"`
+	BoardID   string   `json:"board_id,omitempty"`
+	StateKeys []string `json:"state_keys,omitempty"`
+}
+
+// Duration parses the threshold, defaulting to 72h when it is omitted.
+func (c StaleTriggerConfig) Duration() (time.Duration, error) {
+	if c.Threshold == "" {
+		return 72 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(c.Threshold)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, ErrInvalidThreshold
+	}
+	return d, nil
+}
+
+// ErrInvalidThreshold rejects non-positive stale thresholds.
+var ErrInvalidThreshold = errors.New("stale threshold must be positive")
+
+// StaleTask is the task projection the stale scanner evaluates. EnteredAt is
+// the moment the card entered StateKey, so a re-entry is a new aging period.
+type StaleTask struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	BoardID     string    `json:"board_id,omitempty"`
+	StateKey    string    `json:"state_key"`
+	Title       string    `json:"title"`
+	TypeKey     string    `json:"type_key"`
+	Priority    string    `json:"priority,omitempty"`
+	AssigneeIDs []string  `json:"assignee_ids,omitempty"`
+	Tags        []string  `json:"tags,omitempty"`
+	EnteredAt   time.Time `json:"entered_at"`
 }

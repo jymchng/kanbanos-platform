@@ -432,6 +432,7 @@ POST     /agent/tickets          POST /agent/tickets/verify
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
+POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
@@ -454,6 +455,14 @@ GET      /analytics?from=&to=
 GET      /roles                  GET /policies/rules
 GET      /search?q=&workspace_id=
 ```
+
+A `task_stale` automation's trigger config is
+`{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
+states optional). The worker scans every minute; a rule fires once per card
+and state entry, and `POST /automations/{id}/dry-run` previews matches without
+recording runs or executing actions. A `change_status` action config is
+`{"transition_key":"..."}`, for example the transition that moves a card to
+triage.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
