@@ -208,6 +208,13 @@ describe("BoardCard", () => {
     });
   });
 
+  it("gives the card menu a 24px target", () => {
+    render(<Harness initial={[makeCard("a")]} />);
+    const menu = screen.getByRole("button", { name: "Card menu for #1" });
+    expect(menu.className).toContain("h-6");
+    expect(menu.className).toContain("w-6");
+  });
+
   it("prefetches once on hover and cancels when the pointer leaves", () => {
     vi.useFakeTimers();
     try {

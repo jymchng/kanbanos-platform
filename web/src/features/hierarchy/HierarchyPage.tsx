@@ -454,7 +454,7 @@ function NodeRow(props: {
         <button
           type="button"
           className={
-            "flex h-5 w-5 shrink-0 items-center justify-center rounded text-xs text-slate-400 " +
+            "flex h-6 w-6 shrink-0 items-center justify-center rounded text-xs text-slate-400 " +
             (kids.length ? "hover:bg-slate-800" : "opacity-0")
           }
           onClick={() => {

@@ -334,7 +334,7 @@ function BoardCardComponent({
               }}
               onMouseDown={(event) => event.stopPropagation()}
               onKeyDown={(event) => event.stopPropagation()}
-              className="rounded p-0.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+              className="flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:bg-slate-800 hover:text-slate-200"
             >
               <svg viewBox="0 0 20 20" fill="currentColor" className="h-4 w-4" aria-hidden="true">
                 <circle cx="4" cy="10" r="1.6" />
@@ -493,7 +493,7 @@ function BoardCardComponent({
         ) : (
           <button
             type="button"
-            className="text-[10px] uppercase tracking-wide text-slate-600 hover:text-slate-400"
+            className="inline-flex min-h-6 items-center text-[10px] uppercase tracking-wide text-slate-600 hover:text-slate-400"
             onClick={(event) => {
               event.stopPropagation();
               startEdit("due");

@@ -294,6 +294,15 @@ describe("ReviewQueue", () => {
     expect(rows().length).toBeLessThan(30);
   });
 
+  it("keeps row controls at a 24px minimum target", async () => {
+    renderQueue();
+    const checkbox = await screen.findByRole("checkbox", { name: "Select #1 Fix login redirect" });
+    expect(checkbox.parentElement?.className).toContain("h-6");
+    expect(checkbox.parentElement?.className).toContain("w-6");
+    const title = screen.getByRole("button", { name: "Fix login redirect" });
+    expect(title.className).toContain("min-h-6");
+  });
+
   it("keeps failed bulk items selected and reports the partial failure", async () => {
     mocks.recordReviewVerdict.mockImplementation((taskId: string) =>
       taskId === "t1" ? Promise.resolve({}) : Promise.reject(new Error("forbidden by policy")),

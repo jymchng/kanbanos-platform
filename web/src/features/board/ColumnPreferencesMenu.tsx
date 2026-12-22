@@ -93,7 +93,7 @@ export function ColumnPreferencesMenu({ columns, controller, activeViewName }: C
           role="dialog"
           aria-label="Column preferences"
           onKeyDown={onKeyDown}
-          className="absolute right-0 z-40 mt-1 w-72 max-w-[calc(100vw-1.5rem)] rounded-lg border border-slate-800 bg-slate-900 p-2 shadow-2xl"
+          className="fixed inset-x-3 bottom-3 z-40 max-h-[80vh] overflow-y-auto rounded-lg border border-slate-800 bg-slate-900 p-2 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:right-0 sm:mt-1 sm:w-72"
         >
           <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
             <p className="min-w-0 truncate text-[11px] font-semibold uppercase tracking-wide text-slate-400">

@@ -31,14 +31,16 @@ function SelectAllCheckbox({ selection }: { selection: ColumnSelection }) {
     if (ref.current) ref.current.indeterminate = some;
   }, [some]);
   return (
-    <input
-      ref={ref}
-      type="checkbox"
-      checked={all}
-      onChange={selection.onToggleAll}
-      aria-label={all ? "Deselect all cards in column" : "Select all cards in column"}
-      className="h-3 w-3 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-    />
+    <label className="flex h-6 w-6 shrink-0 items-center justify-center">
+      <input
+        ref={ref}
+        type="checkbox"
+        checked={all}
+        onChange={selection.onToggleAll}
+        aria-label={all ? "Deselect all cards in column" : "Select all cards in column"}
+        className="h-3 w-3 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+      />
+    </label>
   );
 }
 

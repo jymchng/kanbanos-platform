@@ -2052,7 +2052,7 @@ function CreateAutomationDialog(props: {
                 />
                 <button
                   type="button"
-                  className="text-xs text-red-400 hover:text-red-300"
+                  className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                   onClick={() => setConditions(conditions.filter((_, idx) => idx !== i))}
                 >
                   remove
@@ -2101,7 +2101,7 @@ function CreateAutomationDialog(props: {
                 />
                 <button
                   type="button"
-                  className="pt-2 text-xs text-red-400 hover:text-red-300"
+                  className="pt-2 inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                   onClick={() => setActions(actions.filter((_, idx) => idx !== i))}
                 >
                   remove
