@@ -52,6 +52,8 @@ import {
 } from "./boardFilters";
 import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
+import { SwimlaneBoard } from "./SwimlaneBoard";
+import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
 import { CalendarView } from "@/features/calendar/CalendarView";
 
@@ -115,6 +117,22 @@ export default function BoardPage() {
   const { toast, pushToast: showToast, dismissToast } = useToastQueue();
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+
+  // Swimlane grouping is remembered per board and saved view. The ref skips
+  // writing the old grouping into the newly selected view's slot.
+  const swimlaneViewKey = activeViewId ?? "default";
+  const [swimlaneBy, setSwimlaneBy] = useState<SwimlaneGroup>(() => readSwimlane(boardId, swimlaneViewKey));
+  const swimlaneScope = useRef(`${boardId}:${swimlaneViewKey}`);
+  useEffect(() => {
+    const scope = `${boardId}:${swimlaneViewKey}`;
+    if (swimlaneScope.current === scope) return;
+    swimlaneScope.current = scope;
+    setSwimlaneBy(readSwimlane(boardId, swimlaneViewKey));
+  }, [boardId, swimlaneViewKey]);
+  const changeSwimlane = (group: SwimlaneGroup) => {
+    setSwimlaneBy(group);
+    writeSwimlane(boardId, swimlaneViewKey, group);
+  };
 
   // The command palette lives in AppShell; it asks this page to toggle the
   // filter panel through a window event.
@@ -709,6 +727,8 @@ export default function BoardPage() {
         views={views}
         activeView={activeView}
         onChangeView={changeView}
+        swimlaneBy={swimlaneBy}
+        onChangeSwimlane={changeSwimlane}
       />
 
       <CyclePanel
@@ -773,6 +793,21 @@ export default function BoardPage() {
           onOpenTask={(cardId) => setDrawerTaskId(cardId)}
           onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
           onClearFilters={() => changeFilters(emptyFilters())}
+        />
+      ) : swimlaneBy !== "none" ? (
+        <SwimlaneBoard
+          columns={filteredColumns}
+          group={swimlaneBy}
+          assigneeName={(id) => nameById.get(id) ?? id}
+          selectedAssigneeIds={filters.assigneeIds}
+          selectedPriorities={filters.priorities}
+          selectedTypeKeys={filters.typeKeys}
+          itemKey={cardKey}
+          renderCard={renderCard}
+          dragOverColumn={dragOverColumn}
+          onDragOver={handleDragOverColumn}
+          onDragLeave={handleDragLeaveColumn}
+          onDrop={handleDrop}
         />
       ) : (
         <div className="min-h-0 flex-1">
