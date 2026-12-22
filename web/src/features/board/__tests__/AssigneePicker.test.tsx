@@ -56,7 +56,7 @@ describe("AssigneePicker", () => {
 
     rerenderOpen(true);
     await waitFor(() =>
-      expect(searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ q: undefined, limit: 20 })),
+      expect(searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ q: undefined, limit: 20 }), expect.anything()),
     );
     const result = await screen.findByRole("button", { name: "Grace Hopper" });
     await userEvent.click(result);
@@ -64,7 +64,7 @@ describe("AssigneePicker", () => {
 
     await userEvent.type(screen.getByLabelText("Search assignees"), "grace");
     await waitFor(() =>
-      expect(searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ q: "grace", limit: 20 })),
+      expect(searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ q: "grace", limit: 20 }), expect.anything()),
     );
   });
 
@@ -84,7 +84,7 @@ describe("AssigneePicker", () => {
     await waitFor(() => expect(searchIdentities).toHaveBeenCalled());
     await userEvent.type(screen.getByLabelText("Search assignees"), "grace");
     await waitFor(() =>
-      expect(searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ q: "grace" })),
+      expect(searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ q: "grace" }), expect.anything()),
     );
 
     const before = vi.mocked(searchIdentities).mock.calls.length;
@@ -107,6 +107,6 @@ describe("AssigneePicker", () => {
     await screen.findByRole("button", { name: "Ada Agent" });
     await userEvent.click(screen.getByRole("button", { name: "Load more" }));
     await screen.findByRole("button", { name: "Alan Turing" });
-    expect(searchIdentities).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "cursor-2" }));
+    expect(searchIdentities).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: "cursor-2" }), expect.anything());
   });
 });

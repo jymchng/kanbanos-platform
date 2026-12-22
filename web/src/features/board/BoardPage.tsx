@@ -10,6 +10,7 @@ import {
   getIdentity,
   getSessionIdentity,
   getTaskTransitions,
+  isAbortError,
   listTaskTypes,
   WorkflowTransition,
 } from "@/lib/api";
@@ -128,12 +129,28 @@ export default function BoardPage() {
     }, 0);
   }, []);
 
+  // Aborts imperative fetches started by this page when the board route
+  // changes or the page unmounts. Query hooks get the same treatment from
+  // React Query's own per-query signal.
+  const routeAbortRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    routeAbortRef.current = controller;
+    return () => {
+      controller.abort();
+      if (routeAbortRef.current === controller) routeAbortRef.current = null;
+    };
+  }, [boardId]);
+
   const snapshotQuery = useQuery({
     queryKey: snapshotKey(boardId),
-    queryFn: ({ client }) => fetchBoardSnapshot(client, boardId),
+    queryFn: ({ client, signal }) => fetchBoardSnapshot(client, boardId, signal),
     enabled: boardId !== "",
   });
-  const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
+  const taskTypesQuery = useQuery({
+    queryKey: ["task-types"],
+    queryFn: ({ signal }) => listTaskTypes(signal),
+  });
   const savedViews = useBoardSavedViews(boardId);
 
   const views = allowedViewModes(snapshotQuery.data?.definition);
@@ -335,7 +352,7 @@ export default function BoardPage() {
   const nameById = useQueries({
     queries: assigneeIds.map((identityId) => ({
       queryKey: ["identity", identityId],
-      queryFn: () => getIdentity(identityId),
+      queryFn: ({ signal }) => getIdentity(identityId, signal),
       staleTime: 5 * 60_000,
       retry: false,
     })),
@@ -397,7 +414,7 @@ export default function BoardPage() {
   const loadTransitions = (taskId: string) =>
     queryClient.fetchQuery({
       queryKey: ["task-transitions", taskId],
-      queryFn: () => getTaskTransitions(taskId),
+      queryFn: () => getTaskTransitions(taskId, routeAbortRef.current?.signal),
       staleTime: 10_000,
     });
 
@@ -406,6 +423,7 @@ export default function BoardPage() {
     try {
       transitions = await loadTransitions(card.id);
     } catch (error) {
+      if (isAbortError(error)) return;
       const message = error instanceof ApiError ? error.message : "Could not load workflow transitions";
       showToast("error", message);
       return;
