@@ -286,6 +286,10 @@ export interface Task {
   cancelled_by?: string;
   cancel_reason?: string;
   cancelled_from_state?: string;
+  /** Aggregate review counts, present on the single-task payload. */
+  reviews?: ReviewSummary;
+  /** Handoff notes, present on the single-task payload. */
+  handoffs?: TaskHandoff[];
 }
 
 export interface Column {
@@ -493,6 +497,41 @@ export interface AgentProfile {
   max_concurrent_executions?: number;
   max_active_delegations?: number;
   active_tasks?: number;
+}
+
+/** Agent presence status as reported by a heartbeat. */
+export type AgentStatus = "available" | "busy" | "disabled" | "offline";
+
+/** Last-seen heartbeat of one agent identity (GET /agent/presence). */
+export interface AgentPresence {
+  agent_id: string;
+  tenant_id: string;
+  agent_name?: string;
+  username?: string;
+  status: AgentStatus | string;
+  active_task_count: number;
+  task_ids: string[];
+  metadata?: unknown;
+  last_seen_at: string;
+  updated_at: string;
+}
+
+/** One source of a merged board activity entry. */
+export type BoardActivityKind = "task_event" | "comment" | "transition" | "presence";
+
+/** One item of the board activity feed (GET /boards/{id}/activity). */
+export interface BoardActivityEntry {
+  id: string;
+  kind: BoardActivityKind | string;
+  action: string;
+  task_id?: string;
+  task_title?: string;
+  actor_id?: string;
+  actor_type?: string;
+  actor_name?: string;
+  summary?: string;
+  payload?: unknown;
+  occurred_at: string;
 }
 
 export interface AgentExecution {
@@ -734,27 +773,49 @@ export function versionConflictDetails(error: unknown): VersionConflictDetails |
   return error.details as VersionConflictDetails;
 }
 
-/**
- * Review verdicts and handoff notes are rendered from optional payload fields:
- * the drawer hides a section when its endpoint is unavailable, and newer
- * payload shapes do not break the UI.
- */
-export interface TaskReview {
-  id: string;
-  verdict?: string;
-  reviewer_id?: string;
-  note?: string;
-  summary?: string;
-  status?: string;
-  created_at?: string;
+/** Aggregate review state on a task payload and for workflow guards. */
+export interface ReviewSummary {
+  pending: number;
+  approved: number;
+  changes_requested: number;
+  dismissed: number;
+  total: number;
 }
 
+/**
+ * A structured baton-pass note on a task (KOS-IMP-05): who hands off to whom,
+ * what was decided, where the artifacts are and what is still open. The task
+ * state at handoff time is captured so the receiving role can resume.
+ */
 export interface TaskHandoff {
   id: string;
-  from_id?: string;
-  to_id?: string;
-  note?: string;
-  created_at?: string;
+  tenant_id?: string;
+  task_id?: string;
+  from_identity_id?: string;
+  from_role?: string;
+  to_identity_id?: string;
+  to_role?: string;
+  summary: string;
+  decisions?: string[];
+  artifact_links?: string[];
+  open_questions?: string[];
+  task_state?: string;
+  /** `manual` for a person/agent note, `delegation` for an agent delegation. */
+  source?: string;
+  created_by?: string;
+  created_at: string;
+}
+
+/** Input for `POST /tasks/{id}/handoffs`; the summary is required. */
+export interface CreateHandoffInput {
+  from_identity_id?: string;
+  from_role?: string;
+  to_identity_id?: string;
+  to_role?: string;
+  summary: string;
+  decisions?: string[];
+  artifact_links?: string[];
+  open_questions?: string[];
 }
 
 export interface TaskAttachment {
@@ -984,6 +1045,23 @@ export async function recordReviewVerdict(
   });
 }
 
+/** Every reviewer request/verdict on a task, newest state per reviewer. */
+export async function listTaskReviews(taskId: string): Promise<ReviewRequestRecord[]> {
+  const page = await list<ReviewRequestRecord>(`/tasks/${taskId}/reviews`);
+  return Array.from(page);
+}
+
+/** Handoff notes on a task, oldest first as returned by the server. */
+export async function listTaskHandoffs(taskId: string): Promise<TaskHandoff[]> {
+  const page = await list<TaskHandoff>(`/tasks/${taskId}/handoffs`);
+  return Array.from(page);
+}
+
+/** Writes a structured handoff note; `summary` is required by the server. */
+export async function createTaskHandoff(taskId: string, input: CreateHandoffInput): Promise<TaskHandoff> {
+  return request<TaskHandoff>(`/tasks/${taskId}/handoffs`, { method: "POST", body: input });
+}
+
 export async function listHierarchyChildren(nodeId: string): Promise<HierarchyNode[]> {
   const page = await list<HierarchyNode>(`/hierarchy-nodes/${nodeId}/children`);
   return Array.from(page);
@@ -1046,6 +1124,44 @@ export async function listNotifications(unreadOnly = false, limit = 50): Promise
 
 export async function listAgents(): Promise<Page<AgentProfile>> {
   return list<AgentProfile>("/agents");
+}
+
+export interface AgentPresenceParams {
+  /** Only agents seen within this many seconds (server default 300). */
+  active_within_seconds?: number;
+  status?: AgentStatus | string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Agents seen recently, most recent first. */
+export async function listAgentPresence(params: AgentPresenceParams = {}): Promise<Page<AgentPresence>> {
+  return list<AgentPresence>("/agent/presence", {
+    query: {
+      active_within_seconds: params.active_within_seconds,
+      status: params.status,
+      limit: params.limit,
+      offset: params.offset,
+    },
+  });
+}
+
+export interface BoardActivityParams {
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * The board feed: newest first, merging task events, comments, transitions
+ * and agent presence heartbeats that referenced a task on the board.
+ */
+export async function listBoardActivity(
+  boardId: string,
+  params: BoardActivityParams = {},
+): Promise<Page<BoardActivityEntry>> {
+  return list<BoardActivityEntry>(`/boards/${encodeURIComponent(boardId)}/activity`, {
+    query: { limit: params.limit, offset: params.offset },
+  });
 }
 
 export async function listAutomations(): Promise<Page<AutomationDef>> {

@@ -1,7 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  api,
   ApiError,
   cancelTask,
   getTask,
@@ -11,8 +10,6 @@ import {
   listTaskHistory,
   reopenTask,
   Task,
-  TaskHandoff,
-  TaskReview,
   transitionTask,
   updateTask,
   versionConflictDetails,
@@ -33,13 +30,9 @@ import { TaskThread } from "./TaskThread";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { VersionConflictDialog } from "./VersionConflictDialog";
-import {
-  asRecordList,
-  flattenCommentPages,
-  normalizeHandoff,
-  normalizeReview,
-  verdictVariant,
-} from "./taskDetailHelpers";
+import { HandoffTimeline } from "./HandoffTimeline";
+import { useTaskHandoffs, useTaskReviews } from "./useTaskCollaboration";
+import { verdictVariant, flattenCommentPages } from "./taskDetailHelpers";
 
 // The activity timeline is only rendered on its tab, so keep it out of the
 // drawer's initial chunk as well.
@@ -109,35 +102,10 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   });
   const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
 
-  // Optional surfaces: the current API returns 404, so these queries resolve to
-  // null and the sections stay hidden instead of showing an error. They are
-  // scoped to the Details tab so switching tabs never keeps them fetching.
-  const reviewsQuery = useQuery({
-    queryKey: ["task-reviews", taskId],
-    queryFn: async (): Promise<TaskReview[] | null> => {
-      try {
-        return asRecordList(await api.get(`/tasks/${taskId}/reviews`)).map(normalizeReview);
-      } catch {
-        return null;
-      }
-    },
-    enabled: !!taskId && tab === "details",
-    retry: false,
-    staleTime: 60_000,
-  });
-  const handoffsQuery = useQuery({
-    queryKey: ["task-handoffs", taskId],
-    queryFn: async (): Promise<TaskHandoff[] | null> => {
-      try {
-        return asRecordList(await api.get(`/tasks/${taskId}/handoffs`)).map(normalizeHandoff);
-      } catch {
-        return null;
-      }
-    },
-    enabled: !!taskId && tab === "details",
-    retry: false,
-    staleTime: 60_000,
-  });
+  // Review and handoff data are lazy: reviews load with the Details tab, the
+  // handoff timeline only when its own tab opens.
+  const reviewsQuery = useTaskReviews(taskId, tab === "details");
+  const handoffsQuery = useTaskHandoffs(taskId, tab === "handoffs");
 
   const task = taskQuery.data;
   const comments = useMemo(() => flattenCommentPages(commentsQuery.data?.pages), [commentsQuery.data?.pages]);
@@ -338,8 +306,10 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     history.length + comments.length
       ? ` (${history.length + comments.length}${historyQuery.hasNextPage || commentsQuery.hasNextPage ? "+" : ""})`
       : "";
+  const handoffCount = handoffs.length ? ` (${handoffs.length})` : "";
   const tabItems = [
     { key: "details", label: "Details" },
+    { key: "handoffs", label: `Handoffs${handoffCount}` },
     { key: "thread", label: `Thread${threadCount}` },
     { key: "activity", label: `Activity${activityCount}` },
   ];
@@ -587,58 +557,65 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 )}
               </div>
 
-              {reviews.length > 0 ? (
-                <section>
-                  <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
-                    Review verdicts
+              <section aria-labelledby="task-reviews-heading">
+                <div className="mb-1.5 flex flex-wrap items-center gap-2">
+                  <p
+                    id="task-reviews-heading"
+                    className="font-mono text-[10px] font-bold uppercase tracking-label text-slate-500"
+                  >
+                    Reviews
                   </p>
+                  {task.reviews && task.reviews.total > 0 ? (
+                    <span className="text-[10px] text-slate-500">
+                      {task.reviews.approved} approved · {task.reviews.pending} pending ·{" "}
+                      {task.reviews.changes_requested} changes requested
+                    </span>
+                  ) : null}
+                </div>
+                {reviewsQuery.isLoading ? (
+                  <SkeletonList rows={2} />
+                ) : reviewsQuery.isError ? (
+                  <ErrorState
+                    className="py-4"
+                    title="Could not load reviews"
+                    description={errorText(reviewsQuery.error, "The review list is unavailable right now.")}
+                    onRetry={() => void reviewsQuery.refetch()}
+                  />
+                ) : reviews.length === 0 ? (
+                  <p className="text-xs text-slate-500">No review verdicts yet.</p>
+                ) : (
                   <div className="space-y-2">
-                    {reviews.map((review) => (
-                      <div key={review.id} className="rounded-md border border-slate-800 bg-slate-900/70 px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <Badge variant={verdictVariant(review.verdict)}>{review.verdict ?? "review"}</Badge>
-                          {review.reviewer_id ? (
-                            <span className="text-xs text-slate-300">{nameOf(review.reviewer_id)}</span>
-                          ) : null}
-                          {review.created_at ? (
-                            <span className="ml-auto text-[10px] text-slate-500">
-                              {formatRelative(review.created_at)}
-                            </span>
+                    {reviews.map((review) => {
+                      const decided = review.decided_at ?? review.requested_at;
+                      return (
+                        <div key={review.id} className="rounded-md border border-slate-800 bg-slate-900/70 px-3 py-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge variant={verdictVariant(review.verdict ?? review.status)}>
+                              {review.status === "pending" ? "pending" : (review.verdict ?? review.status ?? "review")}
+                            </Badge>
+                            {review.reviewer_id ? (
+                              <span className="text-xs text-slate-300">{nameOf(review.reviewer_id)}</span>
+                            ) : null}
+                            {review.status === "pending" && review.requested_by ? (
+                              <span className="text-[10px] text-slate-500">
+                                requested by {nameOf(review.requested_by)}
+                              </span>
+                            ) : null}
+                            {decided ? (
+                              <span className="ml-auto text-[10px] text-slate-500">{formatRelative(decided)}</span>
+                            ) : null}
+                          </div>
+                          {review.summary || review.note ? (
+                            <p className="mt-1 whitespace-pre-wrap text-xs text-slate-300">
+                              {review.summary || review.note}
+                            </p>
                           ) : null}
                         </div>
-                        {review.note ? (
-                          <p className="mt-1 whitespace-pre-wrap text-xs text-slate-300">{review.note}</p>
-                        ) : null}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                </section>
-              ) : null}
-
-              {handoffs.length > 0 ? (
-                <section>
-                  <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Handoffs</p>
-                  <div className="space-y-2">
-                    {handoffs.map((handoff) => (
-                      <div key={handoff.id} className="rounded-md border border-slate-800 bg-slate-900/70 px-3 py-2">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-300">
-                          <Badge variant="purple">handoff</Badge>
-                          {handoff.from_id ? <span>from {nameOf(handoff.from_id)}</span> : null}
-                          {handoff.to_id ? <span>to {nameOf(handoff.to_id)}</span> : null}
-                          {handoff.created_at ? (
-                            <span className="ml-auto text-[10px] text-slate-500">
-                              {formatRelative(handoff.created_at)}
-                            </span>
-                          ) : null}
-                        </div>
-                        {handoff.note ? (
-                          <p className="mt-1 whitespace-pre-wrap text-xs text-slate-300">{handoff.note}</p>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
+                )}
+              </section>
 
               <p className="text-[10px] text-slate-500">
                 Task {task.id} · last updated {formatDateTime(task.updated_at)}
@@ -702,6 +679,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 }}
               />
             </div>
+          ) : null}
+
+          {tab === "handoffs" ? (
+            <HandoffTimeline
+              taskId={task.id}
+              handoffs={handoffs}
+              isLoading={handoffsQuery.isLoading}
+              error={handoffsQuery.error}
+              onRetry={() => void handoffsQuery.refetch()}
+              nameOf={nameOf}
+            />
           ) : null}
 
           {tab === "thread" ? (
