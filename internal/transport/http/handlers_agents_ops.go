@@ -500,6 +500,39 @@ func (s *Server) handleListAutomationAlerts(w http.ResponseWriter, r *http.Reque
 	writePage(w, page)
 }
 
+// handleListRoutingAudit returns the routing/fallback change log for one
+// automation, newest first, filtered by actor and date range.
+func (s *Server) handleListRoutingAudit(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	from, err := parseDateParam(r.URL.Query().Get("from"), false)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	to, err := parseDateParam(r.URL.Query().Get("to"), true)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	filter := dautomation.RoutingAuditFilter{ActorID: r.URL.Query().Get("actor")}
+	if !from.IsZero() {
+		filter.From = &from
+	}
+	if !to.IsZero() {
+		filter.To = &to
+	}
+	page, err := s.automations.ListRoutingAudit(r.Context(), tenantID, pathValue(r, "id"), filter, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
 func (s *Server) handleMuteAutomationAlerts(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -562,6 +595,26 @@ func (s *Server) handleTestAutomationAlert(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, entry)
+}
+
+// handleSimulateAutomationRouting previews routing for a hypothetical task.
+func (s *Server) handleSimulateAutomationRouting(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var task dautomation.AlertTaskContext
+	if err := decodeJSON(r, &task); err != nil {
+		writeError(w, err)
+		return
+	}
+	simulation, err := s.automations.SimulateRouting(r.Context(), tenantID, pathValue(r, "id"), task)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, simulation)
 }
 
 func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request) {
