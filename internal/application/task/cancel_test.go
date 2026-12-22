@@ -70,6 +70,9 @@ func (r *cancelRepo) ListCursor(context.Context, string, dtask.Filter, paginatio
 func (r *cancelRepo) CountByStates(context.Context, string, string, []string) (int, error) {
 	return 0, nil
 }
+func (r *cancelRepo) StateEnteredAt(context.Context, string, []string) (map[string]time.Time, error) {
+	return map[string]time.Time{}, nil
+}
 func (r *cancelRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
 }

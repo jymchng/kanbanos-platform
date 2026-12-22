@@ -4,6 +4,7 @@ import { cn } from "@/components/ui/cn";
 import { BOARD_COLUMN_WIDTH_CLASS } from "./BoardColumn";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { buildSwimlanes, SwimlaneGroup } from "./swimlanes";
+import { DEFAULT_WIP_THRESHOLDS, WipThresholds, wipLabel, wipState } from "./wipWarnings";
 
 export interface SwimlaneBoardProps {
   columns: ColumnWithCards[];
@@ -18,6 +19,7 @@ export interface SwimlaneBoardProps {
   onDragOver: (event: DragEvent<HTMLElement>, column: ColumnWithCards) => void;
   onDragLeave: (event: DragEvent<HTMLElement>) => void;
   onDrop: (column: ColumnWithCards) => void;
+  wipThresholds?: WipThresholds;
 }
 
 function Chevron({ expanded }: { expanded: boolean }) {
@@ -53,6 +55,7 @@ export function SwimlaneBoard({
   onDragOver,
   onDragLeave,
   onDrop,
+  wipThresholds = DEFAULT_WIP_THRESHOLDS,
 }: SwimlaneBoardProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const lanes = buildSwimlanes(columns, group, {
@@ -107,10 +110,13 @@ export function SwimlaneBoard({
                   <div className="flex gap-2 overflow-x-auto border-t border-slate-800 p-2">
                     {columns.map((column) => {
                       const cards = lane.cardsByColumn.get(column.column.key) ?? [];
+                      const wip = wipState(column.wip_usage, column.wip_limit, wipThresholds);
                       return (
                         <section
                           key={column.column.key}
-                          aria-label={`${lane.label} / ${column.column.label}`}
+                          aria-label={`${lane.label} / ${column.column.label}${
+                            wip === "breach" ? ", WIP limit breached" : wip === "warning" ? ", near WIP limit" : ""
+                          }`}
                           onDragOver={(event) => onDragOver(event, column)}
                           onDragLeave={onDragLeave}
                           onDrop={(event) => {
@@ -122,7 +128,11 @@ export function SwimlaneBoard({
                             BOARD_COLUMN_WIDTH_CLASS,
                             dragOverColumn === column.column.key
                               ? "border-indigo-500 bg-indigo-500/5"
-                              : "border-slate-800",
+                              : wip === "breach"
+                                ? "border-red-700"
+                                : wip === "warning"
+                                  ? "border-amber-700"
+                                  : "border-slate-800",
                           )}
                         >
                           <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-2 py-1.5">
@@ -135,16 +145,25 @@ export function SwimlaneBoard({
                               {column.column.label}
                             </span>
                             <span className="font-mono text-[9px] tabular-nums text-slate-500">{cards.length}</span>
-                            {column.wip_limit !== null && column.wip_limit !== undefined ? (
+                            {wip !== "none" ? (
                               <span
+                                title={
+                                  wip === "breach"
+                                    ? "WIP limit exceeded"
+                                    : wip === "warning"
+                                      ? "Approaching the WIP limit"
+                                      : undefined
+                                }
                                 className={cn(
                                   "ml-auto rounded-sm border px-1 py-0.5 font-mono text-[8px] font-bold uppercase tracking-wide",
-                                  column.over_limit
+                                  wip === "breach"
                                     ? "border-red-700 bg-red-950 text-red-300"
-                                    : "border-slate-700 bg-slate-900 text-slate-500",
+                                    : wip === "warning"
+                                      ? "border-amber-700 bg-amber-950 text-amber-300"
+                                      : "border-slate-700 bg-slate-900 text-slate-500",
                                 )}
                               >
-                                WIP {column.wip_usage}/{column.wip_limit}
+                                {wipLabel(column.wip_usage, column.wip_limit, wip)}
                               </span>
                             ) : null}
                           </div>
