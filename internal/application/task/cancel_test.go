@@ -74,6 +74,10 @@ func (r *cancelRepo) CreateRelationship(context.Context, *dtask.TaskRelationship
 func (r *cancelRepo) ListRelationships(context.Context, string, string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
+func (r *cancelRepo) GetRelationship(context.Context, string, string) (*dtask.TaskRelationship, error) {
+	return nil, apperrors.NotFound("task relationship not found")
+}
+func (r *cancelRepo) LockTaskTree(context.Context, string) error               { return nil }
 func (r *cancelRepo) DeleteRelationship(context.Context, string, string) error { return nil }
 func (r *cancelRepo) AddComment(_ context.Context, c *dtask.Comment) error {
 	r.comments = append(r.comments, c)

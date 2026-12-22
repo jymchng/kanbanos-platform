@@ -317,6 +317,26 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 	return out, rows.Err()
 }
 
+func (r *TaskRepo) GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error) {
+	var rel dtask.TaskRelationship
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
+                FROM task_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID).
+		Scan(&rel.ID, &rel.TenantID, &rel.FromTaskID, &rel.ToTaskID, &rel.TypeKey, &rel.CreatedBy, &rel.CreatedAt)
+	if err != nil {
+		return nil, wrapQuery(err, "task relationship")
+	}
+	return &rel, nil
+}
+
+// LockTaskTree takes a transaction-scoped advisory lock on the tenant's
+// parent links. Outside a transaction it is released immediately.
+func (r *TaskRepo) LockTaskTree(ctx context.Context, tenantID string) error {
+	_, err := r.store.db(ctx).Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('task-tree:' || $1::text, 0))`, tenantID)
+	return wrapQuery(err, "lock task tree")
+}
+
 func (r *TaskRepo) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM task_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)

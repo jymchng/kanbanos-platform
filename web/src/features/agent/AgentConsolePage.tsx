@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, getMe, listWorkspaces } from "@/lib/api";
+import { ApiError, api, getMe, listWorkspaces } from "@/lib/api";
 import type { AgentExecution, Identity, Task } from "@/lib/api";
 import {
   Badge,
@@ -237,6 +237,11 @@ export default function AgentConsolePage() {
       setActiveTask(res.task);
       await loadWork();
     } catch (e) {
+      if (e instanceof ApiError && e.code === "concurrency_conflict") {
+        await loadWork();
+        setError("This task changed or was claimed by someone else. The list is reloaded; try again.");
+        return;
+      }
       setError(errText(e));
     } finally {
       setBusy(false);

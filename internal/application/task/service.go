@@ -37,7 +37,11 @@ type Repository interface {
 
 	CreateRelationship(ctx context.Context, r *dtask.TaskRelationship) error
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
+	GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error)
 	DeleteRelationship(ctx context.Context, tenantID, relID string) error
+	// LockTaskTree serializes parent changes within a tenant until the
+	// ambient transaction ends.
+	LockTaskTree(ctx context.Context, tenantID string) error
 
 	AddComment(ctx context.Context, c *dtask.Comment) error
 	GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error)
@@ -306,7 +310,9 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 	return pagination.NewPage(items, total, page), nil
 }
 
-// Update applies an optimistic-concurrency update (PRD 20.4).
+// Update applies an optimistic-concurrency update (PRD 20.4). The write and
+// its events share one transaction, and the returned task carries the new
+// version.
 func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.UpdateInput) (*dtask.Task, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
@@ -318,6 +324,11 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	}
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
 		return nil, err
+	}
+	// The fields below are merged into the row just read, so that row must be
+	// the one the caller saw; the repository repeats the check atomically.
+	if t.Version != in.ExpectedVersion {
+		return nil, staleVersion(in.ExpectedVersion)
 	}
 	tt, err := s.types.Get(ctx, tenantID, t.TypeKey)
 	if err != nil {
@@ -369,35 +380,94 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	if in.Attributes != nil {
 		t.Attributes = in.Attributes
 	}
-	if in.ParentID != nil {
-		if !tt.AllowChildren && *in.ParentID == "" {
-			t.ParentID = nil
-		} else {
-			t.ParentID = in.ParentID
-		}
-	}
 	if in.BoardID != nil {
 		t.BoardID = in.BoardID
 	}
 	if in.Tags != nil {
 		t.Tags = *in.Tags
 	}
+	t.Version++
 	t.UpdatedAt = clock.Now()
 
-	if err := s.repo.Update(ctx, t, in.ExpectedVersion); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskUpdated, "task", t.ID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"version": t.Version}))); err != nil {
-		return nil, err
-	}
-	if assigneesChanged && len(t.AssigneeIDs) > 0 {
-		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
-			string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": t.AssigneeIDs}))); err != nil {
-			return nil, err
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if in.ParentID != nil {
+			if err := s.setParent(tx, t, tt, *in.ParentID); err != nil {
+				return err
+			}
 		}
+		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
+			return err
+		}
+		if err := s.publishUpdated(tx, idn, t); err != nil {
+			return err
+		}
+		if assigneesChanged && len(t.AssigneeIDs) > 0 {
+			return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": t.AssigneeIDs})))
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return t, nil
+}
+
+func staleVersion(expected int) error {
+	return apperrors.ConcurrencyConflict("task was modified concurrently (expected version %d)", expected)
+}
+
+func (s *Service) publishUpdated(ctx context.Context, idn appctx.IdentityContext, t *dtask.Task) error {
+	return s.events.Publish(ctx, devent.New(t.TenantID, devent.TypeTaskUpdated, "task", t.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"version": t.Version})))
+}
+
+// setParent points t at a new parent, or clears it when parentID is empty.
+// The parent must exist in the tenant and must not be t or one of its
+// descendants, and t's type must allow nesting. It must run in the
+// transaction that writes t: the tree lock keeps two concurrent moves from
+// each passing the check and closing a cycle together.
+func (s *Service) setParent(ctx context.Context, t *dtask.Task, tt *dtask.TaskType, parentID string) error {
+	if parentID == "" {
+		t.ParentID = nil
+		return nil
+	}
+	if t.ParentID != nil && *t.ParentID == parentID {
+		return nil
+	}
+	if !tt.AllowChildren {
+		return apperrors.ConfigurationInvalid("task type %q does not allow nesting", t.TypeKey)
+	}
+	if !id.IsValid(parentID) {
+		return apperrors.Validation("parent_id %q is not a valid task id", parentID)
+	}
+	if err := s.repo.LockTaskTree(ctx, t.TenantID); err != nil {
+		return err
+	}
+	parent, err := s.repo.Get(ctx, t.TenantID, parentID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return apperrors.Validation("parent task %q does not exist", parentID)
+	}
+	if err != nil {
+		return err
+	}
+	if parent.ID == t.ID {
+		return apperrors.Validation("a task cannot be its own parent")
+	}
+	seen := map[string]bool{parent.ID: true}
+	for ancestor := parent; ancestor.ParentID != nil; {
+		next := *ancestor.ParentID
+		// seen catches a cycle stored before this check existed.
+		if next == t.ID || seen[next] {
+			return apperrors.Validation("parent task %q would create a cycle", parentID)
+		}
+		seen[next] = true
+		if ancestor, err = s.repo.Get(ctx, t.TenantID, next); err != nil {
+			return err
+		}
+	}
+	t.ParentID = &parent.ID
+	return nil
 }
 
 // TransitionInput requests a workflow transition.
@@ -555,12 +625,16 @@ func (s *Service) ClaimForAgent(ctx context.Context, tenantID, taskID, agentID s
 			return t, nil // already claimed by this agent (idempotent)
 		}
 	}
-	claimed, err := s.repo.ClaimAtomic(ctx, tenantID, taskID, []string{agentID}, expectedVersion)
+	var claimed *dtask.Task
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		var err error
+		if claimed, err = s.repo.ClaimAtomic(tx, tenantID, taskID, []string{agentID}, expectedVersion); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskClaimed, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"agent_id": agentID})))
+	})
 	if err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskClaimed, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"agent_id": agentID}))); err != nil {
 		return nil, err
 	}
 	return claimed, nil
@@ -589,6 +663,9 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 	}
 	if !found {
 		return t, nil
+	}
+	if t.Version != expectedVersion {
+		return nil, staleVersion(expectedVersion)
 	}
 	t.AssigneeIDs = remaining
 	t.Version++
@@ -1153,14 +1230,17 @@ func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, in Co
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
-	if err := s.repo.AddComment(ctx, c); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{
-			"comment_id": c.ID, "parent_comment_id": in.ParentCommentID,
-			"mentions": c.Mentions, "body": c.Body,
-		}))); err != nil {
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.AddComment(tx, c); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeCommentCreated, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"comment_id": c.ID, "parent_comment_id": in.ParentCommentID,
+				"mentions": c.Mentions, "body": c.Body,
+			})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1189,11 +1269,14 @@ func (s *Service) ResolveComment(ctx context.Context, tenantID, taskID, commentI
 	c.ResolvedBy = idn.ID
 	c.ResolutionNote = note
 	c.UpdatedAt = now
-	if err := s.repo.UpdateCommentResolution(ctx, c); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentResolved, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "note": note}))); err != nil {
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.UpdateCommentResolution(tx, c); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeCommentResolved, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID, "note": note})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1220,11 +1303,14 @@ func (s *Service) UnresolveComment(ctx context.Context, tenantID, taskID, commen
 	c.ResolvedBy = ""
 	c.ResolutionNote = ""
 	c.UpdatedAt = clock.Now()
-	if err := s.repo.UpdateCommentResolution(ctx, c); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentUnresolved, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID}))); err != nil {
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.UpdateCommentResolution(tx, c); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeCommentUnresolved, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"comment_id": c.ID})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return c, nil
@@ -1330,13 +1416,32 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 		CreatedBy:  idn.ID,
 		CreatedAt:  clock.Now(),
 	}
-	if in.TypeKey == dtask.RelParentChild {
-		from.ParentID = &in.ToTaskID
-		if err := s.repo.Update(ctx, from, from.Version); err != nil {
+	if in.TypeKey != dtask.RelParentChild {
+		if err := s.repo.CreateRelationship(ctx, rel); err != nil {
 			return nil, err
 		}
+		return rel, nil
 	}
-	if err := s.repo.CreateRelationship(ctx, rel); err != nil {
+	// parent_child also moves the source task under the target.
+	tt, err := s.types.Get(ctx, tenantID, from.TypeKey)
+	if err != nil {
+		return nil, err
+	}
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.setParent(tx, from, tt, in.ToTaskID); err != nil {
+			return err
+		}
+		from.Version++
+		from.UpdatedAt = clock.Now()
+		if err := s.repo.Update(tx, from, from.Version-1); err != nil {
+			return err
+		}
+		if err := s.repo.CreateRelationship(tx, rel); err != nil {
+			return err
+		}
+		return s.publishUpdated(tx, idn, from)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return rel, nil
@@ -1346,7 +1451,23 @@ func (s *Service) ListRelationships(ctx context.Context, tenantID, taskID string
 	return s.repo.ListRelationships(ctx, tenantID, taskID)
 }
 
+// DeleteRelationship removes a relationship; like creating one, it requires
+// edit on the source task.
 func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
+	if _, ok := appctx.IdentityFrom(ctx); !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
+	rel, err := s.repo.GetRelationship(ctx, tenantID, relID)
+	if err != nil {
+		return err
+	}
+	from, err := s.repo.Get(ctx, tenantID, rel.FromTaskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(from)); err != nil {
+		return err
+	}
 	return s.repo.DeleteRelationship(ctx, tenantID, relID)
 }
 

@@ -198,15 +198,24 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     onSuccess: (updated) => {
       queryClient.setQueryData(["task", taskId], updated);
       invalidateTaskCore();
+      // The board card carries the version the calendar sends.
+      invalidateBoard();
       setTitleDraft(null);
       setDescriptionDraft(null);
       toast({ variant: "success", title: "Task updated" });
     },
-    onError: (error: unknown) => {
-      toast({ variant: "error", title: "Could not save task", description: errorText(error, "Save failed") });
+    onError: async (error: unknown) => {
       if (error instanceof ApiError && error.code === "concurrency_conflict") {
-        void queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+        // Save stays disabled until the current version is loaded.
+        await queryClient.invalidateQueries({ queryKey: ["task", taskId] });
+        toast({
+          variant: "error",
+          title: "This card changed while you were editing",
+          description: "The latest version is loaded and your draft is kept. Check it, then save again.",
+        });
+        return;
       }
+      toast({ variant: "error", title: "Could not save task", description: errorText(error, "Save failed") });
     },
   });
 
@@ -216,6 +225,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       return transitionTask(task.id, key);
     },
     onSuccess: (updated: Task) => {
+      queryClient.setQueryData(["task", taskId], updated);
       toast({ variant: "success", title: `Moved to ${updated.state_key}` });
       invalidateTaskCore();
       invalidateHistory();
