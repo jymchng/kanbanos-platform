@@ -167,6 +167,26 @@ func (f *fakeTaskRepo) StorageKeyReferenced(_ context.Context, storageKey string
 	}
 	return false, nil
 }
+func (f *fakeTaskRepo) StorageUsage(_ context.Context, tenantID string) (int64, int, error) {
+	var bytes int64
+	count := 0
+	for _, a := range f.attachments {
+		if a.TenantID == tenantID {
+			bytes += a.SizeBytes
+			count++
+		}
+	}
+	return bytes, count, nil
+}
+func (f *fakeTaskRepo) TaskAttachmentCount(_ context.Context, tenantID, taskID string) (int, error) {
+	count := 0
+	for _, a := range f.attachments {
+		if a.TenantID == tenantID && a.TaskID == taskID {
+			count++
+		}
+	}
+	return count, nil
+}
 func (f *fakeTaskRepo) ClaimAtomic(_ context.Context, _, _ string, _ []string, _ int) (*dtask.Task, error) {
 	return nil, apperrors.ConcurrencyConflict("not used in this test")
 }
@@ -269,7 +289,7 @@ type taskFixture struct {
 	svc      *apptask.Service
 }
 
-func newTaskFixture() *taskFixture {
+func newTaskFixture(opts ...apptask.Option) *taskFixture {
 	repo := &fakeTaskRepo{}
 	enforcer := &allowEnforcer{}
 	events := &fakeEvents{}
@@ -284,7 +304,8 @@ func newTaskFixture() *taskFixture {
 		"leaf":     {Key: "leaf", Name: "Leaf", WorkflowKey: "software_dev", Active: true},
 	}}
 	wf := &fakeWorkflows{def: workflowDefinition()}
-	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil, apptask.WithBlobStore(blobs), apptask.WithAttachmentStore(repo))
+	svc := apptask.NewService(repo, wf, types, enforcer, events, tx, nil,
+		append([]apptask.Option{apptask.WithBlobStore(blobs), apptask.WithAttachmentStore(repo)}, opts...)...)
 	return &taskFixture{repo: repo, enforcer: enforcer, events: events, tx: tx, types: types, wf: wf, blobs: blobs, svc: svc}
 }
 

@@ -75,6 +75,8 @@ func errorStatus(code apperrors.Code) int {
 		return http.StatusConflict
 	case apperrors.CodeRateLimited:
 		return http.StatusTooManyRequests
+	case apperrors.CodeQuotaExceeded:
+		return http.StatusRequestEntityTooLarge
 	default:
 		return http.StatusInternalServerError
 	}

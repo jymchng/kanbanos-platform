@@ -1,18 +1,14 @@
-// Package storage implements the local attachment storage driver. Objects
-// are content-addressed: the key is the lowercase sha256 hex digest of the
-// bytes, so identical uploads share one file and a key can never escape the
-// configured root.
 package storage
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 )
 
 // keyPattern is the only shape a stored key may have. Validating it before
@@ -27,18 +23,17 @@ type Local struct {
 // NewLocal creates the root directory if needed and returns the driver.
 func NewLocal(root string) (*Local, error) {
 	if root == "" {
-		return nil, fmt.Errorf("storage: local directory is required")
+		return nil, fmt.Errorf("storage: STORAGE_LOCAL_DIR is required for the local driver")
 	}
 	if err := os.MkdirAll(root, 0o750); err != nil {
-		return nil, fmt.Errorf("storage: create root: %w", err)
+		return nil, fmt.Errorf("storage: create STORAGE_LOCAL_DIR %q: %w", root, err)
 	}
 	return &Local{root: root}, nil
 }
 
 // Put stores data and returns its content-addressed key.
 func (l *Local) Put(_ context.Context, data []byte) (string, error) {
-	sum := sha256.Sum256(data)
-	key := hex.EncodeToString(sum[:])
+	key := sha256Key(data)
 	path, err := l.path(key)
 	if err != nil {
 		return "", err
@@ -88,6 +83,31 @@ func (l *Local) Delete(_ context.Context, key string) error {
 		return fmt.Errorf("storage: delete: %w", err)
 	}
 	return nil
+}
+
+// List enumerates every content-addressed object under the root. Temporary
+// upload files and anything that is not a valid key are ignored.
+func (l *Local) List(_ context.Context) ([]ObjectInfo, error) {
+	out := []ObjectInfo{}
+	err := filepath.WalkDir(l.root, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() || !entry.Type().IsRegular() || !keyPattern.MatchString(entry.Name()) {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		out = append(out, ObjectInfo{Key: entry.Name(), Size: info.Size(), Modified: info.ModTime()})
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("storage: list %q: %w", l.root, err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Key < out[j].Key })
+	return out, nil
 }
 
 // path maps a validated key to <root>/<aa>/<bb>/<key>.
