@@ -384,11 +384,11 @@ func (c *client) serve(ctx context.Context, f Frame, err error) {
 			select {
 			case c.receives <- struct{}{}:
 				wg.Add(1)
-				go func() {
+				go func(f Frame) { // its own copy: the loop reads the next frame into f
 					defer wg.Done()
 					defer func() { <-c.receives }()
 					c.answer(ctx, f)
-				}()
+				}(f)
 			default:
 				_ = c.conn.ReplyError(f, CodeInvalidRequest, "too many receive requests are waiting", c.s.cfg.WriteTimeout)
 			}

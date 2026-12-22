@@ -132,12 +132,12 @@ func Listen(path string, shared bool) (*Listener, error) {
 		_ = ln.Close()
 		return nil, fmt.Errorf("set socket mode: %w", err)
 	}
-	info, err := os.Lstat(path)
+	pin, err := os.OpenFile(path, oPath|syscall.O_NOFOLLOW, 0)
 	if err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("inspect the new socket: %w", err)
 	}
-	return &Listener{UnixListener: ln, path: path, info: info}, nil
+	return &Listener{UnixListener: ln, path: path, pin: pin}, nil
 }
 
 // Listener is a socket that Remove deletes only if it is still the one that
@@ -145,12 +145,22 @@ func Listen(path string, shared bool) (*Listener, error) {
 type Listener struct {
 	*net.UnixListener
 	path string
-	info os.FileInfo
+	// pin holds the file, not a connection. While it is open the inode number
+	// cannot be given to a successor's socket, so comparing it is reliable.
+	pin *os.File
 }
+
+// oPath is Linux's O_PATH, which package syscall does not name.
+const oPath = 0x200000
 
 // Remove deletes the socket file, unless another program replaced it.
 func (l *Listener) Remove() {
-	if info, err := os.Lstat(l.path); err == nil && os.SameFile(info, l.info) {
+	defer func() { _ = l.pin.Close() }()
+	mine, err := l.pin.Stat()
+	if err != nil {
+		return
+	}
+	if info, err := os.Lstat(l.path); err == nil && os.SameFile(info, mine) {
 		_ = os.Remove(l.path)
 	}
 }
