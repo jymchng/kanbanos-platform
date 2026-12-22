@@ -6,6 +6,7 @@ package automation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -29,11 +30,16 @@ type Repository interface {
 	UpdateDefinition(ctx context.Context, a *dautomation.Definition) error
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
+	ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error)
 
 	CreateRun(ctx context.Context, r *dautomation.Run) error
 	FinishRun(ctx context.Context, r *dautomation.Run) error
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
 	ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.Run, int64, error)
+	HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error)
+	// ListStaleTasks returns non-archived tasks whose current workflow state
+	// began at or before cutoff, optionally scoped to a board and state keys.
+	ListStaleTasks(ctx context.Context, tenantID string, cutoff time.Time, boardID string, stateKeys []string) ([]dautomation.StaleTask, error)
 }
 
 // ActionExecutor executes one declarative action. Implemented in the
@@ -190,41 +196,216 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 		if !conditionsMatch(def.Conditions, payload, evt) {
 			continue
 		}
-		run := &dautomation.Run{
-			ID:           appid.NewID(),
-			TenantID:     evt.TenantID,
-			AutomationID: def.ID,
-			TriggerEvent: evt.Type,
-			Status:       "running",
-			StartedAt:    time.Now().UTC(),
-		}
-		if err := s.repo.CreateRun(ctx, run); err != nil {
-			return err
-		}
-		failed := ""
-		for _, action := range def.Actions {
-			if err := s.executor.Execute(ctx, &def, action, evt); err != nil {
-				failed = err.Error()
-				if def.Policy.StopOnActionError {
-					break
-				}
-				continue
-			}
-			run.ActionsRun++
-		}
-		now := time.Now().UTC()
-		if failed != "" {
-			run.Status = "failed"
-			run.Error = failed
-		} else {
-			run.Status = "completed"
-		}
-		run.FinishedAt = &now
-		if err := s.repo.FinishRun(ctx, run); err != nil {
+		if _, err := s.executeActions(ctx, &def, evt, evt.Type, false); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// executeActions records a run and executes (or, for a dry run, only lists)
+// the definition's actions. Action failures are recorded on the run and do
+// not abort the remaining actions unless the policy says so.
+func (s *Service) executeActions(
+	ctx context.Context,
+	def *dautomation.Definition,
+	evt devent.Event,
+	triggerEvent string,
+	dryRun bool,
+) ([]dautomation.ActionType, error) {
+	executed := make([]dautomation.ActionType, 0, len(def.Actions))
+	if dryRun {
+		for _, action := range def.Actions {
+			executed = append(executed, action.Type)
+		}
+		return executed, nil
+	}
+	run := &dautomation.Run{
+		ID:           appid.NewID(),
+		TenantID:     evt.TenantID,
+		AutomationID: def.ID,
+		TriggerEvent: triggerEvent,
+		Status:       "running",
+		StartedAt:    time.Now().UTC(),
+	}
+	if err := s.repo.CreateRun(ctx, run); err != nil {
+		return nil, err
+	}
+	failed := ""
+	for _, action := range def.Actions {
+		if err := s.executor.Execute(ctx, def, action, evt); err != nil {
+			failed = err.Error()
+			if def.Policy.StopOnActionError {
+				break
+			}
+			continue
+		}
+		run.ActionsRun++
+		executed = append(executed, action.Type)
+	}
+	now := time.Now().UTC()
+	if failed != "" {
+		run.Status = "failed"
+		run.Error = failed
+	} else {
+		run.Status = "completed"
+	}
+	run.FinishedAt = &now
+	return executed, s.repo.FinishRun(ctx, run)
+}
+
+// StaleMatch is one card a stale rule would act on (or did act on).
+type StaleMatch struct {
+	TaskID       string                   `json:"task_id"`
+	Title        string                   `json:"title"`
+	StateKey     string                   `json:"state_key"`
+	EnteredAt    time.Time                `json:"entered_at"`
+	StaleFor     string                   `json:"stale_for"`
+	AlreadyFired bool                     `json:"already_fired"`
+	Actions      []dautomation.ActionType `json:"actions"`
+}
+
+// StalePreview is the dry-run result for one rule: no run is recorded and no
+// action is executed.
+type StalePreview struct {
+	AutomationID string       `json:"automation_id"`
+	Matches      []StaleMatch `json:"matches"`
+}
+
+// ScanStale fires every enabled task_stale rule once per card/state entry.
+// The run key includes the state entry time, so a card that re-enters a state
+// starts a new aging period, while repeated scans of the same period skip.
+func (s *Service) ScanStale(ctx context.Context, now time.Time) (int, error) {
+	defs, err := s.repo.ListEnabledByTrigger(ctx, string(dautomation.TriggerTaskStale))
+	if err != nil {
+		return 0, err
+	}
+	fired := 0
+	for i := range defs {
+		matches, err := s.scanStaleDefinition(ctx, &defs[i], now, false)
+		if err != nil {
+			return fired, err
+		}
+		for _, m := range matches {
+			if !m.AlreadyFired {
+				fired++
+			}
+		}
+	}
+	return fired, nil
+}
+
+// DryRunStale reports what a stale rule would do right now without recording
+// runs or executing actions.
+func (s *Service) DryRunStale(ctx context.Context, tenantID, automationID string, now time.Time) (*StalePreview, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	if def.Trigger.Type != dautomation.TriggerTaskStale {
+		return nil, apperrors.Validation("automation %q is not a task_stale rule", def.Key)
+	}
+	matches, err := s.scanStaleDefinition(ctx, def, now, true)
+	if err != nil {
+		return nil, err
+	}
+	return &StalePreview{AutomationID: def.ID, Matches: matches}, nil
+}
+
+func (s *Service) scanStaleDefinition(
+	ctx context.Context,
+	def *dautomation.Definition,
+	now time.Time,
+	dryRun bool,
+) ([]StaleMatch, error) {
+	cfg := dautomation.StaleTriggerConfig{}
+	if len(def.Trigger.Config) > 0 {
+		if err := json.Unmarshal(def.Trigger.Config, &cfg); err != nil {
+			return nil, apperrors.ConfigurationInvalid("task_stale trigger config: %v", err)
+		}
+	}
+	threshold, err := cfg.Duration()
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("task_stale threshold: %v", err)
+	}
+	tasks, err := s.repo.ListStaleTasks(ctx, def.TenantID, now.Add(-threshold), cfg.BoardID, cfg.StateKeys)
+	if err != nil {
+		return nil, err
+	}
+	matches := []StaleMatch{}
+	for _, task := range tasks {
+		payload := stalePayload(task, threshold)
+		evt := devent.Event{
+			ID:            appid.NewID(),
+			TenantID:      task.TenantID,
+			Type:          "task.stale",
+			AggregateType: "task",
+			AggregateID:   task.ID,
+			ActorType:     "system",
+			ActorID:       staleActor(task),
+			Payload:       mustJSON(payload),
+			OccurredAt:    now,
+		}
+		if !conditionsMatch(def.Conditions, payload, evt) {
+			continue
+		}
+		triggerEvent := fmt.Sprintf("task.stale:%s:%d", task.ID, task.EnteredAt.UnixNano())
+		already, err := s.repo.HasRunForTrigger(ctx, def.ID, triggerEvent)
+		if err != nil {
+			return nil, err
+		}
+		if already && !dryRun {
+			continue
+		}
+		actions, err := s.executeActions(ctx, def, evt, triggerEvent, dryRun)
+		if err != nil {
+			// Another worker recorded this stale run first.
+			if apperrors.Is(err, apperrors.CodeConflict) {
+				continue
+			}
+			return nil, err
+		}
+		matches = append(matches, StaleMatch{
+			TaskID: task.ID, Title: task.Title, StateKey: task.StateKey,
+			EnteredAt: task.EnteredAt, StaleFor: threshold.String(),
+			AlreadyFired: already, Actions: actions,
+		})
+	}
+	return matches, nil
+}
+
+// staleActor makes notifications about a stale card address an assignee.
+func staleActor(task dautomation.StaleTask) string {
+	if len(task.AssigneeIDs) > 0 {
+		return task.AssigneeIDs[0]
+	}
+	return "system"
+}
+
+func stalePayload(task dautomation.StaleTask, threshold time.Duration) map[string]any {
+	assignees := make([]any, len(task.AssigneeIDs))
+	for i, id := range task.AssigneeIDs {
+		assignees[i] = id
+	}
+	tags := make([]any, len(task.Tags))
+	for i, tag := range task.Tags {
+		tags[i] = tag
+	}
+	return map[string]any{
+		"task_id":      task.ID,
+		"board_id":     task.BoardID,
+		"state_key":    task.StateKey,
+		"title":        task.Title,
+		"type_key":     task.TypeKey,
+		"priority":     task.Priority,
+		"assignee_ids": assignees,
+		"tags":         tags,
+		"entered_at":   task.EnteredAt,
+		"stale_hours":  threshold.Hours(),
+	}
 }
 
 // triggerMatches maps automation triggers onto domain event types (PRD 22.2).
@@ -457,4 +638,12 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, p
 		return pagination.Page[dautomation.Run]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
 }
