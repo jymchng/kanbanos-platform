@@ -286,6 +286,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `limit`/`offset` parameters and the `total`/`limit` envelope are unchanged;
   migration `000019_task_list_keyset_idx` backs the ordered scan.
 
+- Cycles (sprints) over a board: create time boxes, assign cards, roll
+  incomplete cards into the next cycle, and read per-cycle burndown and board
+  velocity. REST endpoints under `/boards/{id}/cycles` and `/cycles/{id}`
+  (`tasks`, `roll-forward`, `burndown`, plus `/boards/{id}/velocity`), with
+  migration `000023_cycles` adding the `cycles` table and `tasks.cycle_id`.
+  The board UI gets a cycle strip with picker, charts and card assignment.
+
 ### Removed
 
 - The demo placeholder cards from `000002_seed_demo` (acme #1-8 and helix

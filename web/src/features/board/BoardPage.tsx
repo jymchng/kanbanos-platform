@@ -31,12 +31,13 @@ import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
+import { CyclePanel } from "./CyclePanel";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
 import { useQuickEditCard, type QuickEditPatch } from "./useQuickEditCard";
 import { useMoveCard } from "./useMoveCard";
-import { fetchBoardSnapshot } from "./boardSnapshot";
+import { fetchBoardSnapshot, invalidateBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
@@ -217,6 +218,9 @@ export default function BoardPage() {
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       flushTimer = setTimeout(() => {
         flushTimer = undefined;
+        // Detach any in-flight snapshot request first: it may have started
+        // before this update and must not be reused or cache a stale ETag.
+        invalidateBoardSnapshot(boardId);
         void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       }, 200);
     });
@@ -766,6 +770,14 @@ export default function BoardPage() {
         onAgingWarnHoursChange={changeAgingWarn}
         wipWarnRatio={wipThresholds.warnRatio}
         onWipWarnRatioChange={changeWipWarn}
+      />
+
+      <CyclePanel
+        boardId={boardId}
+        cards={allCards}
+        onChanged={() => {
+          void snapshotQuery.refetch();
+        }}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">

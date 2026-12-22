@@ -442,6 +442,71 @@ export interface BoardSnapshot {
   total: number;
 }
 
+export interface Cycle {
+  id: string;
+  tenant_id: string;
+  board_id: string;
+  name: string;
+  goal?: string;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CycleTask {
+  id: string;
+  number: number;
+  title: string;
+  state_key: string;
+  workflow_key: string;
+  workflow_version: number;
+  updated_at: string;
+}
+
+export interface BurndownPoint {
+  date: string;
+  remaining: number;
+  completed: number;
+  ideal: number;
+}
+
+export interface CycleBurndown {
+  cycle_id: string;
+  committed: number;
+  completed: number;
+  points: BurndownPoint[];
+}
+
+export interface VelocityEntry {
+  cycle_id: string;
+  name: string;
+  committed: number;
+  completed: number;
+  velocity: number;
+}
+
+export interface BoardVelocity {
+  board_id: string;
+  average: number;
+  cycles: VelocityEntry[];
+}
+
+export interface CreateCycleInput {
+  name: string;
+  goal?: string;
+  starts_at?: string;
+  ends_at?: string;
+}
+
+export interface RollForwardResult {
+  from_cycle_id: string;
+  to_cycle_id: string;
+  moved: number;
+}
+
 export interface WorkflowState {
   key: string;
   label: string;
@@ -1002,6 +1067,55 @@ export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): P
     query: { include_cancelled: true },
     signal,
   });
+}
+
+export async function listCycles(boardId: string): Promise<Cycle[]> {
+  return request<Cycle[]>(`/boards/${boardId}/cycles`);
+}
+
+export async function createCycle(boardId: string, input: CreateCycleInput): Promise<Cycle> {
+  return request<Cycle>(`/boards/${boardId}/cycles`, { method: "POST", body: input });
+}
+
+export async function updateCycle(
+  cycleId: string,
+  input: Partial<CreateCycleInput> & { status?: string },
+): Promise<Cycle> {
+  return request<Cycle>(`/cycles/${cycleId}`, { method: "PUT", body: input });
+}
+
+export async function deleteCycle(cycleId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/cycles/${cycleId}`, { method: "DELETE" });
+}
+
+export async function listCycleTasks(cycleId: string): Promise<CycleTask[]> {
+  return request<CycleTask[]>(`/cycles/${cycleId}/tasks`);
+}
+
+export async function assignTaskToCycle(cycleId: string, taskId: string): Promise<void> {
+  await request<{ assigned: boolean }>(`/cycles/${cycleId}/tasks`, {
+    method: "POST",
+    body: { task_id: taskId },
+  });
+}
+
+export async function unassignTaskFromCycle(cycleId: string, taskId: string): Promise<void> {
+  await request<{ unassigned: boolean }>(`/cycles/${cycleId}/tasks/${taskId}`, { method: "DELETE" });
+}
+
+export async function rollForwardCycle(cycleId: string, targetCycleId?: string): Promise<RollForwardResult> {
+  return request<RollForwardResult>(`/cycles/${cycleId}/roll-forward`, {
+    method: "POST",
+    body: targetCycleId ? { target_cycle_id: targetCycleId } : {},
+  });
+}
+
+export async function getCycleBurndown(cycleId: string): Promise<CycleBurndown> {
+  return request<CycleBurndown>(`/cycles/${cycleId}/burndown`);
+}
+
+export async function getBoardVelocity(boardId: string): Promise<BoardVelocity> {
+  return request<BoardVelocity>(`/boards/${boardId}/velocity`);
 }
 
 export interface ConditionalSnapshot {
