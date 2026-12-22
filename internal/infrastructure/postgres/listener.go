@@ -127,7 +127,6 @@ func (l *Listener) session(ctx context.Context) (listening bool, err error) {
 		if err != nil {
 			return true, err
 		}
-		l.logger.Info("DBG notification", "channel", n.Channel, "payload", n.Payload)
 		l.dispatch(n.Channel, n.Payload)
 	}
 }

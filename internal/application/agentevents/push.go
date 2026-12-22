@@ -417,10 +417,8 @@ func (s *pushSession) run(ctx context.Context) error {
 			return ctx.Err()
 		case <-wake:
 			fetch = true
-			s.p.logger.Info("DBG wake")
 		case <-poll.C:
 			fetch = true
-			s.p.logger.Info("DBG poll")
 		case <-ping.C:
 			s.noise = 0
 			if err := s.conn.Write(udswire.Frame{Type: udswire.TypePing}, opts.WriteTimeout); err != nil {
@@ -507,7 +505,6 @@ func (s *pushSession) push(ctx context.Context) error {
 			return err
 		}
 		checked := time.Now()
-		s.p.logger.Info("DBG round", "room", room, "fetched", fetched, "visible", len(visible))
 		sent := 0
 		for _, item := range visible {
 			if time.Since(checked) > sendFreshness {
