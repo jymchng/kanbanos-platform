@@ -328,6 +328,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /webhooks/deliveries", s.handleListWebhookDeliveries)
 	api.HandleFunc("GET /webhooks/deliveries/{id}", s.handleGetWebhookDelivery)
 
+	// --- Email delivery (KOS-IMP-35) ---
+	// Recipient-scoped audit of queued and attempted emails. The worker sends
+	// them; handlers only read the records.
+	api.HandleFunc("GET /email/deliveries", s.handleListEmailDeliveries)
+	api.HandleFunc("GET /email/deliveries/{id}", s.handleGetEmailDelivery)
+
 	// Inbox follow-up (KOS-NEXT-6): grouping by task/thread, live SSE
 	// stream, per-identity preferences and mute/snooze.
 	api.HandleFunc("GET /inbox/groups", s.handleInboxGroups)
