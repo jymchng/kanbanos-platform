@@ -93,9 +93,11 @@ export function reportToJSON(report: TemplateDiffReport): string {
   return `${JSON.stringify(report, null, 2)}\n`;
 }
 
-function markdownCell(value: string | undefined): string {
+export function markdownCell(value: string | undefined): string {
   if (value === undefined || value === "") return "—";
-  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+  // Escape backslashes before the pipe escape, or a value ending in "\"
+  // would turn "\|" into an escaped backslash and break the table cell.
+  return value.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
 }
 
 export function reportToMarkdown(report: TemplateDiffReport): string {

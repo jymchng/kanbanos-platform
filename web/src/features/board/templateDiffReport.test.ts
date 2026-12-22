@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { BoardExportDocument } from "@/lib/api";
 import { buildDiffRows, groupDiffRows } from "./TemplateDiffViewer";
 import { upgradeTemplateDocument } from "./templateUpgrade";
-import { buildTemplateDiffReport, DIFF_REPORT_FORMAT, reportToJSON, reportToMarkdown, reportRows } from "./templateDiffReport";
+import { buildTemplateDiffReport, DIFF_REPORT_FORMAT, markdownCell, reportToJSON, reportToMarkdown, reportRows } from "./templateDiffReport";
 
 function incoming(): BoardExportDocument {
   return {
@@ -63,6 +63,10 @@ describe("template diff report", () => {
     expect(markdown).toContain("`board.swimlanes_mode`");
     expect(markdown).toContain("Move it to board.swimlanes.mode.");
     expect(markdown).not.toContain("`board.name`");
+  });
+
+  it("escapes backslashes before pipes in Markdown cells", () => {
+    expect(markdownCell("C:\\temp|notes")).toBe("C:\\\\temp\\|notes");
   });
 
   it("omits collapsed unchanged paths and includes them once expanded", () => {
