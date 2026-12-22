@@ -38,7 +38,7 @@ export function AnalyticsPanel() {
             value={range.from}
             max={range.to}
             onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))}
-            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300"
+            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
           />
         </label>
         <label className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">
@@ -48,7 +48,7 @@ export function AnalyticsPanel() {
             value={range.to}
             min={range.from}
             onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))}
-            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300"
+            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
           />
         </label>
       </div>
