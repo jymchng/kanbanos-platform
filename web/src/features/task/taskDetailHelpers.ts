@@ -1,4 +1,4 @@
-import type { TaskComment, TaskHandoff, TaskHistoryEntry, TaskReview } from "@/lib/api";
+import type { TaskComment, TaskHistoryEntry } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
 // Comment threading
@@ -185,52 +185,8 @@ export function buildTimeline(history: TaskHistoryEntry[], comments: TaskComment
 }
 
 // ---------------------------------------------------------------------------
-// Optional review / handoff payloads
+// Review verdict presentation
 // ---------------------------------------------------------------------------
-
-export function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Accepts a bare array or a common envelope key and returns record entries. */
-export function asRecordList(value: unknown): Record<string, unknown>[] {
-  if (Array.isArray(value)) return value.filter(isRecord);
-  if (isRecord(value)) {
-    for (const key of ["items", "reviews", "handoffs", "data", "results"]) {
-      const nested = value[key];
-      if (Array.isArray(nested)) return nested.filter(isRecord);
-    }
-  }
-  return [];
-}
-
-function str(record: Record<string, unknown>, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    const value = record[key];
-    if (typeof value === "string" && value.trim()) return value;
-  }
-  return undefined;
-}
-
-export function normalizeReview(record: Record<string, unknown>, index: number): TaskReview {
-  return {
-    id: str(record, "id") ?? `review-${index}`,
-    verdict: str(record, "verdict", "decision", "status", "result"),
-    reviewer_id: str(record, "reviewer_id", "actor_id", "author_id", "created_by"),
-    note: str(record, "note", "body", "summary", "comment"),
-    created_at: str(record, "created_at", "at", "timestamp"),
-  };
-}
-
-export function normalizeHandoff(record: Record<string, unknown>, index: number): TaskHandoff {
-  return {
-    id: str(record, "id") ?? `handoff-${index}`,
-    from_id: str(record, "from_id", "from_agent_id", "from_identity_id", "sender_id"),
-    to_id: str(record, "to_id", "to_agent_id", "to_identity_id", "recipient_id"),
-    note: str(record, "note", "body", "summary", "comment"),
-    created_at: str(record, "created_at", "at", "timestamp"),
-  };
-}
 
 export function verdictVariant(verdict?: string): "green" | "red" | "amber" | "slate" {
   switch ((verdict ?? "").toLowerCase()) {

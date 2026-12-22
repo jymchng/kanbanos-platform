@@ -286,6 +286,10 @@ export interface Task {
   cancelled_by?: string;
   cancel_reason?: string;
   cancelled_from_state?: string;
+  /** Aggregate review counts, present on the single-task payload. */
+  reviews?: ReviewSummary;
+  /** Handoff notes, present on the single-task payload. */
+  handoffs?: TaskHandoff[];
 }
 
 export interface Column {
@@ -769,27 +773,49 @@ export function versionConflictDetails(error: unknown): VersionConflictDetails |
   return error.details as VersionConflictDetails;
 }
 
-/**
- * Review verdicts and handoff notes are rendered from optional payload fields:
- * the drawer hides a section when its endpoint is unavailable, and newer
- * payload shapes do not break the UI.
- */
-export interface TaskReview {
-  id: string;
-  verdict?: string;
-  reviewer_id?: string;
-  note?: string;
-  summary?: string;
-  status?: string;
-  created_at?: string;
+/** Aggregate review state on a task payload and for workflow guards. */
+export interface ReviewSummary {
+  pending: number;
+  approved: number;
+  changes_requested: number;
+  dismissed: number;
+  total: number;
 }
 
+/**
+ * A structured baton-pass note on a task (KOS-IMP-05): who hands off to whom,
+ * what was decided, where the artifacts are and what is still open. The task
+ * state at handoff time is captured so the receiving role can resume.
+ */
 export interface TaskHandoff {
   id: string;
-  from_id?: string;
-  to_id?: string;
-  note?: string;
-  created_at?: string;
+  tenant_id?: string;
+  task_id?: string;
+  from_identity_id?: string;
+  from_role?: string;
+  to_identity_id?: string;
+  to_role?: string;
+  summary: string;
+  decisions?: string[];
+  artifact_links?: string[];
+  open_questions?: string[];
+  task_state?: string;
+  /** `manual` for a person/agent note, `delegation` for an agent delegation. */
+  source?: string;
+  created_by?: string;
+  created_at: string;
+}
+
+/** Input for `POST /tasks/{id}/handoffs`; the summary is required. */
+export interface CreateHandoffInput {
+  from_identity_id?: string;
+  from_role?: string;
+  to_identity_id?: string;
+  to_role?: string;
+  summary: string;
+  decisions?: string[];
+  artifact_links?: string[];
+  open_questions?: string[];
 }
 
 export interface TaskAttachment {
@@ -1017,6 +1043,23 @@ export async function recordReviewVerdict(
     method: "POST",
     body: { verdict, summary: summary ?? "" },
   });
+}
+
+/** Every reviewer request/verdict on a task, newest state per reviewer. */
+export async function listTaskReviews(taskId: string): Promise<ReviewRequestRecord[]> {
+  const page = await list<ReviewRequestRecord>(`/tasks/${taskId}/reviews`);
+  return Array.from(page);
+}
+
+/** Handoff notes on a task, oldest first as returned by the server. */
+export async function listTaskHandoffs(taskId: string): Promise<TaskHandoff[]> {
+  const page = await list<TaskHandoff>(`/tasks/${taskId}/handoffs`);
+  return Array.from(page);
+}
+
+/** Writes a structured handoff note; `summary` is required by the server. */
+export async function createTaskHandoff(taskId: string, input: CreateHandoffInput): Promise<TaskHandoff> {
+  return request<TaskHandoff>(`/tasks/${taskId}/handoffs`, { method: "POST", body: input });
 }
 
 export async function listHierarchyChildren(nodeId: string): Promise<HierarchyNode[]> {

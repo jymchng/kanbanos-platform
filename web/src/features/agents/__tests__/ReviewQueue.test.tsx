@@ -143,6 +143,25 @@ describe("ReviewQueue", () => {
     expect(rows()[1].className).toContain("border-l-2");
   });
 
+  it("selects all visible rows and clears them again", async () => {
+    renderQueue();
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    const selectAll = screen.getByLabelText("Select all 3 visible review items") as HTMLInputElement;
+    fireEvent.click(selectAll);
+    expect(screen.getByText("3 selected")).toBeTruthy();
+    fireEvent.click(selectAll);
+    expect(screen.queryByText("3 selected")).toBeNull();
+  });
+
+  it("shows the indeterminate state for a partial selection", async () => {
+    renderQueue();
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    press("x");
+    const selectAll = screen.getByLabelText("Select all 3 visible review items") as HTMLInputElement;
+    await waitFor(() => expect(selectAll.indeterminate).toBe(true));
+    expect(selectAll.checked).toBe(false);
+  });
+
   it("opens request-changes, requires a summary and returns focus on close", async () => {
     renderQueue();
     await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
