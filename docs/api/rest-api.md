@@ -511,6 +511,12 @@ fields all match the task wins (values inside a field are ORed); disabled
 rules are skipped. `alert_fallback_recipients` (then the legacy
 `alert_recipients`, then the rule creator) is used when no rule matches.
 
+Routing rules can be exported and imported as JSON in the admin editor. Imports
+are schema-validated (issues carry JSON paths such as `[0].recipients[1]`),
+preview conflicts, and apply in `merge` or `replace` mode; a merge keeps the
+catch-all last, and an import that would violate the catch-all invariant rolls
+back to the previous list.
+
 Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
 test, channels, recipients, suppressed flag, run link, timestamp; paginated).
 `GET /automations/{id}/alert-state` returns the open/resolved state and any

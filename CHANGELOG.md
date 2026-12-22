@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Routing rule import/export: rules can be exported as JSON and imported in
+  merge or replace mode after schema validation (errors carry JSON paths), a
+  conflict preview, and catch-all invariant checks. A rejected import rolls
+  back to the previous rule list.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
