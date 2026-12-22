@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -23,14 +24,39 @@ const (
 	authSecret     = "dev-secret-change-me"
 )
 
-// databaseURL points at the migrated+seeded integration database. CI uses
-// the default; DATABASE_URL overrides it for local runs against a scratch
-// database.
-func databaseURL() string {
-	if v := os.Getenv("DATABASE_URL"); v != "" {
-		return v
+// deployedDatabaseURL is the long-lived database the dev stack uses. Tests
+// must never write to it: they create cards, tenants and boards.
+const deployedDatabaseURL = "postgres://kanbanos:kanbanos@127.0.0.1:5432/kanbanos?sslmode=disable"
+
+// databaseURL returns the explicit database the integration suite may use.
+// It refuses the deployed database (by name) unless the caller deliberately
+// overrides the guard, and it never silently falls back to it.
+func databaseURL(tb testing.TB) string {
+	tb.Helper()
+	raw := os.Getenv("DATABASE_URL")
+	allowDeployed := os.Getenv("KANBANOS_ALLOW_DEPLOYED_DB") == "1"
+	if raw == "" {
+		if allowDeployed {
+			return deployedDatabaseURL
+		}
+		tb.Fatalf("DATABASE_URL is required for integration tests; point it at a throwaway database "+
+			"(the default %q is the deployed database). Set KANBANOS_ALLOW_DEPLOYED_DB=1 only when that database is disposable.",
+			deployedDatabaseURL)
 	}
-	return "postgres://kanbanos:kanbanos@127.0.0.1:5432/kanbanos?sslmode=disable"
+	if !allowDeployed && databaseName(raw) == "kanbanos" {
+		tb.Fatalf("refusing DATABASE_URL %q: it points at the deployed %q database; use a throwaway database "+
+			"or set KANBANOS_ALLOW_DEPLOYED_DB=1 when it is disposable", raw, "kanbanos")
+	}
+	return raw
+}
+
+// databaseName extracts the database path from a PostgreSQL URL.
+func databaseName(raw string) string {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimPrefix(parsed.Path, "/")
 }
 
 // Seed identities (migrations/000002_seed_demo.up.sql):
@@ -105,7 +131,7 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	cmd := exec.CommandContext(ctx, binPath)
 	cmd.Dir = repoRoot
 	cmd.Env = append(withGoPath(os.Environ()),
-		"DATABASE_URL="+databaseURL(),
+		"DATABASE_URL="+databaseURL(t),
 		"AUTH_SECRET="+authSecret,
 		"KANBANOS_TOKEN="+token,
 	)
@@ -342,7 +368,7 @@ func startMCPStdio(t *testing.T, token string) *mcpSession {
 	cmd := exec.Command(binPath)
 	cmd.Dir = repoRoot
 	cmd.Env = append(withGoPath(os.Environ()),
-		"DATABASE_URL="+databaseURL(),
+		"DATABASE_URL="+databaseURL(t),
 		"AUTH_SECRET="+authSecret,
 		"KANBANOS_TOKEN="+token,
 	)
@@ -455,6 +481,9 @@ func TestMCPStdioCancelAndReopen(t *testing.T) {
 	if os.Getenv("KANBANOS_INTEGRATION") != "1" {
 		t.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated+seeded Postgres) to run this test")
 	}
+	// The same database the MCP process writes to, so the fixture rows can be
+	// removed even when an assertion fails halfway through.
+	ctx, store := requireDatabase(t)
 	token, err := authx.IssueToken([]byte(authSecret), map[string]any{
 		authx.ClaimSub:    seedAdminID,
 		authx.ClaimTenant: seedTenantID,
@@ -476,6 +505,7 @@ func TestMCPStdioCancelAndReopen(t *testing.T) {
 	if taskID == "" {
 		t.Fatalf("create_task returned no task id: %+v", created.StructuredContent)
 	}
+	cleanupTask(t, ctx, store, taskID)
 
 	cancelled := s.callTool(t, "cancel_task", map[string]any{"task_id": taskID, "reason": "covered by the mcp test"})
 	if got, _ := cancelled.StructuredContent["cancel_reason"].(string); got != "covered by the mcp test" {

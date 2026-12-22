@@ -61,7 +61,7 @@ func BenchmarkTaskPaginationDepth(b *testing.B) {
 		b.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated Postgres) to run this benchmark")
 	}
 	ctx := context.Background()
-	store, err := postgres.New(ctx, databaseURL())
+	store, err := postgres.New(ctx, databaseURL(b))
 	if err != nil {
 		b.Fatalf("connect: %v", err)
 	}
