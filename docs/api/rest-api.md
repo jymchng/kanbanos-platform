@@ -17,8 +17,10 @@ Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 workspace context. List endpoints accept `limit`/`offset` (default limit 50,
 max 200) and return `meta: {total, limit, offset}`. `GET /tasks` also accepts
 an opaque `cursor`: when present, `offset` is ignored and the page is
-keyset-paginated over `(number DESC, id DESC)`, returning
-`meta: {total, limit, has_more, next_cursor}`. Offset task pages include
+keyset-paginated over the selected order (`sort=number|created_at|priority`,
+`order=asc|desc`, default number descending) with an id tiebreaker in the same
+direction, returning `meta: {total, limit, has_more, next_cursor}`. A cursor
+is bound to the sort/order that produced it. Offset task pages include
 `next_cursor` for their last row, so a client can switch to keyset paging for
 deep pages.
 
@@ -193,10 +195,11 @@ Workflow definition document shape: see
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&include_cancelled_archived=&
-         triage_state=&due_before=&due_after=&count=exact
+         triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states.
+         # sort=number|created_at|priority, order=asc|desc (default number desc).
 GET  /triage                  # pending cards, newest first
 POST /triage/actions          {action: accept|assign|duplicate|decline,
                                task_ids[], assignee_ids[], duplicate_of_task_id,
