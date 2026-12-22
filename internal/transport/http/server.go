@@ -186,6 +186,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /workflows/{key}", s.handleGetWorkflow)
 	api.HandleFunc("GET /tasks/{id}/transitions", s.handleTaskTransitions)
 	api.HandleFunc("GET /tasks/{id}/history", s.handleTaskHistory)
+	api.HandleFunc("GET /tasks/{id}/versions", s.handleTaskVersions)
 
 	// Task types and tasks.
 	api.HandleFunc("GET /task-types", s.handleListTaskTypes)

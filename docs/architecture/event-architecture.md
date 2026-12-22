@@ -126,8 +126,8 @@ Server -> client messages:
   REST, where permissions apply.
 - `{"type":"notification","payload":{...}}` -- an in-app notification for
   the connected user (assignments, mentions, due dates).
-- `{"type":"replay_truncated","seq":N}` -- the client was too far behind;
-  see below.
+- `{"type":"replay_window_exceeded","since_seq":A,"last_seq":B,"window":5000}`
+  -- the resume cursor was too old; see below.
 
 ### Delivery path
 
@@ -157,11 +157,21 @@ therefore receive notifications up to a minute old.
 
 **Replay** makes reconnects safe: subscribe, replay since the last seen `seq`,
 then continue live. Live events wait until the replay is finished, so they
-arrive in order, and a connection never receives the same `seq` twice. One
-request reads at most 5000 events of the tenant; if more exist, the server
-sends `replay_truncated` and the client should reload what it shows. An event
-that commits late while the client is disconnected, with a lower `seq` than
-the client's last one, is not replayed.
+arrive in order, and a connection never receives the same `seq` twice. Browsers
+cannot set headers on a WebSocket upgrade, so the cursor travels in the replay
+message rather than in a `Last-Event-ID` header.
+
+**Replay window.** One replay request reads at most 5000 events of the tenant
+(`websocket.ReplayWindow`, in pages of 500). When that limit is reached *and*
+events remain above the last one read, the server sends
+`replay_window_exceeded` with the requested cursor (`since_seq`), the last
+sequence it read (`last_seq`) and the window size. The client keeps `last_seq`
+as its cursor -- resuming from it loses nothing -- but it should reload the
+view it shows, because events beyond the window were not replayed. A cursor
+inside the window, or one whose last page happens to be exactly full but is
+the end of the log, gets no such message. An event that commits late while the
+client is disconnected, with a lower `seq` than the client's last one, is not
+replayed.
 
 **Ending connections.** The server closes a connection when:
 

@@ -539,6 +539,22 @@ func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {
 	writeCursorPage(w, history)
 }
 
+// handleTaskVersions returns the version timeline projected from the task's
+// transactional events, newest first.
+func (s *Server) handleTaskVersions(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	versions, err := s.tasks.ListVersions(r.Context(), tenantID, pathValue(r, "id"), pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, versions)
+}
+
 func (s *Server) handleListComments(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {

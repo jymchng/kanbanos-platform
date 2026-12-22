@@ -13,11 +13,13 @@ import (
 
 const (
 	replayPageSize = 500
-	// maxReplayScan bounds the log entries read for one replay request.
-	maxReplayScan = 5000
+	// ReplayWindow bounds the log entries read for one replay request. A
+	// client resuming from an older cursor is told so instead of silently
+	// getting a partial replay; see docs/architecture/event-architecture.md.
+	ReplayWindow = 5000
 	// deliveredWindow is how many sequence numbers a connection remembers to
 	// avoid sending an event twice. It covers a full replay.
-	deliveredWindow = maxReplayScan + sendQueueSize
+	deliveredWindow = ReplayWindow + sendQueueSize
 )
 
 // Subscription identifies what a client listens to (PRD 21.1).
@@ -254,11 +256,14 @@ func (h *Hub) readLoop(ctx context.Context, c *client) {
 // replay sends the subscribed events above sinceSeq that this connection has
 // not received yet, then the live events that arrived meanwhile.
 func (h *Hub) replay(ctx context.Context, c *client, sinceSeq int64) {
+	requested := sinceSeq
 	c.mu.Lock()
 	c.replaying = true
 	c.mu.Unlock()
 
-	for scanned := 0; scanned < maxReplayScan; {
+	scanned := 0
+	bounded := false
+	for scanned < ReplayWindow {
 		queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 		events, err := h.source.ReplaySince(queryCtx, c.tenantID, sinceSeq, replayPageSize)
 		cancel()
@@ -284,11 +289,13 @@ func (h *Hub) replay(ctx context.Context, c *client, sinceSeq int64) {
 		if len(events) < replayPageSize {
 			break
 		}
-		if scanned >= maxReplayScan {
-			// Too far behind: tell the client to reload what it shows.
-			c.enqueueJSON(map[string]any{"type": "replay_truncated", "seq": sinceSeq})
+		if scanned >= ReplayWindow {
+			bounded = true
 		}
 	}
+	// Only claim the cursor is too old when events really remain: a full last
+	// page may also be the end of the log.
+	windowExceeded := bounded && h.hasEventsAfter(ctx, c.tenantID, sinceSeq)
 
 	for {
 		c.mu.Lock()
@@ -297,6 +304,14 @@ func (h *Hub) replay(ctx context.Context, c *client, sinceSeq int64) {
 		if len(held) == 0 {
 			c.replaying = false
 			c.mu.Unlock()
+			if windowExceeded {
+				// Sent after every replayed frame, so the client's cursor is
+				// the last event it actually received.
+				c.enqueueJSON(map[string]any{
+					"type": "replay_window_exceeded", "since_seq": requested,
+					"last_seq": sinceSeq, "window": ReplayWindow,
+				})
+			}
 			return
 		}
 		c.mu.Unlock()
@@ -309,6 +324,22 @@ func (h *Hub) replay(ctx context.Context, c *client, sinceSeq int64) {
 			}
 		}
 	}
+}
+
+// hasEventsAfter reports whether the tenant log has an event above seq. When
+// the check itself fails it reports true: telling the client to reload is
+// safe, resuming silently is not.
+func (h *Hub) hasEventsAfter(ctx context.Context, tenantID string, seq int64) bool {
+	queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	events, err := h.source.ReplaySince(queryCtx, tenantID, seq, 1)
+	if err != nil {
+		if ctx.Err() == nil {
+			h.logger.Warn("websocket replay window check failed", "error", err)
+		}
+		return true
+	}
+	return len(events) > 0
 }
 
 // sendReplay waits until the writer takes the frame. It reports false when

@@ -15,6 +15,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   is set; `AGENT_EVENT_SOCKET_UIDS` allows further socket owners. Migration
   `000013_agent_event_socket_push`; example listener in
   `examples/uds-listener`.
+- Reconnect-safe live updates (KOS-NEXT-11): the web client keeps one socket
+  per tab, reconnects with capped exponential backoff and jitter,
+  resubscribes and replays from its last seen event cursor, and shows an
+  accessible connected/reconnecting/offline indicator with a reload action
+  when the server's replay window was exceeded. The server names the
+  5000-event replay window explicitly and sends `replay_window_exceeded`
+  (requested cursor, last sequence read, window size) only when events remain
+  beyond it, as documented in `docs/architecture/event-architecture.md`.
 - Attachment storage completion (KOS-IMP-18): `STORAGE_DRIVER` now selects
   between the existing local content-addressed driver and a new
   S3-compatible driver (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`,

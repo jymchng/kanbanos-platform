@@ -87,7 +87,7 @@ func main() {
 	workflowSvc := appworkflow.NewService(postgres.NewWorkflowRepo(store))
 	taskTypeSvc := apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store))
 	events := postgres.NewOutboxPublisher(store)
-	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc)
+	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(postgres.NewBoardRepo(store), taskSvc, workflowSvc, policySvc)
 	agentSvc := appagent.NewService(postgres.NewAgentRepo(store), taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
 	searchSvc := appsearch.NewService(stdioSearch{taskSvc, hierarchySvc, boardSvc})

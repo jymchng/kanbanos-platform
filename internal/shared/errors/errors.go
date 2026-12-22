@@ -49,6 +49,20 @@ func (e *AppError) WithDetail(key string, value any) *AppError {
 	return e
 }
 
+// WithDetails merges a set of diagnostic details into the error and returns it.
+func (e *AppError) WithDetails(details map[string]any) *AppError {
+	if len(details) == 0 {
+		return e
+	}
+	if e.Details == nil {
+		e.Details = map[string]any{}
+	}
+	for key, value := range details {
+		e.Details[key] = value
+	}
+	return e
+}
+
 func New(code Code, format string, args ...any) *AppError {
 	return &AppError{Code: code, Message: fmt.Sprintf(format, args...)}
 }
