@@ -72,6 +72,9 @@ jobs:
           set -o pipefail
           go test ./... -covermode=atomic -coverprofile=coverage.out 2>&1 | tee unit-tests.log
 
+      - name: Bridge benchmark (direct vs relayed round trip)
+        run: go test ./internal/bridge -run '^$' -bench BenchmarkSendRoundTrip -benchtime=20x
+
       - name: Apply migrations
         env:
           DATABASE_URL: postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable

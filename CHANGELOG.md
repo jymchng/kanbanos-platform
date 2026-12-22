@@ -7,6 +7,22 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Agent bridge (KOS-IMP-37): `kanbanos-bridge` is one local Unix domain
+  socket per agent session, carrying agent-to-agent messages and KanbanOS
+  event pushes, so an agent needs one listener. `serve` publishes a leased
+  `uds` endpoint, renews it and withdraws it on exit; the socket directory is
+  `0700` and the socket `0600`, a stale socket is replaced only when nobody
+  listens on it and it is ours, and `SO_PEERCRED` plus `--allow-uid` decide who
+  may connect. Messages go directly to another bridge on the same host (after
+  the receiver verified the sender's ticket with KanbanOS) and through the
+  server otherwise or when the direct attempt fails, with duplicates removed
+  by message id and idempotency key. The server mailbox is read with a cursor,
+  backoff and a bounded local queue. The local newline-delimited JSON protocol
+  (send, receive, ack, peers, ping, listen for event pushes) is documented in
+  `docs/operations/agent-bridge.md`. Subcommands `send`, `recv` and `peers`
+  serve shell-based agents; credentials come from a file or the environment,
+  never from arguments. Built by the Makefile and the Dockerfile.
+
 - Email notification delivery (KOS-IMP-35): the `email` channel is now
   dispatched, not just stored. SMTP is configured with `SMTP_HOST`,
   `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS_MODE`

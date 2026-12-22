@@ -79,6 +79,7 @@ The machine-readable contract is
 |------|----------------|
 | [runbook](operations/runbook.md) | Deploy, migrate, health checks, common failures, backups, scaling, release checklist |
 | [observability](operations/observability.md) | Prometheus metrics catalogue, OTLP tracing, propagation and span catalogue |
+| [agent bridge](operations/agent-bridge.md) | One local Unix socket per agent session for messages and event pushes; local protocol, direct vs relayed routing, a two-machine example |
 | [multi-agent collaboration experiment](operations/multi-agent-collaboration-experiment.md) | A recorded three-agent run coordinated only through the board |
 
 ## Reference

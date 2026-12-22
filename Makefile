@@ -7,6 +7,7 @@ SERVER_PKG   := ./cmd/server
 WORKER_PKG   := ./cmd/worker
 MIGRATE_PKG  := ./cmd/migrate
 MCP_PKG      := ./cmd/mcp-stdio
+BRIDGE_PKG   := ./cmd/bridge
 BIN_DIR      := ./bin
 MIGRATIONS   := ./migrations
 
@@ -35,6 +36,7 @@ build:
 	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-worker ./cmd/worker
 	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-migrate ./cmd/migrate
 	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-mcp-stdio ./cmd/mcp-stdio
+	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-bridge ./cmd/bridge
 
 run:
 	$(GO) run $(SERVER_PKG)
