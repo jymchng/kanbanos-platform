@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation failure alerts: a rule's execution policy can opt into in-app,
+  email and webhook notices after a configurable number of consecutive
+  failures, with a cooldown that dedupes repeats. Notices link to the failing
+  run and a single recovery notice is sent when the rule succeeds again.
 - Dependency graph filters: filter the graph by workflow state, assignee,
   priority and edge type, with the filter state kept in the URL. A legend
   matches the node/edge colors, and unrelated nodes are dimmed or hidden
