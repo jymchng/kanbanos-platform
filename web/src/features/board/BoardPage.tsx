@@ -32,7 +32,7 @@ import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
-import { fetchBoardSnapshot } from "./boardSnapshot";
+import { fetchBoardSnapshot, invalidateBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
@@ -188,6 +188,9 @@ export default function BoardPage() {
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       flushTimer = setTimeout(() => {
         flushTimer = undefined;
+        // Detach any in-flight snapshot request first: it may have started
+        // before this update and must not be reused or cache a stale ETag.
+        invalidateBoardSnapshot(boardId);
         void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       }, 200);
     });
