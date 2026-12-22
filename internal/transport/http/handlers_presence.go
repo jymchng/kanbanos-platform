@@ -76,7 +76,10 @@ func (s *Server) handleBoardActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	page, err := s.activity.BoardFeed(r.Context(), tenantID, boardID, pageFromRequest(r))
+	// The exact COUNT(*) over the merged feed doubles the work; the page is
+	// what the feed renders. count=exact opts back in for clients that need it.
+	skipCount := r.URL.Query().Get("count") != "exact"
+	page, err := s.activity.BoardFeed(r.Context(), tenantID, boardID, pageFromRequest(r), skipCount)
 	if err != nil {
 		writeError(w, err)
 		return
