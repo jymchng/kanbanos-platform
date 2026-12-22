@@ -1113,6 +1113,165 @@ export async function completeTask(taskId: string, note?: string): Promise<Task>
   });
 }
 
+// ------------------------------------------------------------ agent messaging
+// Endpoint registry, agent-to-agent mailbox and topic subscriptions. See
+// docs/api/agent-messaging.md. The mailbox only returns what the caller has
+// not acknowledged yet; there is no sent-message history endpoint.
+
+export type AgentEndpointKind = "uds" | "relay";
+export type AgentMessageKind = "request" | "reply" | "event";
+
+/** The identity behind a message, endpoint or ticket. */
+export interface AgentParty {
+  identity_id: string;
+  username: string;
+  display_name: string;
+  type: string;
+}
+
+export interface AgentEndpoint {
+  id: string;
+  tenant_id: string;
+  identity_id: string;
+  identity_type: string;
+  username: string;
+  display_name: string;
+  kind: AgentEndpointKind;
+  address: string;
+  host_id: string;
+  session_label: string;
+  capabilities: string[];
+  created_at: string;
+  renewed_at: string;
+  expires_at: string;
+}
+
+export interface AgentEndpointInput {
+  kind: AgentEndpointKind;
+  /** Absolute socket path for `uds`; empty for `relay`. */
+  address?: string;
+  host_id: string;
+  session_label?: string;
+  capabilities?: string[];
+  lease_seconds?: number;
+}
+
+export interface AgentTopic {
+  topic: string;
+  created_at: string;
+}
+
+/** Exactly one of the three fields names the recipient. */
+export interface AgentMessageTarget {
+  identity_id?: string;
+  endpoint_id?: string;
+  topic?: string;
+}
+
+export interface AgentMessageInput {
+  to: AgentMessageTarget;
+  kind: AgentMessageKind;
+  /** Any JSON value, at most 64 KiB. */
+  body: unknown;
+  reply_to?: string;
+  correlation_id?: string;
+  task_id?: string;
+  ttl_seconds?: number;
+  idempotency_key?: string;
+}
+
+/** A message as its recipient sees it. */
+export interface AgentMessage {
+  id: string;
+  /** Position in the recipient's mailbox; the read cursor. */
+  seq: number;
+  kind: AgentMessageKind;
+  sender: AgentParty;
+  endpoint_id?: string;
+  topic?: string;
+  reply_to?: string;
+  correlation_id?: string;
+  task_id?: string;
+  idempotency_key?: string;
+  body: unknown;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface AgentMessageReceipt {
+  id: string;
+  created_at: string;
+  expires_at: string;
+  recipients: number;
+  /** Topic subscribers left out because their mailbox was full. */
+  skipped: number;
+  duplicate: boolean;
+}
+
+export interface AgentMessagePage {
+  messages: AgentMessage[];
+  next_cursor: number;
+  has_more: boolean;
+}
+
+export interface AgentAck {
+  message_id: string;
+  acked_at: string;
+}
+
+export type AgentMessageQuery = {
+  cursor?: number;
+  limit?: number;
+  wait_seconds?: number;
+  endpoint_id?: string;
+};
+
+export type AgentEndpointQuery = {
+  identity_id?: string;
+  username?: string;
+  host_id?: string;
+  capability?: string;
+  kind?: AgentEndpointKind;
+  limit?: number;
+  offset?: number;
+};
+
+export async function listAgentEndpoints(params: AgentEndpointQuery = {}): Promise<Page<AgentEndpoint>> {
+  return list<AgentEndpoint>("/agent/endpoints", { query: params });
+}
+
+export async function publishAgentEndpoint(input: AgentEndpointInput): Promise<AgentEndpoint> {
+  return request<AgentEndpoint>("/agent/endpoints", { method: "PUT", body: input });
+}
+
+export async function withdrawAgentEndpoint(endpointId: string): Promise<void> {
+  return request<void>(`/agent/endpoints/${endpointId}`, { method: "DELETE" });
+}
+
+export async function listAgentTopics(): Promise<AgentTopic[]> {
+  return request<AgentTopic[]>("/agent/topics");
+}
+
+export async function subscribeAgentTopic(topic: string): Promise<AgentTopic> {
+  return request<AgentTopic>(`/agent/topics/${encodeURIComponent(topic)}`, { method: "PUT" });
+}
+
+export async function unsubscribeAgentTopic(topic: string): Promise<void> {
+  return request<void>(`/agent/topics/${encodeURIComponent(topic)}`, { method: "DELETE" });
+}
+
+export async function sendAgentMessage(input: AgentMessageInput): Promise<AgentMessageReceipt> {
+  return request<AgentMessageReceipt>("/agent/messages", { method: "POST", body: input });
+}
+
+export async function receiveAgentMessages(params: AgentMessageQuery = {}): Promise<AgentMessagePage> {
+  return request<AgentMessagePage>("/agent/messages", { query: params });
+}
+
+export async function ackAgentMessage(messageId: string): Promise<AgentAck> {
+  return request<AgentAck>(`/agent/messages/${messageId}/ack`, { method: "POST" });
+}
+
 export interface CursorParams {
   limit?: number;
   cursor?: string | null;

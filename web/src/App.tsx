@@ -12,6 +12,7 @@ import AutomationsPage from "@/features/admin/AutomationsPage";
 import SettingsPage from "@/features/admin/SettingsPage";
 import AgentConsolePage from "@/features/agent/AgentConsolePage";
 import AgentEventsPage from "@/features/agent/AgentEventsPage";
+import MessagingPage from "@/features/messaging/MessagingPage";
 import AgentDashboardPage from "@/features/agents/AgentDashboardPage";
 import NotificationsPage from "@/features/notifications/NotificationsPage";
 import NotificationSettingsPage from "@/features/notifications/NotificationSettingsPage";
@@ -64,6 +65,7 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
         <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
         <Route path="/agents" element={<AgentConsolePage />} />
+        <Route path="/agents/messages" element={<MessagingPage />} />
         <Route path="/agents/events" element={<AgentEventsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/notifications/settings" element={<NotificationSettingsPage />} />
