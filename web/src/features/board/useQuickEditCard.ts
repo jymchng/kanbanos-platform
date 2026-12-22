@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ApiError, BoardSnapshot, Card, Task, UpdateTaskInput, updateTask } from "@/lib/api";
+import { ApiError, BoardSnapshot, Card, Task, UpdateTaskInput, getTask, updateTask } from "@/lib/api";
 import { patchCardInSnapshot, snapshotKey } from "./useRescheduleCard";
+import { useRedoWindow } from "./useRedoWindow";
 
 /** Fields the inline editor can change. Absent fields are left untouched. */
 export interface QuickEditPatch {
@@ -46,6 +47,8 @@ export interface QuickEditUndoOutcome {
   conflicts: { field: EditableField; reason: string }[];
 }
 
+export type QuickEditRedoOutcome = QuickEditUndoOutcome;
+
 const normalize = (value: unknown): string | null =>
   value === undefined || value === null || value === "" ? null : String(value);
 
@@ -74,6 +77,7 @@ export function useQuickEditCard({ boardId, onSaved, onFailed }: QuickEditOption
 
   const [undoOffer, setUndoOffer] = useState<QuickEditUndo | null>(null);
   const [undoOutcome, setUndoOutcome] = useState<QuickEditUndoOutcome | null>(null);
+  const [redoOutcome, setRedoOutcome] = useState<QuickEditRedoOutcome | null>(null);
   const undoTimer = useRef<number | null>(null);
   const undoConsumed = useRef<number | null>(null);
   const nextUndoId = useRef(0);
@@ -172,6 +176,65 @@ export function useQuickEditCard({ boardId, onSaved, onFailed }: QuickEditOption
     },
   });
 
+  const redo = useMutation({
+    mutationFn: async (offer: QuickEditUndo): Promise<QuickEditRedoOutcome> => {
+      const current = await getTask(offer.cardId);
+      const conflicts: QuickEditRedoOutcome["conflicts"] = [];
+      const reapplying: EditableField[] = [];
+      const patch: UpdateTaskInput = {};
+      for (const field of offer.fields) {
+        if (normalize(current[field]) !== normalize(offer.previous[field])) {
+          conflicts.push({ field, reason: "changed since the undo" });
+          continue;
+        }
+        if (field === "title") patch.title = offer.applied.title ?? current.title;
+        else if (field === "priority") patch.priority = offer.applied.priority ?? "";
+        else if (field === "due_date") {
+          if (offer.applied.due_date) patch.due_date = offer.applied.due_date;
+          else patch.clear_due_date = true;
+        }
+        reapplying.push(field);
+      }
+      if (reapplying.length === 0) return { ok: false, reversed: [], conflicts };
+
+      try {
+        const task = await updateTask(offer.cardId, patch, current.version);
+        patchCard(offer.cardId, {
+          ...(patch.title !== undefined ? { title: patch.title } : {}),
+          ...(patch.priority !== undefined ? { priority: patch.priority as Card["priority"] } : {}),
+          ...(patch.clear_due_date
+            ? { due_date: undefined }
+            : patch.due_date
+              ? { due_date: patch.due_date }
+              : {}),
+          version: task.version,
+        });
+        return { ok: conflicts.length === 0, reversed: reapplying, conflicts };
+      } catch (error) {
+        const reason =
+          error instanceof ApiError
+            ? error.code === "concurrency_conflict"
+              ? "version conflict; someone else changed this card"
+              : error.message
+            : "could not redo the edit";
+        return {
+          ok: false,
+          reversed: [],
+          conflicts: [...conflicts, ...reapplying.map((field) => ({ field, reason }))],
+        };
+      }
+    },
+    onSuccess: (outcome, offer) => {
+      setRedoOutcome(outcome);
+      if (outcome.reversed.length > 0) {
+        void queryClient.invalidateQueries({ queryKey: key });
+        void queryClient.invalidateQueries({ queryKey: ["task", offer.cardId] });
+        void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      }
+    },
+  });
+  const redoWindow = useRedoWindow<QuickEditUndo>((payload) => redo.mutate(payload));
+
   const undo = useMutation({
     mutationFn: async (offer: QuickEditUndo): Promise<QuickEditUndoOutcome> => {
       const current = currentCard(offer.cardId);
@@ -232,6 +295,7 @@ export function useQuickEditCard({ boardId, onSaved, onFailed }: QuickEditOption
     onSuccess: (outcome, offer) => {
       setUndoOutcome(outcome);
       if (outcome.reversed.length > 0) {
+        redoWindow.offerRedo(offer);
         void queryClient.invalidateQueries({ queryKey: key });
         void queryClient.invalidateQueries({ queryKey: ["task", offer.cardId] });
         void queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -252,7 +316,9 @@ export function useQuickEditCard({ boardId, onSaved, onFailed }: QuickEditOption
     clearUndoTimer();
     setUndoOffer(null);
     setUndoOutcome(null);
-  }, [clearUndoTimer]);
+    setRedoOutcome(null);
+    redoWindow.dismiss();
+  }, [clearUndoTimer, redoWindow]);
 
   useEffect(() => clearUndoTimer, [clearUndoTimer]);
 
@@ -263,5 +329,9 @@ export function useQuickEditCard({ boardId, onSaved, onFailed }: QuickEditOption
     undoPending: undo.isPending,
     undo: requestUndo,
     dismissUndo,
+    redoOffer: redoWindow.offer,
+    redoOutcome,
+    redoPending: redo.isPending,
+    redo: redoWindow.redo,
   };
 }
