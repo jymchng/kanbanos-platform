@@ -411,6 +411,26 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 	writeCreated(w, def)
 }
 
+// handleAnalyzeAutomationRouting returns advisory warnings for unsaved rules.
+func (s *Server) handleAnalyzeAutomationRouting(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var policy dautomation.ExecutionPolicy
+	if err := decodeJSON(r, &policy); err != nil {
+		writeError(w, err)
+		return
+	}
+	warnings, err := s.automations.AnalyzeRouting(r.Context(), tenantID, policy)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"warnings": warnings})
+}
+
 func (s *Server) handleGetAutomation(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {

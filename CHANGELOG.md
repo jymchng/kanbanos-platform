@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Alert routing conflict detection: the admin rule editor can statically
+  analyze ordered routing rules for unreachable rules, exact duplicates,
+  overlapping matches, a missing catch-all and a misplaced catch-all, with a
+  readable explanation per warning. Warnings are advisory and never block
+  saving, and a deterministic test matrix covers every conflict class.
 - Routing rule import/export: rules can be exported as JSON and imported in
   merge or replace mode after schema validation (errors carry JSON paths), a
   conflict preview, and catch-all invariant checks. A rejected import rolls
@@ -17,6 +22,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   fallback chain with why each candidate was used or skipped. A matrix view
   runs priority × type combinations, and the test-alert action requires an
   explicit second confirmation before sending.
+- Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
+  with deterministic tenant bucketing, a process cache invalidated on every
+  admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
+  hook that hides disabled features cleanly. Board swimlanes respect the
+  `board_swimlanes` flag.
+- Template diff report export: the JSON diff viewer can copy or download the
+  current filtered view as Markdown or JSON, including the format version,
+  warnings, per-path values, states and suggested fixes. Collapsed unchanged
+  sections stay out of the report until expanded.
+- Recent template diff history: the gallery keeps the last viewed template
+  diffs per user (capped), with format version, timestamp, reopen, pin/unpin
+  and clear actions. Pinned entries survive the cap, the history is stored in
+  localStorage across reloads, and corrupt entries fall back to an empty list.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
@@ -443,6 +461,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- The unread inbox keeps its type-filtered reads ordered by `created_at` from
+  a partial composite index, `notifications_recipient_unread_type_idx` on
+  `notifications(tenant_id, recipient_id, type, created_at DESC) WHERE read =
+  FALSE` (migration `000031_notification_inbox_unread_type_idx`). The plain
+  unread index from `000003_agent_comms` still serves the unfiltered unread
+  page.
 - Task title search (`/tasks?q=`) keeps its `pg_trgm` GIN index on every
   database (migration `000017_task_title_trgm_index`). The index shipped with
   the init schema, but an applied migration is never re-run, so databases

@@ -1613,6 +1613,26 @@ export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
 }
 
+export interface RoutingWarning {
+  code: string;
+  rule_index: number;
+  related_index: number;
+  message: string;
+}
+
+/** Advisory static analysis for unsaved ordered routing rules. */
+export async function analyzeAutomationRouting(policy: {
+  alert_routing?: unknown;
+  alert_fallback_recipients?: string[];
+  alert_recipients?: string[];
+}): Promise<RoutingWarning[]> {
+  const result = await request<{ warnings: RoutingWarning[] }>("/automations/routing-warnings", {
+    method: "POST",
+    body: policy,
+  });
+  return result.warnings;
+}
+
 export async function listTags(q?: string): Promise<Page<Tag>> {
   return list<Tag>("/tags", { query: { q } });
 }
@@ -2090,6 +2110,36 @@ export interface Role {
 
 export async function listRoles(signal?: AbortSignal): Promise<Page<Role>> {
   return list<Role>("/roles", { signal });
+}
+
+export interface FeatureFlag {
+  key: string;
+  description: string;
+  mode: string;
+  percentage: number;
+  enabled: boolean;
+  default: boolean;
+  configured: boolean;
+  updated_at?: string | null;
+}
+
+export async function listFeatureFlags(signal?: AbortSignal): Promise<Page<FeatureFlag>> {
+  return list<FeatureFlag>("/feature-flags", { signal });
+}
+
+export async function getFeatureFlag(key: string): Promise<{ key: string; enabled: boolean }> {
+  return request<{ key: string; enabled: boolean }>(`/feature-flags/${encodeURIComponent(key)}`);
+}
+
+export async function setFeatureFlag(
+  key: string,
+  input: { mode: string; percentage?: number; description?: string },
+): Promise<FeatureFlag> {
+  return request<FeatureFlag>(`/feature-flags/${encodeURIComponent(key)}`, { method: "PUT", body: input });
+}
+
+export async function deleteFeatureFlag(key: string): Promise<void> {
+  await request(`/feature-flags/${encodeURIComponent(key)}`, { method: "DELETE" });
 }
 
 export interface AgentCapability {
