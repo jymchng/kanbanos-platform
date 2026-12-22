@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph annotations: short notes can be pinned to a graph node or
+  edge, edited and deleted, and are persisted per board in the browser. They
+  render in the graph, can be hidden with a toggle, and are included in SVG/PNG
+  exports and snapshot links. Vitest covers add/edit/delete, persistence and
+  export inclusion.
 - Dependency graph export and sharing: the current graph view (filters,
   focus and legend) can be downloaded as SVG or PNG, and a copyable snapshot
   link stores the selected card, depth, expansions, filters and pan/zoom so

@@ -23,6 +23,18 @@ const state: GraphSnapshotState = {
     mode: "hide",
   },
   view: { x: -10.1234, y: 20, scale: 1.5 },
+  annotations: [
+    {
+      id: "n1",
+      boardId: "board-1",
+      targetType: "node",
+      targetId: "9f8e7d6c-0000-4000-8000-000000000001",
+      text: "waiting on the API",
+      createdAt: "2026-01-02T03:04:05Z",
+      updatedAt: "2026-01-02T03:04:05Z",
+    },
+  ],
+  showAnnotations: false,
 };
 
 describe("dependencySnapshot", () => {
@@ -42,6 +54,8 @@ describe("dependencySnapshot", () => {
       expansions: {},
       filters: { stateKey: "", assigneeId: "", priority: "", edgeType: "", mode: "dim" },
       view: DEFAULT_GRAPH_VIEW,
+      annotations: [],
+      showAnnotations: true,
     });
     expect(params.toString()).toBe("");
     expect(readGraphSnapshot(params)).toEqual({
@@ -51,6 +65,8 @@ describe("dependencySnapshot", () => {
       expansions: {},
       filters: { stateKey: "", assigneeId: "", priority: "", edgeType: "", mode: "dim" },
       view: DEFAULT_GRAPH_VIEW,
+      annotations: [],
+      showAnnotations: true,
     });
   });
 

@@ -1,4 +1,5 @@
 import type { ExpansionMap } from "./dependencyExploration";
+import { sanitizeAnnotations, type GraphAnnotation } from "./dependencyAnnotations";
 import { normalizeDepth } from "./dependencyPresets";
 import { readGraphFilters, writeGraphFilters, type GraphFilters } from "./dependencyGraphFilters";
 
@@ -15,6 +16,8 @@ export interface GraphSnapshotState {
   expansions: ExpansionMap;
   filters: GraphFilters;
   view: GraphViewTransform;
+  annotations: GraphAnnotation[];
+  showAnnotations: boolean;
 }
 
 export const DEFAULT_GRAPH_VIEW: GraphViewTransform = { x: 32, y: 32, scale: 1 };
@@ -24,6 +27,8 @@ export const GRAPH_SNAPSHOT_PARAM_KEYS = [
   "graph_depth",
   "graph_expand",
   "graph_view",
+  "graph_notes",
+  "graph_notes_hidden",
 ] as const;
 
 function encodeJSON(value: unknown): string {
@@ -82,6 +87,8 @@ export function readGraphSnapshot(params: URLSearchParams): GraphSnapshotState {
     expansions: decodeExpansions(params.get("graph_expand")),
     filters: readGraphFilters(params),
     view: decodeView(params.get("graph_view")),
+    annotations: sanitizeAnnotations(decodeJSON(params.get("graph_notes"))),
+    showAnnotations: params.get("graph_notes_hidden") !== "1",
   };
 }
 
@@ -98,6 +105,8 @@ export function writeGraphSnapshot(params: URLSearchParams, state: GraphSnapshot
   setOrDelete("graph_expand", encodeExpansions(state.expansions));
   const view = encodeView(state.view);
   setOrDelete("graph_view", view === encodeView(DEFAULT_GRAPH_VIEW) ? "" : view);
+  setOrDelete("graph_notes", state.annotations.length === 0 ? "" : encodeJSON(state.annotations));
+  setOrDelete("graph_notes_hidden", state.showAnnotations ? "" : "1");
   return next;
 }
 
