@@ -140,13 +140,16 @@ POST /boards/import                 # {workspace_id, conflict, dry_run, document
 GET|POST /views                     PUT|DELETE /views/{id}
 ```
 
-**Board transfer (card #74).** `GET /boards/{id}/export` returns
-`{format:"kanbanos.board/v1", exported_at, board, saved_views}` with no ids,
-tenant/owner fields, timestamps or credential-looking config values.
-`POST /boards/import` validates the document (format, workflow, columns,
-views, sharing) and returns a dry-run diff or applies it. `conflict` is
-`rename` (default), `replace` or `skip`; each board/saved-view action is
-reported separately. Dry runs never write.
+**Board transfer (cards #74, #90).** `GET /boards/{id}/export` returns
+`{format:"kanbanos.board", format_version:2, exported_at, board, saved_views}`
+with no ids, tenant/owner fields, timestamps or credential-looking config
+values. `POST /boards/import` validates the document (format version,
+workflow, columns, views, sharing) and returns a dry-run diff or applies it.
+`conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
+action is reported separately. Dry runs never write. Version 1 documents
+(`kanbanos.board/v1` or no `format_version`) still import with a warning and
+are upgraded to v2; newer versions preview with a warning but are rejected for
+import until the server supports them.
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
