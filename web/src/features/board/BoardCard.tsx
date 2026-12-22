@@ -488,6 +488,9 @@ function BoardCardComponent({
               startEdit("due");
             }}
           >
+            {isOverdue(card.due_date) ? (
+              <span className="mr-1 font-mono text-[10px] uppercase tracking-wide">overdue</span>
+            ) : null}
             {formatDate(card.due_date)}
           </span>
         ) : (

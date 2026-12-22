@@ -315,7 +315,7 @@ function AgentCard({ row, capabilityByKey, onOpenTask }: AgentCardProps) {
           </p>
         </div>
         <span className="flex items-center gap-1.5 rounded-full border border-slate-700 px-2 py-0.5 text-[10px] text-slate-300">
-          <span className={cn("h-1.5 w-1.5 rounded-full", presenceDot[presence.tone])} />
+          <span aria-hidden="true" className={cn("h-1.5 w-1.5 rounded-full", presenceDot[presence.tone])} />
           {presence.label}
         </span>
       </div>
