@@ -65,7 +65,7 @@ function WorkloadRowView({
             type="button"
             onClick={() => onOpenCard?.(card.id)}
             title={card.title}
-            className="max-w-full truncate rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-left text-[10px] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            className="inline-flex min-h-6 max-w-full items-center truncate rounded border border-slate-800 bg-slate-950 px-1.5 py-0.5 text-left text-[10px] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
           >
             <span className="text-slate-500">#{card.number}</span> {card.title}
           </button>
