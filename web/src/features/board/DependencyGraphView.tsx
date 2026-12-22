@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { useSearchParams } from "react-router-dom";
 import type { Card, TaskDependency } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -30,6 +31,14 @@ import {
   viewportRect,
 } from "./dependencyMinimap";
 import {
+  applyGraphFilters,
+  emptyGraphFilters,
+  graphFiltersActive,
+  readGraphFilters,
+  writeGraphFilters,
+  type GraphFilters,
+} from "./dependencyGraphFilters";
+import {
   loadGraphPresets,
   makeGraphPreset,
   persistGraphPresets,
@@ -48,6 +57,8 @@ export interface DependencyGraphViewProps {
   onClearFilters?: () => void;
   /** Board id scopes the saved focus/expansion presets. */
   boardId?: string;
+  /** Display name for an assignee id in the graph filter. */
+  assigneeName?: (id: string) => string;
 }
 
 interface ViewTransform {
@@ -58,6 +69,12 @@ interface ViewTransform {
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 2.5;
+const EDGE_COLORS = {
+  blocks: "#64748b",
+  depends_on: "#22d3ee",
+  cycle: "#ef4444",
+  chain: "#f59e0b",
+} as const;
 
 function clampScale(value: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
@@ -75,8 +92,14 @@ export function DependencyGraphView({
   filtersActive,
   onClearFilters,
   boardId = "",
+  assigneeName = (id) => id,
 }: DependencyGraphViewProps) {
   const graph = useMemo(() => buildDependencyGraph(cards, dependencies), [cards, dependencies]);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters = useMemo(() => readGraphFilters(searchParams), [searchParams]);
+  const setFilters = (next: GraphFilters) => {
+    setSearchParams(writeGraphFilters(searchParams, next), { replace: true });
+  };
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusRootId, setFocusRootId] = useState<string | null>(null);
   const [expansions, setExpansions] = useState<ExpansionMap>({});
@@ -98,9 +121,23 @@ export function DependencyGraphView({
     };
   }, [graph, focusRootId, expansions, depth]);
   const shownGraph = useMemo(() => subgraphOf(graph, visible), [graph, visible]);
-  const layout = useMemo(() => layoutDependencyGraph(shownGraph), [shownGraph]);
-  const cycles = useMemo(() => findCycleHighlight(shownGraph), [shownGraph]);
-  const chain = useMemo(() => blockedChainHighlight(shownGraph, selectedId), [shownGraph, selectedId]);
+  const filterResult = useMemo(() => applyGraphFilters(shownGraph, filters), [shownGraph, filters]);
+  const displayGraph = filterResult.graph;
+  const layout = useMemo(() => layoutDependencyGraph(displayGraph), [displayGraph]);
+  const cycles = useMemo(() => findCycleHighlight(displayGraph), [displayGraph]);
+  const chain = useMemo(() => blockedChainHighlight(displayGraph, selectedId), [displayGraph, selectedId]);
+  const stateOptions = useMemo(
+    () => Array.from(new Set(graph.nodes.map((node) => node.stateKey))).sort(),
+    [graph],
+  );
+  const priorityOptions = useMemo(
+    () => Array.from(new Set(graph.nodes.map((node) => node.priority).filter(Boolean))).sort(),
+    [graph],
+  );
+  const assigneeOptions = useMemo(
+    () => Array.from(new Set(graph.nodes.flatMap((node) => node.assigneeIds))).sort(),
+    [graph],
+  );
   const breadcrumb = useMemo(
     () => breadcrumbPath(graph, focusRootId, selectedId, visible.nodeIds),
     [graph, focusRootId, selectedId, visible.nodeIds],
@@ -147,7 +184,7 @@ export function DependencyGraphView({
     const name = presetName.trim();
     if (!name) return;
     const id = `preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const preset = makeGraphPreset(id, name, { selectedId, depth, focusRootId, expansions });
+    const preset = makeGraphPreset(id, name, { selectedId, depth, focusRootId, expansions, filters });
     const next = upsertGraphPreset(presets, preset);
     setPresets(next);
     persistGraphPresets(boardId, next);
@@ -165,6 +202,7 @@ export function DependencyGraphView({
     setDepth(state.depth);
     setFocusRootId(state.focusRootId);
     setExpansions(state.expansions);
+    setFilters(state.filters);
     setActivePresetId(id);
   };
   const deletePreset = () => {
@@ -303,6 +341,78 @@ export function DependencyGraphView({
         </div>
       ) : null}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-800 px-2 py-1.5">
+        <Select
+          aria-label="Graph state filter"
+          value={filters.stateKey}
+          onChange={(event) => setFilters({ ...filters, stateKey: event.target.value })}
+          className="w-36"
+        >
+          <option value="">All states</option>
+          {stateOptions.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Graph assignee filter"
+          value={filters.assigneeId}
+          onChange={(event) => setFilters({ ...filters, assigneeId: event.target.value })}
+          className="w-40"
+        >
+          <option value="">All assignees</option>
+          {assigneeOptions.map((value) => (
+            <option key={value} value={value}>
+              {assigneeName(value)}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Graph priority filter"
+          value={filters.priority}
+          onChange={(event) => setFilters({ ...filters, priority: event.target.value })}
+          className="w-32"
+        >
+          <option value="">All priorities</option>
+          {priorityOptions.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Graph edge type filter"
+          value={filters.edgeType}
+          onChange={(event) => setFilters({ ...filters, edgeType: event.target.value })}
+          className="w-36"
+        >
+          <option value="">All edge types</option>
+          <option value="blocks">blocks</option>
+          <option value="depends_on">depends on</option>
+        </Select>
+        <Select
+          aria-label="Graph filter display mode"
+          value={filters.mode}
+          onChange={(event) => setFilters({ ...filters, mode: event.target.value === "hide" ? "hide" : "dim" })}
+          className="w-36"
+        >
+          <option value="dim">Dim unrelated</option>
+          <option value="hide">Hide unrelated</option>
+        </Select>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!graphFiltersActive(filters)}
+          onClick={() => setFilters(emptyGraphFilters())}
+        >
+          Clear graph filters
+        </Button>
+        <span className="ml-auto text-[11px] text-slate-500">
+          {filterResult.matchedNodeIds.size} of {shownGraph.nodes.length} match
+        </span>
+      </div>
+
       {boardId ? (
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -344,11 +454,34 @@ export function DependencyGraphView({
         </p>
       ) : null}
 
-      {shownGraph.edges.length === 0 ? (
+      {filterResult.empty && graphFiltersActive(filters) ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
-            title="No dependencies yet"
-            description="Link cards with blocks or depends_on from the task drawer to draw the graph."
+            title="No cards match these graph filters"
+            description="Clear a graph filter or widen the focus to bring cards back."
+            action={
+              <Button variant="secondary" onClick={() => setFilters(emptyGraphFilters())}>
+                Clear graph filters
+              </Button>
+            }
+          />
+        </div>
+      ) : displayGraph.edges.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState
+            title={graphFiltersActive(filters) ? "No links among matching cards" : "No dependencies yet"}
+            description={
+              graphFiltersActive(filters)
+                ? "The matching cards have no dependency edges left after filtering."
+                : "Link cards with blocks or depends_on from the task drawer to draw the graph."
+            }
+            action={
+              graphFiltersActive(filters) ? (
+                <Button variant="secondary" onClick={() => setFilters(emptyGraphFilters())}>
+                  Clear graph filters
+                </Button>
+              ) : undefined
+            }
           />
         </div>
       ) : (
@@ -388,15 +521,18 @@ export function DependencyGraphView({
         >
           <svg className="h-full w-full" role="img" aria-label="Task dependency graph">
             <defs>
-              {marker("dep-arrow", "#475569")}
-              {marker("dep-arrow-cycle", "#ef4444")}
-              {marker("dep-arrow-chain", "#f59e0b")}
+              {marker("dep-arrow-blocks", EDGE_COLORS.blocks)}
+              {marker("dep-arrow-depends", EDGE_COLORS.depends_on)}
+              {marker("dep-arrow-cycle", EDGE_COLORS.cycle)}
+              {marker("dep-arrow-chain", EDGE_COLORS.chain)}
             </defs>
             <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
               {layout.edges.map((edge) => {
                 const cyclic = cycles.edgeIds.has(edge.id);
                 const chained = chain.edgeIds.has(edge.id);
-                const stroke = cyclic ? "#ef4444" : chained ? "#f59e0b" : "#475569";
+                const typeColor = edge.typeKey === "depends_on" ? EDGE_COLORS.depends_on : EDGE_COLORS.blocks;
+                const stroke = cyclic ? EDGE_COLORS.cycle : chained ? EDGE_COLORS.chain : typeColor;
+                const arrow = cyclic ? "cycle" : chained ? "chain" : edge.typeKey === "depends_on" ? "depends" : "blocks";
                 return (
                   <path
                     key={edge.id}
@@ -404,7 +540,8 @@ export function DependencyGraphView({
                     fill="none"
                     stroke={stroke}
                     strokeWidth={cyclic || chained ? 2.5 : 1.5}
-                    markerEnd={`url(#${cyclic ? "dep-arrow-cycle" : chained ? "dep-arrow-chain" : "dep-arrow"})`}
+                    opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
+                    markerEnd={`url(#dep-arrow-${arrow})`}
                   />
                 );
               })}
@@ -421,6 +558,7 @@ export function DependencyGraphView({
                     role="button"
                     tabIndex={0}
                     aria-label={graphNodeLabel(node)}
+                    opacity={filterResult.dimmedNodeIds.has(node.id) ? 0.25 : 1}
                     className="cursor-pointer outline-none"
                     onClick={() => {
                       setSelectedId(node.id);
@@ -516,9 +654,16 @@ export function DependencyGraphView({
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500" /> cycle</span>
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-500" /> blocked chain</span>
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-indigo-400" /> selected</span>
+        <span className="font-semibold uppercase tracking-wide text-slate-600">Nodes</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-indigo-400 bg-indigo-950" /> selected</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-amber-600 bg-amber-950" /> blocked</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-red-500 bg-red-950" /> cycle</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-slate-700 bg-slate-900 opacity-30" /> filtered out</span>
+        <span className="ml-2 font-semibold uppercase tracking-wide text-slate-600">Edges</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-slate-500" /> blocks</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-cyan-400" /> depends on</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-red-500" /> cycle</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-amber-500" /> blocked chain</span>
         <span className="ml-auto">Click a card to open it · drag to pan · wheel to zoom</span>
       </div>
     </div>
