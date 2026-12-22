@@ -445,6 +445,7 @@ function MemberMembershipCard(props: {
       ) : memberships.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No memberships yet.</p>
       ) : (
+        <div className="overflow-x-auto">
         <table className="mb-3 w-full text-sm">
           <thead>
             <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -469,6 +470,7 @@ function MemberMembershipCard(props: {
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
       <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
@@ -605,6 +607,7 @@ function CredentialsCard(props: {
       ) : credentials.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No credentials.</p>
       ) : (
+        <div className="overflow-x-auto">
         <table className="mb-3 w-full text-sm">
           <thead>
             <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -637,12 +640,13 @@ function CredentialsCard(props: {
             ))}
           </tbody>
         </table>
+        </div>
       )}
 
-      <div className="flex items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-3">
+      <div className="flex flex-wrap items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-3">
         <Field label="New API key name">
           <Input
-            className="w-64"
+            className="w-full sm:w-64"
             value={credName}
             onChange={(e) => setCredName(e.target.value)}
             placeholder="ci-integration"
