@@ -23,9 +23,15 @@ describe("prefetchSettings", () => {
     expect(clampPrefetchBudget(Number.NaN)).toBe(20);
   });
 
+  it("keeps idle warmup opt-in", () => {
+    expect(readPrefetchSettings().idleWarmup).toBe(false);
+    writePrefetchSettings({ idleWarmup: true });
+    expect(readPrefetchSettings().idleWarmup).toBe(true);
+  });
+
   it("persists changes and falls back to defaults for corrupt data", () => {
     writePrefetchSettings({ enabled: false, budget: 5 });
-    expect(readPrefetchSettings()).toEqual({ enabled: false, budget: 5 });
+    expect(readPrefetchSettings()).toEqual({ enabled: false, budget: 5, idleWarmup: false });
 
     window.localStorage.setItem("kanbanos.prefetch.settings", "{not json");
     expect(readPrefetchSettings()).toEqual(DEFAULT_PREFETCH_SETTINGS);
@@ -46,6 +52,6 @@ describe("prefetchSettings", () => {
     expect(result.current).toEqual(DEFAULT_PREFETCH_SETTINGS);
 
     act(() => writePrefetchSettings({ enabled: false, budget: 3 }));
-    expect(result.current).toEqual({ enabled: false, budget: 3 });
+    expect(result.current).toEqual({ enabled: false, budget: 3, idleWarmup: false });
   });
 });

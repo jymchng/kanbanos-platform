@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   ActionHistoryEntry,
+  HistoryCardRef,
   makeHistoryEntry,
   nextHistoryExpiry,
   pruneActionHistory,
@@ -30,9 +31,11 @@ export function useActionHistory(boardId: string) {
     return () => window.clearTimeout(timer);
   }, [entries]);
 
-  const push = useCallback((kind: ActionHistoryEntry["kind"], label: string) => {
+  const push = useCallback((kind: ActionHistoryEntry["kind"], label: string, cards: HistoryCardRef[] = []) => {
     const now = Date.now();
-    setEntries((current) => pushActionHistory(pruneActionHistory(current, now), makeHistoryEntry(kind, label, now)));
+    setEntries((current) =>
+      pushActionHistory(pruneActionHistory(current, now), makeHistoryEntry(kind, label, cards, now)),
+    );
   }, []);
 
   const recordConflicts = useCallback((kind: ActionHistoryEntry["kind"], conflicts: number) => {
