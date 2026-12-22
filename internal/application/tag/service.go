@@ -6,6 +6,8 @@ import (
 	"context"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtag "github.com/kanbanos/platform/internal/domain/tag"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
@@ -29,14 +31,39 @@ type Repository interface {
 	Unbind(ctx context.Context, tenantID, tagKey, targetType, targetID string) error
 	ListBindingsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]dtag.Binding, error)
 	ListBindingsForTag(ctx context.Context, tenantID, tagKey string, page pagination.PageRequest) ([]dtag.Binding, int64, error)
+
+	// TargetResource describes a tag target for authorization: the node and
+	// board it is placed on, its creator and assignees. NotFound if the tenant
+	// has no such target.
+	TargetResource(ctx context.Context, tenantID, targetType, targetID string) (dpolicy.Resource, error)
 }
 
 // Service implements tag use cases.
 type Service struct {
-	repo Repository
+	repo     Repository
+	enforcer apppolicy.Enforcer
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
+	return &Service{repo: repo, enforcer: enforcer}
+}
+
+// requireConfigure authorizes changes to the tenant's tag vocabulary.
+func (s *Service) requireConfigure(ctx context.Context, tenantID string) error {
+	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, "tag", tenantID)
+}
+
+// requireEditTarget authorizes tagging: it needs edit on the tagged resource.
+func (s *Service) requireEditTarget(ctx context.Context, tenantID, targetType, targetID string) error {
+	if err := validate.OneOf("target_type", targetType, string(dtag.TargetTask), string(dtag.TargetEntity), string(dtag.TargetHierarchyNode)); err != nil {
+		return err
+	}
+	res, err := s.repo.TargetResource(ctx, tenantID, targetType, targetID)
+	if err != nil {
+		return err
+	}
+	return apppolicy.Require(ctx, s.enforcer, dpolicy.ActionEdit, res)
+}
 
 type CreateCategoryInput struct {
 	Key         string `json:"key"`
@@ -48,6 +75,9 @@ func (s *Service) CreateCategory(ctx context.Context, in CreateCategoryInput) (*
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.requireConfigure(ctx, idn.TenantID); err != nil {
+		return nil, err
 	}
 	if err := validate.StableKey("key", in.Key); err != nil {
 		return nil, err
@@ -90,6 +120,9 @@ func (s *Service) UpsertTag(ctx context.Context, in UpsertTagInput) (*dtag.Tag, 
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.requireConfigure(ctx, idn.TenantID); err != nil {
+		return nil, err
 	}
 	if err := validate.StableKey("key", in.Key); err != nil {
 		return nil, err
@@ -140,16 +173,13 @@ func (s *Service) Search(ctx context.Context, tenantID, query string, page pagin
 	return pagination.NewPage(items, total, page), nil
 }
 
-// TagTarget attaches a tag to a task, entity, or hierarchy node.
+// TagTarget attaches a tag to a task, entity, or hierarchy node. Automations
+// call it without an identity and are recorded as "system".
 func (s *Service) TagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error {
-	idn, ok := appctx.IdentityFrom(ctx)
-	if !ok {
-		return apperrors.Unauthorized("authentication required")
-	}
-	if _, err := s.repo.GetTag(ctx, tenantID, tagKey); err != nil {
+	if err := s.requireEditTarget(ctx, tenantID, targetType, targetID); err != nil {
 		return err
 	}
-	if err := validate.OneOf("target_type", targetType, string(dtag.TargetTask), string(dtag.TargetEntity), string(dtag.TargetHierarchyNode)); err != nil {
+	if _, err := s.repo.GetTag(ctx, tenantID, tagKey); err != nil {
 		return err
 	}
 	b := &dtag.Binding{
@@ -158,13 +188,16 @@ func (s *Service) TagTarget(ctx context.Context, tenantID, tagKey, targetType, t
 		TagKey:     tagKey,
 		TargetType: dtag.TargetType(targetType),
 		TargetID:   targetID,
-		CreatedBy:  idn.ID,
+		CreatedBy:  appctx.ActorID(ctx),
 		CreatedAt:  clock.Now(),
 	}
 	return s.repo.Bind(ctx, b)
 }
 
 func (s *Service) UntagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error {
+	if err := s.requireEditTarget(ctx, tenantID, targetType, targetID); err != nil {
+		return err
+	}
 	return s.repo.Unbind(ctx, tenantID, tagKey, targetType, targetID)
 }
 

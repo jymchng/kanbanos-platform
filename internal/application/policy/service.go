@@ -65,6 +65,12 @@ func RequireTenant(ctx context.Context, e Enforcer, action, resourceType, tenant
 	return DenyError(e.Authorize(ctx, action, resourceType, dpolicy.Resource{Type: resourceType, TenantID: tenantID}))
 }
 
+// Require authorizes action on one resource and returns a Forbidden error on
+// denial.
+func Require(ctx context.Context, e Enforcer, action string, res dpolicy.Resource) error {
+	return DenyError(e.Authorize(ctx, action, res.Type, res))
+}
+
 // ScopeInfo summarizes which resources an identity can reach.
 type ScopeInfo struct {
 	AllNodes     bool

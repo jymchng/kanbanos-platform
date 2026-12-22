@@ -137,12 +137,13 @@ func main() {
 			"smtp_host", emailCfg.Host, "smtp_port", emailCfg.Port, "smtp_tls", emailCfg.TLSMode,
 			"from", emailCfg.From, "password_set", emailCfg.Password != "")
 	}
-	notificationSvc := appnotification.NewService(notificationRepo, apppolicy.NewService(postgres.NewPolicyRepo(store)), notificationOpts...)
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	notificationSvc := appnotification.NewService(notificationRepo, policySvc, notificationOpts...)
 
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: notificationSvc}
-	automationSvc := appautomation.NewService(automationRepo, executor)
+	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo, policySvc), notifications: notificationSvc}
+	automationSvc := appautomation.NewService(automationRepo, policySvc, executor)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
 

@@ -298,7 +298,7 @@ func (s *Server) handleCreateNode(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	node, err := s.hierarchy.CreateNode(r.Context(), actorFrom(r), in)
+	node, err := s.hierarchy.CreateNode(r.Context(), tenantID, actorFrom(r), in)
 	if err != nil {
 		writeError(w, err)
 		return

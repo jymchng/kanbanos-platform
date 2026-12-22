@@ -241,6 +241,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Configuration, automation, task type, entity, hierarchy, tag and agent
+  profile writes are authorized (KOS-IMP-31). Before, any authenticated
+  identity, including a `viewer`, could rewrite workflows, automations and the
+  hierarchy. Configuration, automations, types and the tag vocabulary need
+  `configure` on the tenant; entity and node writes need the matching
+  permission on the node, so node-scoped memberships work; tagging needs `edit`
+  on the target. An agent may only change its own status and endpoint. See
+  `docs/api/authorization.md`.
 - Webhook administration is authorized and deliveries can no longer reach
   internal services (KOS-IMP-32). Before, any authenticated identity could
   register a receiver for every tenant event, and could make the worker request
@@ -269,6 +277,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- `POST /hierarchy-nodes` looked up the node type without a tenant and always
+  failed, and `add_tag` automations always failed because the worker has no
+  identity; both work (KOS-IMP-31).
 - WebSocket live updates work (KOS-IMP-34). Every upgrade of `/api/v1/ws`
   failed with a 500 because the logging, metrics and tracing wrappers hid the
   connection, and nothing fed the hub. The server now tails `domain_events`

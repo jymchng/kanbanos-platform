@@ -228,6 +228,20 @@ func (r *EntityRepo) ListRelationships(ctx context.Context, tenantID, entityID s
 	return out, rows.Err()
 }
 
+func (r *EntityRepo) GetRelationship(ctx context.Context, tenantID, relID string) (*dentity.RelationshipInstance, error) {
+	var rel dentity.RelationshipInstance
+	var meta []byte
+	err := r.store.db(ctx).QueryRow(ctx, `
+                SELECT id, tenant_id, def_key, source_id, target_id, metadata, created_by, created_at
+                FROM entity_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID).
+		Scan(&rel.ID, &rel.TenantID, &rel.DefKey, &rel.SourceID, &rel.TargetID, &meta, &rel.CreatedBy, &rel.CreatedAt)
+	if err != nil {
+		return nil, wrapQuery(err, "entity relationship")
+	}
+	rel.Metadata = rawOrNull(meta)
+	return &rel, nil
+}
+
 func (r *EntityRepo) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM entity_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)
