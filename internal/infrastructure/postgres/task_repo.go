@@ -224,7 +224,18 @@ func hasNarrowingTaskFilters(f dtask.Filter) bool {
 		len(f.TypeKeys) > 0 || len(f.StateKeys) > 0 || len(f.Priorities) > 0 ||
 		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
 		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
-		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil
+		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil ||
+		len(f.Attributes) > 0
+}
+
+// exactTaskCount walks the matching rows once; used when an estimate would be
+// meaningless or the caller needs a real total.
+func (r *TaskRepo) exactTaskCount(ctx context.Context, db dbtx, where string, args []any) (int64, error) {
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+		return 0, wrapQuery(err, "count tasks")
+	}
+	return total, nil
 }
 
 func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
@@ -237,9 +248,9 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	if f.ApproximateTotal && !hasNarrowingTaskFilters(f) {
 		return r.listApproximate(ctx, db, where, args, page)
 	}
-	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
-		return nil, 0, wrapQuery(err, "count tasks")
+	total, err := r.exactTaskCount(ctx, db, where, args)
+	if err != nil {
+		return nil, 0, err
 	}
 	items, err := r.listTaskPage(ctx, db, where, args, page)
 	if err != nil {
@@ -277,9 +288,19 @@ func (r *TaskRepo) listApproximate(ctx context.Context, db dbtx, where string, a
 	if err != nil {
 		return nil, 0, err
 	}
-	// A short page proves there are no more rows: the total is exact for free.
+	// A short page proves there are no more rows after it. With a non-zero
+	// offset that is only an exact total when the page actually returned a
+	// row: an empty page at offset N may mean the table has fewer than N rows,
+	// so N is an upper bound, not the total.
 	if len(items) < page.Limit {
-		return items, int64(page.Offset + len(items)), nil
+		if page.Offset == 0 || len(items) > 0 {
+			return items, int64(page.Offset + len(items)), nil
+		}
+		total, err := r.exactTaskCount(ctx, db, where, args)
+		if err != nil {
+			return nil, 0, err
+		}
+		return items, total, nil
 	}
 	total, err := estimateTaskCount(ctx, db, where, args)
 	if err != nil {

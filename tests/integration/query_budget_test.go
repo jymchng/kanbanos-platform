@@ -19,6 +19,7 @@ import (
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
+	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 	httpserver "github.com/kanbanos/platform/internal/transport/http"
 )
@@ -152,27 +153,85 @@ func BenchmarkBoardActivityFeed(b *testing.B) {
 	}
 }
 
-// TestTaskListApproximateCountSkipsCount checks the board listing
-// optimization end to end: an unfiltered board page issues no COUNT(*), still
-// reports a total, and a narrowing filter keeps the exact count.
-func TestTaskListApproximateCountSkipsCount(t *testing.T) {
+// createTaskListFixture creates an isolated board with n backlog tasks and
+// removes both again when the test finishes. The approximate-count tests must
+// not depend on the demo seed, which current main no longer ships cards for.
+func createTaskListFixture(tb testing.TB, ctx context.Context, store *postgres.Store, n int) string {
+	tb.Helper()
+	board := id.NewID()
+	if _, err := store.Exec(ctx, `INSERT INTO board_definitions (id, tenant_id, workspace_id, key, name, workflow_key, created_by)
+		VALUES ($1::uuid,$2::uuid,$3::uuid,$4,'Count fixture','software_dev','test')`,
+		board, seedTenantID, seedWorkspaceID, "count-"+board); err != nil {
+		tb.Fatalf("create fixture board: %v", err)
+	}
+	tb.Cleanup(func() {
+		clean := context.Background()
+		if _, err := store.Exec(clean, `DELETE FROM tasks WHERE board_id=$1::uuid`, board); err != nil {
+			tb.Errorf("clean fixture tasks: %v", err)
+		}
+		if _, err := store.Exec(clean, `DELETE FROM board_definitions WHERE id=$1::uuid`, board); err != nil {
+			tb.Errorf("clean fixture board: %v", err)
+		}
+	})
+	for i := 0; i < n; i++ {
+		if _, err := store.Exec(ctx, `INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id, board_id)
+			SELECT $1::uuid,$2::uuid,$3::uuid, COALESCE(max(number),0)+1, 'task', 'Count fixture card', 'software_dev', 1, 'backlog', 'test', $4::uuid
+			FROM tasks WHERE workspace_id=$3::uuid`,
+			id.NewID(), seedTenantID, seedWorkspaceID, board); err != nil {
+			tb.Fatalf("create fixture task: %v", err)
+		}
+	}
+	return board
+}
+
+// TestTaskListApproximateCount checks the board listing optimization end to
+// end: an unfiltered board page issues no COUNT(*), still reports a correct
+// total, and a narrowing filter keeps the exact count.
+func TestTaskListApproximateCount(t *testing.T) {
 	counter := &statementCounter{}
 	ctx, store := requireDatabase(t, postgres.WithQueryTracer(counter))
 	repo := postgres.NewTaskRepo(store)
-	boardID := "e0000000-0000-4000-8000-000000000001"
+	boardID := createTaskListFixture(t, ctx, store, 3)
 	board := &boardID
 
-	// Short page: the whole result fits, so the total is exact for free.
+	// Short page at the start: the whole result fits, so the total is exact.
 	counter.reset()
 	_, total, err := repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, ApproximateTotal: true}, pagination.PageRequest{Limit: 100})
 	if err != nil {
 		t.Fatalf("list short page: %v", err)
 	}
-	if total == 0 {
-		t.Error("total = 0, want the board's tasks")
+	if total != 3 {
+		t.Errorf("short page total = %d, want 3", total)
 	}
 	if n := countStatements(counter.snapshot(), "count(*)"); n != 0 {
 		t.Errorf("short page issued %d COUNT(*) statements, want 0", n)
+	}
+
+	// Short page after a non-zero offset: still exact, offset + rows.
+	counter.reset()
+	_, total, err = repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, ApproximateTotal: true}, pagination.PageRequest{Limit: 100, Offset: 1})
+	if err != nil {
+		t.Fatalf("list offset page: %v", err)
+	}
+	if total != 3 {
+		t.Errorf("offset page total = %d, want 3", total)
+	}
+	if n := countStatements(counter.snapshot(), "count(*)"); n != 0 {
+		t.Errorf("offset page issued %d COUNT(*) statements, want 0", n)
+	}
+
+	// Offset past the end: an empty page only proves total <= offset, so it
+	// must fall back to a real count instead of reporting the offset.
+	counter.reset()
+	_, total, err = repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, ApproximateTotal: true}, pagination.PageRequest{Limit: 50, Offset: 100})
+	if err != nil {
+		t.Fatalf("list page past the end: %v", err)
+	}
+	if total != 3 {
+		t.Errorf("page past the end total = %d, want 3", total)
+	}
+	if n := countStatements(counter.snapshot(), "count(*)"); n != 1 {
+		t.Errorf("page past the end issued %d COUNT(*) statements, want 1", n)
 	}
 
 	// Full page: falls back to the planner estimate, still no COUNT(*).
@@ -194,8 +253,12 @@ func TestTaskListApproximateCountSkipsCount(t *testing.T) {
 
 	// Narrowing filters keep the exact count.
 	counter.reset()
-	if _, _, err := repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, StateKeys: []string{"backlog"}, ApproximateTotal: true}, pagination.PageRequest{Limit: 1}); err != nil {
+	_, total, err = repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, StateKeys: []string{"backlog"}, ApproximateTotal: true}, pagination.PageRequest{Limit: 1})
+	if err != nil {
 		t.Fatalf("list filtered page: %v", err)
+	}
+	if total != 3 {
+		t.Errorf("filtered page total = %d, want 3", total)
 	}
 	if n := countStatements(counter.snapshot(), "count(*)"); n != 1 {
 		t.Errorf("filtered page issued %d COUNT(*) statements, want 1", n)
@@ -203,12 +266,12 @@ func TestTaskListApproximateCountSkipsCount(t *testing.T) {
 }
 
 // BenchmarkTaskListCountStrategies compares the exact COUNT(*) path with the
-// approximate board path. Run it against a large board to see the difference:
+// approximate board path on an isolated board of 10000 cards:
 //
 //	KANBANOS_INTEGRATION=1 go test ./tests/integration -bench TaskList -run '^$'
 func BenchmarkTaskListCountStrategies(b *testing.B) {
 	if os.Getenv("KANBANOS_INTEGRATION") != "1" {
-		b.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated+seeded Postgres) to run this benchmark")
+		b.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated Postgres) to run this benchmark")
 	}
 	ctx := context.Background()
 	store, err := postgres.New(ctx, databaseURL())
@@ -217,7 +280,7 @@ func BenchmarkTaskListCountStrategies(b *testing.B) {
 	}
 	b.Cleanup(store.Close)
 	repo := postgres.NewTaskRepo(store)
-	boardID := "e0000000-0000-4000-8000-000000000001"
+	boardID := createTaskListFixture(b, ctx, store, 10000)
 	board := &boardID
 	page := pagination.PageRequest{Limit: 50}
 	for _, tc := range []struct {

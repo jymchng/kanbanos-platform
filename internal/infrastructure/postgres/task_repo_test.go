@@ -29,6 +29,7 @@ func TestHasNarrowingTaskFilters(t *testing.T) {
 		{"node set", dtask.Filter{NodeIDs: []string{board}}, true},
 		{"cancelled constraint", dtask.Filter{Cancelled: &cancelled}, true},
 		{"creator", dtask.Filter{CreatorID: "a1"}, true},
+		{"attributes", dtask.Filter{Attributes: []byte(`{"severity":"high"}`)}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
