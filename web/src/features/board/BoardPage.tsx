@@ -30,7 +30,7 @@ import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
-import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
+import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
 import { useMoveCard } from "./useMoveCard";
 import { fetchBoardSnapshot, invalidateBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
