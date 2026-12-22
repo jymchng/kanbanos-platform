@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Jira-style swimlanes on the board: group cards by assignee, priority or
+  task type, collapse each lane, and keep the workflow columns and drop
+  targets inside every lane. The grouping is remembered per board and saved
+  view, filters apply inside lanes, and card lists stay virtualized.
 - Board filter presets get a quick toolbar strip: one click applies a saved
   view, owned presets can be removed inline, and shared presets stay
   read-only. Preset ids and every filter group still round-trip through the
