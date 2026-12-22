@@ -559,6 +559,21 @@ func (r *AutomationRepo) ListAlerting(ctx context.Context) ([]dautomation.Defini
 	return out, rows.Err()
 }
 
+// TaskAlertContext loads the task attributes used by alert routing.
+func (r *AutomationRepo) TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error) {
+	var task dautomation.AlertTaskContext
+	var assignees []byte
+	err := r.store.db(ctx).QueryRow(ctx, `
+		SELECT id, COALESCE(board_id::text, ''), COALESCE(priority, ''), type_key, assignee_ids
+		FROM tasks WHERE tenant_id=$1 AND id=$2`, tenantID, taskID).
+		Scan(&task.TaskID, &task.BoardID, &task.Priority, &task.TypeKey, &assignees)
+	if err != nil {
+		return nil, wrapQuery(err, "task alert context")
+	}
+	_ = jsonUnmarshal(assignees, &task.AssigneeIDs)
+	return &task, nil
+}
+
 // NotificationRepo implements application/notification.Repository.
 type NotificationRepo struct {
 	store *Store

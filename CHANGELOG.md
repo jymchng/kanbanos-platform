@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation alert routing: ordered rules can direct alerts by task priority,
+  type, assignee or board, with first-match-wins semantics, disabled rules
+  skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
+  missing recipients, a catch-all that is not last) are rejected on create and
+  update, and the rule editor exposes the routing JSON and fallback list.
 - Automation alert digest and escalation: alerts can batch into hourly or
   daily digests, escalate once per unresolved alert period to extra recipients
   or webhooks, and respect quiet hours (sends suppressed, history and state
