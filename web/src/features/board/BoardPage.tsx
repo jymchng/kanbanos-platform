@@ -9,9 +9,11 @@ import {
   ColumnWithCards,
   getIdentity,
   getSessionIdentity,
+  getTask,
   getTaskTransitions,
   isAbortError,
   listTaskTypes,
+  listViews,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -50,7 +52,7 @@ import {
   readDefaultView,
   writeDefaultView,
 } from "./boardFilters";
-import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
+import { BoardViewOption, useBoardSavedViews, viewsKey } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
 import { SwimlaneBoard } from "./SwimlaneBoard";
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
@@ -587,9 +589,15 @@ export default function BoardPage() {
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
+        onIntentPrefetch={() => {
+          void queryClient.prefetchQuery({
+            queryKey: ["task", card.id],
+            queryFn: ({ signal }) => getTask(card.id, signal),
+          });
+        }}
       />
     ),
-    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit],
+    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, queryClient],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -724,6 +732,12 @@ export default function BoardPage() {
         viewsMenu={
           <SavedViewsMenu
             controller={savedViews}
+            onIntentPrefetch={() => {
+              void queryClient.prefetchQuery({
+                queryKey: viewsKey(boardId),
+                queryFn: ({ signal }) => listViews(boardId, signal),
+              });
+            }}
             filters={filters}
             activeViewId={activeViewId}
             defaultViewId={defaultViewId}
