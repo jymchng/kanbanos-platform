@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph minimap and presets: the graph has a minimap with a
+  viewport indicator that can be clicked or dragged to navigate, and each
+  board can save focus/expansion presets (selected card, depth and expansion
+  filter) that restore exactly. Covered by Vitest for the minimap math and
+  preset round-trip.
 - Incremental dependency graph exploration: selecting a card can expand its
   upstream or downstream neighbors on demand, with a depth control, cached
   expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
