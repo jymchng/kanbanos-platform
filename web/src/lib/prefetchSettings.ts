@@ -5,11 +5,13 @@ export interface PrefetchSettings {
   enabled: boolean;
   /** Maximum number of prefetched queries kept in the cache. */
   budget: number;
+  /** Opt-in warmup of likely next queries while the browser is idle. */
+  idleWarmup: boolean;
 }
 
 export const PREFETCH_BUDGET_MIN = 1;
 export const PREFETCH_BUDGET_MAX = 100;
-export const DEFAULT_PREFETCH_SETTINGS: PrefetchSettings = { enabled: true, budget: 20 };
+export const DEFAULT_PREFETCH_SETTINGS: PrefetchSettings = { enabled: true, budget: 20, idleWarmup: false };
 
 const STORAGE_KEY = "kanbanos.prefetch.settings";
 const CHANGE_EVENT = "kanbanos:prefetch-settings";
@@ -36,6 +38,7 @@ export function readPrefetchSettings(): PrefetchSettings {
     return {
       enabled: parsed.enabled !== false,
       budget: clampPrefetchBudget(parsed.budget ?? DEFAULT_PREFETCH_SETTINGS.budget),
+      idleWarmup: parsed.idleWarmup === true,
     };
   } catch {
     return DEFAULT_PREFETCH_SETTINGS;
@@ -75,6 +78,7 @@ export function usePrefetchSettings(): PrefetchSettings {
     return {
       enabled: parsed.enabled !== false,
       budget: clampPrefetchBudget(parsed.budget ?? DEFAULT_PREFETCH_SETTINGS.budget),
+      idleWarmup: parsed.idleWarmup === true,
     };
   } catch {
     return DEFAULT_PREFETCH_SETTINGS;

@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
@@ -55,6 +56,7 @@ import {
   timelineActionTypes,
 } from "./runDiff";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
+import { RoutingCard } from "./RoutingCard";
 import {
   Badge,
   Button,
@@ -283,6 +285,7 @@ export default function AutomationsPage() {
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [alertsFor, setAlertsFor] = useState<string | null>(null);
   const [simulatorFor, setSimulatorFor] = useState<string | null>(null);
+  const [routingFor, setRoutingFor] = useState<string | null>(null);
 
   const selected = automations.find((a) => a.id === selectedId) ?? null;
 
@@ -370,11 +373,11 @@ export default function AutomationsPage() {
       } catch {
         executionPolicy.alert_routing = a.alert_routing;
       }
+    } else {
+      executionPolicy.alert_routing = [];
     }
-    if (a.alert_fallback_recipients.trim()) {
-      executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
-        .split(",").map((id) => id.trim()).filter(Boolean);
-    }
+    executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
+      .split(",").map((id) => id.trim()).filter(Boolean);
     return {
       key: a.key,
       name: a.name,
@@ -478,6 +481,9 @@ export default function AutomationsPage() {
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setSimulatorFor(simulatorFor === selected.id ? null : selected.id)}>
                     {simulatorFor === selected.id ? "Hide simulator" : "Routing simulator"}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setRoutingFor(routingFor === selected.id ? null : selected.id)}>
+                    {routingFor === selected.id ? "Hide routing" : "View routing"}
                   </Button>
                 </span>
               </div>
@@ -584,6 +590,22 @@ export default function AutomationsPage() {
               key={simulatorFor}
               automationId={simulatorFor}
               name={selected.name}
+            />
+          ) : null}
+          {routingFor && selected ? (
+            <RoutingCard
+              key={routingFor}
+              automationId={routingFor}
+              name={selected.name}
+              initialRouting={selected.alert_routing}
+              initialFallback={selected.alert_fallback_recipients}
+              onSave={async (routing, fallback) => {
+                await api.put(
+                  `/automations/${routingFor}`,
+                  buildBody({ ...selected, alert_routing: routing, alert_fallback_recipients: fallback }),
+                );
+                await loadList();
+              }}
             />
           ) : null}
         </div>
@@ -1711,6 +1733,9 @@ function CreateAutomationDialog(props: {
               value={alertRouting}
               onChange={(e) => setAlertRouting(e.target.value)}
             />
+            <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+            </div>
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">
