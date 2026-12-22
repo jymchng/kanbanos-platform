@@ -73,7 +73,7 @@ describe("BoardSkeleton", () => {
         onDragStart={noop}
         onDragEnd={noop}
         onKeyboardMove={noop}
-        onCancel={noop}
+        onCancel={noop} onQuickEdit={noop}
       />,
     );
     const classes = (el: Element) => el.className.split(" ");

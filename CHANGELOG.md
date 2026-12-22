@@ -7,6 +7,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Inline quick edit on board cards: double-click a card (or press Enter) to
+  edit its title, priority and due date. Saves are optimistic with rollback on
+  failure, Escape cancels, and leaving the editor saves.
 - Jira-style swimlanes on the board: group cards by assignee, priority or
   task type, collapse each lane, and keep the workflow columns and drop
   targets inside every lane. The grouping is remembered per board and saved
