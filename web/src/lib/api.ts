@@ -2145,6 +2145,11 @@ export async function retryAutomationRun(automationId: string, runId: string): P
   return request<AutomationRun>(`/automations/${automationId}/runs/${runId}/retry`, { method: "POST" });
 }
 
+/** One run by id, used to load the origin of a retry/replay diff. */
+export async function getAutomationRun(automationId: string, runId: string): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}`);
+}
+
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */
 export async function replayAutomationRun(
   automationId: string,
