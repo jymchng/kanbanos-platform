@@ -286,6 +286,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 		Version:         1,
 		CreatedAt:       now,
 		UpdatedAt:       now,
+		TriageState:     dtask.TriagePending,
 	}
 	if t.Tags == nil {
 		t.Tags = []string{}
@@ -303,7 +304,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 			return err
 		}
 		if err := s.events.Publish(tx, devent.New(idn.TenantID, devent.TypeTaskCreated, "task", t.ID,
-			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "type_key": t.TypeKey, "state_key": t.StateKey}))); err != nil {
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "type_key": t.TypeKey, "state_key": t.StateKey, "triage_state": t.TriageState}))); err != nil {
 			return err
 		}
 		created = t

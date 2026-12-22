@@ -20,6 +20,7 @@ import NotificationSettingsPage from "@/features/notifications/NotificationSetti
 import DashboardPage from "@/features/board/DashboardPage";
 import BoardPage from "@/features/board/BoardPage";
 import TaskListPage from "@/features/board/TaskListPage";
+import TriagePage from "@/features/triage/TriagePage";
 import { getToken, listWorkspaces } from "@/lib/api";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
@@ -56,6 +57,7 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/hierarchy" element={<HierarchyPage />} />
         <Route path="/workspaces/:workspaceId/boards/:boardId" element={<BoardPage />} />
         <Route path="/workspaces/:workspaceId/tasks" element={<TaskListPage />} />
+        <Route path="/workspaces/:workspaceId/triage" element={<TriagePage />} />
         <Route path="/workspaces/:workspaceId/hierarchy-designer" element={<HierarchyDesignerPage />} />
         <Route path="/workspaces/:workspaceId/workflow-designer" element={<WorkflowDesignerPage />} />
         <Route path="/workspaces/:workspaceId/entity-designer" element={<EntityDesignerPage />} />
