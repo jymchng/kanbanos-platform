@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation failure alerts: a rule's execution policy can opt into in-app,
+  email and webhook notices after a configurable number of consecutive
+  failures, with a cooldown that dedupes repeats. Notices link to the failing
+  run and a single recovery notice is sent when the rule succeeds again.
 - Automation run diff and outcome timeline in the automations admin: an
   origin run is compared side by side with its retry/replay per action
   (outcome, error, timing), with a timeline of started/finished events that

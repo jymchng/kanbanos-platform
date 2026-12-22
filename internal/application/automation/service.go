@@ -41,6 +41,12 @@ type Repository interface {
 	// ListStaleTasks returns non-archived tasks whose current workflow state
 	// began at or before cutoff, optionally scoped to a board and state keys.
 	ListStaleTasks(ctx context.Context, tenantID string, cutoff time.Time, boardID string, stateKeys []string) ([]dautomation.StaleTask, error)
+
+	// Failure alerting state (one row per automation, transitioned atomically
+	// so several workers cannot notify twice).
+	RecordAlertFailure(ctx context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error)
+	ClaimAlertNotification(ctx context.Context, automationID string, notBefore, now time.Time) (bool, error)
+	ResolveAlert(ctx context.Context, automationID string, now time.Time) (bool, error)
 }
 
 // ActionExecutor executes one declarative action. Implemented in the
@@ -49,15 +55,29 @@ type ActionExecutor interface {
 	Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error
 }
 
+// AlertDispatcher delivers automation failure/recovery notices. The
+// notification service implements it for in-app, email and webhook channels.
+type AlertDispatcher interface {
+	DispatchAutomationAlert(ctx context.Context, alert dautomation.Alert) error
+}
+
 // Service implements automation use cases.
 type Service struct {
 	repo     Repository
 	enforcer apppolicy.Enforcer
 	executor ActionExecutor
+	alerts   AlertDispatcher
 }
 
 func NewService(repo Repository, enforcer apppolicy.Enforcer, executor ActionExecutor) *Service {
 	return &Service{repo: repo, enforcer: enforcer, executor: executor}
+}
+
+// WithAlerts enables failure/recovery alerting. Without it runs still keep
+// their alert state but no channel is dispatched.
+func (s *Service) WithAlerts(dispatcher AlertDispatcher) *Service {
+	s.alerts = dispatcher
+	return s
 }
 
 // requireConfigure authorizes automation administration. Actions run as the
@@ -106,6 +126,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		}
 	}
 	if err := validateConditions(in.Conditions, 0); err != nil {
+		return nil, err
+	}
+	if err := validateAlertPolicy(in.Policy); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -314,7 +337,108 @@ func (s *Service) executePlan(
 		run.Status = "completed"
 	}
 	run.FinishedAt = &now
-	return run, s.repo.FinishRun(ctx, run)
+	if err := s.repo.FinishRun(ctx, run); err != nil {
+		return run, err
+	}
+	s.noteOutcome(ctx, def, run)
+	return run, nil
+}
+
+// noteOutcome maintains the alert state after a real run and dispatches at most
+// one failure notice per cooldown window, plus one recovery notice.
+func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, run *dautomation.Run) {
+	if run.DryRun {
+		return
+	}
+	now := time.Now().UTC()
+	channels := def.Policy.AlertChannels
+	if run.Status == "failed" {
+		state, err := s.repo.RecordAlertFailure(ctx, def.TenantID, def.ID, run.ID, now)
+		if err != nil {
+			return
+		}
+		threshold := def.Policy.AlertAfterFailures
+		if threshold <= 0 {
+			threshold = 1
+		}
+		if len(channels) == 0 || state.ConsecutiveFailures < threshold {
+			return
+		}
+		claimed, err := s.repo.ClaimAlertNotification(ctx, def.ID, now.Add(-alertCooldown(def.Policy)), now)
+		if err != nil || !claimed || s.alerts == nil {
+			return
+		}
+		_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "failed", channels, state.ConsecutiveFailures))
+		return
+	}
+	if run.Status == "completed" {
+		resolved, err := s.repo.ResolveAlert(ctx, def.ID, now)
+		if err != nil || !resolved || len(channels) == 0 || s.alerts == nil {
+			return
+		}
+		_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "resolved", channels, 0))
+	}
+}
+
+func alertCooldown(policy dautomation.ExecutionPolicy) time.Duration {
+	if d, err := time.ParseDuration(policy.AlertCooldown); err == nil && d >= 0 {
+		return d
+	}
+	return 30 * time.Minute
+}
+
+func alertFor(def *dautomation.Definition, run *dautomation.Run, kind string, channels []string, failures int) dautomation.Alert {
+	workspace := ""
+	if def.WorkspaceID != nil {
+		workspace = *def.WorkspaceID
+	}
+	link := fmt.Sprintf("/automations?run=%s", run.ID)
+	if workspace != "" {
+		link = fmt.Sprintf("/workspaces/%s/automations?run=%s", workspace, run.ID)
+	}
+	title := fmt.Sprintf("Automation %s failed", def.Key)
+	body := fmt.Sprintf("Run %s failed after %d consecutive failure(s).", run.ID, failures)
+	if kind == "resolved" {
+		title = fmt.Sprintf("Automation %s recovered", def.Key)
+		body = fmt.Sprintf("Run %s succeeded; the failure alert is resolved.", run.ID)
+	}
+	recipients := def.Policy.AlertRecipients
+	if len(recipients) == 0 && def.CreatedBy != "" {
+		recipients = []string{def.CreatedBy}
+	}
+	return dautomation.Alert{
+		TenantID: def.TenantID, AutomationID: def.ID, AutomationKey: def.Key,
+		RunID: run.ID, TaskID: run.TaskID, Kind: kind, Title: title, Body: body,
+		Link: link, Channels: channels, Recipients: recipients, ConsecutiveFailures: failures,
+	}
+}
+
+func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
+	if policy == nil {
+		return nil
+	}
+	for _, channel := range policy.AlertChannels {
+		switch channel {
+		case "in_app", "email", "webhook":
+		default:
+			return apperrors.Validation("alert channel must be in_app, email or webhook, got %q", channel)
+		}
+	}
+	if policy.AlertAfterFailures < 0 {
+		return apperrors.Validation("alert_after_failures must not be negative")
+	}
+	if policy.AlertCooldown != "" {
+		d, err := time.ParseDuration(policy.AlertCooldown)
+		if err != nil || d < 0 {
+			return apperrors.Validation("alert_cooldown must be a non-negative duration")
+		}
+	}
+	for _, recipient := range policy.AlertRecipients {
+		if !appid.IsValid(recipient) {
+			return apperrors.Validation("alert recipient %q is not a UUID", recipient)
+		}
+	}
+	return nil
 }
 
 // automationPayload adds the run/action identity the executor needs for
@@ -766,6 +890,9 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	a.Conditions = in.Conditions
 	a.Actions = in.Actions
 	if in.Policy != nil {
+		if err := validateAlertPolicy(in.Policy); err != nil {
+			return nil, err
+		}
 		a.Policy = *in.Policy
 	}
 	a.UpdatedAt = time.Now().UTC()
