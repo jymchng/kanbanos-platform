@@ -229,6 +229,7 @@ func main() {
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
 			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
+			Notifications: notificationSvc, AgentEvents: agentEventSvc,
 		}),
 		Resources: mcpserver.StaticResources(),
 		Prompts:   mcpserver.BuildPrompts(),
@@ -239,6 +240,7 @@ func main() {
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
 			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
+			Notifications: notificationSvc, AgentEvents: agentEventSvc,
 		},
 	})
 

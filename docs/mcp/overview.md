@@ -17,7 +17,7 @@ Protocol: JSON-RPC 2.0, `protocolVersion 2024-11-05`, server
 
 | Capability | Supported | Notes |
 |------------|-----------|-------|
-| `tools` | yes | 41 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
+| `tools` | yes | 62 tools, `listChanged: true` (server pushes `notifications/tools/list_changed`) |
 | `resources` | yes (read) | URIs under `platform://...`, `subscribe: false`, `listChanged: true` |
 | `prompts` | yes | 6 prompts, `listChanged: true` |
 | `logging` | yes | `logging/setLevel` sets the floor; messages arrive as `notifications/message` |
@@ -58,7 +58,7 @@ HTTP they are delivered on the `GET /mcp` SSE stream (`Accept:
 text/event-stream` with `Mcp-Session-Id`); without an open stream they stay
 queued (bounded) until one connects.
 
-## Tool catalogue (41 tools, capability groups)
+## Tool catalogue (62 tools, capability groups)
 
 Grouping follows PRD 19.5 as implemented in `BuildTools`:
 
@@ -72,6 +72,10 @@ Grouping follows PRD 19.5 as implemented in `BuildTools`:
 | **I. Agents** | `list_agents`, `get_agent`, `delegate_task`, `complete_agent_execution`, `fail_agent_execution`, `add_execution_progress` |
 | **J. Agent messaging** | `list_agent_endpoints`, `send_agent_message`, `receive_agent_messages`, `ack_agent_message` |
 | **K. Search and catalogue** | `search_everything`, `list_task_types` |
+| **L. Inbox** | `list_inbox`, `get_inbox_counts`, `mark_inbox_read`, `mark_all_inbox_read` |
+| **M. Reviews and handoffs** | `request_review`, `record_review_verdict`, `list_reviews`, `get_review_queue`, `create_handoff`, `list_handoffs` |
+| **N. Presence and agent events** | `heartbeat_agent_presence`, `list_agent_presence`, `create_agent_subscription`, `list_agent_subscriptions`, `get_agent_subscription`, `update_agent_subscription`, `delete_agent_subscription`, `list_agent_events`, `ack_agent_event` |
+| **O. Filing cards** | `file_card`, `list_filed_cards` |
 
 Full per-tool reference: [tools.md](tools.md). Resources: [resources.md](resources.md).
 Prompts: [prompts.md](prompts.md).
@@ -80,7 +84,8 @@ Prompts: [prompts.md](prompts.md).
 
 1. **Shared services, no duplicated logic.** `ToolDeps` carries the exact
    application services (tenants, identities, hierarchy, boards, workflows,
-   tasks, task types, agents, search). A tool is: parse args -> call service
+   tasks, task types, agents, search, agent messaging, notifications, agent
+   events). A tool is: parse args -> call service
    -> return result. Guard evaluation, optimistic concurrency, authorization
    live below.
 2. **Never trust tool arguments for identity** (PRD 19.4). The caller

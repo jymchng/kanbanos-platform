@@ -42,7 +42,7 @@ it. Consequences:
   even by passing helix ids in tool arguments -- such rows are simply not
   found (`not_found`) or rejected (`tenant_mismatch` where explicitly
   checked).
-- There is no cross-tenant tool parameter anywhere in the 41 tools; the
+- There is no cross-tenant tool parameter anywhere in the 62 tools; the
   workspace scope, when accepted, only narrows within the caller's tenant.
 
 ## Revocation via credential check
