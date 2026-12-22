@@ -16,6 +16,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
+  analyzeAutomationRouting,
   api,
   getAutomationAlertState,
   getAutomationRun,
@@ -33,6 +34,7 @@ import type {
   AutomationAlertState,
   AutomationDef,
   AutomationRun,
+  RoutingWarning,
 } from "@/lib/api";
 import {
   AutomationRunFilters,
@@ -1305,6 +1307,37 @@ function CreateAutomationDialog(props: {
   const [alertFallback, setAlertFallback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
+  const [routingChecked, setRoutingChecked] = useState(false);
+  const [routingError, setRoutingError] = useState<string | null>(null);
+
+  const checkRouting = async () => {
+    let parsed: unknown = [];
+    if (alertRouting.trim()) {
+      try {
+        parsed = JSON.parse(alertRouting);
+      } catch {
+        setRoutingError("Routing JSON is not valid JSON.");
+        setRoutingWarnings([]);
+        setRoutingChecked(false);
+        return;
+      }
+    }
+    setRoutingError(null);
+    setRoutingChecked(false);
+    try {
+      const ids = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
+      const warnings = await analyzeAutomationRouting({
+        alert_routing: parsed,
+        alert_fallback_recipients: ids(alertFallback),
+        alert_recipients: ids(alertRecipients),
+      });
+      setRoutingWarnings(warnings);
+      setRoutingChecked(true);
+    } catch (e) {
+      setRoutingError(errText(e));
+    }
+  };
 
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
@@ -1485,8 +1518,31 @@ function CreateAutomationDialog(props: {
               className="font-mono"
               placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
               value={alertRouting}
-              onChange={(e) => setAlertRouting(e.target.value)}
+              onChange={(e) => {
+                setAlertRouting(e.target.value);
+                setRoutingWarnings([]);
+                setRoutingChecked(false);
+              }}
             />
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <Button size="sm" variant="ghost" type="button" onClick={() => void checkRouting()}>
+                Check conflicts
+              </Button>
+              {routingError ? <span role="alert" className="text-[11px] text-red-300">{routingError}</span> : null}
+              {routingChecked && routingWarnings.length === 0 ? (
+                <span className="text-[11px] text-emerald-300">No routing conflicts.</span>
+              ) : null}
+            </div>
+            {routingWarnings.length > 0 ? (
+              <ul aria-label="Routing warnings" className="mt-1 space-y-1">
+                {routingWarnings.map((warning, index) => (
+                  <li key={`${warning.code}-${warning.rule_index}-${index}`} className="flex items-start gap-1.5 text-[11px]">
+                    <Badge className="border-amber-700 text-amber-300">{warning.code}</Badge>
+                    <span className="text-amber-200">{warning.message}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">

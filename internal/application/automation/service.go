@@ -1254,6 +1254,11 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, f
 	return pagination.NewPage(items, total, page), nil
 }
 
+// AnalyzeRouting returns non-blocking warnings for an ordered rule list.
+func (s *Service) AnalyzeRouting(policy dautomation.ExecutionPolicy) []dautomation.RoutingWarning {
+	return dautomation.AnalyzeAlertRouting(policy)
+}
+
 // GetRun returns one run, scoped to its tenant and automation.
 func (s *Service) GetRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
 	run, err := s.repo.GetRun(ctx, tenantID, runID)

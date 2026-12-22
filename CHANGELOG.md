@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Alert routing conflict detection: the admin rule editor can statically
+  analyze ordered routing rules for unreachable rules, exact duplicates,
+  overlapping matches, a missing catch-all and a misplaced catch-all, with a
+  readable explanation per warning. Warnings are advisory and never block
+  saving, and a deterministic test matrix covers every conflict class.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
