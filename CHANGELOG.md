@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Stale-card automation rules: a `task_stale` trigger fires when a card has
+  stayed in its current state past a configurable threshold (optionally scoped
+  to a board and states). Rules reuse the automation engine for tag, comment,
+  notification and `change_status` actions, fire once per card/state entry
+  (enforced in the database across workers), and can be previewed with
+  `POST /automations/{id}/dry-run`.
 - Per-saved-view column preferences on the board: switching views restores
   that view's column order/visibility (or the board defaults when it has no
   override), edits are scoped to the active view, and the Columns popover has

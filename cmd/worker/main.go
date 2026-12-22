@@ -16,16 +16,21 @@ import (
 
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
+	apptask "github.com/kanbanos/platform/internal/application/task"
+	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
@@ -140,9 +145,25 @@ func main() {
 	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc, notificationOpts...)
 
+	// Automation actions run as the platform, not as a request identity. The
+	// dedicated task service still uses the real workflow engine (guards,
+	// history, events) but authorizes the trusted worker path.
+	automationTasks := apptask.NewService(
+		taskRepo,
+		appworkflow.NewService(postgres.NewWorkflowRepo(store)),
+		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policySvc),
+		automationEnforcer{},
+		postgres.NewOutboxPublisher(store),
+		store,
+		appidentity.NewService(identityRepo, policySvc),
+	)
+
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo, policySvc), notifications: notificationSvc}
+	executor := &workerActionExecutor{
+		store: store, tags: apptag.NewService(tagRepo, policySvc),
+		notifications: notificationSvc, tasks: automationTasks,
+	}
 	automationSvc := appautomation.NewService(automationRepo, policySvc, executor)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
@@ -177,6 +198,14 @@ func main() {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
 			runDueDateScan(scanCtx, store, notificationSvc, logger)
 			scanSpan.End()
+			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
+			if fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC()); err != nil {
+				logger.Error("stale automation scan failed", "error", err)
+				staleSpan.RecordError(err)
+			} else if fired > 0 {
+				logger.Info("stale automations fired", "count", fired)
+			}
+			staleSpan.End()
 			metrics.IncDueScan()
 			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
@@ -409,12 +438,22 @@ func runDueDateScan(ctx context.Context, store *postgres.Store, notifications *a
 	}
 }
 
+// automationEnforcer authorizes the worker's trusted automation actions.
+// Nothing here is reachable from an HTTP request; the real permission check
+// happens when the rule is configured.
+type automationEnforcer struct{}
+
+func (automationEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
+	return dpolicy.Decision{Allowed: true, Reason: "trusted automation worker"}
+}
+
 // workerActionExecutor executes declarative automation actions inside the
 // worker process (PRD 22.4).
 type workerActionExecutor struct {
 	store         *postgres.Store
 	tags          *apptag.Service
 	notifications *appnotification.Service
+	tasks         *apptask.Service
 }
 
 func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error {
@@ -439,9 +478,25 @@ func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Def
 			return err
 		}
 	case "send_notification":
+		// Stale events set ActorID to an assignee; an explicit identity_id in
+		// the action config wins when the rule targets someone specific.
+		recipient := evt.ActorID
+		if who, _ := jsonStr(action.Config, "identity_id"); who != "" {
+			recipient = who
+		}
 		return e.notifications.DispatchEvent(ctx, map[string]any{
-			"automation": def.Key, "title": def.Name, "assignee_ids": []any{evt.ActorID},
+			"automation": def.Key, "title": def.Name, "assignee_ids": []any{recipient},
 		}, evt.TenantID, "task.assigned", evt.AggregateType, evt.AggregateID)
+	case dautomation.ActionChangeState:
+		transitionKey, _ := jsonStr(action.Config, "transition_key")
+		if transitionKey == "" {
+			return apperrors.Validation("change_status action requires transition_key")
+		}
+		note, _ := jsonStr(action.Config, "note")
+		actor := appctx.IdentityContext{ID: "automation", TenantID: evt.TenantID, Type: appctx.ActorSystem}
+		_, err := e.tasks.Transition(appctx.WithIdentity(ctx, actor), evt.TenantID, evt.AggregateID,
+			apptask.TransitionInput{TransitionKey: transitionKey, Note: note})
+		return err
 	}
 	return nil
 }

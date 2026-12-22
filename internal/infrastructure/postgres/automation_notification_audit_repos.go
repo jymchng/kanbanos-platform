@@ -2,7 +2,7 @@ package postgres
 
 import (
 	"context"
-
+	"encoding/json"
 	"time"
 
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
@@ -126,14 +126,91 @@ func (r *AutomationRepo) ListEnabled(ctx context.Context, tenantID string) ([]da
 	return out, rows.Err()
 }
 
+// ListEnabledByTrigger returns every enabled rule of a trigger type across
+// tenants; the worker's stale scan has no tenant to scope to.
+func (r *AutomationRepo) ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error) {
+	rows, err := r.store.db(ctx).Query(ctx,
+		`SELECT `+autoCols+` FROM automation_definitions
+		 WHERE enabled=TRUE AND trigger->>'type'=$1 ORDER BY created_at`, trigger)
+	if err != nil {
+		return nil, wrapQuery(err, "list enabled automations")
+	}
+	defer rows.Close()
+	out := []dautomation.Definition{}
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
+}
+
+// ListStaleTasks projects cards whose current workflow state began at or
+// before cutoff. boardID and stateKeys are optional narrowings.
+func (r *AutomationRepo) ListStaleTasks(
+	ctx context.Context,
+	tenantID string,
+	cutoff time.Time,
+	boardID string,
+	stateKeys []string,
+) ([]dautomation.StaleTask, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT t.id, t.tenant_id, COALESCE(t.board_id::text, ''), t.state_key, t.title,
+		       t.type_key, t.priority, t.assignee_ids, t.tags, wi.entered_at
+		FROM tasks t
+		JOIN workflow_instances wi ON wi.task_id = t.id AND wi.tenant_id = t.tenant_id
+		WHERE t.tenant_id=$1 AND t.archived_at IS NULL AND t.cancelled_at IS NULL
+		  AND wi.entered_at <= $2
+		  AND ($3 = '' OR t.board_id = $3::uuid)
+		  AND (cardinality($4::text[]) = 0 OR t.state_key = ANY($4::text[]))
+		ORDER BY wi.entered_at`, tenantID, cutoff, boardID, stateKeys)
+	if err != nil {
+		return nil, wrapQuery(err, "list stale tasks")
+	}
+	defer rows.Close()
+	out := []dautomation.StaleTask{}
+	for rows.Next() {
+		var task dautomation.StaleTask
+		var assignees, tags []byte
+		if err := rows.Scan(&task.ID, &task.TenantID, &task.BoardID, &task.StateKey, &task.Title,
+			&task.TypeKey, &task.Priority, &assignees, &tags, &task.EnteredAt); err != nil {
+			return nil, wrapQuery(err, "stale task row")
+		}
+		_ = json.Unmarshal(assignees, &task.AssigneeIDs)
+		_ = json.Unmarshal(tags, &task.Tags)
+		out = append(out, task)
+	}
+	return out, rows.Err()
+}
+
+// HasRunForTrigger reports whether a rule already fired for this exact event
+// key (used to make stale rules once-only per state entry).
+func (r *AutomationRepo) HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error) {
+	var exists bool
+	err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=$1 AND trigger_event=$2)`,
+		automationID, triggerEvent).Scan(&exists)
+	return exists, wrapQuery(err, "check automation run")
+}
+
 func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
 		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+		ON CONFLICT DO NOTHING`,
 		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.Status, run.ActionsRun, run.Error,
 		run.StartedAt, timePtr(run.FinishedAt))
-	return wrapQuery(err, "create automation run")
+	if err != nil {
+		return wrapQuery(err, "create automation run")
+	}
+	if ct.RowsAffected() == 0 {
+		// Another worker recorded this stale run first (partial unique index).
+		return apperrors.Conflict("automation run already recorded")
+	}
+	return nil
 }
 
 func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) error {
