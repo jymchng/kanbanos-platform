@@ -30,6 +30,8 @@ import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
 import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
+import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
+import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
 
 interface NavEntry {
@@ -119,11 +121,20 @@ export default function AppShell() {
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutSheetOpen, setShortcutSheetOpen] = useState(false);
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
   useCommandPaletteHotkey(togglePalette);
+  const openQuickAdd = useCallback(() => setCreateTaskOpen(true), []);
+  const toggleShortcutSheet = useCallback(() => setShortcutSheetOpen((open) => !open), []);
+  useGlobalShortcuts({
+    onQuickAdd: openQuickAdd,
+    onShortcutSheet: toggleShortcutSheet,
+    // While a dialog owns the screen its own keys (and text fields) win.
+    enabled: !paletteOpen && !createTaskOpen && !shortcutSheetOpen,
+  });
 
   // Header must be set before any workspace-scoped query fires.
   setActiveWorkspace(workspaceId);
@@ -247,10 +258,20 @@ export default function AppShell() {
         label: `New ${terms.task}`,
         group: "Actions",
         hint: "Create",
+        shortcut: "c",
         keywords: ["create", "add", "task"],
         run: () => setCreateTaskOpen(true),
       });
     }
+    items.push({
+      id: "action:shortcuts",
+      label: "Keyboard shortcuts",
+      group: "Actions",
+      hint: "Help",
+      shortcut: "?",
+      keywords: ["keys", "help", "cheat sheet"],
+      run: () => setShortcutSheetOpen(true),
+    });
     if (isBoardRoute) {
       items.push({
         id: "action:toggle-filters",
@@ -529,6 +550,16 @@ export default function AppShell() {
             <kbd className="hidden font-mono text-[10px] uppercase tracking-label md:inline">{paletteShortcut}</kbd>
           </button>
 
+          <button
+            type="button"
+            onClick={() => setShortcutSheetOpen(true)}
+            aria-label="Keyboard shortcuts"
+            aria-keyshortcuts="?"
+            className="flex h-7 w-7 items-center justify-center rounded border border-slate-800 bg-slate-900 font-mono text-[11px] text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            ?
+          </button>
+
           <ConnectionStatus />
           <NotificationBell />
 
@@ -600,6 +631,7 @@ export default function AppShell() {
         />
       ) : null}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
+      <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
       ) : null}
