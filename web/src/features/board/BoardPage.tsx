@@ -37,6 +37,7 @@ import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
+import { CyclePanel } from "./CyclePanel";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
@@ -842,6 +843,14 @@ export default function BoardPage() {
           onClear={clearSelection}
         />
       ) : null}
+
+      <CyclePanel
+        boardId={boardId}
+        cards={allCards}
+        onChanged={() => {
+          void snapshotQuery.refetch();
+        }}
+      />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {announcement}
