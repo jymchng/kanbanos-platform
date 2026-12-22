@@ -17,11 +17,17 @@ export interface RoutingRule {
   [key: string]: unknown;
 }
 
+// Shared with the routing import/export panel: the stored model is a superset
+// where these three fields are optional metadata. Both readers validate
+// entries, so neither feature silently misparses the other's data.
 export interface RoutingVersion {
   id: string;
   name: string;
   rules: RoutingRule[];
   createdAt: string;
+  pinned?: boolean;
+  labels?: string[];
+  note?: string;
 }
 
 export const MAX_ROUTING_VERSIONS = 10;
@@ -50,15 +56,36 @@ export function cloneRoutingRules(rules: RoutingRule[]): RoutingRule[] {
   return clone(rules);
 }
 
+function isRoutingVersion(value: unknown): value is RoutingVersion {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as Partial<RoutingVersion>;
+  return (
+    typeof entry.id === "string" &&
+    typeof entry.name === "string" &&
+    Array.isArray(entry.rules) &&
+    typeof entry.createdAt === "string"
+  );
+}
+
 export function readRoutingVersions(tenantId: string, rulesetKey: string): RoutingVersion[] {
   const raw = storage()?.getItem(routingVersionKey(tenantId, rulesetKey));
   if (!raw) return [];
   try {
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as RoutingVersion[]) : [];
+    return Array.isArray(parsed) ? parsed.filter(isRoutingVersion) : [];
   } catch {
     return [];
   }
+}
+
+/** Pin-aware cap: pinned versions are kept, unpinned ones fill the rest. */
+export function capRoutingVersions(
+  versions: RoutingVersion[],
+  max: number = MAX_ROUTING_VERSIONS,
+): RoutingVersion[] {
+  const pinned = versions.filter((version) => version.pinned);
+  const unpinned = versions.filter((version) => !version.pinned);
+  return [...pinned, ...unpinned.slice(0, Math.max(0, max - pinned.length))];
 }
 
 export function writeRoutingVersions(
@@ -68,7 +95,7 @@ export function writeRoutingVersions(
 ): void {
   storage()?.setItem(
     routingVersionKey(tenantId, rulesetKey),
-    JSON.stringify(versions.slice(0, MAX_ROUTING_VERSIONS)),
+    JSON.stringify(capRoutingVersions(versions)),
   );
 }
 
@@ -91,16 +118,19 @@ export interface SaveRoutingVersionInput {
  */
 export function saveRoutingVersion(input: SaveRoutingVersionInput): RoutingVersion[] {
   const name = input.name.trim() || "Untitled";
+  const all = readRoutingVersions(input.tenantId, input.rulesetKey);
+  const previous = all.find((entry) => entry.name === name);
+  // Keep the id and transfer metadata (pinned/labels/note) on an upsert so the
+  // two features sharing this store never drop each other's fields.
   const version: RoutingVersion = {
-    id: newVersionId(),
+    ...previous,
+    id: previous?.id ?? newVersionId(),
     name,
     rules: cloneRoutingRules(input.rules),
     createdAt: (input.now ?? new Date()).toISOString(),
   };
-  const existing = readRoutingVersions(input.tenantId, input.rulesetKey).filter(
-    (entry) => entry.name !== name,
-  );
-  const next = [version, ...existing].slice(0, MAX_ROUTING_VERSIONS);
+  const existing = all.filter((entry) => entry.name !== name);
+  const next = capRoutingVersions([version, ...existing]);
   writeRoutingVersions(input.tenantId, input.rulesetKey, next);
   return next;
 }
@@ -188,6 +218,22 @@ export async function restoreRoutingVersion(
     await input.persist(rules);
   } catch (error) {
     return { ok: false, rules: input.currentRules, versions, error };
+  }
+  // Another tab may have changed the history while the rules were being
+  // persisted; never overwrite it with the snapshot we read at the start.
+  const latest = readRoutingVersions(input.tenantId, input.rulesetKey);
+  if (JSON.stringify(latest) !== JSON.stringify(versions)) {
+    try {
+      await input.persist(input.currentRules);
+    } catch {
+      // Best effort: keep the original rules if the rollback also fails.
+    }
+    return {
+      ok: false,
+      rules: input.currentRules,
+      versions: latest,
+      error: new Error("version history changed while restoring; try again"),
+    };
   }
   try {
     writeRoutingVersions(input.tenantId, input.rulesetKey, versions);
