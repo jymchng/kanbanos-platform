@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Routing rule import/export: rules can be exported as JSON and imported in
+  merge or replace mode after schema validation (errors carry JSON paths), a
+  conflict preview, and catch-all invariant checks. A rejected import rolls
+  back to the previous rule list.
 - Alert routing simulator in the automations admin: a hypothetical task
   (priority, type, assignee, board) resolves through the same routing function
   as real alerts, showing the matched rule, recipients, channels and the full
