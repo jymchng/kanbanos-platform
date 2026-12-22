@@ -9,7 +9,7 @@ import (
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
-// These tests guard migration 000030_notification_inbox_unread_type_idx: the
+// These tests guard migration 000031_notification_inbox_unread_type_idx: the
 // unread inbox is read newest first, and type-filtered views add an equality on
 // type. They need the integration database, like the other tests in this
 // package.
