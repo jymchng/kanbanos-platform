@@ -10,3 +10,11 @@ web/node_modules
 web/dist
 docs
 tests
+
+# Not needed to compile the Go binaries; keeping them out means web or doc
+# changes no longer invalidate the source layer.
+web
+scripts
+examples
+*.md
+Makefile
