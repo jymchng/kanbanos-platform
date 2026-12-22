@@ -1,7 +1,8 @@
 # MCP Tool Reference
 
-The 41 tools registered by `BuildTools`
-(`internal/transport/mcp/tools.go`), grouped by capability (PRD 19.5).
+The 62 tools registered by `BuildTools`
+(`internal/transport/mcp/tools.go` and `tools_messages.go`/`tools_collab.go`),
+grouped by capability (PRD 19.5).
 
 Conventions for all tools:
 
@@ -82,11 +83,12 @@ Error semantics for `transition_task`:
 | `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references`. |
 | `list_task_relationships` | `task_id` | Relationships in both directions. |
 
-`create_task` is the agent-reachable MCP create surface, so no duplicate tool
-is added for filing. The REST-only `POST /agent/tasks` adds provenance an
-agent can record when it cannot finish work now: `kind`
+`create_task` creates a task directly; `file_card` (O) is the agent-facing
+filing surface that records provenance: `kind`
 (`follow_up | blocker | cleanup | investigation`), `blocked_reason`, an origin
-`parent_id` link, and `GET /agent/tasks/filed` to list its own filed cards.
+`parent_id` link, and `list_filed_cards` to list the caller's own filed cards.
+Both go through the task engine, so authorization and workflow rules are
+identical.
 
 ## I. Agents
 
@@ -124,6 +126,63 @@ second instead of being notified. See
 |------|--------|---------|
 | `search_everything` | `q` (required), `workspace_id?` | Unified authorized search across tasks, hierarchy nodes, boards, entities; results respect the caller's scope. |
 | `list_task_types` | -- | Configured task types with workflows and required agent capabilities. |
+
+## L. Inbox
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_inbox` | `filter?`, `unread?`, `limit?`, `offset?` | The caller's notifications, newest first. `filter` is `all`, `unread`, `mentioned`, `assigned` or `review_requested`; `unread` keeps only unread rows. The recipient is always the token identity. |
+| `get_inbox_counts` | -- | Totals: all, unread, mentioned, assigned, review requested. |
+| `mark_inbox_read` | `notification_id` | Mark one notification read. Another identity's notification is `not_found`. |
+| `mark_all_inbox_read` | -- | Mark every unread notification read; returns `marked_read`. |
+
+Mirrors `GET /inbox`, `GET /inbox/counts`, `POST /inbox/{id}/read` and
+`POST /inbox/read-all`. The live stream (`GET /inbox/stream`) stays REST/SSE.
+
+## M. Reviews and handoffs
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `request_review` | `task_id`, `reviewer_ids` (required), `note?` | Ask identities to review a task. Re-asking a reviewer starts a new round. Requires `edit` on the task. |
+| `record_review_verdict` | `task_id`, `verdict` (required), `summary?` | Record `approve` or `request_changes` as the caller. `summary` is mandatory when requesting changes (max 5000 chars). Requires `comment`. |
+| `list_reviews` | `task_id` | Every review request on a task with reviewer, status, verdict and summary. |
+| `get_review_queue` | `limit?`, `offset?` | Pending review requests addressed to the caller across tasks. |
+| `create_handoff` | `task_id`, `summary` (required); `to_identity_id?`, `to_role?`, `from_role?`, `decisions?`, `artifact_links?`, `open_questions?` | Structured handoff note on a task; the current task state is captured. Requires `comment`. |
+| `list_handoffs` | `task_id` | Handoff notes on a task, oldest first. |
+
+Same service methods as `POST /tasks/{id}/review-requests`,
+`GET /tasks/{id}/reviews`, `POST /tasks/{id}/review-verdicts`,
+`GET /review-queue`, `POST /tasks/{id}/handoffs` and
+`GET /tasks/{id}/handoffs`.
+
+## N. Presence and agent events
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `heartbeat_agent_presence` | `status?`, `active_task_count?`, `task_ids?`, `metadata?` | Record the calling agent's liveness and current work. Upserts presence and feeds the board activity feed. Requires an agent profile; only for yourself. |
+| `list_agent_presence` | `active_within_seconds?` (default 300), `status?`, `limit?`, `offset?` | Recently seen agents, most recent first, with status and active tasks. |
+| `create_agent_subscription` | `name?`, `event_types?`, `board_id?`, `task_id?`, `status?`, `expires_at?`, `delivery?` | Subscribe to platform events (all, by type, optionally board/task scoped). Deliveries start after the latest event; no historical backfill. `delivery` is `{type: "uds", path: "..."}` to push. |
+| `list_agent_subscriptions` | `limit?`, `offset?` | The caller's subscriptions with filters, status, expiry, pending deliveries and lag. |
+| `get_agent_subscription` | `subscription_id` | One subscription including cursor, delivery target and lag. |
+| `update_agent_subscription` | `subscription_id` (required); `name?`, `event_types?`, `board_id?`, `task_id?`, `status?`, `expires_at?`, `clear_expires_at?`, `cursor?`, `delivery?`, `clear_delivery?` | Patch. Empty `board_id`/`task_id` clears the filter, `cursor` replays from an event sequence, `clear_delivery` stops push. |
+| `delete_agent_subscription` | `subscription_id` | Delete a subscription and its deliveries. |
+| `list_agent_events` | `subscription_id` (required), `cursor?`, `limit?` | Poll deliveries oldest first with replay. Omit `cursor` to continue from the stored cursor; returns `next_cursor` and `has_more`. |
+| `ack_agent_event` | `delivery_id` | Acknowledge a handled delivery and advance the cursor. Idempotent. |
+
+Mirrors the `/agent/presence`, `/agent/subscriptions` and `/agent/events`
+REST endpoints. `GET /agent/events/stream` (SSE) stays REST. The push
+target is a Unix domain socket; in the stdio MCP process socket delivery is
+not enabled (the API server enables it when configured).
+
+## O. Filing cards
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `file_card` | `title`, `type_key`, `kind` (required); `description?`, `priority?`, `board_id?`, `parent_id?`, `tags?`, `blocked_reason?` | File a card for outstanding work (follow-up, blocker, cleanup, investigation). The caller becomes reporter/creator and the card links to `parent_id`. The workspace comes from `parent_id` or `board_id`, never from an argument. |
+| `list_filed_cards` | `limit?`, `offset?` | Cards the caller filed, newest first, with provenance and the created task. |
+
+Same service path as `POST /agent/tasks` and `GET /agent/tasks/filed`; the
+underlying task is created by the task engine with the usual guards.
 
 ## Error semantics cheat sheet
 
