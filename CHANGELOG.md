@@ -17,6 +17,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   Mentions navigate to that assignee's graph filter and card links focus the
   referenced card. Unknown or deleted targets stay visible as disabled chips,
   and Vitest covers parsing, rendering and navigation.
+- Side-by-side template diff viewer: incoming and current-format JSON are
+  aligned by exact JSON path, with renamed/dropped/missing fields highlighted,
+  JSON-path search, collapsed unchanged runs, copy-path actions and
+  previous/next change navigation. Rows are virtualized so large template
+  documents stay responsive.
 - Automation alert digest and escalation: alerts can batch into hourly or
   daily digests, escalate once per unresolved alert period to extra recipients
   or webhooks, and respect quiet hours (sends suppressed, history and state
