@@ -11,7 +11,9 @@ import (
 	"time"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	dboard "github.com/kanbanos/platform/internal/domain/board"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	didentity "github.com/kanbanos/platform/internal/domain/identity"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -57,6 +59,10 @@ type Repository interface {
 	// Structured handoff notes between roles/identities (KOS-IMP-05).
 	CreateHandoff(ctx context.Context, h *dagent.Handoff) error
 	ListHandoffs(ctx context.Context, tenantID, taskID string) ([]dagent.Handoff, error)
+
+	// Agent-filed card provenance (KOS-IMP-30).
+	CreateFiledCard(ctx context.Context, c *dagent.FiledCard) error
+	ListFiledCards(ctx context.Context, tenantID, agentID string, page pagination.PageRequest) ([]FiledCardView, int64, error)
 }
 
 // TaskClaimer is the task-engine surface used for atomic claims.
@@ -71,6 +77,21 @@ type TaskClaimer interface {
 // TaskTypeReader resolves task types for capability matching.
 type TaskTypeReader interface {
 	Get(ctx context.Context, tenantID, key string) (*dtask.TaskType, error)
+}
+
+// TaskFiler is the task-engine surface used to file a card. It is implemented
+// by application/task.Service: Create runs the normal create rules (policy,
+// workflow instance, task.created event) and LinkAsOrigin writes the
+// provenance relationship.
+type TaskFiler interface {
+	Create(ctx context.Context, in apptask.CreateInput) (*dtask.Task, error)
+	LinkAsOrigin(ctx context.Context, tenantID, fromTaskID, originTaskID, typeKey string) (*dtask.TaskRelationship, error)
+}
+
+// BoardReader resolves board definitions for board visibility checks.
+// Implemented by application/board.Service.
+type BoardReader interface {
+	Get(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error)
 }
 
 // IdentityWriter creates agent identities and memberships. Implemented by
@@ -104,10 +125,30 @@ type Service struct {
 	enforcer   Enforcer
 	events     Events
 	tx         TxRunner
+	filer      TaskFiler
+	boards     BoardReader
 }
 
-func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events, tx TxRunner) *Service {
-	return &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events, tx: tx}
+// Option customizes a Service at construction time without widening every
+// existing call site.
+type Option func(*Service)
+
+// WithTaskFiler enables filing cards from the agent API.
+func WithTaskFiler(f TaskFiler) Option {
+	return func(s *Service) { s.filer = f }
+}
+
+// WithBoardReader enables board visibility checks for filed cards.
+func WithBoardReader(b BoardReader) Option {
+	return func(s *Service) { s.boards = b }
+}
+
+func NewService(repo Repository, tasks TaskClaimer, types TaskTypeReader, identities IdentityWriter, enforcer Enforcer, events Events, tx TxRunner, opts ...Option) *Service {
+	s := &Service{repo: repo, tasks: tasks, types: types, identities: identities, enforcer: enforcer, events: events, tx: tx}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 // RegisterInput creates an agent: identity + profile + credentials are

@@ -82,6 +82,12 @@ Error semantics for `transition_task`:
 | `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references`. |
 | `list_task_relationships` | `task_id` | Relationships in both directions. |
 
+`create_task` is the agent-reachable MCP create surface, so no duplicate tool
+is added for filing. The REST-only `POST /agent/tasks` adds provenance an
+agent can record when it cannot finish work now: `kind`
+(`follow_up | blocker | cleanup | investigation`), `blocked_reason`, an origin
+`parent_id` link, and `GET /agent/tasks/filed` to list its own filed cards.
+
 ## I. Agents
 
 | Tool | Inputs | Summary |

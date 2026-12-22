@@ -3,10 +3,12 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -456,3 +458,85 @@ func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSin
 }
 
 var _ = json.Marshal
+
+// CreateFiledCard records the provenance of a card an agent filed.
+func (r *AgentRepo) CreateFiledCard(ctx context.Context, c *dagent.FiledCard) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		INSERT INTO agent_filed_cards (id, tenant_id, agent_id, task_id, origin_task_id, board_id, kind, blocked_reason, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+		c.ID, c.TenantID, c.AgentID, c.TaskID, interfaceOrNil(c.OriginTaskID), interfaceOrNil(c.BoardID),
+		string(c.Kind), c.BlockedReason, c.CreatedAt)
+	return wrapQuery(err, "create agent filed card")
+}
+
+// ListFiledCards returns the cards one agent filed, newest first, with their
+// task payloads. The tenant and agent filters are applied in SQL.
+func (r *AgentRepo) ListFiledCards(ctx context.Context, tenantID, agentID string, page pagination.PageRequest) ([]appagent.FiledCardView, int64, error) {
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM agent_filed_cards WHERE tenant_id=$1 AND agent_id=$2`,
+		tenantID, agentID).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count agent filed cards")
+	}
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, agent_id, task_id, origin_task_id, board_id, kind, blocked_reason, created_at
+		FROM agent_filed_cards
+		WHERE tenant_id=$1 AND agent_id=$2
+		ORDER BY created_at DESC, id
+		LIMIT $3 OFFSET $4`, tenantID, agentID, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list agent filed cards")
+	}
+	defer rows.Close()
+	filed := []dagent.FiledCard{}
+	for rows.Next() {
+		var c dagent.FiledCard
+		var origin, board *string
+		var kind string
+		if err := rows.Scan(&c.ID, &c.TenantID, &c.AgentID, &c.TaskID, &origin, &board, &kind, &c.BlockedReason, &c.CreatedAt); err != nil {
+			return nil, 0, wrapQuery(err, "agent filed card row")
+		}
+		c.OriginTaskID, c.BoardID, c.Kind = origin, board, dagent.FiledKind(kind)
+		filed = append(filed, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, wrapQuery(err, "agent filed card rows")
+	}
+	if len(filed) == 0 {
+		return []appagent.FiledCardView{}, total, nil
+	}
+
+	// Load the tasks for this page in one query.
+	ids := make([]string, 0, len(filed))
+	for _, c := range filed {
+		ids = append(ids, c.TaskID)
+	}
+	args := []any{tenantID}
+	ph := make([]string, 0, len(ids))
+	for i, taskID := range ids {
+		args = append(args, taskID)
+		ph = append(ph, "$"+itoaArg(i+2)+"::uuid")
+	}
+	taskRows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE tenant_id=$1 AND id IN (`+strings.Join(ph, ",")+`)`, args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "load filed card tasks")
+	}
+	defer taskRows.Close()
+	byID := map[string]*dtask.Task{}
+	for taskRows.Next() {
+		t, err := scanTask(taskRows)
+		if err != nil {
+			return nil, 0, err
+		}
+		byID[t.ID] = t
+	}
+	if err := taskRows.Err(); err != nil {
+		return nil, 0, wrapQuery(err, "filed card task rows")
+	}
+
+	out := make([]appagent.FiledCardView, 0, len(filed))
+	for _, c := range filed {
+		out = append(out, appagent.FiledCardView{FiledCard: c, Task: byID[c.TaskID]})
+	}
+	return out, total, nil
+}

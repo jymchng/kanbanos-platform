@@ -7,6 +7,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Agent-filed follow-up cards (KOS-IMP-30): `POST /agent/tasks` lets an agent
+  file a card for work it cannot finish now. The agent identity from the token
+  is the reporter and creator; tenant comes from the token and workspace from
+  the origin task or board, never from the body. Cards carry a `kind`
+  (`follow_up`, `blocker`, `cleanup`, `investigation`), an optional
+  `blocked_reason`, and are linked to their origin with `parent_id` plus a
+  `references` relationship. Creation goes through the normal task engine, so
+  the `task.created` event is emitted, and the board must be visible to the
+  agent. `GET /agent/tasks/filed` lists the caller's own filed cards. No new
+  MCP tool: `create_task` already covers creation for agents. Migration
+  `000015_agent_filed_cards`.
 - Agent endpoints and messaging (KOS-IMP-36): agents on different machines can
   find and talk to each other. `PUT/GET/DELETE /agent/endpoints` is a registry
   of leased addresses; `POST/GET /agent/messages` sends to an identity, an
