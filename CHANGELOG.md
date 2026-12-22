@@ -13,6 +13,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   rejected, and blocked cards cannot move into an active workflow state until
   the blocker is finished or the dependency is cleared. The drawer has a
   dependency editor with add, remove and clear actions.
+- Board cards show an aging badge with the time spent in their current
+  workflow state, using configurable warning/stale/critical thresholds stored
+  per board; the tooltip gives the full duration and since timestamp.
+- Board columns and swimlane cells turn amber near a WIP limit and red when it
+  is breached, with configurable warning ratios and the usage in the header.
 - Inline quick edit on board cards: double-click a card (or press Enter) to
   edit its title, priority and due date. Saves are optimistic with rollback on
   failure, Escape cancels, and leaving the editor saves.

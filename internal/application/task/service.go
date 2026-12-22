@@ -38,6 +38,9 @@ type Repository interface {
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
 	SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error)
+	// StateEnteredAt reports when each task entered its current workflow
+	// state, for board aging badges.
+	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
 
 	CreateRelationship(ctx context.Context, r *dtask.TaskRelationship) error
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
@@ -384,6 +387,11 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 // keeps deep pages as cheap as the first one.
 func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
+}
+
+// StateEnteredAt reports when each task entered its current workflow state.
+func (s *Service) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
+	return s.repo.StateEnteredAt(ctx, tenantID, taskIDs)
 }
 
 // Update applies an optimistic-concurrency update (PRD 20.4). The write and

@@ -600,6 +600,30 @@ func (r *TaskRepo) countCommentsForTasks(ctx context.Context, tenantID string, t
 
 }
 
+// StateEnteredAt maps task id to the time its current workflow state began.
+func (r *TaskRepo) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(taskIDs))
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.store.db(ctx).Query(ctx,
+		`SELECT task_id, entered_at FROM workflow_instances WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])`,
+		tenantID, taskIDs)
+	if err != nil {
+		return nil, wrapQuery(err, "state entered at")
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID string
+		var at time.Time
+		if err := rows.Scan(&taskID, &at); err != nil {
+			return nil, wrapQuery(err, "state entered at")
+		}
+		out[taskID] = at
+	}
+	return out, rows.Err()
+}
+
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
 	var n int
 	err := r.store.db(ctx).QueryRow(ctx, `

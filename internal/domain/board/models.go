@@ -128,6 +128,9 @@ type Card struct {
 	Fields      json.RawMessage `json:"fields,omitempty"` // card fields projection
 	Position    float64         `json:"position"`
 	Version     int             `json:"version"`
+	// StateEnteredAt is when the card entered its current workflow state; the
+	// board uses it for aging badges.
+	StateEnteredAt *time.Time `json:"state_entered_at,omitempty"`
 	// Cancellation metadata lets the board render cancelled cards distinctly.
 	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
 	CancelReason string     `json:"cancel_reason,omitempty"`

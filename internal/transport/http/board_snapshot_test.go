@@ -33,6 +33,14 @@ func (s *snapshotTasks) List(context.Context, string, dtask.Filter, pagination.P
 	return pagination.Page[dtask.Task]{Items: s.tasks, Total: int64(len(s.tasks))}, nil
 }
 
+func (s *snapshotTasks) StateEnteredAt(_ context.Context, _ string, taskIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(taskIDs))
+	for _, taskID := range taskIDs {
+		out[taskID] = time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	}
+	return out, nil
+}
+
 func snapshotServer(t *testing.T, tasks *snapshotTasks) http.Handler {
 	t.Helper()
 	return NewServer(Config{AuthSecret: "test"}, ServerDeps{
@@ -100,6 +108,19 @@ func TestBoardSnapshotETagAndNotModified(t *testing.T) {
 	}
 	if !strings.Contains(third.Body.String(), "First (edited)") {
 		t.Errorf("changed body = %s, want the edited snapshot", third.Body)
+	}
+}
+
+func TestBoardSnapshotCardCarriesStateEnteredAt(t *testing.T) {
+	tasks := &snapshotTasks{tasks: []dtask.Task{{ID: "task-1", Number: 1, Title: "First", StateKey: "todo"}}}
+	h := snapshotServer(t, tasks)
+
+	rec := snapshotRequest(t, h, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	if !strings.Contains(rec.Body.String(), `"state_entered_at":"2026-01-02T03:04:05Z"`) {
+		t.Errorf("body = %s, want the workflow entered_at on the card", rec.Body)
 	}
 }
 

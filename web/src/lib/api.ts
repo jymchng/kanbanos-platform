@@ -403,6 +403,7 @@ export interface Card {
   fields?: Record<string, unknown>;
   position?: number;
   version: number;
+  state_entered_at?: string | null;
   cancelled_at?: string | null;
   cancel_reason?: string;
   blocked?: boolean;
