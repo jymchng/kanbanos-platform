@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Card } from "@/lib/api";
 import { cardRenderCount, resetCardRenderCounts } from "@/lib/renderStats";
@@ -206,5 +206,38 @@ describe("BoardCard", () => {
     expect(onQuickEdit).toHaveBeenCalledWith(expect.objectContaining({ id: "a" }), {
       title: "Saved on blur",
     });
+  });
+
+  it("prefetches once on hover and cancels when the pointer leaves", () => {
+    vi.useFakeTimers();
+    try {
+      const onIntentPrefetch = vi.fn();
+      render(
+        <BoardCard
+          card={makeCard("a")}
+          nameById={nameById}
+          dragging={false}
+          onOpen={noop}
+          onDragStart={noop}
+          onDragEnd={noop}
+          onKeyboardMove={noop}
+          onCancel={noop}
+          onQuickEdit={noop}
+          onIntentPrefetch={onIntentPrefetch}
+        />,
+      );
+      const card = screen.getByRole("button", { name: /Task #1/ });
+
+      fireEvent.mouseEnter(card);
+      act(() => vi.advanceTimersByTime(200));
+      expect(onIntentPrefetch).toHaveBeenCalledTimes(1);
+
+      fireEvent.mouseEnter(card);
+      fireEvent.mouseLeave(card);
+      act(() => vi.advanceTimersByTime(200));
+      expect(onIntentPrefetch).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
