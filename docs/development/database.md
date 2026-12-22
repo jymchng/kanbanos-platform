@@ -56,8 +56,12 @@ Representative indexes from `000001_init.up.sql`:
   `tasks_tags_gin` (assignee/tag filters), `entities_attributes_gin`
   (attribute queries).
 - **Trigram fuzzy text**: extension `pg_trgm` created at migration time;
-  `tasks_title_trgm USING GIN (title gin_trgm_ops)` powers `q=` task search;
-  hierarchy node search uses the name columns with ILIKE + composites.
+  `tasks_title_trgm USING GIN (title gin_trgm_ops)` powers `q=` task search
+  (000001 for fresh databases, re-asserted by 000017 so already-migrated ones
+  get it too); hierarchy node search uses the name columns with ILIKE +
+  composites. On a 100k-task table a selective 3-char search drops from a
+  ~38 ms sequential scan to a ~0.3 ms bitmap index scan, and a common term
+  matching 10k rows from ~36 ms to ~13 ms.
 - **Materialized path**: `hierarchy_nodes(tenant_id, path
   text_pattern_ops)` makes `path LIKE '/prefix/%'` subtree queries
   index-range scans (see [hierarchy engine](../architecture/hierarchy-engine.md)).

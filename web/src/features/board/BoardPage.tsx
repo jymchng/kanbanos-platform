@@ -7,7 +7,6 @@ import {
   Card as CardData,
   cancelTask,
   ColumnWithCards,
-  getBoardSnapshot,
   getSessionIdentity,
   getTaskTransitions,
   listIdentities,
@@ -16,6 +15,7 @@ import {
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
+import { TOGGLE_BOARD_FILTERS_EVENT } from "@/lib/commandEvents";
 import { useEvent } from "@/lib/useEvent";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
@@ -32,6 +32,7 @@ import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
+import { fetchBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
@@ -143,6 +144,14 @@ export default function BoardPage() {
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
 
+  // The command palette lives in AppShell; it asks this page to toggle the
+  // filter panel through a window event.
+  useEffect(() => {
+    const toggle = () => setFilterPanelOpen((open) => !open);
+    window.addEventListener(TOGGLE_BOARD_FILTERS_EVENT, toggle);
+    return () => window.removeEventListener(TOGGLE_BOARD_FILTERS_EVENT, toggle);
+  }, []);
+
   const announce = useCallback((message: string) => setAnnouncement(message), []);
   const focusCard = useCallback((cardId: string) => {
     window.setTimeout(() => {
@@ -152,7 +161,7 @@ export default function BoardPage() {
 
   const snapshotQuery = useQuery({
     queryKey: snapshotKey(boardId),
-    queryFn: () => getBoardSnapshot(boardId),
+    queryFn: ({ client }) => fetchBoardSnapshot(client, boardId),
     enabled: boardId !== "",
   });
   const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
