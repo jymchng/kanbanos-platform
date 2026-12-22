@@ -97,31 +97,31 @@ func (s *Server) handleSendMessage(w http.ResponseWriter, r *http.Request) {
 func receiveInput(r *http.Request) (appagentmsg.ReceiveInput, error) {
 	q := r.URL.Query()
 	in := appagentmsg.ReceiveInput{EndpointID: q.Get("endpoint_id")}
-	number := func(name string) (int64, error) {
+	number := func(name string) (int, error) {
 		if q.Get(name) == "" {
 			return 0, nil
 		}
-		n, err := strconv.ParseInt(q.Get(name), 10, 64)
+		n, err := strconv.Atoi(q.Get(name))
 		if err != nil || n < 0 {
 			return 0, apperrors.Validation("%s must be a non-negative integer", name)
 		}
 		return n, nil
 	}
-	var err error
-	if in.Cursor, err = number("cursor"); err != nil {
-		return in, err
-	}
-	limit, err := number("limit")
+	cursor, err := number("cursor")
 	if err != nil {
 		return in, err
 	}
-	in.Limit = int(min(limit, appagentmsg.MaxReceive))
+	in.Cursor = int64(cursor)
+	if in.Limit, err = number("limit"); err != nil {
+		return in, err
+	}
 	wait, err := number("wait_seconds")
 	if err != nil {
 		return in, err
 	}
-	if wait > int64(appagentmsg.MaxWait.Seconds()) {
-		return in, apperrors.Validation("wait_seconds must be at most %d", int(appagentmsg.MaxWait.Seconds()))
+	// Checked before the conversion, which could overflow.
+	if limit := int(appagentmsg.MaxWait.Seconds()); wait > limit {
+		return in, apperrors.Validation("wait_seconds must be at most %d", limit)
 	}
 	in.Wait = time.Duration(wait) * time.Second
 	return in, nil
