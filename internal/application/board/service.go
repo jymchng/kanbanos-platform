@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -40,6 +41,8 @@ type Repository interface {
 // task engine via this narrow interface).
 type TaskSource interface {
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
+	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
+	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
 }
 
 // WorkflowSource resolves published workflows.
@@ -355,11 +358,26 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		return nil, err
 	}
 	tasks := tasksPage.Items
+	enteredAt := map[string]time.Time{}
+	if len(tasks) > 0 {
+		ids := make([]string, len(tasks))
+		for i, task := range tasks {
+			ids[i] = task.ID
+		}
+		enteredAt, err = s.tasks.StateEnteredAt(ctx, tenantID, ids)
+		if err != nil {
+			return nil, err
+		}
+	}
 
 	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{}}
 	byState := map[string][]dboard.Card{}
 	for _, t := range tasks {
-		card := taskToCard(t)
+		var since *time.Time
+		if at, ok := enteredAt[t.ID]; ok {
+			since = &at
+		}
+		card := taskToCard(t, since)
 		byState[t.StateKey] = append(byState[t.StateKey], card)
 	}
 	used := map[string]bool{}
@@ -389,10 +407,19 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		snapshot.Columns = append(snapshot.Columns, cwc)
 	}
 	snapshot.Total = len(tasks)
+	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, rel := range rels {
+		snapshot.Dependencies = append(snapshot.Dependencies, dboard.TaskDependency{
+			FromTaskID: rel.FromTaskID, ToTaskID: rel.ToTaskID, TypeKey: rel.TypeKey,
+		})
+	}
 	return snapshot, nil
 }
 
-func taskToCard(t dtask.Task) dboard.Card {
+func taskToCard(t dtask.Task, stateEnteredAt *time.Time) dboard.Card {
 	agentID := ""
 	for _, a := range t.AssigneeIDs {
 		agentID = a // presentation picks the first assignee; UI resolves identities
@@ -403,20 +430,22 @@ func taskToCard(t dtask.Task) dboard.Card {
 		_ = json.Unmarshal(t.Attributes, &fields)
 	}
 	return dboard.Card{
-		ID:           t.ID,
-		Number:       t.Number,
-		Title:        t.Title,
-		TypeKey:      t.TypeKey,
-		StateKey:     t.StateKey,
-		Priority:     string(t.Priority),
-		AssigneeIDs:  t.AssigneeIDs,
-		AgentID:      agentID,
-		Tags:         t.Tags,
-		DueDate:      t.DueDate,
-		Fields:       mustJSONFields(fields),
-		Version:      t.Version,
-		CancelledAt:  t.CancelledAt,
-		CancelReason: t.CancelReason,
+		ID:             t.ID,
+		Number:         t.Number,
+		Title:          t.Title,
+		TypeKey:        t.TypeKey,
+		StateKey:       t.StateKey,
+		Priority:       string(t.Priority),
+		AssigneeIDs:    t.AssigneeIDs,
+		AgentID:        agentID,
+		Tags:           t.Tags,
+		DueDate:        t.DueDate,
+		Fields:         mustJSONFields(fields),
+		Version:        t.Version,
+		StateEnteredAt: stateEnteredAt,
+		CancelledAt:    t.CancelledAt,
+		CancelReason:   t.CancelReason,
+		Blocked:        t.Blocked,
 	}
 }
 

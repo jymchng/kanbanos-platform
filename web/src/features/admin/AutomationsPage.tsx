@@ -13,9 +13,35 @@
  * client is used and responses pass through `unwrap()`. listAutomations and
  * listAutomationRuns use typed helpers.
  */
-import { useCallback, useEffect, useState } from "react";
-import { api, listAutomationRuns, listAutomations } from "@/lib/api";
-import type { AutomationDef } from "@/lib/api";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
+import {
+  api,
+  getAutomationRun,
+  listAutomationRuns,
+  listAutomations,
+  replayAutomationRun,
+  retryAutomationRun,
+} from "@/lib/api";
+import type { AutomationDef, AutomationRun } from "@/lib/api";
+import {
+  AutomationRunFilters,
+  EMPTY_RUN_FILTERS,
+  automationRunQuery,
+  canReplay,
+  canRetry,
+  runLabel,
+} from "./automationRuns";
+import {
+  ActionDiffRow,
+  diffRunActions,
+  EMPTY_TIMELINE_FILTER,
+  filterTimeline,
+  runTimeline,
+  TimelineEvent,
+  TimelineFilter,
+  timelineActionTypes,
+} from "./runDiff";
 import {
   Badge,
   Button,
@@ -34,7 +60,7 @@ const TRIGGER_TYPES = [
   "entity_created", "entity_updated", "entity_archived", "task_assigned",
   "workflow_transition", "due_date_approaching", "due_date_exceeded",
   "wip_limit_exceeded", "agent_execution_started", "agent_execution_completed",
-  "agent_execution_failed", "scheduled", "webhook_received",
+  "agent_execution_failed", "scheduled", "webhook_received", "task_stale",
 ] as const;
 
 const CONDITION_TYPES = ["field", "tag_present", "assignee_is", "state_in"] as const;
@@ -73,17 +99,11 @@ interface AutomationLocal {
   conditions: ConditionRow[];
   actions: ActionRow[];
   max_runs_per_hour: number | null;
+  alert_channels: string[];
+  alert_after_failures: number | null;
+  alert_cooldown: string;
+  alert_recipients: string;
   created_at?: string;
-}
-
-interface AutomationRun {
-  id: string;
-  trigger_event: string;
-  status: string;
-  actions_run: number;
-  error?: string;
-  started_at: string;
-  finished_at?: string | null;
 }
 
 /** Normalize a raw client response (payload or {data, meta} envelope). */
@@ -145,6 +165,14 @@ function asAutomation(v: unknown): AutomationLocal | null {
       return { type: String(c.type ?? ""), config: jsonOrEmpty(c.config) };
     }),
     max_runs_per_hour: typeof policy.max_runs_per_hour === "number" ? policy.max_runs_per_hour : null,
+    alert_channels: Array.isArray(policy.alert_channels)
+      ? policy.alert_channels.filter((channel): channel is string => typeof channel === "string")
+      : [],
+    alert_after_failures: typeof policy.alert_after_failures === "number" ? policy.alert_after_failures : null,
+    alert_cooldown: typeof policy.alert_cooldown === "string" ? policy.alert_cooldown : "",
+    alert_recipients: Array.isArray(policy.alert_recipients)
+      ? policy.alert_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
     created_at: a.created_at ? String(a.created_at) : undefined,
   };
 }
@@ -162,6 +190,10 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     conditions: [],
     actions: [],
     max_runs_per_hour: null,
+    alert_channels: [],
+    alert_after_failures: null,
+    alert_cooldown: "",
+    alert_recipients: "",
   };
 }
 
@@ -260,6 +292,14 @@ export default function AutomationsPage() {
         triggerConfig = a.trigger_config;
       }
     }
+    const executionPolicy: Record<string, unknown> = {};
+    if (a.max_runs_per_hour) executionPolicy.max_runs_per_hour = a.max_runs_per_hour;
+    if (a.alert_channels.length > 0) executionPolicy.alert_channels = a.alert_channels;
+    if (a.alert_after_failures) executionPolicy.alert_after_failures = a.alert_after_failures;
+    if (a.alert_cooldown.trim()) executionPolicy.alert_cooldown = a.alert_cooldown.trim();
+    if (a.alert_recipients.trim()) {
+      executionPolicy.alert_recipients = a.alert_recipients.split(",").map((id) => id.trim()).filter(Boolean);
+    }
     return {
       key: a.key,
       name: a.name,
@@ -268,7 +308,7 @@ export default function AutomationsPage() {
       trigger: { type: a.trigger_type, ...(triggerConfig !== undefined ? { config: triggerConfig } : {}) },
       conditions,
       actions,
-      execution_policy: a.max_runs_per_hour ? { max_runs_per_hour: a.max_runs_per_hour } : {},
+      execution_policy: executionPolicy,
     };
   };
 
@@ -379,6 +419,11 @@ export default function AutomationsPage() {
                   <p className="text-sm text-slate-300">
                     Max runs per hour: {selected.max_runs_per_hour ?? "unlimited"}
                   </p>
+                  <p className="text-sm text-slate-300">
+                    Alerts: {selected.alert_channels.length > 0 ? selected.alert_channels.join(", ") : "disabled"}
+                    {selected.alert_after_failures ? ` after ${selected.alert_after_failures} failure(s)` : ""}
+                    {selected.alert_cooldown ? ` · cooldown ${selected.alert_cooldown}` : ""}
+                  </p>
                   {selected.created_at ? (
                     <p className="mt-1 text-xs text-slate-500">
                       Created {selected.created_at.slice(0, 19).replace("T", " ")}
@@ -439,7 +484,7 @@ export default function AutomationsPage() {
             </Card>
           )}
 
-          {runsFor && selected ? <RunsCard automationId={runsFor} name={selected.name} /> : null}
+          {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
         </div>
       </div>
 
@@ -460,81 +505,478 @@ export default function AutomationsPage() {
 // ---------------------------------------------------------------- runs
 
 function RunsCard(props: { automationId: string; name: string }) {
+  const { workspaceId = "" } = useParams();
   const [runs, setRuns] = useState<AutomationRun[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [draft, setDraft] = useState<AutomationRunFilters>(EMPTY_RUN_FILTERS);
+  const [filters, setFilters] = useState<AutomationRunFilters>(EMPTY_RUN_FILTERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const pageSize = 10;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const list = unwrap<AutomationRun[]>((await listAutomationRuns(props.automationId)) as unknown) ?? [];
-      setRuns(list);
+      const result = await listAutomationRuns(props.automationId, automationRunQuery(filters, page, pageSize));
+      setRuns(result.items);
+      setTotal(result.total);
     } catch (e) {
       setError(errText(e));
     } finally {
       setLoading(false);
     }
-  }, [props.automationId]);
+  }, [props.automationId, filters, page]);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const [busyRunId, setBusyRunId] = useState<string | null>(null);
+  const [replayPreview, setReplayPreview] = useState<{ runId: string; actions: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [diff, setDiff] = useState<{ origin: AutomationRun; child: AutomationRun } | null>(null);
+  const [diffBusy, setDiffBusy] = useState<string | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>(EMPTY_TIMELINE_FILTER);
+
+  const openDiff = async (run: AutomationRun) => {
+    if (!run.origin_run_id || diffBusy) return;
+    setDiffBusy(run.id);
+    setError(null);
+    try {
+      const origin = await getAutomationRun(props.automationId, run.origin_run_id);
+      setTimelineFilter(EMPTY_TIMELINE_FILTER);
+      setDiff({ origin, child: run });
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setDiffBusy(null);
+    }
+  };
+
+  // The busy guard is the double-click protection; the server also rejects a
+  // second in-flight child run with a 409.
+  const retryRun = async (run: AutomationRun) => {
+    if (busyRunId) return;
+    setBusyRunId(run.id);
+    setNotice(null);
+    try {
+      await retryAutomationRun(props.automationId, run.id);
+      setNotice("Retried the failed actions.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusyRunId(null);
+    }
+  };
+
+  const previewReplay = async (run: AutomationRun) => {
+    if (busyRunId) return;
+    setBusyRunId(run.id);
+    setNotice(null);
+    try {
+      const preview = await replayAutomationRun(props.automationId, run.id, true);
+      setReplayPreview({ runId: run.id, actions: preview.action_results?.length ?? 0 });
+      setNotice("Replay preview recorded. Confirm to execute it.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusyRunId(null);
+    }
+  };
+
+  const confirmReplay = async () => {
+    if (busyRunId || !replayPreview) return;
+    setBusyRunId(replayPreview.runId);
+    setNotice(null);
+    try {
+      await replayAutomationRun(props.automationId, replayPreview.runId, false);
+      setReplayPreview(null);
+      setNotice("Replay executed.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusyRunId(null);
+    }
+  };
 
   const statusColor = (s: string): string => {
     switch (s) {
       case "completed": return "border-emerald-700 text-emerald-300";
       case "failed": return "border-red-800 text-red-300";
       case "running": return "border-indigo-700 text-indigo-300";
+      case "dry_run": return "border-amber-700 text-amber-300";
       default: return "";
     }
   };
 
+  const shortTime = (value?: string | null) =>
+    value ? String(value).slice(0, 19).replace("T", " ") : "-";
+
   return (
     <Card className="p-4">
       <div className="mb-2 flex items-center gap-2">
-        <h2 className="text-sm font-semibold text-slate-100">Runs: {props.name}</h2>
+        <h2 className="text-sm font-semibold text-slate-100">Run history: {props.name}</h2>
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()}>Refresh</Button>
       </div>
+
+      <form
+        className="mb-3 flex flex-wrap items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setPage(0);
+          setFilters(draft);
+        }}
+      >
+        <Field label="Status">
+          <Select
+            aria-label="Filter runs by status"
+            value={draft.status}
+            onChange={(event) => setDraft({ ...draft, status: event.target.value })}
+          >
+            <option value="">Any status</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+            <option value="dry_run">Dry run</option>
+            <option value="running">Running</option>
+            <option value="skipped">Skipped</option>
+          </Select>
+        </Field>
+        <Field label="Trigger">
+          <Input
+            aria-label="Filter runs by trigger"
+            placeholder="task_stale, task.assigned..."
+            value={draft.trigger}
+            onChange={(event) => setDraft({ ...draft, trigger: event.target.value })}
+          />
+        </Field>
+        <Field label="Task id">
+          <Input
+            aria-label="Filter runs by task id"
+            placeholder="UUID"
+            value={draft.taskId}
+            onChange={(event) => setDraft({ ...draft, taskId: event.target.value })}
+          />
+        </Field>
+        <Field label="Kind">
+          <Select
+            aria-label="Filter dry runs"
+            value={draft.dryRun}
+            onChange={(event) => setDraft({ ...draft, dryRun: event.target.value })}
+          >
+            <option value="">Runs and dry runs</option>
+            <option value="false">Runs only</option>
+            <option value="true">Dry runs only</option>
+          </Select>
+        </Field>
+        <Button size="sm" type="submit">Apply</Button>
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setDraft(EMPTY_RUN_FILTERS);
+            setFilters(EMPTY_RUN_FILTERS);
+            setPage(0);
+          }}
+        >
+          Clear
+        </Button>
+      </form>
+
       {error ? <Banner kind="error" text={error} /> : null}
+      {notice ? <Banner kind="notice" text={notice} /> : null}
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
           <Spinner /> Loading runs...
         </div>
       ) : runs.length === 0 ? (
-        <p className="text-sm text-slate-500">This rule has not run yet.</p>
+        <p className="text-sm text-slate-500">No runs match these filters.</p>
       ) : (
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="py-1 pr-3 font-medium">Trigger event</th>
-              <th className="py-1 pr-3 font-medium">Status</th>
-              <th className="py-1 pr-3 font-medium">Actions run</th>
               <th className="py-1 pr-3 font-medium">Started</th>
-              <th className="py-1 font-medium">Finished</th>
+              <th className="py-1 pr-3 font-medium">Trigger</th>
+              <th className="py-1 pr-3 font-medium">Task</th>
+              <th className="py-1 pr-3 font-medium">Status</th>
+              <th className="py-1 pr-3 font-medium">Outcomes</th>
+              <th className="py-1 pr-3 font-medium">Retry / replay</th>
+              <th className="py-1 font-medium">Finished / error</th>
             </tr>
           </thead>
           <tbody>
-            {runs.map((r) => (
-              <tr key={r.id} className="border-b border-slate-900">
-                <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">{r.trigger_event}</td>
-                <td className="py-1.5 pr-3">
-                  <Badge className={statusColor(r.status)}>{r.status}</Badge>
-                  {r.error ? <span className="ml-2 text-xs text-red-300">{r.error}</span> : null}
-                </td>
-                <td className="py-1.5 pr-3 text-slate-300">{r.actions_run}</td>
-                <td className="py-1.5 pr-3 text-xs text-slate-500">
-                  {r.started_at ? String(r.started_at).slice(0, 19).replace("T", " ") : "-"}
-                </td>
-                <td className="py-1.5 text-xs text-slate-500">
-                  {r.finished_at ? String(r.finished_at).slice(0, 19).replace("T", " ") : "-"}
-                </td>
-              </tr>
-            ))}
+            {runs.map((r) => {
+              const attempted = r.action_results?.length ?? r.actions_run ?? 0;
+              return (
+                <Fragment key={r.id}>
+                <tr className="border-b border-slate-900 align-top">
+                  <td className="py-1.5 pr-3 text-xs text-slate-500">{shortTime(r.started_at)}</td>
+                  <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
+                    <div>{r.trigger_type || r.trigger_event || "-"}</div>
+                    {r.trigger_type && r.trigger_event ? (
+                      <div className="text-[10px] text-slate-600">{r.trigger_event}</div>
+                    ) : null}
+                  </td>
+                  <td className="py-1.5 pr-3 text-xs">
+                    {r.task_id ? (
+                      <Link
+                        className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
+                        to={`/workspaces/${workspaceId}/tasks?task=${r.task_id}`}
+                        title={r.task_id}
+                      >
+                        Open card
+                      </Link>
+                    ) : (
+                      <span className="text-slate-600">-</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 pr-3">
+                    <Badge className={statusColor(r.dry_run ? "dry_run" : r.status)}>{runLabel(r)}</Badge>
+                    {r.kind && r.kind !== "run" ? <Badge className="ml-1 border-slate-700 text-slate-400">{r.kind}</Badge> : null}
+                    {r.dry_run ? <span className="ml-1 text-[10px] uppercase text-amber-400/80">no actions sent</span> : null}
+                    {r.origin_run_id ? (
+                      <div className="text-[10px] text-slate-600" title={r.origin_run_id}>
+                        from {r.origin_run_id.slice(0, 8)}
+                      </div>
+                    ) : null}
+                  </td>
+                  <td className="py-1.5 pr-3 text-slate-300">
+                    {(r.actions_run ?? 0)}/{attempted}
+                    {r.action_results && r.action_results.length > 0 ? (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-[10px] uppercase tracking-wide text-slate-500">
+                          outcomes
+                        </summary>
+                        <ul className="mt-1 space-y-0.5">
+                          {r.action_results.map((a, index) => (
+                            <li key={`${r.id}-${index}`} className="font-mono text-[10px]">
+                              <span className={a.status === "failed" ? "text-red-300" : a.status === "skipped" ? "text-amber-300" : "text-emerald-300"}>
+                                {a.action_type}: {a.status}
+                              </span>
+                              {a.error ? <span className="ml-1 text-red-400">{a.error}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+                  </td>
+                  <td className="py-1.5 pr-3">
+                    <div className="flex flex-col items-start gap-1">
+                      {canRetry(r) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busyRunId !== null}
+                          onClick={() => void retryRun(r)}
+                        >
+                          Retry failed
+                        </Button>
+                      ) : null}
+                      {canReplay(r) ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyRunId !== null}
+                          onClick={() => void previewReplay(r)}
+                        >
+                          Replay preview
+                        </Button>
+                      ) : null}
+                      {replayPreview?.runId === r.id ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={busyRunId !== null}
+                          onClick={() => void confirmReplay()}
+                        >
+                          Confirm replay ({replayPreview.actions})
+                        </Button>
+                      ) : null}
+                      {r.origin_run_id ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={diffBusy !== null}
+                          onClick={() => void openDiff(r)}
+                        >
+                          {diffBusy === r.id ? "Loading diff..." : "Diff vs origin"}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </td>
+                  <td className="py-1.5 text-xs text-slate-500">
+                    <div>{shortTime(r.finished_at)}</div>
+                    {r.error ? (
+                      <div className="max-w-xs truncate text-red-300" title={r.error}>
+                        {r.error}
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+                {diff?.child.id === r.id ? (
+                  <tr>
+                    <td colSpan={7} className="border-b border-slate-900 bg-slate-950/60 p-3">
+                      <RunDiffPanel
+                        origin={diff.origin}
+                        child={diff.child}
+                        filter={timelineFilter}
+                        onFilter={setTimelineFilter}
+                      />
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       )}
+
+      <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+        <span>
+          {total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}
+        </span>
+        <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+          Previous
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={(page + 1) * pageSize >= total}
+          onClick={() => setPage((p) => p + 1)}
+        >
+          Next
+        </Button>
+      </div>
     </Card>
+  );
+}
+
+// ---------------------------------------------------------------- run diff
+
+function diffStateClass(state: string): string {
+  switch (state) {
+    case "failed": return "border-red-800 text-red-300";
+    case "fixed": return "border-emerald-700 text-emerald-300";
+    case "matching": return "border-slate-700 text-slate-400";
+    case "skipped": return "border-amber-700 text-amber-300";
+    default: return "border-indigo-700 text-indigo-300";
+  }
+}
+
+function ActionSideView(props: { side?: { status: string; error?: string; startedAt?: string; finishedAt?: string | null } }) {
+  if (!props.side) return <span className="text-slate-600">-</span>;
+  return (
+    <div className="space-y-0.5">
+      <div className={props.side.status === "failed" ? "text-red-300" : "text-slate-300"}>{props.side.status}</div>
+      {props.side.error ? <div className="max-w-xs text-[10px] text-red-400">{props.side.error}</div> : null}
+      <div className="text-[10px] text-slate-600">
+        {props.side.startedAt ? String(props.side.startedAt).slice(11, 19) : "-"}
+        {" → "}
+        {props.side.finishedAt ? String(props.side.finishedAt).slice(11, 19) : "-"}
+      </div>
+    </div>
+  );
+}
+
+function RunDiffPanel(props: {
+  origin: AutomationRun;
+  child: AutomationRun;
+  filter: TimelineFilter;
+  onFilter: (filter: TimelineFilter) => void;
+}) {
+  const rows: ActionDiffRow[] = diffRunActions(props.origin, props.child);
+  const events: TimelineEvent[] = runTimeline(props.child);
+  const visible = filterTimeline(events, props.filter);
+  const actionTypes = timelineActionTypes(events);
+  const statuses = Array.from(new Set(events.flatMap((event) => (event.status ? [event.status] : [])))).sort();
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <span>
+          Origin <code className="text-slate-300">{props.origin.id.slice(0, 8)}</code> →{" "}
+          <span className="uppercase text-indigo-300">{props.child.kind ?? "child"}</span>{" "}
+          <code className="text-slate-300">{props.child.id.slice(0, 8)}</code>
+        </span>
+        <Badge className={diffStateClass(props.child.status)}>{props.child.status}</Badge>
+        {props.child.error ? <span className="text-red-300">{props.child.error}</span> : null}
+      </div>
+
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+            <th className="py-1 pr-3 font-medium">Action</th>
+            <th className="py-1 pr-3 font-medium">Origin</th>
+            <th className="py-1 pr-3 font-medium">{props.child.kind ?? "child"}</th>
+            <th className="py-1 font-medium">Diff</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.index} className="border-b border-slate-900 align-top">
+              <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
+                #{row.index} {row.actionType}
+              </td>
+              <td className="py-1.5 pr-3 text-xs"><ActionSideView side={row.origin} /></td>
+              <td className="py-1.5 pr-3 text-xs"><ActionSideView side={row.child} /></td>
+              <td className="py-1.5">
+                <Badge className={diffStateClass(row.state)}>{row.state}</Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Outcome timeline</h3>
+          <Select
+            aria-label="Timeline phase"
+            className="h-7 w-28"
+            value={props.filter.phase}
+            onChange={(event) => props.onFilter({ ...props.filter, phase: event.target.value as TimelineFilter["phase"] })}
+          >
+            <option value="all">All events</option>
+            <option value="started">Started</option>
+            <option value="finished">Finished</option>
+          </Select>
+          <Select
+            aria-label="Timeline action"
+            className="h-7 w-36"
+            value={props.filter.actionType}
+            onChange={(event) => props.onFilter({ ...props.filter, actionType: event.target.value })}
+          >
+            <option value="">Any action</option>
+            {actionTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+          </Select>
+          <Select
+            aria-label="Timeline status"
+            className="h-7 w-32"
+            value={props.filter.status}
+            onChange={(event) => props.onFilter({ ...props.filter, status: event.target.value })}
+          >
+            <option value="">Any status</option>
+            {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+          </Select>
+        </div>
+        <ol className="space-y-0.5">
+          {visible.map((event) => (
+            <li key={event.id} className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="w-16 shrink-0 tabular-nums text-slate-600">{String(event.at).slice(11, 19)}</span>
+              <span className="text-slate-400">{event.kind.replace(/_/g, " ")}</span>
+              <span className="text-slate-300">{event.label}</span>
+            </li>
+          ))}
+          {visible.length === 0 ? <li className="text-[11px] text-slate-600">No events match.</li> : null}
+        </ol>
+      </div>
+    </div>
   );
 }
 
@@ -554,6 +996,10 @@ function CreateAutomationDialog(props: {
   ]);
   const [actions, setActions] = useState<ActionRow[]>([{ type: "send_notification", config: "" }]);
   const [maxRuns, setMaxRuns] = useState("");
+  const [alertChannels, setAlertChannels] = useState<string[]>([]);
+  const [alertAfter, setAlertAfter] = useState("");
+  const [alertCooldown, setAlertCooldown] = useState("");
+  const [alertRecipients, setAlertRecipients] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -608,7 +1054,15 @@ function CreateAutomationDialog(props: {
             }
             return entry;
           }),
-        execution_policy: maxRuns ? { max_runs_per_hour: Number(maxRuns) } : {},
+        execution_policy: {
+          ...(maxRuns ? { max_runs_per_hour: Number(maxRuns) } : {}),
+          ...(alertChannels.length > 0 ? { alert_channels: alertChannels } : {}),
+          ...(alertAfter ? { alert_after_failures: Number(alertAfter) } : {}),
+          ...(alertCooldown.trim() ? { alert_cooldown: alertCooldown.trim() } : {}),
+          ...(alertRecipients.trim()
+            ? { alert_recipients: alertRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+        },
       };
       await api.post("/automations", body);
       await props.onCreated(`Automation "${name.trim()}" created and enabled.`);
@@ -648,6 +1102,35 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Max runs per hour (optional)">
             <Input type="number" min={1} value={maxRuns} onChange={(e) => setMaxRuns(e.target.value)} />
+          </Field>
+          <Field label="Alert channels">
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
+              {["in_app", "email", "webhook"].map((channel) => (
+                <label key={channel} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={alertChannels.includes(channel)}
+                    onChange={() =>
+                      setAlertChannels((current) =>
+                        current.includes(channel)
+                          ? current.filter((item) => item !== channel)
+                          : [...current, channel],
+                      )
+                    }
+                  />
+                  {channel}
+                </label>
+              ))}
+            </div>
+          </Field>
+          <Field label="Alert after failures (optional)">
+            <Input type="number" min={1} value={alertAfter} onChange={(e) => setAlertAfter(e.target.value)} />
+          </Field>
+          <Field label="Alert cooldown (optional, e.g. 30m)">
+            <Input value={alertCooldown} onChange={(e) => setAlertCooldown(e.target.value)} />
+          </Field>
+          <Field label="Alert recipients (comma-separated ids, optional)">
+            <Input value={alertRecipients} onChange={(e) => setAlertRecipients(e.target.value)} />
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">

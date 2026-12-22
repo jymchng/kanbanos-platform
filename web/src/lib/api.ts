@@ -370,6 +370,8 @@ export interface Task {
   triaged_by?: string;
   triage_note?: string;
   duplicate_of_task_id?: string | null;
+  /** An unfinished blocker still points at this task. */
+  blocked?: boolean;
   /** Aggregate review counts, present on the single-task payload. */
   reviews?: ReviewSummary;
   /** Handoff notes, present on the single-task payload. */
@@ -401,8 +403,26 @@ export interface Card {
   fields?: Record<string, unknown>;
   position?: number;
   version: number;
+  state_entered_at?: string | null;
   cancelled_at?: string | null;
   cancel_reason?: string;
+  blocked?: boolean;
+}
+
+/** A directed typed link between two tasks (blocks, depends_on, ...). */
+export interface TaskRelationship {
+  id: string;
+  tenant_id: string;
+  from_task_id: string;
+  to_task_id: string;
+  type_key: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CreateTaskRelationshipInput {
+  to_task_id: string;
+  type_key: string;
 }
 
 export interface BoardDefinition {
@@ -435,10 +455,82 @@ export interface ColumnWithCards {
   over_limit: boolean;
 }
 
+export interface TaskDependency {
+  from_task_id: string;
+  to_task_id: string;
+  type_key: string;
+}
+
 export interface BoardSnapshot {
   definition: BoardDefinition;
   columns: ColumnWithCards[];
+  dependencies?: TaskDependency[];
   total: number;
+}
+
+export interface Cycle {
+  id: string;
+  tenant_id: string;
+  board_id: string;
+  name: string;
+  goal?: string;
+  starts_at: string;
+  ends_at: string;
+  status: string;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface CycleTask {
+  id: string;
+  number: number;
+  title: string;
+  state_key: string;
+  workflow_key: string;
+  workflow_version: number;
+  updated_at: string;
+}
+
+export interface BurndownPoint {
+  date: string;
+  remaining: number;
+  completed: number;
+  ideal: number;
+}
+
+export interface CycleBurndown {
+  cycle_id: string;
+  committed: number;
+  completed: number;
+  points: BurndownPoint[];
+}
+
+export interface VelocityEntry {
+  cycle_id: string;
+  name: string;
+  committed: number;
+  completed: number;
+  velocity: number;
+}
+
+export interface BoardVelocity {
+  board_id: string;
+  average: number;
+  cycles: VelocityEntry[];
+}
+
+export interface CreateCycleInput {
+  name: string;
+  goal?: string;
+  starts_at?: string;
+  ends_at?: string;
+}
+
+export interface RollForwardResult {
+  from_cycle_id: string;
+  to_cycle_id: string;
+  moved: number;
 }
 
 export interface WorkflowState {
@@ -1003,6 +1095,123 @@ export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): P
   });
 }
 
+/** Portable board configuration returned by GET /boards/{id}/export. */
+export interface BoardExportDocument {
+  format: string;
+  exported_at?: string;
+  board: {
+    key: string;
+    name: string;
+    description?: string;
+    icon?: string;
+    color?: string;
+    type_key?: string;
+    workflow_key: string;
+    task_types?: string[];
+    owner_node_id?: string | null;
+    columns: Column[];
+    swimlanes?: { mode?: string; field_key?: string; sort_order?: string };
+    filters?: unknown;
+    wip?: { board_level?: number | null; behavior?: string; notify?: boolean };
+    default_view?: string;
+    allowed_views?: string[];
+    card_fields?: string[];
+  };
+  saved_views?: Array<{
+    name: string;
+    view_type?: string;
+    config?: Record<string, unknown>;
+    sharing?: string;
+    shared_with?: string[];
+  }>;
+}
+
+export type BoardImportConflict = "rename" | "replace" | "skip";
+
+export interface BoardImportInput {
+  workspace_id: string;
+  conflict: BoardImportConflict;
+  dry_run?: boolean;
+  document: BoardExportDocument;
+}
+
+export interface BoardImportAction {
+  item: "board" | "saved_view" | string;
+  name: string;
+  target: string;
+  action: "create" | "replace" | "rename" | "skip" | string;
+  conflict: boolean;
+  reason?: string;
+}
+
+export interface BoardImportResult {
+  dry_run: boolean;
+  board_id?: string;
+  actions: BoardImportAction[];
+  created: number;
+  replaced: number;
+  renamed: number;
+  skipped: number;
+}
+
+export async function exportBoardConfig(boardId: string): Promise<BoardExportDocument> {
+  return request<BoardExportDocument>(`/boards/${boardId}/export`);
+}
+
+/** Dry-run (validate + diff) or apply an exported board configuration. */
+export async function importBoardConfig(input: BoardImportInput): Promise<BoardImportResult> {
+  return request<BoardImportResult>("/boards/import", { method: "POST", body: input });
+}
+
+export async function listCycles(boardId: string): Promise<Cycle[]> {
+  return request<Cycle[]>(`/boards/${boardId}/cycles`);
+}
+
+export async function createCycle(boardId: string, input: CreateCycleInput): Promise<Cycle> {
+  return request<Cycle>(`/boards/${boardId}/cycles`, { method: "POST", body: input });
+}
+
+export async function updateCycle(
+  cycleId: string,
+  input: Partial<CreateCycleInput> & { status?: string },
+): Promise<Cycle> {
+  return request<Cycle>(`/cycles/${cycleId}`, { method: "PUT", body: input });
+}
+
+export async function deleteCycle(cycleId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/cycles/${cycleId}`, { method: "DELETE" });
+}
+
+export async function listCycleTasks(cycleId: string): Promise<CycleTask[]> {
+  return request<CycleTask[]>(`/cycles/${cycleId}/tasks`);
+}
+
+export async function assignTaskToCycle(cycleId: string, taskId: string): Promise<void> {
+  await request<{ assigned: boolean }>(`/cycles/${cycleId}/tasks`, {
+    method: "POST",
+    body: { task_id: taskId },
+  });
+}
+
+export async function unassignTaskFromCycle(cycleId: string, taskId: string): Promise<void> {
+  await request<{ unassigned: boolean }>(`/cycles/${cycleId}/tasks/${taskId}`, { method: "DELETE" });
+}
+
+export async function rollForwardCycle(cycleId: string, targetCycleId?: string): Promise<RollForwardResult> {
+  return request<RollForwardResult>(`/cycles/${cycleId}/roll-forward`, {
+    method: "POST",
+    body: targetCycleId ? { target_cycle_id: targetCycleId } : {},
+  });
+}
+
+export async function getCycleBurndown(cycleId: string): Promise<CycleBurndown> {
+  return request<CycleBurndown>(`/cycles/${cycleId}/burndown`);
+}
+
+export async function getBoardVelocity(boardId: string): Promise<BoardVelocity> {
+  return request<BoardVelocity>(`/boards/${boardId}/velocity`);
+}
+
 export interface ConditionalSnapshot {
   /** The snapshot, or null when the server answered 304 Not Modified. */
   snapshot: BoardSnapshot | null;
@@ -1042,6 +1251,7 @@ export type TaskListParams = {
   unassigned?: boolean;
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
+  blocked?: boolean;
   triage_state?: string[];
   due_before?: string;
   due_after?: string;
@@ -1051,6 +1261,24 @@ export type TaskListParams = {
 
 export async function listTasks(params: TaskListParams = {}, signal?: AbortSignal): Promise<Page<Task>> {
   return list<Task>("/tasks", { query: params, signal });
+}
+
+/** Relationships touching a task, in both directions. */
+export async function listTaskRelationships(taskId: string, signal?: AbortSignal): Promise<TaskRelationship[]> {
+  return request<TaskRelationship[]>(`/tasks/${taskId}/relationships`, { signal });
+}
+
+/** Adds a relationship whose source is the task in the path. */
+export async function createTaskRelationship(
+  taskId: string,
+  input: CreateTaskRelationshipInput,
+  signal?: AbortSignal,
+): Promise<TaskRelationship> {
+  return request<TaskRelationship>(`/tasks/${taskId}/relationships`, { method: "POST", body: input, signal });
+}
+
+export async function deleteTaskRelationship(relationshipId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/task-relationships/${relationshipId}`, { method: "DELETE" });
 }
 
 export interface CreateTaskInput {
@@ -1151,6 +1379,11 @@ export async function cancelTask(taskId: string, reason: string): Promise<Task> 
     method: "POST",
     body: { reason },
   });
+}
+
+/** Archive a card (DELETE /tasks/{id}); it leaves the board but is restorable. */
+export async function archiveTask(taskId: string): Promise<unknown> {
+  return request<unknown>(`/tasks/${taskId}`, { method: "DELETE" });
 }
 
 /** Undo a cancellation (or unarchive a plainly archived card). */
@@ -1929,23 +2162,72 @@ export async function createBoard(input: CreateBoardInput): Promise<BoardDefinit
   return request<BoardDefinition>("/boards", { method: "POST", body: input });
 }
 
-export interface AutomationRun {
-  id: string;
-  tenant_id: string;
-  automation_id: string;
-  trigger_event?: string;
+export interface AutomationActionResult {
+  index?: number;
+  action_type: string;
   status: string;
-  actions_run?: number;
   error?: string;
   started_at?: string;
   finished_at?: string | null;
 }
 
+export interface AutomationRun {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  trigger_event?: string;
+  trigger_type?: string;
+  task_id?: string;
+  status: string;
+  actions_run?: number;
+  error?: string;
+  dry_run?: boolean;
+  action_results?: AutomationActionResult[];
+  origin_run_id?: string;
+  kind?: string;
+  actor_id?: string;
+  started_at?: string;
+  finished_at?: string | null;
+}
+
+export interface AutomationRunParams {
+  limit?: number;
+  offset?: number;
+  status?: string;
+  trigger?: string;
+  task_id?: string;
+  dry_run?: boolean;
+  from?: string;
+  to?: string;
+}
+
 export async function listAutomationRuns(
   automationId: string,
-  params: { limit?: number; offset?: number } = {},
+  params: AutomationRunParams = {},
 ): Promise<Page<AutomationRun>> {
-  return list<AutomationRun>(`/automations/${automationId}/runs`, { query: params });
+  return list<AutomationRun>(`/automations/${automationId}/runs`, { query: { ...params } as Record<string, QueryValue> });
+}
+
+/** Re-executes only the failed actions of a run. */
+export async function retryAutomationRun(automationId: string, runId: string): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}/retry`, { method: "POST" });
+}
+
+/** One run by id, used to load the origin of a retry/replay diff. */
+export async function getAutomationRun(automationId: string, runId: string): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}`);
+}
+
+/** Replays every action; dryRun defaults to true so a real replay is explicit. */
+export async function replayAutomationRun(
+  automationId: string,
+  runId: string,
+  dryRun = true,
+): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}/replay`, {
+    method: "POST",
+    query: dryRun ? {} : { dry_run: "false" },
+  });
 }
 
 export async function revokeMembership(membershipId: string): Promise<void> {

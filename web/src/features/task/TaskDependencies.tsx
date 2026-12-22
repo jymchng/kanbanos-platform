@@ -1,0 +1,251 @@
+import { useMemo, useState } from "react";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  createTaskRelationship,
+  deleteTaskRelationship,
+  getTask,
+  listTaskRelationships,
+  listTasks,
+  Task,
+  TaskRelationship,
+} from "@/lib/api";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
+import { useToast } from "@/components/feedback/Toast";
+
+type AddMode = "blocked_by" | "blocks";
+
+function otherEnd(rel: TaskRelationship, taskId: string): string {
+  return rel.from_task_id === taskId ? rel.to_task_id : rel.from_task_id;
+}
+
+function isBlockedBy(rel: TaskRelationship, taskId: string): boolean {
+  return (
+    (rel.type_key === "blocks" && rel.to_task_id === taskId) ||
+    (rel.type_key === "depends_on" && rel.from_task_id === taskId)
+  );
+}
+
+function isBlocking(rel: TaskRelationship, taskId: string): boolean {
+  return (
+    (rel.type_key === "blocks" && rel.from_task_id === taskId) ||
+    (rel.type_key === "depends_on" && rel.to_task_id === taskId)
+  );
+}
+
+function DependencySection({
+  title,
+  relationships,
+  taskId,
+  titleFor,
+  onRemove,
+  removing,
+}: {
+  title: string;
+  relationships: TaskRelationship[];
+  taskId: string;
+  titleFor: (taskId: string) => string;
+  onRemove: (relationshipId: string) => void;
+  removing: boolean;
+}) {
+  return (
+    <div>
+      <p className="mb-1 text-[10px] uppercase tracking-wide text-slate-500">{title}</p>
+      {relationships.length === 0 ? (
+        <p className="text-xs text-slate-500">None</p>
+      ) : (
+        <ul className="divide-y divide-slate-800 rounded-md border border-slate-800">
+          {relationships.map((rel) => {
+            const other = otherEnd(rel, taskId);
+            return (
+              <li key={rel.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
+                <span className="min-w-0 flex-1 truncate text-slate-300">{titleFor(other)}</span>
+                <Badge variant="slate">{rel.type_key}</Badge>
+                <button
+                  type="button"
+                  aria-label={`Remove dependency ${titleFor(other)}`}
+                  disabled={removing}
+                  onClick={() => onRemove(rel.id)}
+                  className="rounded px-1 text-slate-500 hover:bg-slate-800 hover:text-slate-200 disabled:opacity-40"
+                >
+                  ×
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Dependency editor for a task, backed by the task relationship API. */
+export function TaskDependencies({ task }: { task: Task }) {
+  const queryClient = useQueryClient();
+  const toast = useToast();
+  const [mode, setMode] = useState<AddMode>("blocked_by");
+  const [search, setSearch] = useState("");
+
+  const relsQuery = useQuery({
+    queryKey: ["task-relationships", task.id],
+    queryFn: ({ signal }) => listTaskRelationships(task.id, signal),
+  });
+  const relationships = relsQuery.data ?? [];
+  const dependencyRelationships = useMemo(
+    () => relationships.filter((rel) => isBlockedBy(rel, task.id) || isBlocking(rel, task.id)),
+    [relationships, task.id],
+  );
+  const blockedBy = useMemo(
+    () => dependencyRelationships.filter((rel) => isBlockedBy(rel, task.id)),
+    [dependencyRelationships, task.id],
+  );
+  const blocking = useMemo(
+    () => dependencyRelationships.filter((rel) => isBlocking(rel, task.id)),
+    [dependencyRelationships, task.id],
+  );
+
+  const relatedIds = useMemo(
+    () => Array.from(new Set(dependencyRelationships.map((rel) => otherEnd(rel, task.id)))),
+    [dependencyRelationships, task.id],
+  );
+  const relatedQueries = useQueries({
+    queries: relatedIds.map((taskId) => ({
+      queryKey: ["task", taskId],
+      queryFn: ({ signal }: { signal: AbortSignal }) => getTask(taskId, signal),
+    })),
+  });
+  const titleFor = (taskId: string): string => {
+    const index = relatedIds.indexOf(taskId);
+    const related = index >= 0 ? relatedQueries[index]?.data : undefined;
+    return related ? `#${related.number} ${related.title}` : taskId.slice(0, 8);
+  };
+
+  const candidateQuery = useQuery({
+    queryKey: ["tasks", "dependency-search", task.workspace_id, search],
+    queryFn: ({ signal }) =>
+      listTasks({ workspace_id: task.workspace_id, q: search.trim(), limit: 10 }, signal),
+    enabled: search.trim().length >= 2,
+  });
+  const existingIds = useMemo(
+    () => new Set([task.id, ...dependencyRelationships.map((rel) => otherEnd(rel, task.id))]),
+    [dependencyRelationships, task.id],
+  );
+  const candidates = (candidateQuery.data ?? []).filter((candidate) => !existingIds.has(candidate.id));
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ["task-relationships", task.id] });
+    void queryClient.invalidateQueries({ queryKey: ["task", task.id] });
+    void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    void queryClient.invalidateQueries({ queryKey: ["board-snapshot"] });
+  };
+
+  const add = useMutation({
+    mutationFn: ({ toTaskId, typeKey }: { toTaskId: string; typeKey: string }) =>
+      createTaskRelationship(task.id, { to_task_id: toTaskId, type_key: typeKey }),
+    onSuccess: () => {
+      setSearch("");
+      refresh();
+      toast({ variant: "success", title: "Dependency added" });
+    },
+    onError: (error: Error) => toast({ variant: "error", title: "Could not add the dependency", description: error.message }),
+  });
+  const remove = useMutation({
+    mutationFn: deleteTaskRelationship,
+    onSuccess: refresh,
+    onError: (error: Error) => toast({ variant: "error", title: "Could not remove the dependency", description: error.message }),
+  });
+  const clear = useMutation({
+    mutationFn: async () => {
+      for (const rel of dependencyRelationships) await deleteTaskRelationship(rel.id);
+    },
+    onSuccess: () => {
+      refresh();
+      toast({ variant: "success", title: "Dependencies cleared" });
+    },
+    onError: (error: Error) => toast({ variant: "error", title: "Could not clear the dependencies", description: error.message }),
+  });
+
+  return (
+    <div className="space-y-3 rounded-md border border-slate-800 p-3">
+      <div className="flex items-center gap-2">
+        <p className="text-[10px] font-bold uppercase tracking-label text-slate-500">Dependencies</p>
+        {task.blocked ? <Badge variant="amber">blocked</Badge> : null}
+        <Button
+          size="sm"
+          variant="ghost"
+          className="ml-auto"
+          disabled={dependencyRelationships.length === 0 || clear.isPending}
+          onClick={() => clear.mutate()}
+        >
+          Clear
+        </Button>
+      </div>
+
+      <DependencySection
+        title="Blocked by"
+        relationships={blockedBy}
+        taskId={task.id}
+        titleFor={titleFor}
+        onRemove={(relationshipId) => remove.mutate(relationshipId)}
+        removing={remove.isPending}
+      />
+      <DependencySection
+        title="Blocks"
+        relationships={blocking}
+        taskId={task.id}
+        titleFor={titleFor}
+        onRemove={(relationshipId) => remove.mutate(relationshipId)}
+        removing={remove.isPending}
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          aria-label="Dependency direction"
+          value={mode}
+          onChange={(event) => setMode(event.target.value as AddMode)}
+          className="w-36"
+        >
+          <option value="blocked_by">Blocked by</option>
+          <option value="blocks">Blocks</option>
+        </Select>
+        <Input
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
+          placeholder="Search tasks to link…"
+          aria-label="Search tasks to link"
+          className="min-w-0 flex-1"
+        />
+      </div>
+      {search.trim().length >= 2 ? (
+        <div className="space-y-1">
+          {candidateQuery.isLoading ? <p className="text-xs text-slate-500">Searching…</p> : null}
+          {candidates.length === 0 && !candidateQuery.isLoading ? (
+            <p className="text-xs text-slate-500">No matching tasks.</p>
+          ) : null}
+          {candidates.map((candidate) => (
+            <button
+              key={candidate.id}
+              type="button"
+              disabled={add.isPending}
+              onClick={() =>
+                add.mutate({
+                  toTaskId: candidate.id,
+                  typeKey: mode === "blocked_by" ? "depends_on" : "blocks",
+                })
+              }
+              className="flex w-full items-center gap-2 rounded border border-slate-800 px-2 py-1.5 text-left text-xs text-slate-300 hover:border-slate-600 hover:bg-slate-800/50 disabled:opacity-50"
+            >
+              <span className="text-slate-500">#{candidate.number}</span>
+              <span className="min-w-0 flex-1 truncate">{candidate.title}</span>
+              <span className="text-[10px] uppercase text-indigo-300">
+                {mode === "blocked_by" ? "blocks this" : "blocked by this"}
+              </span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}

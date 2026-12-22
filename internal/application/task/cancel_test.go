@@ -70,6 +70,9 @@ func (r *cancelRepo) ListCursor(context.Context, string, dtask.Filter, paginatio
 func (r *cancelRepo) CountByStates(context.Context, string, string, []string) (int, error) {
 	return 0, nil
 }
+func (r *cancelRepo) StateEnteredAt(context.Context, string, []string) (map[string]time.Time, error) {
+	return map[string]time.Time{}, nil
+}
 func (r *cancelRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
 }
@@ -82,6 +85,9 @@ func (r *cancelRepo) GetRelationship(context.Context, string, string) (*dtask.Ta
 }
 func (r *cancelRepo) LockTaskTree(context.Context, string) error               { return nil }
 func (r *cancelRepo) DeleteRelationship(context.Context, string, string) error { return nil }
+func (r *cancelRepo) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
+	return []dtask.TaskRelationship{}, nil
+}
 func (r *cancelRepo) AddComment(_ context.Context, c *dtask.Comment) error {
 	r.comments = append(r.comments, c)
 	return nil

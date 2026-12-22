@@ -6,6 +6,7 @@ package automation
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -29,11 +30,23 @@ type Repository interface {
 	UpdateDefinition(ctx context.Context, a *dautomation.Definition) error
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
+	ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error)
 
 	CreateRun(ctx context.Context, r *dautomation.Run) error
 	FinishRun(ctx context.Context, r *dautomation.Run) error
+	GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error)
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
-	ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.Run, int64, error)
+	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
+	HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error)
+	// ListStaleTasks returns non-archived tasks whose current workflow state
+	// began at or before cutoff, optionally scoped to a board and state keys.
+	ListStaleTasks(ctx context.Context, tenantID string, cutoff time.Time, boardID string, stateKeys []string) ([]dautomation.StaleTask, error)
+
+	// Failure alerting state (one row per automation, transitioned atomically
+	// so several workers cannot notify twice).
+	RecordAlertFailure(ctx context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error)
+	ClaimAlertNotification(ctx context.Context, automationID string, notBefore, now time.Time) (bool, error)
+	ResolveAlert(ctx context.Context, automationID string, now time.Time) (bool, error)
 }
 
 // ActionExecutor executes one declarative action. Implemented in the
@@ -42,15 +55,29 @@ type ActionExecutor interface {
 	Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error
 }
 
+// AlertDispatcher delivers automation failure/recovery notices. The
+// notification service implements it for in-app, email and webhook channels.
+type AlertDispatcher interface {
+	DispatchAutomationAlert(ctx context.Context, alert dautomation.Alert) error
+}
+
 // Service implements automation use cases.
 type Service struct {
 	repo     Repository
 	enforcer apppolicy.Enforcer
 	executor ActionExecutor
+	alerts   AlertDispatcher
 }
 
 func NewService(repo Repository, enforcer apppolicy.Enforcer, executor ActionExecutor) *Service {
 	return &Service{repo: repo, enforcer: enforcer, executor: executor}
+}
+
+// WithAlerts enables failure/recovery alerting. Without it runs still keep
+// their alert state but no channel is dispatched.
+func (s *Service) WithAlerts(dispatcher AlertDispatcher) *Service {
+	s.alerts = dispatcher
+	return s
 }
 
 // requireConfigure authorizes automation administration. Actions run as the
@@ -99,6 +126,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		}
 	}
 	if err := validateConditions(in.Conditions, 0); err != nil {
+		return nil, err
+	}
+	if err := validateAlertPolicy(in.Policy); err != nil {
 		return nil, err
 	}
 	now := time.Now().UTC()
@@ -190,41 +220,466 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 		if !conditionsMatch(def.Conditions, payload, evt) {
 			continue
 		}
-		run := &dautomation.Run{
-			ID:           appid.NewID(),
-			TenantID:     evt.TenantID,
-			AutomationID: def.ID,
-			TriggerEvent: evt.Type,
-			Status:       "running",
-			StartedAt:    time.Now().UTC(),
-		}
-		if err := s.repo.CreateRun(ctx, run); err != nil {
-			return err
-		}
-		failed := ""
-		for _, action := range def.Actions {
-			if err := s.executor.Execute(ctx, &def, action, evt); err != nil {
-				failed = err.Error()
-				if def.Policy.StopOnActionError {
-					break
-				}
-				continue
-			}
-			run.ActionsRun++
-		}
-		now := time.Now().UTC()
-		if failed != "" {
-			run.Status = "failed"
-			run.Error = failed
-		} else {
-			run.Status = "completed"
-		}
-		run.FinishedAt = &now
-		if err := s.repo.FinishRun(ctx, run); err != nil {
+		if _, err := s.executeActions(ctx, &def, evt, evt.Type, false); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// plannedAction pairs an action with its position in the definition, so a
+// retry can re-run exactly the failed positions and the audit keeps them.
+type plannedAction struct {
+	action dautomation.Action
+	index  int
+}
+
+// executeActions records a run and executes (or, for a dry run, only lists)
+// the definition's actions. Action failures are recorded on the run and do
+// not abort the remaining actions unless the policy says so.
+func (s *Service) executeActions(
+	ctx context.Context,
+	def *dautomation.Definition,
+	evt devent.Event,
+	triggerEvent string,
+	dryRun bool,
+) ([]dautomation.ActionType, error) {
+	plans := make([]plannedAction, len(def.Actions))
+	for i, action := range def.Actions {
+		plans[i] = plannedAction{action: action, index: i}
+	}
+	run, err := s.executePlan(ctx, def, evt, triggerEvent, dryRun, "run", "", plans)
+	if run == nil {
+		return nil, err
+	}
+	executed := make([]dautomation.ActionType, len(run.ActionResults))
+	for i, result := range run.ActionResults {
+		executed[i] = result.ActionType
+	}
+	return executed, err
+}
+
+// executePlan runs a selected set of actions as one audited run. originRunID
+// links a retry/replay to its source and also seeds the idempotency key the
+// executor uses for comments/tags, so re-running never duplicates them.
+func (s *Service) executePlan(
+	ctx context.Context,
+	def *dautomation.Definition,
+	evt devent.Event,
+	triggerEvent string,
+	dryRun bool,
+	kind string,
+	originRunID string,
+	plans []plannedAction,
+) (*dautomation.Run, error) {
+	run := &dautomation.Run{
+		ID:           appid.NewID(),
+		TenantID:     evt.TenantID,
+		AutomationID: def.ID,
+		TriggerEvent: triggerEvent,
+		TriggerType:  string(def.Trigger.Type),
+		Status:       "running",
+		DryRun:       dryRun,
+		Kind:         kind,
+		OriginRunID:  originRunID,
+		ActorID:      evt.ActorID,
+		StartedAt:    time.Now().UTC(),
+	}
+	if evt.AggregateType == "task" {
+		run.TaskID = evt.AggregateID
+	}
+	origin := originRunID
+	if origin == "" {
+		origin = run.ID
+	}
+	if err := s.repo.CreateRun(ctx, run); err != nil {
+		return nil, err
+	}
+	failed := ""
+	for _, plan := range plans {
+		actionEvt := evt
+		actionEvt.Payload = automationPayload(evt.Payload, run.ID, origin, plan.index)
+		result := dautomation.ActionResult{
+			Index: plan.index, ActionType: plan.action.Type, StartedAt: time.Now().UTC(),
+		}
+		if dryRun {
+			result.Status = "skipped"
+			finished := time.Now().UTC()
+			result.FinishedAt = &finished
+			run.ActionResults = append(run.ActionResults, result)
+			continue
+		}
+		err := s.executor.Execute(ctx, def, plan.action, actionEvt)
+		finished := time.Now().UTC()
+		result.FinishedAt = &finished
+		if err != nil {
+			result.Status = "failed"
+			result.Error = err.Error()
+			failed = err.Error()
+			run.ActionResults = append(run.ActionResults, result)
+			if def.Policy.StopOnActionError {
+				break
+			}
+			continue
+		}
+		result.Status = "completed"
+		run.ActionResults = append(run.ActionResults, result)
+		run.ActionsRun++
+	}
+	now := time.Now().UTC()
+	switch {
+	case dryRun:
+		run.Status = "dry_run"
+	case failed != "":
+		run.Status = "failed"
+		run.Error = failed
+	default:
+		run.Status = "completed"
+	}
+	run.FinishedAt = &now
+	if err := s.repo.FinishRun(ctx, run); err != nil {
+		return run, err
+	}
+	s.noteOutcome(ctx, def, run)
+	return run, nil
+}
+
+// noteOutcome maintains the alert state after a real run and dispatches at most
+// one failure notice per cooldown window, plus one recovery notice.
+func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, run *dautomation.Run) {
+	if run.DryRun {
+		return
+	}
+	now := time.Now().UTC()
+	channels := def.Policy.AlertChannels
+	if run.Status == "failed" {
+		state, err := s.repo.RecordAlertFailure(ctx, def.TenantID, def.ID, run.ID, now)
+		if err != nil {
+			return
+		}
+		threshold := def.Policy.AlertAfterFailures
+		if threshold <= 0 {
+			threshold = 1
+		}
+		if len(channels) == 0 || state.ConsecutiveFailures < threshold {
+			return
+		}
+		claimed, err := s.repo.ClaimAlertNotification(ctx, def.ID, now.Add(-alertCooldown(def.Policy)), now)
+		if err != nil || !claimed || s.alerts == nil {
+			return
+		}
+		_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "failed", channels, state.ConsecutiveFailures))
+		return
+	}
+	if run.Status == "completed" {
+		resolved, err := s.repo.ResolveAlert(ctx, def.ID, now)
+		if err != nil || !resolved || len(channels) == 0 || s.alerts == nil {
+			return
+		}
+		_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "resolved", channels, 0))
+	}
+}
+
+func alertCooldown(policy dautomation.ExecutionPolicy) time.Duration {
+	if d, err := time.ParseDuration(policy.AlertCooldown); err == nil && d >= 0 {
+		return d
+	}
+	return 30 * time.Minute
+}
+
+func alertFor(def *dautomation.Definition, run *dautomation.Run, kind string, channels []string, failures int) dautomation.Alert {
+	workspace := ""
+	if def.WorkspaceID != nil {
+		workspace = *def.WorkspaceID
+	}
+	link := fmt.Sprintf("/automations?run=%s", run.ID)
+	if workspace != "" {
+		link = fmt.Sprintf("/workspaces/%s/automations?run=%s", workspace, run.ID)
+	}
+	title := fmt.Sprintf("Automation %s failed", def.Key)
+	body := fmt.Sprintf("Run %s failed after %d consecutive failure(s).", run.ID, failures)
+	if kind == "resolved" {
+		title = fmt.Sprintf("Automation %s recovered", def.Key)
+		body = fmt.Sprintf("Run %s succeeded; the failure alert is resolved.", run.ID)
+	}
+	recipients := def.Policy.AlertRecipients
+	if len(recipients) == 0 && def.CreatedBy != "" {
+		recipients = []string{def.CreatedBy}
+	}
+	return dautomation.Alert{
+		TenantID: def.TenantID, AutomationID: def.ID, AutomationKey: def.Key,
+		RunID: run.ID, TaskID: run.TaskID, Kind: kind, Title: title, Body: body,
+		Link: link, Channels: channels, Recipients: recipients, ConsecutiveFailures: failures,
+	}
+}
+
+func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
+	if policy == nil {
+		return nil
+	}
+	for _, channel := range policy.AlertChannels {
+		switch channel {
+		case "in_app", "email", "webhook":
+		default:
+			return apperrors.Validation("alert channel must be in_app, email or webhook, got %q", channel)
+		}
+	}
+	if policy.AlertAfterFailures < 0 {
+		return apperrors.Validation("alert_after_failures must not be negative")
+	}
+	if policy.AlertCooldown != "" {
+		d, err := time.ParseDuration(policy.AlertCooldown)
+		if err != nil || d < 0 {
+			return apperrors.Validation("alert_cooldown must be a non-negative duration")
+		}
+	}
+	for _, recipient := range policy.AlertRecipients {
+		if !appid.IsValid(recipient) {
+			return apperrors.Validation("alert recipient %q is not a UUID", recipient)
+		}
+	}
+	return nil
+}
+
+// automationPayload adds the run/action identity the executor needs for
+// idempotent side effects. The origin stays stable across retries/replays.
+func automationPayload(payload json.RawMessage, runID, origin string, index int) json.RawMessage {
+	m := map[string]any{}
+	_ = json.Unmarshal(payload, &m)
+	m["_automation_run"] = runID
+	m["_automation_origin"] = origin
+	m["_automation_action"] = index
+	m["_automation_key"] = fmt.Sprintf("%s:%d", origin, index)
+	raw, _ := json.Marshal(m)
+	return raw
+}
+
+func resumeEvent(run *dautomation.Run) devent.Event {
+	actor := run.ActorID
+	if actor == "" {
+		actor = "system"
+	}
+	return devent.Event{
+		ID:            appid.NewID(),
+		TenantID:      run.TenantID,
+		Type:          run.TriggerEvent,
+		AggregateType: "task",
+		AggregateID:   run.TaskID,
+		ActorType:     "system",
+		ActorID:       actor,
+		Payload:       mustJSON(map[string]any{"task_id": run.TaskID}),
+		OccurredAt:    time.Now().UTC(),
+	}
+}
+
+// RetryRun re-executes only the actions that failed in a finished run. The new
+// run is linked to the original and inherits its idempotency keys.
+func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	original, err := s.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if original.AutomationID != automationID {
+		return nil, apperrors.Validation("run %q does not belong to automation %q", runID, automationID)
+	}
+	if original.DryRun {
+		return nil, apperrors.Validation("a dry run has no executed actions to retry")
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	plans := []plannedAction{}
+	for _, result := range original.ActionResults {
+		if result.Status == "failed" && result.Index >= 0 && result.Index < len(def.Actions) {
+			plans = append(plans, plannedAction{action: def.Actions[result.Index], index: result.Index})
+		}
+	}
+	if len(plans) == 0 {
+		return nil, apperrors.Validation("run %q has no failed actions to retry", runID)
+	}
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, false, "retry", original.ID, plans)
+}
+
+// ReplayRun re-executes every action of a finished run. dryRun previews the
+// replay (recording a labelled dry run) before the caller confirms it.
+func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID string, dryRun bool) (*dautomation.Run, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	original, err := s.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if original.AutomationID != automationID {
+		return nil, apperrors.Validation("run %q does not belong to automation %q", runID, automationID)
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	plans := make([]plannedAction, len(def.Actions))
+	for i, action := range def.Actions {
+		plans[i] = plannedAction{action: action, index: i}
+	}
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", original.ID, plans)
+}
+
+// StaleMatch is one card a stale rule would act on (or did act on).
+type StaleMatch struct {
+	TaskID       string                   `json:"task_id"`
+	Title        string                   `json:"title"`
+	StateKey     string                   `json:"state_key"`
+	EnteredAt    time.Time                `json:"entered_at"`
+	StaleFor     string                   `json:"stale_for"`
+	AlreadyFired bool                     `json:"already_fired"`
+	Actions      []dautomation.ActionType `json:"actions"`
+}
+
+// StalePreview is the dry-run result for one rule: no run is recorded and no
+// action is executed.
+type StalePreview struct {
+	AutomationID string       `json:"automation_id"`
+	Matches      []StaleMatch `json:"matches"`
+}
+
+// ScanStale fires every enabled task_stale rule once per card/state entry.
+// The run key includes the state entry time, so a card that re-enters a state
+// starts a new aging period, while repeated scans of the same period skip.
+func (s *Service) ScanStale(ctx context.Context, now time.Time) (int, error) {
+	defs, err := s.repo.ListEnabledByTrigger(ctx, string(dautomation.TriggerTaskStale))
+	if err != nil {
+		return 0, err
+	}
+	fired := 0
+	for i := range defs {
+		matches, err := s.scanStaleDefinition(ctx, &defs[i], now, false)
+		if err != nil {
+			return fired, err
+		}
+		for _, m := range matches {
+			if !m.AlreadyFired {
+				fired++
+			}
+		}
+	}
+	return fired, nil
+}
+
+// DryRunStale reports what a stale rule would do right now without recording
+// runs or executing actions.
+func (s *Service) DryRunStale(ctx context.Context, tenantID, automationID string, now time.Time) (*StalePreview, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	if def.Trigger.Type != dautomation.TriggerTaskStale {
+		return nil, apperrors.Validation("automation %q is not a task_stale rule", def.Key)
+	}
+	matches, err := s.scanStaleDefinition(ctx, def, now, true)
+	if err != nil {
+		return nil, err
+	}
+	return &StalePreview{AutomationID: def.ID, Matches: matches}, nil
+}
+
+func (s *Service) scanStaleDefinition(
+	ctx context.Context,
+	def *dautomation.Definition,
+	now time.Time,
+	dryRun bool,
+) ([]StaleMatch, error) {
+	cfg := dautomation.StaleTriggerConfig{}
+	if len(def.Trigger.Config) > 0 {
+		if err := json.Unmarshal(def.Trigger.Config, &cfg); err != nil {
+			return nil, apperrors.ConfigurationInvalid("task_stale trigger config: %v", err)
+		}
+	}
+	threshold, err := cfg.Duration()
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("task_stale threshold: %v", err)
+	}
+	tasks, err := s.repo.ListStaleTasks(ctx, def.TenantID, now.Add(-threshold), cfg.BoardID, cfg.StateKeys)
+	if err != nil {
+		return nil, err
+	}
+	matches := []StaleMatch{}
+	for _, task := range tasks {
+		payload := stalePayload(task, threshold)
+		evt := devent.Event{
+			ID:            appid.NewID(),
+			TenantID:      task.TenantID,
+			Type:          "task.stale",
+			AggregateType: "task",
+			AggregateID:   task.ID,
+			ActorType:     "system",
+			ActorID:       staleActor(task),
+			Payload:       mustJSON(payload),
+			OccurredAt:    now,
+		}
+		if !conditionsMatch(def.Conditions, payload, evt) {
+			continue
+		}
+		triggerEvent := fmt.Sprintf("task.stale:%s:%d", task.ID, task.EnteredAt.UnixNano())
+		already, err := s.repo.HasRunForTrigger(ctx, def.ID, triggerEvent)
+		if err != nil {
+			return nil, err
+		}
+		if already && !dryRun {
+			continue
+		}
+		actions, err := s.executeActions(ctx, def, evt, triggerEvent, dryRun)
+		if err != nil {
+			// Another worker recorded this stale run first.
+			if apperrors.Is(err, apperrors.CodeConflict) {
+				continue
+			}
+			return nil, err
+		}
+		matches = append(matches, StaleMatch{
+			TaskID: task.ID, Title: task.Title, StateKey: task.StateKey,
+			EnteredAt: task.EnteredAt, StaleFor: threshold.String(),
+			AlreadyFired: already, Actions: actions,
+		})
+	}
+	return matches, nil
+}
+
+// staleActor makes notifications about a stale card address an assignee.
+func staleActor(task dautomation.StaleTask) string {
+	if len(task.AssigneeIDs) > 0 {
+		return task.AssigneeIDs[0]
+	}
+	return "system"
+}
+
+func stalePayload(task dautomation.StaleTask, threshold time.Duration) map[string]any {
+	assignees := make([]any, len(task.AssigneeIDs))
+	for i, id := range task.AssigneeIDs {
+		assignees[i] = id
+	}
+	tags := make([]any, len(task.Tags))
+	for i, tag := range task.Tags {
+		tags[i] = tag
+	}
+	return map[string]any{
+		"task_id":      task.ID,
+		"board_id":     task.BoardID,
+		"state_key":    task.StateKey,
+		"title":        task.Title,
+		"type_key":     task.TypeKey,
+		"priority":     task.Priority,
+		"assignee_ids": assignees,
+		"tags":         tags,
+		"entered_at":   task.EnteredAt,
+		"stale_hours":  threshold.Hours(),
+	}
 }
 
 // triggerMatches maps automation triggers onto domain event types (PRD 22.2).
@@ -435,6 +890,9 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	a.Conditions = in.Conditions
 	a.Actions = in.Actions
 	if in.Policy != nil {
+		if err := validateAlertPolicy(in.Policy); err != nil {
+			return nil, err
+		}
 		a.Policy = *in.Policy
 	}
 	a.UpdatedAt = time.Now().UTC()
@@ -451,10 +909,30 @@ func (s *Service) Delete(ctx context.Context, tenantID, automationID string) err
 	return s.repo.DeleteDefinition(ctx, tenantID, automationID)
 }
 
-func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) (pagination.Page[dautomation.Run], error) {
-	items, total, err := s.repo.ListRuns(ctx, tenantID, automationID, page.Normalize())
+func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) (pagination.Page[dautomation.Run], error) {
+	items, total, err := s.repo.ListRuns(ctx, tenantID, automationID, filter, page.Normalize())
 	if err != nil {
 		return pagination.Page[dautomation.Run]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
+}
+
+// GetRun returns one run, scoped to its tenant and automation.
+func (s *Service) GetRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
+	run, err := s.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.AutomationID != automationID {
+		return nil, apperrors.NotFound("automation run %q not found", runID)
+	}
+	return run, nil
+}
+
+func mustJSON(v any) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return json.RawMessage(`{}`)
+	}
+	return b
 }

@@ -6,6 +6,7 @@ package automation
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
@@ -26,6 +27,7 @@ const (
 	TriggerAgentExecFailed    TriggerType = "agent_execution_failed"
 	TriggerScheduled          TriggerType = "scheduled"
 	TriggerWebhookReceived    TriggerType = "webhook_received"
+	TriggerTaskStale          TriggerType = "task_stale"
 )
 
 func (t TriggerType) Valid() bool {
@@ -34,7 +36,7 @@ func (t TriggerType) Valid() bool {
 		TriggerTaskAssigned, TriggerWorkflowTransition, TriggerDueDateApproaching,
 		TriggerDueDateExceeded, TriggerWIPLimitExceeded, TriggerAgentExecStarted,
 		TriggerAgentExecCompleted, TriggerAgentExecFailed, TriggerScheduled,
-		TriggerWebhookReceived:
+		TriggerWebhookReceived, TriggerTaskStale:
 		return true
 	}
 	return false
@@ -110,6 +112,14 @@ type ExecutionPolicy struct {
 	MaxRunsPerHour    int    `json:"max_runs_per_hour,omitempty"`
 	Debounce          string `json:"debounce,omitempty"`
 	StopOnActionError bool   `json:"stop_on_action_error"`
+
+	// Failure alerts. Channels are in_app, email and/or webhook; an empty
+	// list disables alerting. Consecutive failures must reach the threshold,
+	// then one alert per cooldown window is sent.
+	AlertChannels      []string `json:"alert_channels,omitempty"`
+	AlertAfterFailures int      `json:"alert_after_failures,omitempty"`
+	AlertCooldown      string   `json:"alert_cooldown,omitempty"`
+	AlertRecipients    []string `json:"alert_recipients,omitempty"`
 }
 
 // Definition is an automation rule (PRD 22.1).
@@ -132,13 +142,116 @@ type Definition struct {
 
 // Run is one execution of an automation (auditable, PRD 22.5).
 type Run struct {
-	ID           string     `json:"id"`
-	TenantID     string     `json:"tenant_id"`
-	AutomationID string     `json:"automation_id"`
-	TriggerEvent string     `json:"trigger_event"`
-	Status       string     `json:"status"` // running | completed | failed | skipped
-	ActionsRun   int        `json:"actions_run"`
-	Error        string     `json:"error,omitempty"`
-	StartedAt    time.Time  `json:"started_at"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	ID            string         `json:"id"`
+	TenantID      string         `json:"tenant_id"`
+	AutomationID  string         `json:"automation_id"`
+	TriggerEvent  string         `json:"trigger_event"`
+	TriggerType   string         `json:"trigger_type,omitempty"`
+	TaskID        string         `json:"task_id,omitempty"`
+	Status        string         `json:"status"` // running | completed | failed | skipped | dry_run
+	ActionsRun    int            `json:"actions_run"`
+	Error         string         `json:"error,omitempty"`
+	DryRun        bool           `json:"dry_run"`
+	ActionResults []ActionResult `json:"action_results"`
+	// OriginRunID links a retry/replay to the run it re-executes.
+	OriginRunID string     `json:"origin_run_id,omitempty"`
+	Kind        string     `json:"kind,omitempty"` // run | retry | replay
+	ActorID     string     `json:"actor_id,omitempty"`
+	StartedAt   time.Time  `json:"started_at"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+}
+
+// ActionResult is the audited outcome of one action inside a run.
+type ActionResult struct {
+	// Index is the action's position in the definition, so a retry can select
+	// exactly the failed actions even after a stop-on-error break.
+	Index      int        `json:"index"`
+	ActionType ActionType `json:"action_type"`
+	Status     string     `json:"status"` // completed | failed | skipped
+	Error      string     `json:"error,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// RunFilter narrows a tenant-scoped run history listing.
+type RunFilter struct {
+	Status  string
+	Trigger string
+	TaskID  string
+	DryRun  *bool
+	From    *time.Time
+	To      *time.Time
+}
+
+// AlertState is the durable per-automation alerting state. ConsecutiveFailures
+// drives the threshold, LastNotifiedAt the cooldown, and Status the
+// open -> resolved transition that produces the recovery notice.
+type AlertState struct {
+	AutomationID        string     `json:"automation_id"`
+	TenantID            string     `json:"tenant_id"`
+	Status              string     `json:"status"` // open | resolved
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	LastRunID           string     `json:"last_run_id,omitempty"`
+	OpenedAt            *time.Time `json:"opened_at,omitempty"`
+	LastNotifiedAt      *time.Time `json:"last_notified_at,omitempty"`
+	ResolvedAt          *time.Time `json:"resolved_at,omitempty"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// Alert is one automation failure or recovery notice handed to the channel
+// dispatcher (in-app/email/webhook are decided by Channels).
+type Alert struct {
+	TenantID            string   `json:"tenant_id"`
+	AutomationID        string   `json:"automation_id"`
+	AutomationKey       string   `json:"automation_key"`
+	RunID               string   `json:"run_id"`
+	TaskID              string   `json:"task_id,omitempty"`
+	Kind                string   `json:"kind"` // failed | resolved
+	Title               string   `json:"title"`
+	Body                string   `json:"body"`
+	Link                string   `json:"link"`
+	Channels            []string `json:"channels"`
+	Recipients          []string `json:"recipients"`
+	ConsecutiveFailures int      `json:"consecutive_failures"`
+}
+
+// StaleTriggerConfig configures a task_stale trigger: how long a card must
+// stay in its current state, and optionally which board/states to watch.
+type StaleTriggerConfig struct {
+	Threshold string   `json:"threshold"`
+	BoardID   string   `json:"board_id,omitempty"`
+	StateKeys []string `json:"state_keys,omitempty"`
+}
+
+// Duration parses the threshold, defaulting to 72h when it is omitted.
+func (c StaleTriggerConfig) Duration() (time.Duration, error) {
+	if c.Threshold == "" {
+		return 72 * time.Hour, nil
+	}
+	d, err := time.ParseDuration(c.Threshold)
+	if err != nil {
+		return 0, err
+	}
+	if d <= 0 {
+		return 0, ErrInvalidThreshold
+	}
+	return d, nil
+}
+
+// ErrInvalidThreshold rejects non-positive stale thresholds.
+var ErrInvalidThreshold = errors.New("stale threshold must be positive")
+
+// StaleTask is the task projection the stale scanner evaluates. EnteredAt is
+// the moment the card entered StateKey, so a re-entry is a new aging period.
+type StaleTask struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	BoardID     string    `json:"board_id,omitempty"`
+	StateKey    string    `json:"state_key"`
+	Title       string    `json:"title"`
+	TypeKey     string    `json:"type_key"`
+	Priority    string    `json:"priority,omitempty"`
+	AssigneeIDs []string  `json:"assignee_ids,omitempty"`
+	Tags        []string  `json:"tags,omitempty"`
+	EnteredAt   time.Time `json:"entered_at"`
 }

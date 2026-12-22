@@ -19,10 +19,17 @@ import (
 // ---- fakes ----
 
 type fakeAutoRepo struct {
-	enabled   []dautomation.Definition
-	runs      map[string]*dautomation.Run
-	runOrder  []string
-	runsSince int
+	enabled      []dautomation.Definition
+	staleTasks   []dautomation.StaleTask
+	runs         map[string]*dautomation.Run
+	runOrder     []string
+	runsSince    int
+	lastFilter   dautomation.RunFilter
+	lastPage     pagination.PageRequest
+	alertState   *dautomation.AlertState
+	claimOK      bool
+	claimCalls   int
+	resolveCalls int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -49,6 +56,47 @@ func (f *fakeAutoRepo) DeleteDefinition(context.Context, string, string) error {
 func (f *fakeAutoRepo) ListEnabled(context.Context, string) ([]dautomation.Definition, error) {
 	return f.enabled, nil
 }
+func (f *fakeAutoRepo) ListEnabledByTrigger(_ context.Context, trigger string) ([]dautomation.Definition, error) {
+	out := []dautomation.Definition{}
+	for _, def := range f.enabled {
+		if def.Enabled && string(def.Trigger.Type) == trigger {
+			out = append(out, def)
+		}
+	}
+	return out, nil
+}
+func (f *fakeAutoRepo) HasRunForTrigger(_ context.Context, automationID, triggerEvent string) (bool, error) {
+	for _, runID := range f.runOrder {
+		if run := f.runs[runID]; run != nil && !run.DryRun && run.AutomationID == automationID && run.TriggerEvent == triggerEvent {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeAutoRepo) ListStaleTasks(_ context.Context, tenantID string, cutoff time.Time, boardID string, states []string) ([]dautomation.StaleTask, error) {
+	out := []dautomation.StaleTask{}
+	for _, task := range f.staleTasks {
+		if task.TenantID != tenantID || task.EnteredAt.After(cutoff) {
+			continue
+		}
+		if boardID != "" && task.BoardID != boardID {
+			continue
+		}
+		if len(states) > 0 {
+			found := false
+			for _, state := range states {
+				if task.StateKey == state {
+					found = true
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		out = append(out, task)
+	}
+	return out, nil
+}
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
 	cp := *r
 	if f.runs == nil {
@@ -65,10 +113,51 @@ func (f *fakeAutoRepo) FinishRun(_ context.Context, r *dautomation.Run) error {
 	}
 	return nil
 }
+func (f *fakeAutoRepo) GetRun(_ context.Context, tenantID, runID string) (*dautomation.Run, error) {
+	r, ok := f.runs[runID]
+	if !ok || r.TenantID != tenantID {
+		return nil, apperrors.NotFound("run %q not found", runID)
+	}
+	cp := *r
+	return &cp, nil
+}
+func (f *fakeAutoRepo) RecordAlertFailure(_ context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: tenantID, OpenedAt: &now}
+	}
+	f.alertState.Status = "open"
+	f.alertState.ConsecutiveFailures++
+	f.alertState.LastRunID = runID
+	f.alertState.UpdatedAt = now
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) ClaimAlertNotification(_ context.Context, _ string, _, now time.Time) (bool, error) {
+	f.claimCalls++
+	if !f.claimOK {
+		return false, nil
+	}
+	if f.alertState != nil {
+		f.alertState.LastNotifiedAt = &now
+	}
+	return true, nil
+}
+func (f *fakeAutoRepo) ResolveAlert(_ context.Context, _ string, now time.Time) (bool, error) {
+	f.resolveCalls++
+	if f.alertState == nil || f.alertState.Status != "open" {
+		return false, nil
+	}
+	f.alertState.Status = "resolved"
+	f.alertState.ResolvedAt = &now
+	f.alertState.ConsecutiveFailures = 0
+	return true, nil
+}
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil
 }
-func (f *fakeAutoRepo) ListRuns(context.Context, string, string, pagination.PageRequest) ([]dautomation.Run, int64, error) {
+func (f *fakeAutoRepo) ListRuns(_ context.Context, _ string, _ string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
+	f.lastFilter = filter
+	f.lastPage = page
 	return []dautomation.Run{}, 0, nil
 }
 

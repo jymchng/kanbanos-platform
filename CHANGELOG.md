@@ -7,6 +7,83 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation failure alerts: a rule's execution policy can opt into in-app,
+  email and webhook notices after a configurable number of consecutive
+  failures, with a cooldown that dedupes repeats. Notices link to the failing
+  run and a single recovery notice is sent when the rule succeeds again.
+- Dependency graph filters: filter the graph by workflow state, assignee,
+  priority and edge type, with the filter state kept in the URL. A legend
+  matches the node/edge colors, and unrelated nodes are dimmed or hidden
+  without clearing the current focus or saved presets. Presets now capture
+  the graph filters too, and Vitest covers filter combinations and empty
+  results.
+- Automation run diff and outcome timeline in the automations admin: an
+  origin run is compared side by side with its retry/replay per action
+  (outcome, error, timing), with a timeline of started/finished events that
+  filters by phase, action and status.
+- Dependency graph minimap and presets: the graph has a minimap with a
+  viewport indicator that can be clicked or dragged to navigate, and each
+  board can save focus/expansion presets (selected card, depth and expansion
+  filter) that restore exactly. Covered by Vitest for the minimap math and
+  preset round-trip.
+- Automation run retry and replay: retrying re-executes only the failed
+  actions of a run, while replay previews as a dry run and then re-executes
+  every action on confirmation. Child runs link to the original, are guarded
+  against double clicks, and reuse the original action keys so comments and
+  tags are not duplicated.
+- Board template gallery in the Board Designer: a curated set of exported
+  board configurations with columns, views and filter presets. Previews run
+  the same dry-run import validation as a real import, and one click imports
+  a template through the existing rename/replace/skip conflict flow.
+- Incremental dependency graph exploration: selecting a card can expand its
+  upstream or downstream neighbors on demand, with a depth control, cached
+  expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
+  The node cap is enforced across expansions and covered by Vitest.
+- Automation run history: runs now record their trigger, task, dry-run flag,
+  per-action outcomes and timestamps. `GET /automations/{id}/runs` filters by
+  status, trigger, task, dry-run and date range, and the automations admin page
+  shows a paginated audit table with card links and errors. Dry runs are
+  recorded and labelled separately without executing actions.
+- Board dependency graph: a read-only Dependencies view draws cards as nodes
+  and `blocks`/`depends_on` relationships as directed edges. It supports
+  pan/zoom, highlights cycles and the upstream chain of a selected blocked
+  card, opens a card on click, and caps very large boards with a visible count.
+  The board snapshot now carries the dependency edges alongside its columns.
+- Board configuration transfer: `GET /boards/{id}/export` produces portable
+  JSON with the board definition and your saved views (filter presets), no
+  ids/ownership/timestamps and no credential-looking values.
+  `POST /boards/import` validates the document, supports a dry-run diff and
+  rename/replace/skip conflict handling for the board and each saved view,
+  and never writes during a dry run.
+- Stale-card automation rules: a `task_stale` trigger fires when a card has
+  stayed in its current state past a configurable threshold (optionally scoped
+  to a board and states). Rules reuse the automation engine for tag, comment,
+  notification and `change_status` actions, fire once per card/state entry
+  (enforced in the database across workers), and can be previewed with
+  `POST /automations/{id}/dry-run`.
+- Per-saved-view column preferences on the board: switching views restores
+  that view's column order/visibility (or the board defaults when it has no
+  override), edits are scoped to the active view, and the Columns popover has
+  a Reset to board default action. Existing board-level preferences migrate
+  into the board defaults; the URL and app state stay in sync when views are
+  applied, detached, or changed with back/forward.
+- Card dependencies: tasks can be linked with the existing `blocks` and
+  `depends_on` relationship types. Blocked cards are marked on the board,
+  task list and drawer, the blocked state is filterable, dependency cycles are
+  rejected, and blocked cards cannot move into an active workflow state until
+  the blocker is finished or the dependency is cleared. The drawer has a
+  dependency editor with add, remove and clear actions.
+- Board cards show an aging badge with the time spent in their current
+  workflow state, using configurable warning/stale/critical thresholds stored
+  per board; the tooltip gives the full duration and since timestamp.
+- Board columns and swimlane cells turn amber near a WIP limit and red when it
+  is breached, with configurable warning ratios and the usage in the header.
+- Column preferences on the board: a toolbar popover shows/hides and reorders
+  board columns, persisted per board and identity with a one-click reset.
+  The order and visibility apply to every board view (kanban, list, calendar,
+  workload, swimlanes) and hidden columns no longer contribute cards to
+  filter options. Corrupt or stale stored preferences fall back to the
+  board's defaults.
 - Inline quick edit on board cards: double-click a card (or press Enter) to
   edit its title, priority and due date. Saves are optimistic with rollback on
   failure, Escape cancels, and leaving the editor saves.
@@ -18,6 +95,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   task type, collapse each lane, and keep the workflow columns and drop
   targets inside every lane. The grouping is remembered per board and saved
   view, filters apply inside lanes, and card lists stay virtualized.
+- Board filter presets get a quick toolbar strip: one click applies a saved
+  view, owned presets can be removed inline, and shared presets stay
+  read-only. Preset ids and every filter group still round-trip through the
+  board URL, and the full Views picker keeps the rest of the presets.
 - The web shell shows an offline banner, and non-idempotent mutations pause
   while offline and resume on reconnect. Repeated actions while offline queue
   at most once per mutation hook, so a reconnect cannot replay duplicates.
@@ -280,6 +361,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   as the first and concurrent inserts cannot shift rows between pages. The
   `limit`/`offset` parameters and the `total`/`limit` envelope are unchanged;
   migration `000019_task_list_keyset_idx` backs the ordered scan.
+
+- Cycles (sprints) over a board: create time boxes, assign cards, roll
+  incomplete cards into the next cycle, and read per-cycle burndown and board
+  velocity. REST endpoints under `/boards/{id}/cycles` and `/cycles/{id}`
+  (`tasks`, `roll-forward`, `burndown`, plus `/boards/{id}/velocity`), with
+  migration `000023_cycles` adding the `cycles` table and `tasks.cycle_id`.
+  The board UI gets a cycle strip with picker, charts and card assignment.
 
 ### Removed
 

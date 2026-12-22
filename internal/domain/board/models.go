@@ -103,6 +103,17 @@ type BoardSnapshot struct {
 	Definition BoardDefinition   `json:"definition"`
 	Columns    []ColumnWithCards `json:"columns"`
 	Total      int               `json:"total"`
+	// Dependencies are the blocks/depends_on edges whose endpoints are both
+	// on this board. The graph view consumes them read-only.
+	Dependencies []TaskDependency `json:"dependencies,omitempty"`
+}
+
+// TaskDependency is one directed dependency edge as stored in
+// task_relationships. TypeKey is blocks or depends_on.
+type TaskDependency struct {
+	FromTaskID string `json:"from_task_id"`
+	ToTaskID   string `json:"to_task_id"`
+	TypeKey    string `json:"type_key"`
 }
 
 type ColumnWithCards struct {
@@ -128,7 +139,12 @@ type Card struct {
 	Fields      json.RawMessage `json:"fields,omitempty"` // card fields projection
 	Position    float64         `json:"position"`
 	Version     int             `json:"version"`
+	// StateEnteredAt is when the card entered its current workflow state; the
+	// board uses it for aging badges.
+	StateEnteredAt *time.Time `json:"state_entered_at,omitempty"`
 	// Cancellation metadata lets the board render cancelled cards distinctly.
 	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
 	CancelReason string     `json:"cancel_reason,omitempty"`
+	// Blocked mirrors the task's dependency state for the card badge.
+	Blocked bool `json:"blocked,omitempty"`
 }

@@ -135,8 +135,18 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot
+GET /boards/{id}/export              # portable JSON: board + your saved views
+POST /boards/import                 # {workspace_id, conflict, dry_run, document}
 GET|POST /views                     PUT|DELETE /views/{id}
 ```
+
+**Board transfer (card #74).** `GET /boards/{id}/export` returns
+`{format:"kanbanos.board/v1", exported_at, board, saved_views}` with no ids,
+tenant/owner fields, timestamps or credential-looking config values.
+`POST /boards/import` validates the document (format, workflow, columns,
+views, sharing) and returns a dry-run diff or applies it. `conflict` is
+`rename` (default), `replace` or `skip`; each board/saved-view action is
+reported separately. Dry runs never write.
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
@@ -194,7 +204,7 @@ Workflow definition document shape: see
 
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
-         assignee=&tag=&q=&unassigned=&cancelled=&include_cancelled_archived=&
+         assignee=&tag=&q=&unassigned=&cancelled=&blocked=&include_cancelled_archived=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
@@ -214,6 +224,8 @@ POST /tasks/{id}/reopen         {note}     # note-required reopen, keeps the rec
 POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
+                              # blocks/depends_on edges reject cycles; blocked
+                              # means the other end is still unfinished
 GET|POST /tasks/{id}/attachments       (multipart file upload or base64 JSON)
 GET  /attachments/{id}/content          DELETE /attachments/{id}
 POST /tasks/{id}/review-requests       {reviewer_ids[], note}
@@ -432,6 +444,10 @@ POST     /agent/tickets          POST /agent/tickets/verify
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
+GET      /automations/{id}/runs/{runId}
+POST     /automations/{id}/runs/{runId}/retry    # failed actions only
+POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
+POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
@@ -454,6 +470,29 @@ GET      /analytics?from=&to=
 GET      /roles                  GET /policies/rules
 GET      /search?q=&workspace_id=
 ```
+
+A `task_stale` automation's trigger config is
+`{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
+states optional). The worker scans every minute; a rule fires once per card
+and state entry, and `POST /automations/{id}/dry-run` previews matches without
+recording runs or executing actions. A `change_status` action config is
+`{"transition_key":"..."}`, for example the transition that moves a card to
+triage.
+
+`GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
+`dry_run`, `from`, `to`, `limit` and `offset`; each run carries
+`trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,
+error and timestamps) and the run's started/finished times. `POST
+/automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
+run, and `/replay` re-executes all of them: it is a dry run unless
+`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
+and `kind`, and action side effects reuse the original run's idempotency keys.
+
+An automation's `execution_policy` may set `alert_channels`
+(`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
+`30m`) and `alert_recipients`. Failure notices are deduped by consecutive
+failures plus the cooldown, carry the failing run's link, and a single recovery
+notice is sent when a later run succeeds.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`

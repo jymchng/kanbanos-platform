@@ -2,7 +2,8 @@ package postgres
 
 import (
 	"context"
-
+	"encoding/json"
+	"fmt"
 	"time"
 
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
@@ -126,22 +127,121 @@ func (r *AutomationRepo) ListEnabled(ctx context.Context, tenantID string) ([]da
 	return out, rows.Err()
 }
 
+// ListEnabledByTrigger returns every enabled rule of a trigger type across
+// tenants; the worker's stale scan has no tenant to scope to.
+func (r *AutomationRepo) ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error) {
+	rows, err := r.store.db(ctx).Query(ctx,
+		`SELECT `+autoCols+` FROM automation_definitions
+		 WHERE enabled=TRUE AND trigger->>'type'=$1 ORDER BY created_at`, trigger)
+	if err != nil {
+		return nil, wrapQuery(err, "list enabled automations")
+	}
+	defer rows.Close()
+	out := []dautomation.Definition{}
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
+}
+
+// ListStaleTasks projects cards whose current workflow state began at or
+// before cutoff. boardID and stateKeys are optional narrowings.
+func (r *AutomationRepo) ListStaleTasks(
+	ctx context.Context,
+	tenantID string,
+	cutoff time.Time,
+	boardID string,
+	stateKeys []string,
+) ([]dautomation.StaleTask, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT t.id, t.tenant_id, COALESCE(t.board_id::text, ''), t.state_key, t.title,
+		       t.type_key, t.priority, t.assignee_ids, t.tags, wi.entered_at
+		FROM tasks t
+		JOIN workflow_instances wi ON wi.task_id = t.id AND wi.tenant_id = t.tenant_id
+		WHERE t.tenant_id=$1 AND t.archived_at IS NULL AND t.cancelled_at IS NULL
+		  AND wi.entered_at <= $2
+		  AND ($3 = '' OR t.board_id = $3::uuid)
+		  AND (cardinality($4::text[]) = 0 OR t.state_key = ANY($4::text[]))
+		ORDER BY wi.entered_at`, tenantID, cutoff, boardID, stateKeys)
+	if err != nil {
+		return nil, wrapQuery(err, "list stale tasks")
+	}
+	defer rows.Close()
+	out := []dautomation.StaleTask{}
+	for rows.Next() {
+		var task dautomation.StaleTask
+		var assignees, tags []byte
+		if err := rows.Scan(&task.ID, &task.TenantID, &task.BoardID, &task.StateKey, &task.Title,
+			&task.TypeKey, &task.Priority, &assignees, &tags, &task.EnteredAt); err != nil {
+			return nil, wrapQuery(err, "stale task row")
+		}
+		_ = json.Unmarshal(assignees, &task.AssigneeIDs)
+		_ = json.Unmarshal(tags, &task.Tags)
+		out = append(out, task)
+	}
+	return out, rows.Err()
+}
+
+// HasRunForTrigger reports whether a rule already fired for this exact event
+// key (used to make stale rules once-only per state entry).
+func (r *AutomationRepo) HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error) {
+	var exists bool
+	err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=$1 AND trigger_event=$2 AND dry_run=FALSE)`,
+		automationID, triggerEvent).Scan(&exists)
+	return exists, wrapQuery(err, "check automation run")
+}
+
 func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
-		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.Status, run.ActionsRun, run.Error,
-		run.StartedAt, timePtr(run.FinishedAt))
-	return wrapQuery(err, "create automation run")
+	var taskID any
+	if run.TaskID != "" {
+		taskID = run.TaskID
+	}
+	ct, err := db.Exec(ctx, `
+		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, trigger_type, task_id,
+			status, actions_run, error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		ON CONFLICT DO NOTHING`,
+		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.TriggerType, taskID,
+		run.Status, run.ActionsRun, run.Error, run.DryRun, jsonArray(mustJSON(run.ActionResults)),
+		interfaceOrNilRun(run.OriginRunID), defaultKind(run.Kind), run.ActorID, run.StartedAt, timePtr(run.FinishedAt))
+	if err != nil {
+		return wrapQuery(err, "create automation run")
+	}
+	if ct.RowsAffected() == 0 {
+		// Another worker recorded this stale run first, or a retry/replay of
+		// the same run is already in flight (partial unique indexes).
+		return apperrors.Conflict("automation run already recorded")
+	}
+	return nil
+}
+
+func interfaceOrNilRun(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
+}
+
+func defaultKind(kind string) string {
+	if kind == "" {
+		return "run"
+	}
+	return kind
 }
 
 func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `
-		UPDATE automation_runs SET status=$3, actions_run=$4, error=$5, finished_at=$6
+		UPDATE automation_runs SET status=$3, actions_run=$4, error=$5, action_results=$6, finished_at=$7
 		WHERE tenant_id=$1 AND id=$2`,
-		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error, timePtr(run.FinishedAt))
+		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error,
+		jsonArray(mustJSON(run.ActionResults)), timePtr(run.FinishedAt))
 	if ct.RowsAffected() == 0 {
 		return errNotFound("automation run")
 	}
@@ -155,32 +255,157 @@ func (r *AutomationRepo) CountRunsSince(ctx context.Context, automationID string
 	return n, wrapQuery(err, "count automation runs")
 }
 
-func (r *AutomationRepo) ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
+func (r *AutomationRepo) ListRuns(
+	ctx context.Context,
+	tenantID, automationID string,
+	filter dautomation.RunFilter,
+	page pagination.PageRequest,
+) ([]dautomation.Run, int64, error) {
 	db := r.store.db(ctx)
+	where := `tenant_id=$1 AND automation_id=$2`
+	args := []any{tenantID, automationID}
+	add := func(clause string, value any) {
+		args = append(args, value)
+		where += fmt.Sprintf(clause, len(args))
+	}
+	if filter.Status != "" {
+		add(` AND status=$%d`, filter.Status)
+	}
+	if filter.Trigger != "" {
+		add(` AND (trigger_type=$%[1]d OR trigger_event ILIKE '%%'||$%[1]d||'%%')`, filter.Trigger)
+	}
+	if filter.TaskID != "" {
+		add(` AND task_id=$%d::uuid`, filter.TaskID)
+	}
+	if filter.DryRun != nil {
+		add(` AND dry_run=$%d`, *filter.DryRun)
+	}
+	if filter.From != nil {
+		add(` AND started_at >= $%d`, *filter.From)
+	}
+	if filter.To != nil {
+		add(` AND started_at < $%d`, *filter.To)
+	}
+
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE tenant_id=$1 AND automation_id=$2`, tenantID, automationID).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count automation runs")
 	}
+	pageArgs := append(append([]any{}, args...), page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
-		SELECT id, tenant_id, automation_id, trigger_event, status, actions_run, error, started_at, finished_at
-		FROM automation_runs WHERE tenant_id=$1 AND automation_id=$2
-		ORDER BY started_at DESC LIMIT $3 OFFSET $4`, tenantID, automationID, page.Limit, page.Offset)
+		SELECT `+runCols+`
+		FROM automation_runs WHERE `+where+`
+		ORDER BY started_at DESC, id DESC LIMIT $`+fmt.Sprint(len(pageArgs)-1)+` OFFSET $`+fmt.Sprint(len(pageArgs)), pageArgs...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list automation runs")
 	}
 	defer rows.Close()
-	var out []dautomation.Run
+	out := []dautomation.Run{}
 	for rows.Next() {
-		var run dautomation.Run
-		var finishedAt *time.Time
-		if err := rows.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.Status,
-			&run.ActionsRun, &run.Error, &run.StartedAt, &finishedAt); err != nil {
-			return nil, 0, wrapQuery(err, "automation run row")
+		run, err := scanRun(rows)
+		if err != nil {
+			return nil, 0, err
 		}
-		run.FinishedAt = finishedAt
-		out = append(out, run)
+		out = append(out, *run)
 	}
 	return out, total, rows.Err()
+}
+
+const runCols = `id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
+	error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at`
+
+func scanRun(row pgxRow) (*dautomation.Run, error) {
+	var run dautomation.Run
+	var taskID, originRunID *string
+	var finishedAt *time.Time
+	var actionResults []byte
+	if err := row.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.TriggerType,
+		&taskID, &run.Status, &run.ActionsRun, &run.Error, &run.DryRun, &actionResults,
+		&originRunID, &run.Kind, &run.ActorID, &run.StartedAt, &finishedAt); err != nil {
+		return nil, wrapQuery(err, "automation run row")
+	}
+	if taskID != nil {
+		run.TaskID = *taskID
+	}
+	if originRunID != nil {
+		run.OriginRunID = *originRunID
+	}
+	run.FinishedAt = finishedAt
+	_ = jsonUnmarshal(actionResults, &run.ActionResults)
+	return &run, nil
+}
+
+func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error) {
+	return scanRun(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+runCols+` FROM automation_runs WHERE tenant_id=$1 AND id=$2`, tenantID, runID))
+}
+
+func scanAlertState(row pgxRow) (*dautomation.AlertState, error) {
+	var state dautomation.AlertState
+	var lastRunID *string
+	var openedAt, lastNotifiedAt, resolvedAt *time.Time
+	if err := row.Scan(&state.AutomationID, &state.TenantID, &state.Status, &state.ConsecutiveFailures,
+		&lastRunID, &openedAt, &lastNotifiedAt, &resolvedAt, &state.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "automation alert state")
+	}
+	if lastRunID != nil {
+		state.LastRunID = *lastRunID
+	}
+	state.OpenedAt, state.LastNotifiedAt, state.ResolvedAt = openedAt, lastNotifiedAt, resolvedAt
+	return &state, nil
+}
+
+// RecordAlertFailure atomically increments the consecutive-failure counter and
+// (re)opens the alert. The returned state is the one the caller must threshold.
+func (r *AutomationRepo) RecordAlertFailure(
+	ctx context.Context,
+	tenantID, automationID, runID string,
+	now time.Time,
+) (*dautomation.AlertState, error) {
+	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
+		INSERT INTO automation_alert_state
+			(id, tenant_id, automation_id, status, consecutive_failures, last_run_id, opened_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, 'open', 1, $3, $4, $4)
+		ON CONFLICT (automation_id) DO UPDATE SET
+			status = 'open',
+			consecutive_failures = automation_alert_state.consecutive_failures + 1,
+			last_run_id = EXCLUDED.last_run_id,
+			opened_at = COALESCE(automation_alert_state.opened_at, EXCLUDED.opened_at),
+			resolved_at = NULL,
+			updated_at = EXCLUDED.updated_at
+		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
+		          opened_at, last_notified_at, resolved_at, updated_at`,
+		tenantID, automationID, runID, now))
+}
+
+// ClaimAlertNotification takes the one notification slot in the cooldown
+// window. Several workers can race; only one UPDATE matches.
+func (r *AutomationRepo) ClaimAlertNotification(
+	ctx context.Context,
+	automationID string,
+	notBefore, now time.Time,
+) (bool, error) {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_alert_state SET last_notified_at=$3, updated_at=$3
+		WHERE automation_id=$1 AND status='open'
+		  AND (last_notified_at IS NULL OR last_notified_at <= $2)`, automationID, notBefore, now)
+	if err != nil {
+		return false, wrapQuery(err, "claim automation alert")
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// ResolveAlert closes an open alert exactly once; true means the caller sends
+// the recovery notice.
+func (r *AutomationRepo) ResolveAlert(ctx context.Context, automationID string, now time.Time) (bool, error) {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_alert_state
+		SET status='resolved', resolved_at=$2, updated_at=$2, consecutive_failures=0
+		WHERE automation_id=$1 AND status='open'`, automationID, now)
+	if err != nil {
+		return false, wrapQuery(err, "resolve automation alert")
+	}
+	return ct.RowsAffected() > 0, nil
 }
 
 // NotificationRepo implements application/notification.Repository.

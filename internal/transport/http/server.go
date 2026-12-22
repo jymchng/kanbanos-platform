@@ -14,6 +14,7 @@ import (
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
+	appcycle "github.com/kanbanos/platform/internal/application/cycle"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
@@ -52,6 +53,7 @@ type Server struct {
 	taskTypes     *apptask.TaskTypeService
 	tasks         *apptask.Service
 	boards        *appboard.Service
+	cycles        *appcycle.Service
 	tags          *apptag.Service
 	entities      *appentity.Service
 	agents        *appagent.Service
@@ -79,6 +81,7 @@ type ServerDeps struct {
 	TaskTypes     *apptask.TaskTypeService
 	Tasks         *apptask.Service
 	Boards        *appboard.Service
+	Cycles        *appcycle.Service
 	Tags          *apptag.Service
 	Entities      *appentity.Service
 	Agents        *appagent.Service
@@ -100,7 +103,7 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		config: config, logger: deps.Logger,
 		tenants: deps.Tenants, identities: deps.Identities, configs: deps.Configs,
 		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
-		tasks: deps.Tasks, boards: deps.Boards, tags: deps.Tags, entities: deps.Entities,
+		tasks: deps.Tasks, boards: deps.Boards, cycles: deps.Cycles, tags: deps.Tags, entities: deps.Entities,
 		agents: deps.Agents, agentEvents: deps.AgentEvents, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
 		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
@@ -182,6 +185,19 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /boards/{id}", s.handleUpdateBoard)
 	api.HandleFunc("DELETE /boards/{id}", s.handleArchiveBoard)
 	api.HandleFunc("GET /boards/{id}/snapshot", s.handleBoardSnapshot)
+	api.HandleFunc("GET /boards/{id}/export", s.handleExportBoard)
+	api.HandleFunc("POST /boards/import", s.handleImportBoard)
+	// Cycles (sprints) over a board.
+	api.HandleFunc("GET /boards/{id}/cycles", s.handleListCycles)
+	api.HandleFunc("POST /boards/{id}/cycles", s.handleCreateCycle)
+	api.HandleFunc("GET /boards/{id}/velocity", s.handleBoardVelocity)
+	api.HandleFunc("PUT /cycles/{id}", s.handleUpdateCycle)
+	api.HandleFunc("DELETE /cycles/{id}", s.handleDeleteCycle)
+	api.HandleFunc("GET /cycles/{id}/tasks", s.handleCycleTasks)
+	api.HandleFunc("POST /cycles/{id}/tasks", s.handleAssignCycleTask)
+	api.HandleFunc("DELETE /cycles/{id}/tasks/{taskId}", s.handleUnassignCycleTask)
+	api.HandleFunc("POST /cycles/{id}/roll-forward", s.handleRollForwardCycle)
+	api.HandleFunc("GET /cycles/{id}/burndown", s.handleCycleBurndown)
 	api.HandleFunc("GET /views", s.handleListViews)
 	api.HandleFunc("POST /views", s.handleSaveView)
 	api.HandleFunc("PUT /views/{id}", s.handleUpdateView)
@@ -309,6 +325,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /automations/{id}", s.handleUpdateAutomation)
 	api.HandleFunc("DELETE /automations/{id}", s.handleDeleteAutomation)
 	api.HandleFunc("GET /automations/{id}/runs", s.handleListAutomationRuns)
+	api.HandleFunc("GET /automations/{id}/runs/{runId}", s.handleGetAutomationRun)
+	api.HandleFunc("POST /automations/{id}/runs/{runId}/retry", s.handleRetryAutomationRun)
+	api.HandleFunc("POST /automations/{id}/runs/{runId}/replay", s.handleReplayAutomationRun)
+	api.HandleFunc("POST /automations/{id}/dry-run", s.handleDryRunAutomation)
 
 	// Notifications.
 	api.HandleFunc("GET /notifications", s.handleListNotifications)

@@ -11,11 +11,12 @@ import {
   useState,
 } from "react";
 import { Card } from "@/lib/api";
-import { Badge, priorityVariant } from "@/components/ui/Badge";
+import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
 import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 import type { QuickEditPatch } from "./useQuickEditCard";
+import { agingInfo, AgingThresholds, DEFAULT_AGING_THRESHOLDS } from "./aging";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
@@ -51,8 +52,19 @@ function isOverdue(iso?: string | null): boolean {
   return !Number.isNaN(date) && date < Date.now();
 }
 
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+function agingVariant(bucket: "fresh" | "warn" | "stale" | "critical"): BadgeVariant {
+  switch (bucket) {
+    case "warn":
+      return "amber";
+    case "stale":
+    case "critical":
+      return "red";
+    default:
+      return "slate";
+  }
+}
+
+function initialsOf(name: string): string {  const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   return (
     parts
@@ -67,7 +79,9 @@ export interface BoardCardProps {
   /** Stable id → display name map; kept as a map so card props stay referentially stable. */
   nameById: ReadonlyMap<string, string>;
   dragging: boolean;
-  onOpen: (cardId: string) => void;
+  selected?: boolean;
+  /** The event is passed so the board can treat shift/ctrl/meta clicks as selection. */
+  onOpen: (cardId: string, event?: ReactMouseEvent<HTMLDivElement>) => void;
   onDragStart: (event: DragEvent<HTMLDivElement>, cardId: string) => void;
   onDragEnd: () => void;
   onKeyboardMove: (card: Card, direction: KeyboardMoveDirection) => void;
@@ -75,12 +89,14 @@ export interface BoardCardProps {
   onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
   /** Warm the task drawer's data when the card is hovered or focused. */
   onIntentPrefetch?: () => void;
+  agingThresholds?: AgingThresholds;
 }
 
 function BoardCardComponent({
   card,
   nameById,
   dragging,
+  selected = false,
   onOpen,
   onDragStart,
   onDragEnd,
@@ -88,6 +104,7 @@ function BoardCardComponent({
   onCancel,
   onQuickEdit,
   onIntentPrefetch,
+  agingThresholds = DEFAULT_AGING_THRESHOLDS,
 }: BoardCardProps) {
   const intent = usePrefetchOnIntent(onIntentPrefetch ?? noop, { enabled: Boolean(onIntentPrefetch) });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -103,6 +120,10 @@ function BoardCardComponent({
   const assigneeNames = useMemo(
     () => (card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id),
     [card.assignee_ids, nameById],
+  );
+  const aging = useMemo(
+    () => agingInfo(card.state_entered_at, Date.now(), card.state_key, agingThresholds),
+    [card.state_entered_at, card.state_key, agingThresholds],
   );
 
   useEffect(
@@ -187,8 +208,17 @@ function BoardCardComponent({
     cancelEdit();
   };
 
-  const handleClick = () => {
+  const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (editing) return;
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      // Selection is immediate; it must not wait for the double-click timer.
+      if (clickTimer.current !== null) {
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
+      onOpen(card.id, event);
+      return;
+    }
     if (clickTimer.current !== null) window.clearTimeout(clickTimer.current);
     // A double click starts the inline editor; delaying the open lets the
     // second click cancel this timer instead of opening the drawer first.
@@ -251,15 +281,24 @@ function BoardCardComponent({
       onDragEnd={onDragEnd}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
+      aria-pressed={selected}
       className={cn(
         "cursor-grab rounded border p-3 shadow-sm transition-colors hover:border-slate-600 active:cursor-grabbing",
         isCancelled ? "border-red-900/70 bg-red-950/20" : "border-slate-800 bg-slate-900",
         "focus:outline-none focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/60",
+        selected && "border-indigo-500 bg-indigo-950/40 ring-1 ring-indigo-500/60",
         dragging && "opacity-40",
       )}
     >
       <div className="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
+          {aging ? (
+            <Badge variant={agingVariant(aging.bucket)} title={aging.tooltip} aria-label={aging.tooltip}>
+              {aging.label}
+            </Badge>
+          ) : null}
+        </div>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
           {card.priority ? (
@@ -276,6 +315,11 @@ function BoardCardComponent({
           {isCancelled ? (
             <Badge variant="red" title={card.cancel_reason}>
               cancelled
+            </Badge>
+          ) : null}
+          {card.blocked ? (
+            <Badge variant="amber" title="An unfinished dependency still blocks this card">
+              blocked
             </Badge>
           ) : null}
           <div className="relative">

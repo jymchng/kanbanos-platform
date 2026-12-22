@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
@@ -9,7 +10,9 @@ import (
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
@@ -453,18 +456,115 @@ func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
+// handleDryRunAutomation previews a stale rule against the current board
+// without recording runs or executing actions.
+func (s *Server) handleDryRunAutomation(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	preview, err := s.automations.DryRunStale(r.Context(), tenantID, pathValue(r, "id"), time.Now().UTC())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, preview)
+}
+
 func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	page, err := s.automations.ListRuns(r.Context(), tenantID, pathValue(r, "id"), pageFromRequest(r))
+	filter, err := automationRunFilterFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.automations.ListRuns(r.Context(), tenantID, pathValue(r, "id"), filter, pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writePage(w, page)
+}
+
+// handleGetAutomationRun returns one run (used by the diff view to load the
+// origin run of a retry/replay).
+func (s *Server) handleGetAutomationRun(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	run, err := s.automations.GetRun(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "runId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+// handleRetryAutomationRun re-executes only the failed actions of a run.
+func (s *Server) handleRetryAutomationRun(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	run, err := s.automations.RetryRun(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "runId"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+// handleReplayAutomationRun re-executes every action. It defaults to a dry run;
+// ?dry_run=false is the explicit confirmation that performs the actions.
+func (s *Server) handleReplayAutomationRun(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	dryRun := r.URL.Query().Get("dry_run") != "false"
+	run, err := s.automations.ReplayRun(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "runId"), dryRun)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, run)
+}
+
+// automationRunFilterFrom parses the run-history filters: status, trigger,
+// task_id, dry_run and the started_at from/to bounds.
+func automationRunFilterFrom(r *http.Request) (dautomation.RunFilter, error) {
+	q := r.URL.Query()
+	filter := dautomation.RunFilter{
+		Status:  q.Get("status"),
+		Trigger: q.Get("trigger"),
+		TaskID:  q.Get("task_id"),
+	}
+	if v := q.Get("dry_run"); v != "" {
+		dry := v == "true" || v == "1"
+		filter.DryRun = &dry
+	}
+	if filter.TaskID != "" && !id.IsValid(filter.TaskID) {
+		return filter, apperrors.Validation("task_id must be a UUID")
+	}
+	for name, target := range map[string]**time.Time{"from": &filter.From, "to": &filter.To} {
+		if v := q.Get(name); v != "" {
+			t, err := time.Parse(time.RFC3339, v)
+			if err != nil {
+				return filter, apperrors.Validation("%s must be RFC3339", name)
+			}
+			*target = &t
+		}
+	}
+	return filter, nil
 }
 
 // Notifications.

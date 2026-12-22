@@ -1,8 +1,9 @@
-import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
+  archiveTask,
   BoardSnapshot,
   Card as CardData,
   cancelTask,
@@ -14,6 +15,9 @@ import {
   isAbortError,
   listTaskTypes,
   listViews,
+  restoreTask,
+  transitionTask,
+  updateTask,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -28,11 +32,20 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
+import { BulkActionBar } from "./BulkActionBar";
+import { BulkUndoToast } from "./BulkUndoToast";
+import { InlineUndoToast } from "./InlineUndoToast";
+import { BulkAction, BulkOutcome, BulkUndoStep, runBulkAction, runBulkUndo } from "./bulkActions";
+import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
+import { useBulkUndo } from "./useBulkUndo";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
+import { DependencyGraphView } from "./DependencyGraphView";
+import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
+import { CyclePanel } from "./CyclePanel";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
@@ -54,8 +67,14 @@ import {
 } from "./boardFilters";
 import { BoardViewOption, useBoardSavedViews, viewsKey } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
+import { FilterPresets } from "./FilterPresets";
+import { ColumnPreferencesMenu } from "./ColumnPreferencesMenu";
+import { useColumnPreferences } from "./useColumnPreferences";
+import { visibleItems } from "./columnPreferences";
 import { SwimlaneBoard } from "./SwimlaneBoard";
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
+import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
+import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
 import { CalendarView } from "@/features/calendar/CalendarView";
 
@@ -119,6 +138,11 @@ export default function BoardPage() {
   const { toast, pushToast: showToast, dismissToast } = useToastQueue();
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  // Multi-select lives here, keyed by card id, so virtualized rows can mount
+  // and unmount without losing what is selected.
+  const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
+  const [bulkOutcomes, setBulkOutcomes] = useState<BulkOutcome[]>([]);
+  const selectionAnchor = useRef<string | null>(null);
 
   // Swimlane grouping is remembered per board and saved view. The ref skips
   // writing the old grouping into the newly selected view's slot.
@@ -134,6 +158,27 @@ export default function BoardPage() {
   const changeSwimlane = (group: SwimlaneGroup) => {
     setSwimlaneBy(group);
     writeSwimlane(boardId, swimlaneViewKey, group);
+  };
+
+  // Alert thresholds are browser preferences per board, like the default view.
+  const [agingThresholds, setAgingThresholds] = useState<AgingThresholds>(() => readAgingThresholds(boardId));
+  const [wipThresholds, setWipThresholds] = useState<WipThresholds>(() => readWipThresholds(boardId));
+  const alertScope = useRef(boardId);
+  useEffect(() => {
+    if (alertScope.current === boardId) return;
+    alertScope.current = boardId;
+    setAgingThresholds(readAgingThresholds(boardId));
+    setWipThresholds(readWipThresholds(boardId));
+  }, [boardId]);
+  const changeAgingWarn = (hours: number) => {
+    const next = agingPreset(hours);
+    setAgingThresholds(next);
+    writeAgingThresholds(boardId, next);
+  };
+  const changeWipWarn = (ratio: number) => {
+    const next = { ...wipThresholds, warnRatio: ratio };
+    setWipThresholds(next);
+    writeWipThresholds(boardId, next);
   };
 
   // The command palette lives in AppShell; it asks this page to toggle the
@@ -175,6 +220,18 @@ export default function BoardPage() {
   });
   const savedViews = useBoardSavedViews(boardId);
 
+  // Column visibility/order is a per-board, per-user preference. It applies
+  // to every board view (kanban, list, calendar, workload, swimlanes) and to
+  // the card set the filters are built from, so a hidden column cannot leak
+  // its values into filter options.
+  const snapshotColumns = useMemo(() => snapshotQuery.data?.columns ?? [], [snapshotQuery.data]);
+  const columnKeys = useMemo(() => snapshotColumns.map((column) => column.column.key), [snapshotColumns]);
+  const columnPreferences = useColumnPreferences(boardId, identityId, activeViewId, columnKeys);
+  const visibleSnapshotColumns = useMemo(
+    () => visibleItems(snapshotColumns, (column) => column.column.key, columnPreferences.preferences),
+    [snapshotColumns, columnPreferences.preferences],
+  );
+
   const views = allowedViewModes(snapshotQuery.data?.definition);
   // `view` is the saved-view id in the board page; the presentation is separate.
   const activeView = resolveViewMode(searchParams.get("presentation"), snapshotQuery.data?.definition);
@@ -212,6 +269,12 @@ export default function BoardPage() {
   // saved-view and filter params, so keep it when those rewrites happen.
   const withPresentationParams = (base: URLSearchParams): URLSearchParams => {
     for (const key of ["presentation", "span", "date"] as const) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
+    // The dependency graph owns its filter keys; a board-filter rewrite must
+    // not drop them.
+    for (const key of GRAPH_FILTER_PARAM_KEYS) {
       const value = searchParams.get(key);
       if (value) base.set(key, value);
     }
@@ -349,13 +412,13 @@ export default function BoardPage() {
     onMoved: announce,
     onFailed: (message) => showToast("error", message),
   });
-  const quickEditMutation = useQuickEditCard({
+  const quickEdit = useQuickEditCard({
     boardId,
     onSaved: announce,
     onFailed: (message) => showToast("error", message),
   });
   const handleQuickEdit = useEvent((card: CardData, patch: QuickEditPatch) =>
-    quickEditMutation.mutate({ card, patch }),
+    quickEdit.edit.mutate({ card, patch }),
   );
   const typeOptions = useMemo(() => {
     const allowed = snapshotQuery.data?.definition.task_types;
@@ -369,8 +432,8 @@ export default function BoardPage() {
   }, [snapshotQuery.data, taskTypesQuery.data, filters.typeKeys]);
 
   const allCards = useMemo(
-    () => snapshotQuery.data?.columns.flatMap((column) => column.cards) ?? [],
-    [snapshotQuery.data],
+    () => visibleSnapshotColumns.flatMap((column) => column.cards),
+    [visibleSnapshotColumns],
   );
 
   // Only the identities this board actually mentions are fetched. The full
@@ -422,16 +485,14 @@ export default function BoardPage() {
   }, [allCards, filters.tags]);
 
   const filteredColumns = useMemo(() => {
-    const snapshot = snapshotQuery.data;
-    if (!snapshot) return [];
     const nameOf = (id: string) => nameById.get(id) ?? id;
-    return snapshot.columns.map((column) => {
+    return visibleSnapshotColumns.map((column) => {
       const cards = column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf }));
       // Reuse the snapshot object when nothing was filtered out so memoized
       // columns and cards keep their identity across unrelated updates.
       return cards.length === column.cards.length ? column : { ...column, cards };
     });
-  }, [snapshotQuery.data, filters, nameById]);
+  }, [visibleSnapshotColumns, filters, nameById]);
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
   const totalCount = snapshotQuery.data?.total ?? 0;
@@ -441,8 +502,28 @@ export default function BoardPage() {
   );
   const filtersActive = countActiveFilters(filters) > 0;
 
+  // Filters can hide selected cards; drop those so the bulk bar only ever
+  // acts on what the user can see.
+  useEffect(() => {
+    const visible = new Set(allFilteredCards.map((card) => card.id));
+    setSelectedCardIds((current) => {
+      const next = new Set([...current].filter((id) => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [allFilteredCards]);
+
+  const bulkStateOptions = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const column of snapshotQuery.data?.columns ?? []) {
+      for (const state of column.column.state_keys) {
+        if (!options.has(state)) options.set(state, column.column.label);
+      }
+    }
+    return Array.from(options, ([key, label]) => ({ key, label }));
+  }, [snapshotQuery.data]);
+
   const columnLabelByState = (state: string) =>
-    snapshotQuery.data?.columns.find((column) => column.column.state_keys.includes(state))?.column.label;
+    visibleSnapshotColumns.find((column) => column.column.state_keys.includes(state))?.column.label;
 
   const loadTransitions = (taskId: string) =>
     queryClient.fetchQuery({
@@ -572,7 +653,95 @@ export default function BoardPage() {
     void requestMoveToColumn(card, column);
   });
 
-  const handleOpenCard = useCallback((cardId: string) => setDrawerTaskId(cardId), []);
+  const handleCardOpen = useEvent((cardId: string, event?: ReactMouseEvent<HTMLDivElement>) => {
+    if (!event || (!event.shiftKey && !event.ctrlKey && !event.metaKey)) {
+      setDrawerTaskId(cardId);
+      return;
+    }
+    event.preventDefault();
+    if (event.shiftKey) {
+      const ordered = allFilteredCards.map((card) => card.id);
+      setSelectedCardIds((current) => selectRange(ordered, current, selectionAnchor.current, cardId));
+      return;
+    }
+    selectionAnchor.current = cardId;
+    setSelectedCardIds((current) => toggleSelection(current, cardId));
+  });
+
+  const handleToggleColumn = useEvent((column: ColumnWithCards) => {
+    setSelectedCardIds((current) => toggleAllSelection(current, column.cards.map((card) => card.id)));
+  });
+
+  const clearSelection = useCallback(() => {
+    setSelectedCardIds(new Set());
+    setBulkOutcomes([]);
+    selectionAnchor.current = null;
+  }, []);
+
+  const undoMutation = useMutation({
+    mutationFn: (steps: BulkUndoStep[]) =>
+      runBulkUndo(steps, {
+        transitions: (taskId) => loadTransitions(taskId),
+        transition: (taskId, key) => transitionTask(taskId, key),
+        update: (taskId, input, version) => updateTask(taskId, input, version),
+        restore: (taskId) => restoreTask(taskId),
+      }),
+    onSuccess: (outcomes) => {
+      setUndoOutcomes(outcomes);
+      const failed = outcomes.filter((outcome) => !outcome.ok).length;
+      const succeeded = outcomes.length - failed;
+      showToast(
+        failed === 0 ? "success" : "error",
+        `Undo: ${succeeded} restored${failed ? ` · ${failed} failed` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error) => {
+      showToast("error", error instanceof ApiError ? error.message : "Undo failed");
+    },
+  });
+  const {
+    offer: undoOffer,
+    outcomes: undoOutcomes,
+    setOutcomes: setUndoOutcomes,
+    offerUndo,
+    undo: requestUndo,
+    dismiss: dismissUndo,
+  } = useBulkUndo((steps) => undoMutation.mutate(steps));
+
+  const bulkMutation = useMutation({
+    mutationFn: (action: BulkAction) => {
+      const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));
+      return runBulkAction(cards, action, {
+        transitions: (taskId) => loadTransitions(taskId),
+        transition: (taskId, key) => transitionTask(taskId, key),
+        update: (taskId, input, version) => updateTask(taskId, input, version),
+        archive: (taskId) => archiveTask(taskId),
+        cancel: (taskId, reason) => cancelTask(taskId, reason),
+      });
+    },
+    onSuccess: (outcomes) => {
+      setBulkOutcomes(outcomes);
+      const failed = outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.cardId);
+      setSelectedCardIds(new Set(failed));
+      const succeeded = outcomes.length - failed.length;
+      showToast(
+        failed.length === 0 ? "success" : "error",
+        `${succeeded} of ${outcomes.length} cards updated${failed.length ? ` · ${failed.length} failed` : ""}`,
+      );
+      // Only the cards that actually succeeded get an undo step.
+      const undoCards = outcomes.flatMap((outcome) => (outcome.undo ? [outcome.undo] : []));
+      setUndoOutcomes([]);
+      offerUndo(undoCards);
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error) => {
+      showToast("error", error instanceof ApiError ? error.message : "Bulk action failed");
+    },
+  });
+
   const handleCloseDrawer = useCallback(() => setDrawerTaskId(null), []);
   const handleCancelCard = useCallback((card: CardData) => setCancelCard(card), []);
   const cardKey = useCallback((card: CardData) => card.id, []);
@@ -583,7 +752,8 @@ export default function BoardPage() {
         card={card}
         nameById={nameById}
         dragging={draggingCardId === card.id}
-        onOpen={handleOpenCard}
+        selected={selectedCardIds.has(card.id)}
+        onOpen={handleCardOpen}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onKeyboardMove={handleKeyboardMove}
@@ -595,9 +765,10 @@ export default function BoardPage() {
             queryFn: ({ signal }) => getTask(card.id, signal),
           });
         }}
+        agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, queryClient],
+    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds, queryClient],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -730,24 +901,45 @@ export default function BoardPage() {
         panelOpen={filterPanelOpen}
         onTogglePanel={() => setFilterPanelOpen((open) => !open)}
         viewsMenu={
-          <SavedViewsMenu
-            controller={savedViews}
-            onIntentPrefetch={() => {
-              void queryClient.prefetchQuery({
-                queryKey: viewsKey(boardId),
-                queryFn: ({ signal }) => listViews(boardId, signal),
-              });
-            }}
-            filters={filters}
+          <>
+            {snapshotColumns.length > 0 ? (
+              <ColumnPreferencesMenu
+                columns={snapshotColumns.map((column) => ({
+                  key: column.column.key,
+                  label: column.column.label,
+                }))}
+                controller={columnPreferences}
+                activeViewName={savedViews.views.find((view) => view.id === activeViewId)?.name ?? null}
+              />
+            ) : null}
+            <SavedViewsMenu
+              controller={savedViews}
+              onIntentPrefetch={() => {
+                void queryClient.prefetchQuery({
+                  queryKey: viewsKey(boardId),
+                  queryFn: ({ signal }) => listViews(boardId, signal),
+                });
+              }}
+              filters={filters}
+              activeViewId={activeViewId}
+              defaultViewId={defaultViewId}
+              onApply={handleApplyView}
+              onSetDefault={handleSetDefault}
+              onSave={handleSaveView}
+              onRename={handleRenameView}
+              onDelete={handleDeleteView}
+              onSetSharing={handleSetSharing}
+              onCopyLink={handleCopyLink}
+            />
+          </>
+        }
+        presetsBar={
+          <FilterPresets
+            views={savedViews.views}
+
             activeViewId={activeViewId}
-            defaultViewId={defaultViewId}
             onApply={handleApplyView}
-            onSetDefault={handleSetDefault}
-            onSave={handleSaveView}
-            onRename={handleRenameView}
-            onDelete={handleDeleteView}
-            onSetSharing={handleSetSharing}
-            onCopyLink={handleCopyLink}
+            onRemove={(view) => void handleDeleteView(view.id)}
           />
         }
         views={views}
@@ -755,6 +947,34 @@ export default function BoardPage() {
         onChangeView={changeView}
         swimlaneBy={swimlaneBy}
         onChangeSwimlane={changeSwimlane}
+        agingWarnHours={agingThresholds.warnHours}
+        onAgingWarnHoursChange={changeAgingWarn}
+        wipWarnRatio={wipThresholds.warnRatio}
+        onWipWarnRatioChange={changeWipWarn}
+      />
+
+      {activeView === "kanban" ? (
+        <BulkActionBar
+          selectedCount={selectedCardIds.size}
+          stateOptions={bulkStateOptions}
+          assigneeOptions={assigneeOptions}
+          pending={bulkMutation.isPending}
+          outcomes={bulkOutcomes}
+          onMove={(toState) => bulkMutation.mutate({ type: "move", toState })}
+          onAssign={(assigneeIds) => bulkMutation.mutate({ type: "assign", assigneeIds })}
+          onTag={(tag) => bulkMutation.mutate({ type: "tag", tag })}
+          onArchive={() => bulkMutation.mutate({ type: "archive" })}
+          onCancel={(reason) => bulkMutation.mutate({ type: "cancel", reason })}
+          onClear={clearSelection}
+        />
+      ) : null}
+
+      <CyclePanel
+        boardId={boardId}
+        cards={allCards}
+        onChanged={() => {
+          void snapshotQuery.refetch();
+        }}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -770,9 +990,33 @@ export default function BoardPage() {
             description={snapshotQuery.error instanceof ApiError ? snapshotQuery.error.message : "Failed to load board"}
           />
         </div>
+      ) : snapshotColumns.length > 0 && visibleSnapshotColumns.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <EmptyState
+            title="All columns are hidden"
+            description="Show a column from the Columns menu to see its cards again."
+            action={
+              <Button variant="secondary" onClick={columnPreferences.reset}>
+                Reset columns
+              </Button>
+            }
+          />
+        </div>
       ) : filteredColumns.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState title="This board has no columns" description="Configure its columns in the Board Designer." />
+        </div>
+      ) : visibleCount === 0 && totalCount > 0 && !filtersActive && columnPreferences.preferences.hidden.length > 0 ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <EmptyState
+            title="No cards in the visible columns"
+            description="The remaining cards are in hidden columns."
+            action={
+              <Button variant="secondary" onClick={columnPreferences.reset}>
+                Reset columns
+              </Button>
+            }
+          />
         </div>
       ) : visibleCount === 0 && totalCount > 0 ? (
         <div className="flex flex-1 items-center justify-center p-6">
@@ -802,6 +1046,16 @@ export default function BoardPage() {
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
           onClearFilters={() => changeFilters(emptyFilters())}
         />
+      ) : activeView === "graph" ? (
+        <DependencyGraphView
+          cards={allFilteredCards}
+          dependencies={snapshotQuery.data?.dependencies}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          filtersActive={filtersActive}
+          onClearFilters={() => changeFilters(emptyFilters())}
+          boardId={boardId}
+          assigneeName={(id) => nameById.get(id) ?? id}
+        />
       ) : activeView === "calendar" ? (
         <CalendarView
           cards={allFilteredCards}
@@ -826,6 +1080,7 @@ export default function BoardPage() {
           onDragOver={handleDragOverColumn}
           onDragLeave={handleDragLeaveColumn}
           onDrop={handleDrop}
+          wipThresholds={wipThresholds}
         />
       ) : (
         <div className="min-h-0 flex-1">
@@ -835,10 +1090,16 @@ export default function BoardPage() {
                 <BoardColumn
                   key={column.column.key}
                   column={column}
+                  selection={{
+                    selected: column.cards.filter((card) => selectedCardIds.has(card.id)).length,
+                    total: column.cards.length,
+                    onToggleAll: () => handleToggleColumn(column),
+                  }}
                   dragOver={dragOverColumn === column.column.key}
                   onDragOver={handleDragOverColumn}
                   onDragLeave={handleDragLeaveColumn}
                   onDrop={handleDrop}
+                  wipThresholds={wipThresholds}
                 >
                   <VirtualizedCardList
                     items={column.cards}
@@ -887,6 +1148,20 @@ export default function BoardPage() {
         defaultBoardId={boardId}
       />
 
+      <BulkUndoToast
+        offer={undoOffer}
+        pending={undoMutation.isPending}
+        outcomes={undoOutcomes}
+        onUndo={requestUndo}
+        onDismiss={dismissUndo}
+      />
+      <InlineUndoToast
+        offer={quickEdit.undoOffer}
+        pending={quickEdit.undoPending}
+        outcome={quickEdit.undoOutcome}
+        onUndo={quickEdit.undo}
+        onDismiss={quickEdit.dismissUndo}
+      />
       {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>
   );
