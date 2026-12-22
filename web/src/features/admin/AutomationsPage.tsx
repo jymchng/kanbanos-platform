@@ -15,6 +15,7 @@
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
+import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
@@ -1863,6 +1864,11 @@ function CreateAutomationDialog(props: {
               <RoutingVersionsPanel
                 value={alertRouting}
                 onChange={changeRouting}
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
+              <RoutingPinsPanel
+                value={alertRouting}
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
                 rulesetKey={key.trim() || "new-automation"}
               />
