@@ -80,6 +80,15 @@ function ViewIcon({ mode }: { mode: BoardViewMode }) {
       </svg>
     );
   }
+  if (mode === "workload") {
+    return (
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+        <circle cx="7" cy="6.5" r="2.2" />
+        <path d="M3.5 15c0-2.2 1.6-3.6 3.5-3.6s3.5 1.4 3.5 3.6" strokeLinecap="round" />
+        <path d="M12.5 8h4M12.5 11h4M12.5 14h2.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
       <rect x="3" y="4" width="4" height="12" rx="1" />
