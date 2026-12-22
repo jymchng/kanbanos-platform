@@ -19,10 +19,11 @@ import (
 // ---- fakes ----
 
 type fakeAutoRepo struct {
-	enabled   []dautomation.Definition
-	runs      map[string]*dautomation.Run
-	runOrder  []string
-	runsSince int
+	enabled    []dautomation.Definition
+	staleTasks []dautomation.StaleTask
+	runs       map[string]*dautomation.Run
+	runOrder   []string
+	runsSince  int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -48,6 +49,47 @@ func (f *fakeAutoRepo) DeleteDefinition(context.Context, string, string) error {
 }
 func (f *fakeAutoRepo) ListEnabled(context.Context, string) ([]dautomation.Definition, error) {
 	return f.enabled, nil
+}
+func (f *fakeAutoRepo) ListEnabledByTrigger(_ context.Context, trigger string) ([]dautomation.Definition, error) {
+	out := []dautomation.Definition{}
+	for _, def := range f.enabled {
+		if def.Enabled && string(def.Trigger.Type) == trigger {
+			out = append(out, def)
+		}
+	}
+	return out, nil
+}
+func (f *fakeAutoRepo) HasRunForTrigger(_ context.Context, automationID, triggerEvent string) (bool, error) {
+	for _, runID := range f.runOrder {
+		if run := f.runs[runID]; run != nil && run.AutomationID == automationID && run.TriggerEvent == triggerEvent {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+func (f *fakeAutoRepo) ListStaleTasks(_ context.Context, tenantID string, cutoff time.Time, boardID string, states []string) ([]dautomation.StaleTask, error) {
+	out := []dautomation.StaleTask{}
+	for _, task := range f.staleTasks {
+		if task.TenantID != tenantID || task.EnteredAt.After(cutoff) {
+			continue
+		}
+		if boardID != "" && task.BoardID != boardID {
+			continue
+		}
+		if len(states) > 0 {
+			found := false
+			for _, state := range states {
+				if task.StateKey == state {
+					found = true
+				}
+			}
+			if !found {
+				continue
+			}
+		}
+		out = append(out, task)
+	}
+	return out, nil
 }
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
 	cp := *r
