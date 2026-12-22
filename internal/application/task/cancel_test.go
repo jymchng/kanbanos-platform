@@ -85,6 +85,9 @@ func (r *cancelRepo) GetRelationship(context.Context, string, string) (*dtask.Ta
 }
 func (r *cancelRepo) LockTaskTree(context.Context, string) error               { return nil }
 func (r *cancelRepo) DeleteRelationship(context.Context, string, string) error { return nil }
+func (r *cancelRepo) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
+	return []dtask.TaskRelationship{}, nil
+}
 func (r *cancelRepo) AddComment(_ context.Context, c *dtask.Comment) error {
 	r.comments = append(r.comments, c)
 	return nil

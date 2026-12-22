@@ -42,6 +42,7 @@ type Repository interface {
 type TaskSource interface {
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
+	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
 }
 
 // WorkflowSource resolves published workflows.
@@ -406,6 +407,15 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		snapshot.Columns = append(snapshot.Columns, cwc)
 	}
 	snapshot.Total = len(tasks)
+	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, rel := range rels {
+		snapshot.Dependencies = append(snapshot.Dependencies, dboard.TaskDependency{
+			FromTaskID: rel.FromTaskID, ToTaskID: rel.ToTaskID, TypeKey: rel.TypeKey,
+		})
+	}
 	return snapshot, nil
 }
 

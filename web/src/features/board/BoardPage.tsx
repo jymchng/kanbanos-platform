@@ -38,6 +38,7 @@ import { useBulkUndo } from "./useBulkUndo";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
+import { DependencyGraphView } from "./DependencyGraphView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -1020,6 +1021,14 @@ export default function BoardPage() {
           assigneeName={(id) => nameById.get(id) ?? id}
           filtersActive={filtersActive}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          onClearFilters={() => changeFilters(emptyFilters())}
+        />
+      ) : activeView === "graph" ? (
+        <DependencyGraphView
+          cards={allFilteredCards}
+          dependencies={snapshotQuery.data?.dependencies}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
         />
       ) : activeView === "calendar" ? (
