@@ -154,6 +154,25 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   AGENTS.md now describe the merged 1.x platform; every internal Markdown
   link is checked.
 
+### Security
+
+- Identity, credential, membership, tenant and workspace administration is now
+  authorized (KOS-IMP-30). Before, any authenticated identity, including a
+  `viewer`, could grant itself `tenant_admin`. Identity, credential and
+  membership writes, and reading another identity's credentials or
+  memberships, need `manage_permissions`; tenant and workspace writes need
+  `configure`. Nobody can grant a role that carries permissions they do not
+  hold, and unknown role keys are rejected. Self-service on your own profile
+  and credentials stays.
+- `GET /tenants` and `GET|PUT /tenants/{id}` are limited to the caller's own
+  tenant (others are `404`); `POST /tenants` is refused through REST.
+- Policy engine: a failure to load rules or roles now denies instead of
+  skipping deny rules, and a role held on a workspace, node or board no longer
+  authorizes tenant-level actions. `POST /agents` now also needs
+  `manage_permissions`.
+- Session tokens are bound to the password credential that was verified at
+  login.
+
 ### Fixed
 
 - `POST /boards` (and board update/archive) now authorize through the policy

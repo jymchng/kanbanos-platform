@@ -11,8 +11,11 @@ import (
 	"strings"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	didentity "github.com/kanbanos/platform/internal/domain/identity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/hash"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -44,12 +47,46 @@ type Repository interface {
 	ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, page pagination.PageRequest) ([]didentity.Membership, int64, error)
 }
 
-// Service implements identity use cases.
-type Service struct {
-	repo Repository
+// Enforcer is the authorization boundary (implemented by the policy service).
+type Enforcer interface {
+	apppolicy.Enforcer
+	// AuthorizeRoleGrant rejects unknown role keys and roles that carry
+	// permissions the caller does not hold tenant-wide.
+	AuthorizeRoleGrant(ctx context.Context, tenantID string, roleKeys []string) error
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+// Resource types named in authorization decisions and policy rules.
+const (
+	resourceIdentity   = "identity"
+	resourceCredential = "credential"
+	resourceMembership = "membership"
+)
+
+// Service implements identity use cases. Identities, credentials and
+// memberships are tenant administration: writes, and reads of another
+// identity's credentials or memberships, need manage_permissions through a
+// tenant-scoped membership. Callers keep self-service over their own record.
+type Service struct {
+	repo     Repository
+	enforcer Enforcer
+}
+
+func NewService(repo Repository, enforcer Enforcer) *Service {
+	return &Service{repo: repo, enforcer: enforcer}
+}
+
+func (s *Service) requireAdmin(ctx context.Context, tenantID, resourceType string) error {
+	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionManagePerms, resourceType, tenantID)
+}
+
+// requireSelfOrAdmin lets an identity act on its own record; anyone else
+// needs manage_permissions.
+func (s *Service) requireSelfOrAdmin(ctx context.Context, tenantID, ownerID, resourceType string) error {
+	if idn, ok := appctx.IdentityFrom(ctx); ok && idn.TenantID == tenantID && idn.ID == ownerID {
+		return nil
+	}
+	return s.requireAdmin(ctx, tenantID, resourceType)
+}
 
 // RegisterUserInput is the validated input for human registration.
 type RegisterUserInput struct {
@@ -63,6 +100,9 @@ type RegisterUserInput struct {
 
 // RegisterUser creates a human identity plus a password credential.
 func (s *Service) RegisterUser(ctx context.Context, tenantID string, in RegisterUserInput) (*didentity.Identity, error) {
+	if err := s.requireAdmin(ctx, tenantID, resourceIdentity); err != nil {
+		return nil, err
+	}
 	if err := validate.RequiredString("display_name", in.DisplayName, 120); err != nil {
 		return nil, err
 	}
@@ -101,6 +141,9 @@ func (s *Service) RegisterUser(ctx context.Context, tenantID string, in Register
 // CreateAgentIdentity creates an agent identity record (the profile and
 // token are handled by the agent engine, PRD 18).
 func (s *Service) CreateAgentIdentity(ctx context.Context, tenantID string, in RegisterUserInput) (*didentity.Identity, error) {
+	if err := s.requireAdmin(ctx, tenantID, resourceIdentity); err != nil {
+		return nil, err
+	}
 	if err := validate.RequiredString("display_name", in.DisplayName, 120); err != nil {
 		return nil, err
 	}
@@ -127,18 +170,21 @@ func (s *Service) CreateAgentIdentity(ctx context.Context, tenantID string, in R
 	return idn, nil
 }
 
-// Login verifies credentials and returns the identity (PRD 29.1).
-func (s *Service) Login(ctx context.Context, tenantID, username, password string) (*didentity.Identity, error) {
+// Login verifies credentials and returns the identity together with the ID of
+// the password credential that matched, which the session token is bound to
+// (PRD 29.1). It reads through the repository because the request is not
+// authenticated yet, or may carry an unrelated identity's token.
+func (s *Service) Login(ctx context.Context, tenantID, username, password string) (*didentity.Identity, string, error) {
 	idn, err := s.repo.GetIdentityByUsername(ctx, tenantID, username)
 	if err != nil {
-		return nil, apperrors.Unauthorized("invalid username or password")
+		return nil, "", apperrors.Unauthorized("invalid username or password")
 	}
 	if idn.Status != didentity.StatusActive {
-		return nil, apperrors.Unauthorized("identity is not active")
+		return nil, "", apperrors.Unauthorized("identity is not active")
 	}
 	creds, _, err := s.repo.ListCredentials(ctx, tenantID, idn.ID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	for _, c := range creds {
 		if c.Type != didentity.CredentialPassword || c.Status != didentity.StatusActive {
@@ -146,10 +192,10 @@ func (s *Service) Login(ctx context.Context, tenantID, username, password string
 		}
 		if hash.VerifySecret(password, c.SecretHash) {
 			_ = s.repo.TouchCredential(ctx, c.ID, clock.Now())
-			return idn, nil
+			return idn, c.ID, nil
 		}
 	}
-	return nil, apperrors.Unauthorized("invalid username or password")
+	return nil, "", apperrors.Unauthorized("invalid username or password")
 }
 
 // CreateCredentialResult returns the plaintext secret exactly once.
@@ -162,6 +208,9 @@ type CreateCredentialResult struct {
 // by RegisterUser. The plaintext secret is returned once and only its hash
 // is persisted (PRD 29.2).
 func (s *Service) CreateCredential(ctx context.Context, tenantID, identityID string, credType didentity.CredentialType, name string, ttl *time.Duration) (*CreateCredentialResult, error) {
+	if err := s.requireAdmin(ctx, tenantID, resourceCredential); err != nil {
+		return nil, err
+	}
 	if _, err := s.repo.GetIdentity(ctx, tenantID, identityID); err != nil {
 		return nil, err
 	}
@@ -226,11 +275,25 @@ func (s *Service) CheckCredentialActive(ctx context.Context, credentialID string
 	return nil
 }
 
+// RevokeCredential revokes a credential; an identity may revoke its own.
 func (s *Service) RevokeCredential(ctx context.Context, tenantID, credentialID string) error {
+	cred, err := s.repo.GetCredential(ctx, credentialID)
+	if err != nil {
+		return err
+	}
+	if cred.TenantID != tenantID {
+		return apperrors.NotFound("credential not found")
+	}
+	if err := s.requireSelfOrAdmin(ctx, tenantID, cred.IdentityID, resourceCredential); err != nil {
+		return err
+	}
 	return s.repo.RevokeCredential(ctx, tenantID, credentialID, clock.Now())
 }
 
 func (s *Service) ListCredentials(ctx context.Context, tenantID, identityID string, page pagination.PageRequest) (pagination.Page[didentity.Credential], error) {
+	if err := s.requireSelfOrAdmin(ctx, tenantID, identityID, resourceCredential); err != nil {
+		return pagination.Page[didentity.Credential]{}, err
+	}
 	items, total, err := s.repo.ListCredentials(ctx, tenantID, identityID)
 	if err != nil {
 		return pagination.Page[didentity.Credential]{}, err
@@ -249,7 +312,12 @@ type GrantMembershipInput struct {
 }
 
 // GrantMembership binds an identity to a resource scope with roles (PRD 16.2).
+// Whatever the scope, a caller can only grant roles whose permissions it
+// holds itself tenant-wide.
 func (s *Service) GrantMembership(ctx context.Context, tenantID string, in GrantMembershipInput) (*didentity.Membership, error) {
+	if err := s.requireAdmin(ctx, tenantID, resourceMembership); err != nil {
+		return nil, err
+	}
 	if _, err := s.repo.GetIdentity(ctx, tenantID, in.IdentityID); err != nil {
 		return nil, err
 	}
@@ -268,6 +336,9 @@ func (s *Service) GrantMembership(ctx context.Context, tenantID string, in Grant
 	if in.ResourceType != didentity.ResourceTenant && in.ResourceID == nil {
 		return nil, apperrors.Validation("resource_id is required for %s membership", in.ResourceType)
 	}
+	if err := s.enforcer.AuthorizeRoleGrant(ctx, tenantID, in.RoleKeys); err != nil {
+		return nil, err
+	}
 	m := &didentity.Membership{
 		ID:           id.NewID(),
 		TenantID:     tenantID,
@@ -285,14 +356,30 @@ func (s *Service) GrantMembership(ctx context.Context, tenantID string, in Grant
 }
 
 func (s *Service) RevokeMembership(ctx context.Context, tenantID, membershipID string) error {
+	if err := s.requireAdmin(ctx, tenantID, resourceMembership); err != nil {
+		return err
+	}
 	return s.repo.DeleteMembership(ctx, tenantID, membershipID)
 }
 
+// ListMemberships returns one identity's memberships.
 func (s *Service) ListMemberships(ctx context.Context, tenantID, identityID string) ([]didentity.Membership, error) {
+	if err := s.requireSelfOrAdmin(ctx, tenantID, identityID, resourceMembership); err != nil {
+		return nil, err
+	}
 	return s.repo.ListMembershipsForIdentity(ctx, tenantID, identityID)
 }
 
+// ListTenantMemberships returns the tenant's memberships, optionally of one
+// identity. Without that filter it always needs manage_permissions.
 func (s *Service) ListTenantMemberships(ctx context.Context, tenantID string, identityID *string, page pagination.PageRequest) (pagination.Page[didentity.Membership], error) {
+	owner := ""
+	if identityID != nil {
+		owner = *identityID
+	}
+	if err := s.requireSelfOrAdmin(ctx, tenantID, owner, resourceMembership); err != nil {
+		return pagination.Page[didentity.Membership]{}, err
+	}
 	items, total, err := s.repo.ListMembershipsForTenant(ctx, tenantID, identityID, page.Normalize())
 	if err != nil {
 		return pagination.Page[didentity.Membership]{}, err
@@ -302,6 +389,8 @@ func (s *Service) ListTenantMemberships(ctx context.Context, tenantID string, id
 
 // Identities.
 
+// GetIdentity and ListIdentities stay readable by every tenant identity:
+// assignee pickers and mentions depend on the directory.
 func (s *Service) GetIdentity(ctx context.Context, tenantID, identityID string) (*didentity.Identity, error) {
 	return s.repo.GetIdentity(ctx, tenantID, identityID)
 }
@@ -327,7 +416,13 @@ func (s *Service) ResolveUsernames(ctx context.Context, tenantID string, usernam
 	return ids, nil
 }
 
+// UpdateIdentity edits display name, email, description and metadata. An
+// identity may edit its own record; username and password are not editable
+// here and are ignored.
 func (s *Service) UpdateIdentity(ctx context.Context, tenantID, identityID string, in RegisterUserInput) (*didentity.Identity, error) {
+	if err := s.requireSelfOrAdmin(ctx, tenantID, identityID, resourceIdentity); err != nil {
+		return nil, err
+	}
 	idn, err := s.repo.GetIdentity(ctx, tenantID, identityID)
 	if err != nil {
 		return nil, err
