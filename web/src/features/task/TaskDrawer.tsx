@@ -28,6 +28,7 @@ import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
 import { recordRecentTask } from "@/lib/recentTasks";
 import { TaskThread } from "./TaskThread";
+import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { VersionConflictDialog } from "./VersionConflictDialog";
@@ -360,6 +361,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               </Badge>
             ) : null}
             {task.priority ? <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge> : null}
+            {task.blocked ? <Badge variant="amber">blocked</Badge> : null}
             <span className="text-[10px] text-slate-500">v{task.version}</span>
             <span className="ml-auto text-[10px] text-slate-500">updated {formatRelative(task.updated_at)}</span>
           </div>
@@ -530,6 +532,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               ) : null}
 
               <AttachmentPanel taskId={task.id} uploads={screenshotUploads} />
+
+              <TaskDependencies task={task} />
 
               <div>
                 <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">

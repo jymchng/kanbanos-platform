@@ -400,6 +400,10 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 		include := v == "true" || v == "1"
 		f.Cancelled = &include
 	}
+	if v := q.Get("blocked"); v != "" {
+		blocked := v == "true" || v == "1"
+		f.Blocked = &blocked
+	}
 	if q.Get("include_cancelled_archived") == "true" {
 		f.IncludeCancelledArchived = true
 	}
