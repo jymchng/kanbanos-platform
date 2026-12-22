@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Template diff deep links and highlighting: search matches are highlighted in
+  JSON paths, each change can copy a shareable `#template-diff=<path>` link,
+  and opening one expands the relevant unchanged section, scrolls to the row
+  and focuses it.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,

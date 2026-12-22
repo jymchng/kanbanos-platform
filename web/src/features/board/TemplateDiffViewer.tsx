@@ -2,7 +2,7 @@
 // interpretation. Rows are keyed by exact JSON path, unchanged runs collapse,
 // and the change navigator keeps the active diff row in view via VirtualList.
 
-import { useDeferredValue, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { BoardExportDocument } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -178,6 +178,53 @@ function valueCell(row: DiffRow, side: "left" | "right"): string {
   return "∅";
 }
 
+export const DIFF_FRAGMENT_PREFIX = "#template-diff=";
+
+/** Shareable fragment for one JSON path. */
+export function encodeDiffFragment(path: string): string {
+  return `${DIFF_FRAGMENT_PREFIX}${encodeURIComponent(path)}`;
+}
+
+/** Reads a JSON path back from a location hash, or null when absent/invalid. */
+export function parseDiffFragment(hash: string): string | null {
+  if (!hash.startsWith(DIFF_FRAGMENT_PREFIX)) return null;
+  const encoded = hash.slice(DIFF_FRAGMENT_PREFIX.length);
+  if (!encoded) return null;
+  try {
+    return decodeURIComponent(encoded);
+  } catch {
+    return null;
+  }
+}
+
+/** Adds the fragment to an existing URL without dropping its query. */
+export function diffFragmentURL(path: string, href: string): string {
+  const url = new URL(href);
+  url.hash = encodeDiffFragment(path);
+  return url.toString();
+}
+
+/** Renders case-insensitive matches of query inside text as <mark>. */
+export function HighlightedText({ text, query }: { text: string; query: string }) {
+  const needle = query.trim();
+  if (!needle) return <>{text}</>;
+  const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const parts = text.split(new RegExp(`(${escaped})`, "ig"));
+  return (
+    <>
+      {parts.map((part, index) =>
+        part.toLowerCase() === needle.toLowerCase() ? (
+          <mark key={index} className="rounded-sm bg-amber-400/30 px-0.5 text-amber-100">
+            {part}
+          </mark>
+        ) : (
+          <span key={index}>{part}</span>
+        ),
+      )}
+    </>
+  );
+}
+
 async function copyText(text: string): Promise<boolean> {
   try {
     if (navigator.clipboard?.writeText) {
@@ -211,8 +258,10 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
   const [search, setSearch] = useState("");
   const deferredSearch = useDeferredValue(search);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
-  const [activeChange, setActiveChange] = useState(-1);
-  const [copied, setCopied] = useState<string | null>(null);
+  const [activePath, setActivePath] = useState<string | null>(null);
+  const [copied, setCopied] = useState<{ kind: "path" | "link"; path: string } | null>(null);
+  const pendingFocus = useRef<string | null>(null);
+  const handledHash = useRef("");
 
   const diff = useMemo(() => diffTemplateDocument(document), [document]);
   const current = useMemo(() => upgradeTemplateDocument(document), [document]);
@@ -222,7 +271,10 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
     return needle ? rows.filter((row) => row.path.toLowerCase().includes(needle)) : rows;
   }, [rows, deferredSearch]);
   const changes = useMemo(() => visibleRows.filter((row) => row.state !== "unchanged"), [visibleRows]);
-  const activePath = activeChange >= 0 ? changes[Math.min(activeChange, changes.length - 1)]?.path : undefined;
+  const activeChangeIndex = useMemo(
+    () => (activePath ? changes.findIndex((row) => row.path === activePath) : -1),
+    [changes, activePath],
+  );
   const items = useMemo(() => groupDiffRows(visibleRows, expanded), [visibleRows, expanded]);
   const activeIndex = useMemo(() => {
     if (!activePath) return undefined;
@@ -231,11 +283,43 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
     );
   }, [items, activePath]);
 
+  // A URL fragment selects a path, opens its unchanged group, and asks the
+  // focus effect below to move to the row once VirtualList has mounted it.
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (!hash || handledHash.current === hash) return;
+    const path = parseDiffFragment(hash);
+    if (!path) return;
+    handledHash.current = hash;
+    pendingFocus.current = path;
+    setActivePath(path);
+    const group = items.find((item) => item.kind === "group" && item.rows.some((row) => row.path === path));
+    if (group && group.kind === "group" && group.collapsed) {
+      setExpanded((currentExpanded) => new Set(currentExpanded).add(group.key));
+    }
+  }, [items]);
+
+  useEffect(() => {
+    const path = pendingFocus.current;
+    if (!path || activeIndex === undefined || activeIndex < 0) return;
+    const row = Array.from(globalThis.document.querySelectorAll<HTMLElement>("[data-path]")).find(
+      (element) => element.dataset.path === path,
+    );
+    if (!row) return;
+    row.focus({ preventScroll: true });
+    pendingFocus.current = null;
+  }, [activeIndex, items]);
+
   const move = (delta: number) => {
     if (changes.length === 0) return;
-    const next = activeChange < 0 ? (delta > 0 ? 0 : changes.length - 1) : (activeChange + delta + changes.length) % changes.length;
-    setActiveChange(next);
+    const next =
+      activeChangeIndex < 0
+        ? delta > 0
+          ? 0
+          : changes.length - 1
+        : (activeChangeIndex + delta + changes.length) % changes.length;
     const path = changes[next].path;
+    setActivePath(path);
     const group = items.find((item) => item.kind === "group" && item.rows.some((row) => row.path === path));
     if (group && group.kind === "group" && group.collapsed) {
       setExpanded((currentExpanded) => new Set(currentExpanded).add(group.key));
@@ -243,7 +327,11 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
   };
 
   const onCopy = async (path: string) => {
-    if (await copyText(path)) setCopied(path);
+    if (await copyText(path)) setCopied({ kind: "path", path });
+  };
+
+  const onCopyLink = async (path: string) => {
+    if (await copyText(diffFragmentURL(path, window.location.href))) setCopied({ kind: "link", path });
   };
 
   const renderItem = (item: DiffDisplayItem) => {
@@ -274,8 +362,9 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
     return (
       <div
         data-path={row.path}
+        tabIndex={-1}
         className={cn(
-          "grid grid-cols-[minmax(150px,1.1fr)_1fr_1fr] gap-2 border-b border-slate-800/60 px-2 py-1 text-[11px]",
+          "grid grid-cols-[minmax(150px,1.1fr)_1fr_1fr] gap-2 border-b border-slate-800/60 px-2 py-1 text-[11px] outline-none",
           STATE_CLASS[row.state],
           active && "ring-1 ring-inset ring-indigo-500",
         )}
@@ -290,11 +379,27 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
           >
             ⧉
           </button>
+          {row.state !== "unchanged" ? (
+            <button
+              type="button"
+              aria-label={`Copy link to change ${row.path || "(root)"}`}
+              title="Copy link to this change"
+              onClick={() => void onCopyLink(row.path)}
+              className="shrink-0 rounded px-0.5 text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+            >
+              🔗
+            </button>
+          ) : null}
           <code className="truncate text-slate-300" title={row.path || "(root)"}>
-            {row.path || "(root)"}
+            <HighlightedText text={row.path || "(root)"} query={search} />
           </code>
           <Badge variant={STATE_BADGE[row.state]}>{row.state}</Badge>
-          {copied === row.path ? <span className="text-emerald-400">copied</span> : null}
+          {copied?.kind === "path" && copied.path === row.path ? (
+            <span className="text-emerald-400">copied</span>
+          ) : null}
+          {copied?.kind === "link" && copied.path === row.path ? (
+            <span className="text-emerald-400">link copied</span>
+          ) : null}
         </div>
         <code className="truncate" title={valueCell(row, "left")}>
           {valueCell(row, "left")}
@@ -313,7 +418,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
           value={search}
           onChange={(event) => {
             setSearch(event.target.value);
-            setActiveChange(-1);
+            setActivePath(null);
           }}
           placeholder="Search JSON paths…"
           aria-label="Search JSON paths"
@@ -335,7 +440,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
             Next change
           </Button>
           <span aria-live="polite" className="min-w-14 text-center text-[11px] text-slate-400">
-            {changes.length === 0 || activeChange < 0 ? `0 / ${changes.length}` : `${activeChange + 1} / ${changes.length}`}
+            {changes.length === 0 || activeChangeIndex < 0 ? `0 / ${changes.length}` : `${activeChangeIndex + 1} / ${changes.length}`}
           </span>
         </div>
       </div>
