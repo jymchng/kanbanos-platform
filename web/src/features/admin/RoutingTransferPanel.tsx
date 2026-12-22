@@ -109,7 +109,13 @@ export function RoutingTransferPanel({ tenantId, rulesetKey }: RoutingTransferPa
           className="mt-1 font-mono"
           placeholder='{"format":"kanbanos.routing-versions",...}'
           value={importText}
-          onChange={(event) => setImportText(event.target.value)}
+          onChange={(event) => {
+            setImportText(event.target.value);
+            setParsed(null);
+            setPlan(null);
+            setError(null);
+            setNotice(null);
+          }}
           aria-label="Routing versions to import"
         />
         <div className="mt-1 flex justify-end gap-1.5">

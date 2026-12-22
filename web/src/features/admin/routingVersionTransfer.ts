@@ -63,12 +63,81 @@ function newVersionId(): string {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function ruleStringArray(value: unknown, field: string, index: number): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    throw new Error(`Rule ${index + 1}: ${field} must be an array of strings.`);
+  }
+  return value.map((entry) => entry.trim()).filter(Boolean);
+}
+
+export function normalizeRoutingRules(value: unknown): RoutingRule[] {
+  if (!Array.isArray(value)) throw new Error("Routing rules must be a JSON array.");
+  return value.map((entry, index) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw new Error(`Rule ${index + 1} must be an object.`);
+    }
+    const raw = entry as Record<string, unknown>;
+    const recipients = ruleStringArray(raw.recipients, "recipients", index);
+    if (!recipients || recipients.length === 0) {
+      throw new Error(`Rule ${index + 1}: recipients must be a non-empty array of strings.`);
+    }
+    const rule: RoutingRule = { recipients };
+    const priorities = ruleStringArray(raw.priorities, "priorities", index);
+    if (priorities?.length) rule.priorities = priorities;
+    const typeKeys = ruleStringArray(raw.type_keys, "type_keys", index);
+    if (typeKeys?.length) rule.type_keys = typeKeys;
+    const assigneeIds = ruleStringArray(raw.assignee_ids, "assignee_ids", index);
+    if (assigneeIds?.length) rule.assignee_ids = assigneeIds;
+    if (raw.board_id !== undefined && raw.board_id !== null) {
+      if (typeof raw.board_id !== "string") throw new Error(`Rule ${index + 1}: board_id must be a string.`);
+      if (raw.board_id.trim()) rule.board_id = raw.board_id.trim();
+    }
+    if (raw.enabled !== undefined) {
+      if (typeof raw.enabled !== "boolean") throw new Error(`Rule ${index + 1}: enabled must be a boolean.`);
+      rule.enabled = raw.enabled;
+    }
+    return rule;
+  });
+}
+
+export function normalizeRoutingVersions(value: unknown): RoutingVersion[] {
+  if (!Array.isArray(value)) return [];
+  const out: RoutingVersion[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
+    const raw = entry as Record<string, unknown>;
+    if (typeof raw.id !== "string" || !raw.id || seen.has(raw.id)) continue;
+    if (typeof raw.name !== "string" || !raw.name) continue;
+    if (!Array.isArray(raw.rules)) continue;
+    let rules: RoutingRule[];
+    try {
+      rules = normalizeRoutingRules(raw.rules);
+    } catch {
+      continue;
+    }
+    seen.add(raw.id);
+    out.push({
+      id: raw.id,
+      name: raw.name,
+      rules,
+      createdAt: typeof raw.createdAt === "string" ? raw.createdAt : "",
+      pinned: raw.pinned === true,
+      labels: Array.isArray(raw.labels)
+        ? [...new Set(raw.labels.filter((label): label is string => typeof label === "string").map((label) => label.trim()).filter(Boolean))]
+        : undefined,
+      note: typeof raw.note === "string" ? raw.note : undefined,
+    });
+  }
+  return out;
+}
+
 export function readRoutingVersions(tenantId: string, rulesetKey: string): RoutingVersion[] {
   const raw = storage()?.getItem(routingVersionKey(tenantId, rulesetKey));
   if (!raw) return [];
   try {
-    const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as RoutingVersion[]) : [];
+    return normalizeRoutingVersions(JSON.parse(raw));
   } catch {
     return [];
   }
@@ -121,12 +190,22 @@ export function parseRoutingVersionExport(raw: string): RoutingVersionExport {
     throw new Error("Routing version export is missing its source.");
   }
   if (!Array.isArray(data.versions)) throw new Error("Routing version export has no versions.");
-  for (const version of data.versions) {
-    if (!version || typeof version.name !== "string" || !Array.isArray(version.rules)) {
-      throw new Error("Routing version export contains an invalid version.");
+  const versions = data.versions.map((version, index) => {
+    if (!version || typeof version.name !== "string" || !version.name || !Array.isArray(version.rules)) {
+      throw new Error(`Routing version export version ${index + 1} is invalid.`);
     }
-  }
-  return data as RoutingVersionExport;
+    if (version.labels !== undefined && (!Array.isArray(version.labels) || !version.labels.every((label) => typeof label === "string"))) {
+      throw new Error(`Routing version export version ${index + 1} has invalid labels.`);
+    }
+    if (version.pinned !== undefined && typeof version.pinned !== "boolean") {
+      throw new Error(`Routing version export version ${index + 1} has an invalid pinned flag.`);
+    }
+    if (version.note !== undefined && typeof version.note !== "string") {
+      throw new Error(`Routing version export version ${index + 1} has an invalid note.`);
+    }
+    return { ...version, rules: normalizeRoutingRules(version.rules) };
+  });
+  return { ...(data as RoutingVersionExport), versions };
 }
 
 export type ImportMode = "rename" | "merge" | "replace";
@@ -190,6 +269,7 @@ export function planRoutingImport(data: RoutingVersionExport, options: RoutingIm
       });
     }
     versions = incoming.map((version) => ({ ...version, id: newVersionId() }));
+    added.push(...versions.map((version) => version.name));
   } else if (options.mode === "merge") {
     versions = [...existing];
     for (const version of incoming) {

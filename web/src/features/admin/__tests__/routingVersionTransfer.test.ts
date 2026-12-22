@@ -53,7 +53,23 @@ describe("export", () => {
       parseRoutingVersionExport(
         JSON.stringify({ format: "kanbanos.routing-versions", version: 1, source: SOURCE, versions: [{}] }),
       ),
-    ).toThrow(/invalid version/);
+    ).toThrow(/is invalid/);
+    expect(() =>
+      parseRoutingVersionExport(
+        JSON.stringify({
+          format: "kanbanos.routing-versions", version: 1, source: SOURCE,
+          versions: [{ name: "bad", rules: [{}] }],
+        }),
+      ),
+    ).toThrow(/recipients/);
+  });
+
+  it("ignores corrupt stored versions", () => {
+    window.localStorage.setItem(
+      routingVersionKey(SOURCE.tenantId, SOURCE.rulesetKey),
+      JSON.stringify([null, { id: "x", name: "bad", rules: [{}] }, version("good")]),
+    );
+    expect(readRoutingVersions(SOURCE.tenantId, SOURCE.rulesetKey).map((entry) => entry.name)).toEqual(["good"]);
   });
 });
 
@@ -115,6 +131,7 @@ describe("import modes", () => {
 
     expect(readRoutingVersions(TARGET.tenantId, TARGET.rulesetKey).map((entry) => entry.name)).toEqual(["new"]);
     expect(result.plan.replaced).toEqual(expect.arrayContaining(["old-a", "old-b"]));
+    expect(result.plan.added).toContain("new");
     expect(result.plan.conflicts.filter((conflict) => conflict.kind === "destructive")).toHaveLength(2);
   });
 
@@ -158,6 +175,8 @@ describe("dry run and rollback", () => {
     setItem.mockRestore();
     expect(result.ok).toBe(false);
     expect(result.error).toBeInstanceOf(Error);
-    expect(readRoutingVersions(TARGET.tenantId, TARGET.rulesetKey)).toEqual(existing);
+    const restored = readRoutingVersions(TARGET.tenantId, TARGET.rulesetKey);
+    expect(restored).toHaveLength(1);
+    expect(restored[0]).toMatchObject(existing[0]);
   });
 });
