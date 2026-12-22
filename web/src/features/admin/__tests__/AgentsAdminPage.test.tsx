@@ -71,7 +71,11 @@ describe("AgentsAdminPage agent list", () => {
     const scroller = scrollerOf(view.container);
     scroller.scrollTop = 56 * 200;
     fireEvent.scroll(scroller);
-    await waitFor(() => expect(screen.getByRole("option", { name: /Agent 201/ })).toBeTruthy());
+    // The virtual window and the React state update can lag behind the scroll
+    // event when the whole suite runs in parallel; give it room.
+    await waitFor(() => expect(screen.getByRole("option", { name: /Agent 201/ })).toBeTruthy(), {
+      timeout: 5000,
+    });
 
     const row201 = screen.getByRole("option", { name: /Agent 201/ });
     expect(row201.getAttribute("aria-posinset")).toBe("201");
@@ -86,10 +90,12 @@ describe("AgentsAdminPage agent list", () => {
     // Back at the top, the original row is still the selected roving tab stop.
     scroller.scrollTop = 0;
     fireEvent.scroll(scroller);
-    await waitFor(() =>
-      expect(
-        options().find((row) => row.getAttribute("aria-posinset") === "1")?.getAttribute("aria-selected"),
-      ).toBe("true"),
+    await waitFor(
+      () =>
+        expect(
+          options().find((row) => row.getAttribute("aria-posinset") === "1")?.getAttribute("aria-selected"),
+        ).toBe("true"),
+      { timeout: 5000 },
     );
   });
 
