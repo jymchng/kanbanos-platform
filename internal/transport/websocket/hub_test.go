@@ -219,6 +219,9 @@ func token(t *testing.T, tenant, identity, credential string, ttl time.Duration)
 type message struct {
 	Type          string                      `json:"type"`
 	Seq           int64                       `json:"seq"`
+	SinceSeq      int64                       `json:"since_seq"`
+	LastSeq       int64                       `json:"last_seq"`
+	Window        int                         `json:"window"`
 	Event         map[string]any              `json:"event"`
 	Payload       *dnotification.Notification `json:"payload"`
 	Subscriptions int                         `json:"subscriptions"`
@@ -457,17 +460,42 @@ func TestReplayIsOrderedAndCompleteWhileEventsArrive(t *testing.T) {
 	c.ping()
 }
 
-func TestReplayIsBounded(t *testing.T) {
+func TestReplayWindowExceededLeavesNoSilentGap(t *testing.T) {
 	f := newFixture(t)
-	for seq := int64(1); seq <= maxReplayScan+10; seq++ {
+	const extra = 10
+	for seq := int64(1); seq <= ReplayWindow+extra; seq++ {
 		f.store(taskEvent(seq, "t1", "x"))
 	}
 	c := f.dial("t1", "alice")
 	c.subscribe([]string{"task"}, "none") // read, but not sent
 	c.requestReplay(0)
-	if m := c.next("replay_truncated"); m.Seq != maxReplayScan {
-		t.Fatalf("replay stopped at %d, want %d", m.Seq, maxReplayScan)
+	m := c.next("replay_window_exceeded")
+	if m.SinceSeq != 0 || m.LastSeq != ReplayWindow || m.Window != ReplayWindow {
+		t.Fatalf("notice %+v, want since 0, last and window %d", m, ReplayWindow)
 	}
+
+	// The cursor in the notice is the last sequence the server read: resuming
+	// from it replays the rest, so nothing is skipped.
+	resumed := f.dial("t1", "alice")
+	resumed.subscribe([]string{"all"})
+	resumed.requestReplay(m.LastSeq)
+	for seq := int64(ReplayWindow + 1); seq <= ReplayWindow+extra; seq++ {
+		resumed.wantSeqs(seq)
+	}
+	resumed.ping()
+}
+
+func TestReplayWithinTheWindowDoesNotSignal(t *testing.T) {
+	f := newFixture(t)
+	for seq := int64(1); seq <= ReplayWindow; seq++ {
+		f.store(taskEvent(seq, "t1", "x"))
+	}
+	c := f.dial("t1", "alice")
+	c.subscribe([]string{"task"}, "none")
+	c.requestReplay(0)
+	// A full last page may also be the end of the log: the pong is the next
+	// message, so no replay_window_exceeded was sent.
+	c.ping()
 }
 
 func TestOutOfOrderCommitIsDelivered(t *testing.T) {
