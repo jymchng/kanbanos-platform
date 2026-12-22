@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph note search: notes can be filtered by text, author, date
+  and whether they target a node or an edge, and the results list jumps
+  straight to (and focuses) the annotated node or edge. Notes now record their
+  author, and Vitest covers empty and no-match filter states.
 - Board template upgrade assistant: the gallery diffs an incoming template
   against the current format and lists renamed, dropped and missing fields
   with suggested fixes before import. Legacy v1/v2 documents show their
