@@ -221,7 +221,7 @@ export default function BoardPage() {
   // its values into filter options.
   const snapshotColumns = useMemo(() => snapshotQuery.data?.columns ?? [], [snapshotQuery.data]);
   const columnKeys = useMemo(() => snapshotColumns.map((column) => column.column.key), [snapshotColumns]);
-  const columnPreferences = useColumnPreferences(boardId, identityId, columnKeys);
+  const columnPreferences = useColumnPreferences(boardId, identityId, activeViewId, columnKeys);
   const visibleSnapshotColumns = useMemo(
     () => visibleItems(snapshotColumns, (column) => column.column.key, columnPreferences.preferences),
     [snapshotColumns, columnPreferences.preferences],
@@ -892,6 +892,7 @@ export default function BoardPage() {
                   label: column.column.label,
                 }))}
                 controller={columnPreferences}
+                activeViewName={savedViews.views.find((view) => view.id === activeViewId)?.name ?? null}
               />
             ) : null}
             <SavedViewsMenu

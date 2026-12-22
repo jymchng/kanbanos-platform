@@ -13,6 +13,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   notification and `change_status` actions, fire once per card/state entry
   (enforced in the database across workers), and can be previewed with
   `POST /automations/{id}/dry-run`.
+- Per-saved-view column preferences on the board: switching views restores
+  that view's column order/visibility (or the board defaults when it has no
+  override), edits are scoped to the active view, and the Columns popover has
+  a Reset to board default action. Existing board-level preferences migrate
+  into the board defaults; the URL and app state stay in sync when views are
+  applied, detached, or changed with back/forward.
 - Card dependencies: tasks can be linked with the existing `blocks` and
   `depends_on` relationship types. Blocked cards are marked on the board,
   task list and drawer, the blocked state is filterable, dependency cycles are
