@@ -28,6 +28,10 @@ type Repository interface {
 	GetDefinitionByKey(ctx context.Context, tenantID, key string) (*dautomation.Definition, error)
 	ListDefinitions(ctx context.Context, tenantID string, page pagination.PageRequest) ([]dautomation.Definition, int64, error)
 	UpdateDefinition(ctx context.Context, a *dautomation.Definition) error
+	// UpdateDefinitionWithRoutingAudit saves the definition and the routing
+	// audit entry in one transaction.
+	UpdateDefinitionWithRoutingAudit(ctx context.Context, a *dautomation.Definition, entry *dautomation.RoutingAudit) error
+	ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error)
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
 	ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error)
@@ -1226,17 +1230,43 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	a.Trigger = in.Trigger
 	a.Conditions = in.Conditions
 	a.Actions = in.Actions
+	before := dautomation.RoutingSnapshotOf(a.Policy)
 	if in.Policy != nil {
 		if err := validateAlertPolicy(in.Policy); err != nil {
 			return nil, err
 		}
 		a.Policy = *in.Policy
 	}
+	after := dautomation.RoutingSnapshotOf(a.Policy)
 	a.UpdatedAt = time.Now().UTC()
-	if err := s.repo.UpdateDefinition(ctx, a); err != nil {
+	if before.Equal(after) {
+		if err := s.repo.UpdateDefinition(ctx, a); err != nil {
+			return nil, err
+		}
+		return a, nil
+	}
+	entry := &dautomation.RoutingAudit{
+		ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
+		ActorID: appctx.ActorID(ctx), ActorType: string(appctx.ActorTypeFrom(ctx)),
+		Before: before, After: after, ChangedAt: a.UpdatedAt,
+	}
+	if err := s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry); err != nil {
 		return nil, err
 	}
 	return a, nil
+}
+
+// ListRoutingAudit returns the routing change log for one automation, newest
+// first, optionally filtered by actor and date range.
+func (s *Service) ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) (pagination.Page[dautomation.RoutingAudit], error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return pagination.Page[dautomation.RoutingAudit]{}, err
+	}
+	items, total, err := s.repo.ListRoutingAudit(ctx, tenantID, automationID, filter, page.Normalize())
+	if err != nil {
+		return pagination.Page[dautomation.RoutingAudit]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
 }
 
 func (s *Service) Delete(ctx context.Context, tenantID, automationID string) error {
