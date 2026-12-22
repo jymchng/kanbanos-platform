@@ -155,6 +155,7 @@ export default function BoardPage() {
     entries: historyEntries,
     push: pushHistory,
     recordConflicts: recordHistoryConflicts,
+    remove: removeHistoryEntry,
     clear: clearHistory,
   } = useActionHistory(boardId);
 
@@ -1084,6 +1085,7 @@ export default function BoardPage() {
         <ActionHistoryPanel
           entries={historyEntries}
           onClear={clearHistory}
+          onRemove={removeHistoryEntry}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
         />
       ) : null}
