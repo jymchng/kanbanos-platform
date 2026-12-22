@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { listBoards } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
@@ -7,6 +7,11 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { AgentPresencePanel } from "./AgentPresencePanel";
 import { BoardActivityFeed } from "./BoardActivityFeed";
+import {
+  activityFiltersFromSearchParams,
+  activityFiltersToSearchParams,
+  resolveActivityBoardId,
+} from "./presenceActivity";
 
 /** Event types that can change the presence list or the board feed. */
 function affectsPresenceOrActivity(type: string): boolean {
@@ -31,7 +36,7 @@ export default function PresenceActivityPage() {
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
   const queryClient = useQueryClient();
-  const [boardId, setBoardId] = useState("");
+  const [searchParams, setSearchParams] = useSearchParams();
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const invalidateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -42,7 +47,19 @@ export default function PresenceActivityPage() {
   });
 
   const boards = useMemo(() => Array.from(boardsQuery.data ?? []), [boardsQuery.data]);
-  const activeBoardId = boardId || boards[0]?.id || "";
+  const boardIds = useMemo(() => boards.map((board) => board.id), [boards]);
+  // The selected board and the feed filters live in the URL, so a reload or a
+  // shared link keeps the same feed page.
+  const activeBoardId = resolveActivityBoardId(searchParams.get("board"), boardIds);
+  const filters = useMemo(() => activityFiltersFromSearchParams(searchParams), [searchParams]);
+  const changeBoard = (boardId: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (boardId) next.set("board", boardId);
+    else next.delete("board");
+    setSearchParams(next, { replace: true });
+  };
+  const changeFilters = (next: typeof filters) =>
+    setSearchParams(activityFiltersToSearchParams(next, searchParams), { replace: true });
 
   useEffect(() => {
     // The socket is a tab-wide singleton and nothing else subscribes to domain
@@ -88,8 +105,10 @@ export default function PresenceActivityPage() {
           boards={boards}
           boardsLoading={boardsQuery.isLoading}
           boardId={activeBoardId}
-          onBoardChange={setBoardId}
+          onBoardChange={changeBoard}
           onOpenTask={setDrawerTaskId}
+          filters={filters}
+          onFiltersChange={changeFilters}
         />
       </div>
 
