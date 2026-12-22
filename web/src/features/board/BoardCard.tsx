@@ -11,10 +11,11 @@ import {
   useState,
 } from "react";
 import { Card } from "@/lib/api";
-import { Badge, priorityVariant } from "@/components/ui/Badge";
+import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
 import type { QuickEditPatch } from "./useQuickEditCard";
+import { agingInfo, AgingThresholds, DEFAULT_AGING_THRESHOLDS } from "./aging";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
@@ -48,8 +49,19 @@ function isOverdue(iso?: string | null): boolean {
   return !Number.isNaN(date) && date < Date.now();
 }
 
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
+function agingVariant(bucket: "fresh" | "warn" | "stale" | "critical"): BadgeVariant {
+  switch (bucket) {
+    case "warn":
+      return "amber";
+    case "stale":
+    case "critical":
+      return "red";
+    default:
+      return "slate";
+  }
+}
+
+function initialsOf(name: string): string {  const parts = name.trim().split(/\s+/).filter(Boolean);
   if (parts.length === 0) return "?";
   return (
     parts
@@ -72,6 +84,7 @@ export interface BoardCardProps {
   onKeyboardMove: (card: Card, direction: KeyboardMoveDirection) => void;
   onCancel: (card: Card) => void;
   onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
+  agingThresholds?: AgingThresholds;
 }
 
 function BoardCardComponent({
@@ -85,6 +98,7 @@ function BoardCardComponent({
   onKeyboardMove,
   onCancel,
   onQuickEdit,
+  agingThresholds = DEFAULT_AGING_THRESHOLDS,
 }: BoardCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState<{ title: string; priority: string; dueDate: string } | null>(null);
@@ -99,6 +113,10 @@ function BoardCardComponent({
   const assigneeNames = useMemo(
     () => (card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id),
     [card.assignee_ids, nameById],
+  );
+  const aging = useMemo(
+    () => agingInfo(card.state_entered_at, Date.now(), card.state_key, agingThresholds),
+    [card.state_entered_at, card.state_key, agingThresholds],
   );
 
   useEffect(
@@ -265,7 +283,14 @@ function BoardCardComponent({
       )}
     >
       <div className="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5">
-        <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
+        <div className="flex min-w-0 items-center gap-1">
+          <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
+          {aging ? (
+            <Badge variant={agingVariant(aging.bucket)} title={aging.tooltip} aria-label={aging.tooltip}>
+              {aging.label}
+            </Badge>
+          ) : null}
+        </div>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
           {card.priority ? (
