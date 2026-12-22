@@ -165,10 +165,21 @@ export default function AgentDashboardPage() {
   const activeAgentCount = agentRows.filter((row) => row.running.length > 0 || row.currentTasks.length > 0).length;
 
   const snapshotData = snapshotQueries.map((query) => query.data);
+  const boardNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const board of boardsQuery.data ?? []) map.set(board.id, board.name);
+    return map;
+  }, [boardsQuery.data]);
   const reviewItems = useMemo(
-    () => buildReviewItems(snapshotData, Array.from(tasksQuery.data ?? []), Array.from(reviewQueueQuery.data ?? [])),
+    () =>
+      buildReviewItems(
+        snapshotData,
+        Array.from(tasksQuery.data ?? []),
+        Array.from(reviewQueueQuery.data ?? []),
+        boardNameById,
+      ),
     // snapshotData is rebuilt from the snapshot queries on each render.
-    [snapshotData, tasksQuery.data, reviewQueueQuery.data],
+    [snapshotData, tasksQuery.data, reviewQueueQuery.data, boardNameById],
   );
 
   const reviewLoading = boardsQuery.isLoading || snapshotQueries.some((query) => query.isLoading) || tasksQuery.isLoading;
@@ -198,7 +209,7 @@ export default function AgentDashboardPage() {
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-6">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-base font-semibold text-slate-100">Agent operations</h1>
+        <h1 className="text-base font-semibold text-slate-100">{reviewPath ? "Review queue" : "Agent operations"}</h1>
         <Badge variant="slate">{activeAgentCount} active</Badge>
         <Badge variant="purple">{reviewItems.length} awaiting review</Badge>
         <div className="ml-auto flex gap-2">
