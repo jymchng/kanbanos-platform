@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Graph note mentions and card links: `@username` and `#card-number` render
+  as chips in notes, with a mention picker backed by the identity directory.
+  Mentions navigate to that assignee's graph filter and card links focus the
+  referenced card. Unknown or deleted targets stay visible as disabled chips,
+  and Vitest covers parsing, rendering and navigation.
 - Dependency graph note search: notes can be filtered by text, author, date
   and whether they target a node or an edge, and the results list jumps
   straight to (and focuses) the annotated node or edge. Notes now record their
