@@ -27,6 +27,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   descriptions and the catch-all invariant. The raw routing editor validates
   documents against it, shows path-level issues with the matching field hint,
   and offers field-hint buttons that insert snippets.
+- Template diff deep links and highlighting: search matches are highlighted in
+  JSON paths, each change can copy a shareable `#template-diff=<path>` link,
+  and opening one expands the relevant unchanged section, scrolls to the row
+  and focuses it.
 - Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
   with deterministic tenant bucketing, a process cache invalidated on every
   admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
