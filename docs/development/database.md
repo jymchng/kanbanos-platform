@@ -114,12 +114,16 @@ make migrate-down    # step back one
 make seed            # demo seed; currently passes an undefined -seed, plain `make migrate` applies it
 ```
 
-Migrations: `000001_init` (schema), `000002_seed_demo`, `000003_agent_comms`
+Migrations: `000001_init` (schema), `000002_seed_demo`, then feature
+migrations `000003` through `000032` -- for example `000003_agent_comms`
 (mention/inbox indexes), `000004_review_handoff` (`task_reviews`,
 `task_handoffs`), `000005_threads_presence` (comment threading/resolution
 columns, `agent_presence`, `agent_presence_events`), `000006_cancel_card`
 (cancellation metadata), `000009_webhooks_mcp_push` (webhook signing
-secret + `webhook_deliveries` queue) and `000011_agent_event_subscriptions`
+secret + `webhook_deliveries` queue), `000011_agent_event_subscriptions`,
+`000018_remove_placeholder_tasks`, `000023_cycles`,
+`000030_automation_routing_audit`, `000031_notification_inbox_unread_type_idx`
+and `000032_tenant_feature_flags`
 (agent event subscriptions and deliveries).
 
 - New migrations: `migrations/000NNN_name.up.sql` + `.down.sql`, applied in
