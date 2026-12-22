@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import type { Card, TaskDependency } from "@/lib/api";
+import { useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { listIdentities, type Card, type TaskDependency } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -30,6 +32,39 @@ import {
   viewportRect,
 } from "./dependencyMinimap";
 import {
+  applyGraphFilters,
+  emptyGraphFilters,
+  graphFiltersActive,
+  readGraphFilters,
+  writeGraphFilters,
+  type GraphFilters,
+} from "./dependencyGraphFilters";
+import {
+  graphSnapshotUrl,
+  readGraphSnapshot,
+} from "./dependencySnapshot";
+import {
+  annotationAuthors,
+  annotationsFor,
+  createGraphAnnotation,
+  emptyAnnotationFilters,
+  filterAnnotations,
+  deleteGraphAnnotation,
+  loadGraphAnnotations,
+  persistGraphAnnotations,
+  updateGraphAnnotation,
+  type AnnotationFilters,
+  type GraphAnnotation,
+} from "./dependencyAnnotations";
+import {
+  buildGraphSVG,
+  downloadBlob,
+  exportDimensions,
+  svgToPngBlob,
+} from "./dependencyExport";
+import { NoteText } from "./NoteText";
+import { activeMentionQuery, completeMention, type MentionTarget } from "./noteLinks";
+import {
   loadGraphPresets,
   makeGraphPreset,
   persistGraphPresets,
@@ -48,6 +83,11 @@ export interface DependencyGraphViewProps {
   onClearFilters?: () => void;
   /** Board id scopes the saved focus/expansion presets. */
   boardId?: string;
+  /** Display name for an assignee id in the graph filter. */
+  assigneeName?: (id: string) => string;
+  /** Author recorded on new graph notes. */
+  authorId?: string;
+  authorName?: string;
 }
 
 interface ViewTransform {
@@ -58,6 +98,12 @@ interface ViewTransform {
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 2.5;
+const EDGE_COLORS = {
+  blocks: "#64748b",
+  depends_on: "#22d3ee",
+  cycle: "#ef4444",
+  chain: "#f59e0b",
+} as const;
 
 function clampScale(value: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
@@ -75,12 +121,57 @@ export function DependencyGraphView({
   filtersActive,
   onClearFilters,
   boardId = "",
+  assigneeName = (id) => id,
+  authorId = "",
+  authorName = "",
 }: DependencyGraphViewProps) {
   const graph = useMemo(() => buildDependencyGraph(cards, dependencies), [cards, dependencies]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [focusRootId, setFocusRootId] = useState<string | null>(null);
-  const [expansions, setExpansions] = useState<ExpansionMap>({});
-  const [depth, setDepth] = useState(2);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const filters = useMemo(() => readGraphFilters(searchParams), [searchParams]);
+  const setFilters = (next: GraphFilters) => {
+    setSearchParams(writeGraphFilters(searchParams, next), { replace: true });
+  };
+  // A shared snapshot link restores these on mount; later edits stay local.
+  const [initialSnapshot] = useState(() => readGraphSnapshot(searchParams));
+  const [selectedId, setSelectedId] = useState<string | null>(initialSnapshot.selectedId);
+  const [focusRootId, setFocusRootId] = useState<string | null>(initialSnapshot.focusRootId);
+  const [expansions, setExpansions] = useState<ExpansionMap>(initialSnapshot.expansions);
+  const [depth, setDepth] = useState(initialSnapshot.depth);
+  const [annotations, setAnnotations] = useState<GraphAnnotation[]>(() =>
+    searchParams.has("graph_notes") ? initialSnapshot.annotations : loadGraphAnnotations(boardId),
+  );
+  const [showAnnotations, setShowAnnotations] = useState(initialSnapshot.showAnnotations);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [noteDraft, setNoteDraft] = useState("");
+  const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
+  const [editingNoteText, setEditingNoteText] = useState("");
+  const [noteFilters, setNoteFilters] = useState<AnnotationFilters>(emptyAnnotationFilters());
+  const identitiesQuery = useQuery({
+    queryKey: ["identities", "graph-mentions"],
+    queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
+  });
+  useEffect(() => {
+    setAnnotations(loadGraphAnnotations(boardId));
+    setSelectedEdgeId(null);
+  }, [boardId]);
+  const changeAnnotations = (next: GraphAnnotation[]) => {
+    setAnnotations(next);
+    persistGraphAnnotations(boardId, next);
+  };
+  const addNote = (targetType: "node" | "edge", targetId: string) => {
+    if (!noteDraft.trim()) return;
+    changeAnnotations([
+      ...annotations,
+      createGraphAnnotation(boardId, targetType, targetId, noteDraft, undefined, undefined, authorId, authorName),
+    ]);
+    setNoteDraft("");
+  };
+  const saveNote = () => {
+    if (!editingNoteId) return;
+    changeAnnotations(updateGraphAnnotation(annotations, editingNoteId, editingNoteText));
+    setEditingNoteId(null);
+    setEditingNoteText("");
+  };
   const [presets, setPresets] = useState<GraphPreset[]>(() => loadGraphPresets(boardId));
   const [presetName, setPresetName] = useState("");
   const [activePresetId, setActivePresetId] = useState("");
@@ -98,15 +189,146 @@ export function DependencyGraphView({
     };
   }, [graph, focusRootId, expansions, depth]);
   const shownGraph = useMemo(() => subgraphOf(graph, visible), [graph, visible]);
-  const layout = useMemo(() => layoutDependencyGraph(shownGraph), [shownGraph]);
-  const cycles = useMemo(() => findCycleHighlight(shownGraph), [shownGraph]);
-  const chain = useMemo(() => blockedChainHighlight(shownGraph, selectedId), [shownGraph, selectedId]);
+  const filterResult = useMemo(() => applyGraphFilters(shownGraph, filters), [shownGraph, filters]);
+  const displayGraph = filterResult.graph;
+  const layout = useMemo(() => layoutDependencyGraph(displayGraph), [displayGraph]);
+  const cycles = useMemo(() => findCycleHighlight(displayGraph), [displayGraph]);
+  const chain = useMemo(() => blockedChainHighlight(displayGraph, selectedId), [displayGraph, selectedId]);
+  const stateOptions = useMemo(
+    () => Array.from(new Set(graph.nodes.map((node) => node.stateKey))).sort(),
+    [graph],
+  );
+  const priorityOptions = useMemo(
+    () => Array.from(new Set(graph.nodes.map((node) => node.priority).filter(Boolean))).sort(),
+    [graph],
+  );
+  const assigneeOptions = useMemo(
+    () => Array.from(new Set(graph.nodes.flatMap((node) => node.assigneeIds))).sort(),
+    [graph],
+  );
   const breadcrumb = useMemo(
     () => breadcrumbPath(graph, focusRootId, selectedId, visible.nodeIds),
     [graph, focusRootId, selectedId, visible.nodeIds],
   );
   const selectedNode = selectedId ? graph.nodes.find((node) => node.id === selectedId) : undefined;
-  const [view, setView] = useState<ViewTransform>({ x: 32, y: 32, scale: 1 });
+  const selectedEdge = selectedEdgeId ? graph.edges.find((edge) => edge.id === selectedEdgeId) : undefined;
+  const annotationTarget = selectedEdge
+    ? { type: "edge" as const, id: selectedEdge.id }
+    : selectedId
+      ? { type: "node" as const, id: selectedId }
+      : null;
+  const targetAnnotations = annotationTarget
+    ? annotationsFor(annotations, annotationTarget.type, annotationTarget.id)
+    : [];
+  const filteredNotes = useMemo(() => filterAnnotations(annotations, noteFilters), [annotations, noteFilters]);
+  const noteAuthors = useMemo(() => annotationAuthors(annotations), [annotations]);
+  const mentionByUsername = useMemo(() => {
+    const map = new Map<string, MentionTarget>();
+    for (const identity of identitiesQuery.data ?? []) {
+      if (!identity.username) continue;
+      map.set(identity.username.toLowerCase(), {
+        id: identity.id,
+        username: identity.username,
+        displayName: identity.display_name || identity.username,
+      });
+    }
+    return map;
+  }, [identitiesQuery.data]);
+  const mentionOf = (username: string) => mentionByUsername.get(username.toLowerCase());
+  const cardByNumber = useMemo(() => new Map(graph.nodes.map((node) => [node.number, node])), [graph]);
+  const cardOf = (number: number) => {
+    const node = cardByNumber.get(number);
+    return node ? { id: node.id, number: node.number, title: node.title } : undefined;
+  };
+  const mentionQuery = activeMentionQuery(noteDraft);
+  const mentionOptions = useMemo(() => {
+    if (mentionQuery === null) return [];
+    const query = mentionQuery.toLowerCase();
+    return (identitiesQuery.data ?? [])
+      .filter((identity) => identity.username)
+      .filter(
+        (identity) =>
+          identity.username!.toLowerCase().startsWith(query) ||
+          (identity.display_name ?? "").toLowerCase().includes(query),
+      )
+      .slice(0, 6);
+  }, [identitiesQuery.data, mentionQuery]);
+  const navigateCard = (target: { id: string }) => {
+    setSelectedEdgeId(null);
+    setSelectedId(target.id);
+    if (!shownGraph.nodes.some((node) => node.id === target.id)) {
+      setFocusRootId(target.id);
+      setFilters(emptyGraphFilters());
+    }
+    setTimeout(() => document.querySelector<SVGGElement>(`[data-node-id="${target.id}"]`)?.focus(), 0);
+  };
+  const navigateMention = (target: MentionTarget) => {
+    setFilters({ ...filters, assigneeId: target.id });
+  };
+  const noteTargetLabel = (note: GraphAnnotation): string => {
+    if (note.targetType === "node") {
+      const node = graph.nodes.find((entry) => entry.id === note.targetId);
+      return node ? `#${node.number}` : note.targetId.slice(0, 8);
+    }
+    const edge = graph.edges.find((entry) => entry.id === note.targetId);
+    const from = edge ? graph.nodes.find((node) => node.id === edge.from) : undefined;
+    const to = edge ? graph.nodes.find((node) => node.id === edge.to) : undefined;
+    return from && to ? `#${from.number} → #${to.number}` : note.targetId;
+  };
+  const jumpToNote = (note: GraphAnnotation) => {
+    if (note.targetType === "node") {
+      setSelectedEdgeId(null);
+      setSelectedId(note.targetId);
+      if (!shownGraph.nodes.some((node) => node.id === note.targetId)) {
+        setFocusRootId(note.targetId);
+        setFilters(emptyGraphFilters());
+      }
+      setTimeout(() => document.querySelector<SVGGElement>(`[data-node-id="${note.targetId}"]`)?.focus(), 0);
+      return;
+    }
+    const edge = graph.edges.find((entry) => entry.id === note.targetId);
+    setSelectedEdgeId(note.targetId);
+    if (edge) setSelectedId(edge.from);
+    if (!shownGraph.edges.some((entry) => entry.id === note.targetId)) {
+      setFocusRootId(edge?.from ?? null);
+      setFilters(emptyGraphFilters());
+    }
+    setTimeout(() => document.querySelector<SVGPathElement>(`[data-edge-id="${note.targetId}"]`)?.focus(), 0);
+  };
+  const targetLabel = selectedEdge
+    ? `#${graph.nodes.find((node) => node.id === selectedEdge.from)?.number ?? "?"} → #${graph.nodes.find((node) => node.id === selectedEdge.to)?.number ?? "?"}`
+    : selectedNode
+      ? `#${selectedNode.number} ${selectedNode.title}`
+      : "";
+  const noteChips = useMemo(() => {
+    if (!showAnnotations) return [];
+    const nodeById = new Map(layout.nodes.map((node) => [node.id, node]));
+    const edgeById = new Map(layout.edges.map((edge) => [edge.id, edge]));
+    const slots = new Map<string, number>();
+    return annotations.flatMap((note) => {
+      const slotKey = `${note.targetType}:${note.targetId}`;
+      const slot = slots.get(slotKey) ?? 0;
+      slots.set(slotKey, slot + 1);
+      let x = 0;
+      let y = 0;
+      if (note.targetType === "node") {
+        const node = nodeById.get(note.targetId);
+        if (!node) return [];
+        x = node.x + 8;
+        y = node.y + GRAPH_NODE_HEIGHT + 6 + slot * 16;
+      } else {
+        const edge = edgeById.get(note.targetId);
+        const from = edge ? nodeById.get(edge.from) : undefined;
+        const to = edge ? nodeById.get(edge.to) : undefined;
+        if (!from || !to) return [];
+        x = (from.x + GRAPH_NODE_WIDTH + to.x) / 2;
+        y = (from.y + to.y) / 2 + GRAPH_NODE_HEIGHT / 2 + slot * 16;
+      }
+      const text = note.text.length > 30 ? `${note.text.slice(0, 29)}…` : note.text;
+      return [{ id: note.id, x, y, text, targetType: note.targetType }];
+    });
+  }, [annotations, layout, showAnnotations]);
+  const [view, setView] = useState<ViewTransform>(initialSnapshot.view);
   const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 420 });
@@ -147,7 +369,7 @@ export function DependencyGraphView({
     const name = presetName.trim();
     if (!name) return;
     const id = `preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const preset = makeGraphPreset(id, name, { selectedId, depth, focusRootId, expansions });
+    const preset = makeGraphPreset(id, name, { selectedId, depth, focusRootId, expansions, filters });
     const next = upsertGraphPreset(presets, preset);
     setPresets(next);
     persistGraphPresets(boardId, next);
@@ -165,6 +387,7 @@ export function DependencyGraphView({
     setDepth(state.depth);
     setFocusRootId(state.focusRootId);
     setExpansions(state.expansions);
+    setFilters(state.filters);
     setActivePresetId(id);
   };
   const deletePreset = () => {
@@ -172,6 +395,42 @@ export function DependencyGraphView({
     setPresets(next);
     persistGraphPresets(boardId, next);
     setActivePresetId("");
+  };
+
+  const [snapshotUrl, setSnapshotUrl] = useState("");
+  const [copyNote, setCopyNote] = useState("");
+  const focusLabel = focusRootId
+    ? `#${graph.nodes.find((node) => node.id === focusRootId)?.number ?? focusRootId.slice(0, 8)}`
+    : "";
+  const exportSVG = () =>
+    buildGraphSVG({ layout, cycles, chain, selectedId, filterResult, filters, focusLabel, annotations, showAnnotations });
+  const downloadSVG = () => {
+    downloadBlob(
+      new Blob([exportSVG()], { type: "image/svg+xml;charset=utf-8" }),
+      `dependency-graph-${boardId || "board"}.svg`,
+    );
+  };
+  const downloadPNG = async () => {
+    const svg = exportSVG();
+    const { width, height } = exportDimensions(layout);
+    try {
+      const png = await svgToPngBlob(svg, width, height);
+      downloadBlob(png, `dependency-graph-${boardId || "board"}.png`);
+    } catch (error) {
+      setCopyNote(error instanceof Error ? error.message : "Could not export the PNG");
+    }
+  };
+  const copySnapshot = async () => {
+    const url = graphSnapshotUrl(window.location.href, {
+      selectedId, depth, focusRootId, expansions, filters, view, annotations, showAnnotations,
+    });
+    setSnapshotUrl(url);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyNote("Snapshot link copied");
+    } catch {
+      setCopyNote("Copy the snapshot link below");
+    }
   };
 
   const zoom = (factor: number) => {
@@ -225,8 +484,30 @@ export function DependencyGraphView({
           <Button size="sm" variant="ghost" onClick={() => setView({ x: 32, y: 32, scale: 1 })}>
             Reset
           </Button>
+          <Button size="sm" variant="outline" onClick={downloadSVG}>
+            SVG
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void downloadPNG()}>
+            PNG
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void copySnapshot()}>
+            Share
+          </Button>
         </div>
       </div>
+
+      {snapshotUrl ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            readOnly
+            value={snapshotUrl}
+            aria-label="Snapshot link"
+            className="min-w-0 flex-1 font-mono text-[11px]"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          {copyNote ? <span className="text-[11px] text-slate-400">{copyNote}</span> : null}
+        </div>
+      ) : null}
 
       {focusRootId ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-900/60 bg-indigo-950/20 px-2 py-1.5">
@@ -303,6 +584,78 @@ export function DependencyGraphView({
         </div>
       ) : null}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-800 px-2 py-1.5">
+        <Select
+          aria-label="Graph state filter"
+          value={filters.stateKey}
+          onChange={(event) => setFilters({ ...filters, stateKey: event.target.value })}
+          className="w-36"
+        >
+          <option value="">All states</option>
+          {stateOptions.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Graph assignee filter"
+          value={filters.assigneeId}
+          onChange={(event) => setFilters({ ...filters, assigneeId: event.target.value })}
+          className="w-40"
+        >
+          <option value="">All assignees</option>
+          {assigneeOptions.map((value) => (
+            <option key={value} value={value}>
+              {assigneeName(value)}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Graph priority filter"
+          value={filters.priority}
+          onChange={(event) => setFilters({ ...filters, priority: event.target.value })}
+          className="w-32"
+        >
+          <option value="">All priorities</option>
+          {priorityOptions.map((value) => (
+            <option key={value} value={value}>
+              {value}
+            </option>
+          ))}
+        </Select>
+        <Select
+          aria-label="Graph edge type filter"
+          value={filters.edgeType}
+          onChange={(event) => setFilters({ ...filters, edgeType: event.target.value })}
+          className="w-36"
+        >
+          <option value="">All edge types</option>
+          <option value="blocks">blocks</option>
+          <option value="depends_on">depends on</option>
+        </Select>
+        <Select
+          aria-label="Graph filter display mode"
+          value={filters.mode}
+          onChange={(event) => setFilters({ ...filters, mode: event.target.value === "hide" ? "hide" : "dim" })}
+          className="w-36"
+        >
+          <option value="dim">Dim unrelated</option>
+          <option value="hide">Hide unrelated</option>
+        </Select>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!graphFiltersActive(filters)}
+          onClick={() => setFilters(emptyGraphFilters())}
+        >
+          Clear graph filters
+        </Button>
+        <span className="ml-auto text-[11px] text-slate-500">
+          {filterResult.matchedNodeIds.size} of {shownGraph.nodes.length} match
+        </span>
+      </div>
+
       {boardId ? (
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -337,6 +690,178 @@ export function DependencyGraphView({
         </div>
       ) : null}
 
+      <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-800 px-2 py-1.5">
+        <span className="text-xs text-slate-400">
+          {annotationTarget ? `Notes on ${targetLabel}` : "Select a card or edge to annotate"}
+        </span>
+        <Input
+          value={noteDraft}
+          onChange={(event) => setNoteDraft(event.target.value)}
+          placeholder="Short note…"
+          aria-label="New graph note"
+          disabled={!annotationTarget}
+          className="w-56"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={!annotationTarget || !noteDraft.trim()}
+          onClick={() => annotationTarget && addNote(annotationTarget.type, annotationTarget.id)}
+        >
+          Add note
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => setShowAnnotations((value) => !value)}>
+          {showAnnotations ? "Hide notes" : "Show notes"}
+        </Button>
+      </div>
+
+      {mentionQuery !== null && mentionOptions.length > 0 ? (
+        <div role="listbox" aria-label="Mention suggestions" className="flex flex-wrap gap-1">
+          {mentionOptions.map((identity) => (
+            <button
+              key={identity.id}
+              type="button"
+              role="option"
+              aria-selected="false"
+              onClick={() => setNoteDraft(completeMention(noteDraft, identity.username!))}
+              className="rounded border border-indigo-800 bg-indigo-950/60 px-1.5 py-0.5 font-mono text-[10px] text-indigo-300 hover:border-indigo-600"
+            >
+              @{identity.username} <span className="font-sans text-indigo-400/80">{identity.display_name}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      {targetAnnotations.length > 0 ? (
+        <ul className="space-y-1">
+          {targetAnnotations.map((note) => (
+            <li key={note.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-800 px-2 py-1 text-xs">
+              {editingNoteId === note.id ? (
+                <>
+                  <Input
+                    value={editingNoteText}
+                    onChange={(event) => setEditingNoteText(event.target.value)}
+                    aria-label="Edit graph note"
+                    className="min-w-0 flex-1"
+                  />
+                  <Button size="sm" variant="primary" onClick={saveNote}>
+                    Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditingNoteId(null)}>
+                    Cancel
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <NoteText
+                    text={note.text}
+                    mentionOf={mentionOf}
+                    cardOf={cardOf}
+                    onMention={navigateMention}
+                    onCard={navigateCard}
+                    className="min-w-0 flex-1 break-words text-slate-300"
+                  />
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => {
+                      setEditingNoteId(note.id);
+                      setEditingNoteText(note.text);
+                    }}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => changeAnnotations(deleteGraphAnnotation(annotations, note.id))}
+                  >
+                    Delete
+                  </Button>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="space-y-2 rounded-md border border-slate-800 px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={noteFilters.search}
+            onChange={(event) => setNoteFilters({ ...noteFilters, search: event.target.value })}
+            placeholder="Search notes…"
+            aria-label="Search graph notes"
+            className="w-48"
+          />
+          <Select
+            aria-label="Filter notes by author"
+            value={noteFilters.authorId}
+            onChange={(event) => setNoteFilters({ ...noteFilters, authorId: event.target.value })}
+            className="w-40"
+          >
+            <option value="">All authors</option>
+            {noteAuthors.map((author) => (
+              <option key={author.id} value={author.id}>
+                {author.name}
+              </option>
+            ))}
+          </Select>
+          <Input
+            type="date"
+            value={noteFilters.since}
+            onChange={(event) => setNoteFilters({ ...noteFilters, since: event.target.value })}
+            aria-label="Notes created since"
+            className="w-40"
+          />
+          <Select
+            aria-label="Filter notes by target type"
+            value={noteFilters.targetType}
+            onChange={(event) =>
+              setNoteFilters({ ...noteFilters, targetType: event.target.value as AnnotationFilters["targetType"] })
+            }
+            className="w-36"
+          >
+            <option value="">Nodes and edges</option>
+            <option value="node">Nodes only</option>
+            <option value="edge">Edges only</option>
+          </Select>
+          <Button size="sm" variant="ghost" onClick={() => setNoteFilters(emptyAnnotationFilters())}>
+            Clear
+          </Button>
+          <span className="ml-auto text-[11px] text-slate-500">
+            {filteredNotes.length} of {annotations.length}
+          </span>
+        </div>
+        {annotations.length === 0 ? (
+          <p className="text-xs text-slate-500">No notes yet.</p>
+        ) : filteredNotes.length === 0 ? (
+          <p className="text-xs text-slate-500">No notes match these filters.</p>
+        ) : (
+          <ul className="max-h-40 space-y-1 overflow-y-auto">
+            {filteredNotes.map((note) => (
+              <li key={note.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-800 px-2 py-1 text-xs">
+                <NoteText
+                  text={note.text}
+                  mentionOf={mentionOf}
+                  cardOf={cardOf}
+                  onMention={navigateMention}
+                  onCard={navigateCard}
+                  className="min-w-0 flex-1 truncate text-slate-300"
+                />
+                <Badge variant="slate">{noteTargetLabel(note)}</Badge>
+                <span className="text-[10px] text-slate-500">
+                  {note.authorName || note.authorId || "unknown"} · {note.createdAt.slice(0, 10)}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => jumpToNote(note)}>
+                  Jump
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       {visible.capped ? (
         <p className="rounded border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
           Showing {shownGraph.nodes.length} of {graph.totalNodes} cards (the graph is capped). Use the board filters or
@@ -344,11 +869,34 @@ export function DependencyGraphView({
         </p>
       ) : null}
 
-      {shownGraph.edges.length === 0 ? (
+      {filterResult.empty && graphFiltersActive(filters) ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
-            title="No dependencies yet"
-            description="Link cards with blocks or depends_on from the task drawer to draw the graph."
+            title="No cards match these graph filters"
+            description="Clear a graph filter or widen the focus to bring cards back."
+            action={
+              <Button variant="secondary" onClick={() => setFilters(emptyGraphFilters())}>
+                Clear graph filters
+              </Button>
+            }
+          />
+        </div>
+      ) : displayGraph.edges.length === 0 ? (
+        <div className="flex flex-1 items-center justify-center">
+          <EmptyState
+            title={graphFiltersActive(filters) ? "No links among matching cards" : "No dependencies yet"}
+            description={
+              graphFiltersActive(filters)
+                ? "The matching cards have no dependency edges left after filtering."
+                : "Link cards with blocks or depends_on from the task drawer to draw the graph."
+            }
+            action={
+              graphFiltersActive(filters) ? (
+                <Button variant="secondary" onClick={() => setFilters(emptyGraphFilters())}>
+                  Clear graph filters
+                </Button>
+              ) : undefined
+            }
           />
         </div>
       ) : (
@@ -388,23 +936,34 @@ export function DependencyGraphView({
         >
           <svg className="h-full w-full" role="img" aria-label="Task dependency graph">
             <defs>
-              {marker("dep-arrow", "#475569")}
-              {marker("dep-arrow-cycle", "#ef4444")}
-              {marker("dep-arrow-chain", "#f59e0b")}
+              {marker("dep-arrow-blocks", EDGE_COLORS.blocks)}
+              {marker("dep-arrow-depends", EDGE_COLORS.depends_on)}
+              {marker("dep-arrow-cycle", EDGE_COLORS.cycle)}
+              {marker("dep-arrow-chain", EDGE_COLORS.chain)}
             </defs>
             <g transform={`translate(${view.x} ${view.y}) scale(${view.scale})`}>
               {layout.edges.map((edge) => {
                 const cyclic = cycles.edgeIds.has(edge.id);
                 const chained = chain.edgeIds.has(edge.id);
-                const stroke = cyclic ? "#ef4444" : chained ? "#f59e0b" : "#475569";
+                const typeColor = edge.typeKey === "depends_on" ? EDGE_COLORS.depends_on : EDGE_COLORS.blocks;
+                const stroke = cyclic ? EDGE_COLORS.cycle : chained ? EDGE_COLORS.chain : typeColor;
+                const arrow = cyclic ? "cycle" : chained ? "chain" : edge.typeKey === "depends_on" ? "depends" : "blocks";
                 return (
                   <path
                     key={edge.id}
                     d={edge.path}
                     fill="none"
                     stroke={stroke}
-                    strokeWidth={cyclic || chained ? 2.5 : 1.5}
-                    markerEnd={`url(#${cyclic ? "dep-arrow-cycle" : chained ? "dep-arrow-chain" : "dep-arrow"})`}
+                    strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
+                    opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
+                    markerEnd={`url(#dep-arrow-${arrow})`}
+                    data-edge-id={edge.id}
+                    tabIndex={0}
+                    className="cursor-pointer"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSelectedEdgeId(edge.id);
+                    }}
                   />
                 );
               })}
@@ -417,18 +976,22 @@ export function DependencyGraphView({
                 return (
                   <g
                     key={node.id}
+                    data-node-id={node.id}
                     transform={`translate(${node.x} ${node.y})`}
                     role="button"
                     tabIndex={0}
                     aria-label={graphNodeLabel(node)}
+                    opacity={filterResult.dimmedNodeIds.has(node.id) ? 0.25 : 1}
                     className="cursor-pointer outline-none"
                     onClick={() => {
+                      setSelectedEdgeId(null);
                       setSelectedId(node.id);
                       onOpenCard?.(node.id);
                     }}
                     onKeyDown={(event) => {
                       if (event.key !== "Enter" && event.key !== " ") return;
                       event.preventDefault();
+                      setSelectedEdgeId(null);
                       setSelectedId(node.id);
                       onOpenCard?.(node.id);
                     }}
@@ -457,6 +1020,17 @@ export function DependencyGraphView({
                         CYCLE
                       </text>
                     ) : null}
+                  </g>
+                );
+              })}
+              {noteChips.map((chip) => {
+                const width = Math.min(200, Math.max(48, chip.text.length * 5.5 + 10));
+                return (
+                  <g key={chip.id} transform={`translate(${chip.x} ${chip.y})`} opacity={0.95}>
+                    <rect width={width} height={14} rx={3} fill="#1e293b" stroke={chip.targetType === "edge" ? "#22d3ee" : "#64748b"} />
+                    <text x={5} y={10} fill="#cbd5e1" fontSize={9}>
+                      {chip.text}
+                    </text>
                   </g>
                 );
               })}
@@ -516,9 +1090,16 @@ export function DependencyGraphView({
       )}
 
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-red-500" /> cycle</span>
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-amber-500" /> blocked chain</span>
-        <span className="flex items-center gap-1"><span className="h-2 w-2 rounded-full bg-indigo-400" /> selected</span>
+        <span className="font-semibold uppercase tracking-wide text-slate-600">Nodes</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-indigo-400 bg-indigo-950" /> selected</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-amber-600 bg-amber-950" /> blocked</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-red-500 bg-red-950" /> cycle</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-slate-700 bg-slate-900 opacity-30" /> filtered out</span>
+        <span className="ml-2 font-semibold uppercase tracking-wide text-slate-600">Edges</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-slate-500" /> blocks</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-cyan-400" /> depends on</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-red-500" /> cycle</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-amber-500" /> blocked chain</span>
         <span className="ml-auto">Click a card to open it · drag to pan · wheel to zoom</span>
       </div>
     </div>

@@ -14,10 +14,13 @@ import { Card } from "@/lib/api";
 import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
+import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 import type { QuickEditPatch } from "./useQuickEditCard";
 import { agingInfo, AgingThresholds, DEFAULT_AGING_THRESHOLDS } from "./aging";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
+
+const noop = () => {};
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
@@ -84,6 +87,8 @@ export interface BoardCardProps {
   onKeyboardMove: (card: Card, direction: KeyboardMoveDirection) => void;
   onCancel: (card: Card) => void;
   onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
+  /** Warm the task drawer's data when the card is hovered or focused. */
+  onIntentPrefetch?: () => void;
   agingThresholds?: AgingThresholds;
 }
 
@@ -98,8 +103,10 @@ function BoardCardComponent({
   onKeyboardMove,
   onCancel,
   onQuickEdit,
+  onIntentPrefetch,
   agingThresholds = DEFAULT_AGING_THRESHOLDS,
 }: BoardCardProps) {
+  const intent = usePrefetchOnIntent(onIntentPrefetch ?? noop, { enabled: Boolean(onIntentPrefetch) });
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState<{ title: string; priority: string; dueDate: string } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -269,6 +276,7 @@ function BoardCardComponent({
       aria-keyshortcuts="Enter O M ArrowLeft ArrowRight"
       title="Drag to move, Enter to quick-edit, O to open, M for the move menu"
       onKeyDown={handleKeyDown}
+      {...intent}
       onDragStart={(event) => onDragStart(event, card.id)}
       onDragEnd={onDragEnd}
       onClick={handleClick}

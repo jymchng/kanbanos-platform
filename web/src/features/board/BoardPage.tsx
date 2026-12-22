@@ -10,9 +10,11 @@ import {
   ColumnWithCards,
   getIdentity,
   getSessionIdentity,
+  getTask,
   getTaskTransitions,
   isAbortError,
   listTaskTypes,
+  listViews,
   restoreTask,
   transitionTask,
   updateTask,
@@ -22,6 +24,7 @@ import { DomainEvent, wsClient } from "@/lib/ws";
 import { useOfflineMutation } from "@/lib/offline";
 import { TOGGLE_BOARD_FILTERS_EVENT } from "@/lib/commandEvents";
 import { useEvent } from "@/lib/useEvent";
+import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
@@ -31,14 +34,21 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
+import { ActionHistoryPanel } from "./ActionHistoryPanel";
 import { BulkUndoToast } from "./BulkUndoToast";
-import { BulkAction, BulkOutcome, BulkUndoStep, runBulkAction, runBulkUndo } from "./bulkActions";
+import { InlineUndoToast } from "./InlineUndoToast";
+import { BulkAction, BulkOutcome, BulkRedoOutcome, BulkUndoStep, runBulkAction, runBulkRedo, runBulkUndo } from "./bulkActions";
 import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
 import { useBulkUndo } from "./useBulkUndo";
+import { useRedoWindow } from "./useRedoWindow";
+import { useActionHistory } from "./useActionHistory";
+import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
 import { DependencyGraphView } from "./DependencyGraphView";
+import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
+import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -61,7 +71,7 @@ import {
   readDefaultView,
   writeDefaultView,
 } from "./boardFilters";
-import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
+import { BoardViewOption, useBoardSavedViews, viewsKey } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
 import { FilterPresets } from "./FilterPresets";
 import { ColumnPreferencesMenu } from "./ColumnPreferencesMenu";
@@ -120,7 +130,8 @@ export default function BoardPage() {
   const queryClient = useQueryClient();
   const terms = useTerminology();
   const [searchParams, setSearchParams] = useSearchParams();
-  const identityId = getSessionIdentity()?.id ?? "";
+  const sessionIdentity = getSessionIdentity();
+  const identityId = sessionIdentity?.id ?? "";
 
   const [filters, setFilters] = useState<BoardFilters>(() => filtersFromSearchParams(searchParams));
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
@@ -138,7 +149,14 @@ export default function BoardPage() {
   // and unmount without losing what is selected.
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
   const [bulkOutcomes, setBulkOutcomes] = useState<BulkOutcome[]>([]);
+  const [redoOutcomes, setRedoOutcomes] = useState<BulkRedoOutcome[]>([]);
   const selectionAnchor = useRef<string | null>(null);
+  const {
+    entries: historyEntries,
+    push: pushHistory,
+    recordConflicts: recordHistoryConflicts,
+    clear: clearHistory,
+  } = useActionHistory(boardId);
 
   // Swimlane grouping is remembered per board and saved view. The ref skips
   // writing the old grouping into the newly selected view's slot.
@@ -210,6 +228,23 @@ export default function BoardPage() {
     queryFn: ({ client, signal }) => fetchBoardSnapshot(client, boardId, signal),
     enabled: boardId !== "",
   });
+  // Idle warmup for the queries a user is most likely to open next: the
+  // drawer data of the first visible cards. Opt-in via prefetch settings.
+  const idleWarmupJobs: IdleWarmupJob[] = useMemo(() => {
+    const cards = snapshotQuery.data?.columns.flatMap((column) => column.cards) ?? [];
+    return cards.slice(0, 2).flatMap((card) => [
+      {
+        queryKey: ["task", card.id],
+        queryFn: ({ signal }) => getTask(card.id, signal),
+      },
+      {
+        queryKey: ["task-transitions", card.id],
+        queryFn: ({ signal }) => getTaskTransitions(card.id, signal),
+      },
+    ]);
+  }, [snapshotQuery.data]);
+  useIdleWarmup(queryClient, idleWarmupJobs);
+
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
     queryFn: ({ signal }) => listTaskTypes(signal),
@@ -265,6 +300,16 @@ export default function BoardPage() {
   // saved-view and filter params, so keep it when those rewrites happen.
   const withPresentationParams = (base: URLSearchParams): URLSearchParams => {
     for (const key of ["presentation", "span", "date"] as const) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
+    // The dependency graph owns its filter keys; a board-filter rewrite must
+    // not drop them.
+    for (const key of GRAPH_FILTER_PARAM_KEYS) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
+    for (const key of GRAPH_SNAPSHOT_PARAM_KEYS) {
       const value = searchParams.get(key);
       if (value) base.set(key, value);
     }
@@ -402,13 +447,13 @@ export default function BoardPage() {
     onMoved: announce,
     onFailed: (message) => showToast("error", message),
   });
-  const quickEditMutation = useQuickEditCard({
+  const quickEdit = useQuickEditCard({
     boardId,
     onSaved: announce,
     onFailed: (message) => showToast("error", message),
   });
   const handleQuickEdit = useEvent((card: CardData, patch: QuickEditPatch) =>
-    quickEditMutation.mutate({ card, patch }),
+    quickEdit.edit.mutate({ card, patch }),
   );
   const typeOptions = useMemo(() => {
     const allowed = snapshotQuery.data?.definition.task_types;
@@ -668,6 +713,32 @@ export default function BoardPage() {
     selectionAnchor.current = null;
   }, []);
 
+  const redoMutation = useMutation({
+    mutationFn: (steps: BulkUndoStep[]) =>
+      runBulkRedo(steps, {
+        getTask: (taskId) => getTask(taskId),
+        transitions: (taskId) => loadTransitions(taskId),
+        transition: (taskId, key) => transitionTask(taskId, key),
+        update: (taskId, input, version) => updateTask(taskId, input, version),
+        archive: (taskId) => archiveTask(taskId),
+        cancel: (taskId, reason) => cancelTask(taskId, reason),
+      }),
+    onSuccess: (outcomes) => {
+      setRedoOutcomes(outcomes);
+      const failed = outcomes.filter((outcome) => !outcome.ok).length;
+      showToast(
+        failed === 0 ? "success" : "error",
+        `Redo: ${outcomes.length - failed} reapplied${failed ? ` · ${failed} failed` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error) => {
+      showToast("error", error instanceof ApiError ? error.message : "Redo failed");
+    },
+  });
+  const redoWindow = useRedoWindow<BulkUndoStep[]>((steps) => redoMutation.mutate(steps));
+
   const undoMutation = useMutation({
     mutationFn: (steps: BulkUndoStep[]) =>
       runBulkUndo(steps, {
@@ -676,7 +747,7 @@ export default function BoardPage() {
         update: (taskId, input, version) => updateTask(taskId, input, version),
         restore: (taskId) => restoreTask(taskId),
       }),
-    onSuccess: (outcomes) => {
+    onSuccess: (outcomes, steps) => {
       setUndoOutcomes(outcomes);
       const failed = outcomes.filter((outcome) => !outcome.ok).length;
       const succeeded = outcomes.length - failed;
@@ -684,6 +755,11 @@ export default function BoardPage() {
         failed === 0 ? "success" : "error",
         `Undo: ${succeeded} restored${failed ? ` · ${failed} failed` : ""}`,
       );
+      const restored = new Set(outcomes.filter((outcome) => outcome.ok).map((outcome) => outcome.cardId));
+      const redoable = steps.filter((step) => restored.has(step.cardId));
+      setRedoOutcomes([]);
+      if (redoable.length > 0) redoWindow.offerRedo(redoable);
+      else redoWindow.dismiss();
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
@@ -699,6 +775,50 @@ export default function BoardPage() {
     undo: requestUndo,
     dismiss: dismissUndo,
   } = useBulkUndo((steps) => undoMutation.mutate(steps));
+  const dismissBulkUndo = useCallback(() => {
+    dismissUndo();
+    redoWindow.dismiss();
+    setRedoOutcomes([]);
+  }, [dismissUndo, redoWindow]);
+
+  // Feed the history panel from the reversible offers and their results.
+  useEffect(() => {
+    if (!undoOffer) return;
+    pushHistory(
+      "bulk",
+      `Bulk action · ${undoOffer.steps.length} card${undoOffer.steps.length === 1 ? "" : "s"}`,
+      undoOffer.steps.map((step) => ({ id: step.cardId, number: step.number, title: step.title })),
+    );
+  }, [undoOffer, pushHistory]);
+  useEffect(() => {
+    const offer = quickEdit.undoOffer;
+    if (!offer) return;
+    pushHistory("inline", `Inline edit #${offer.number}: ${offer.fields.join(", ")}`, [
+      { id: offer.cardId, number: offer.number, title: `#${offer.number}` },
+    ]);
+  }, [quickEdit.undoOffer, pushHistory]);
+  useEffect(() => {
+    if (undoOutcomes.length > 0) recordHistoryConflicts("bulk", undoOutcomes.filter((outcome) => !outcome.ok).length);
+  }, [undoOutcomes, recordHistoryConflicts]);
+  useEffect(() => {
+    if (redoOutcomes.length > 0) recordHistoryConflicts("bulk", redoOutcomes.filter((outcome) => !outcome.ok).length);
+  }, [redoOutcomes, recordHistoryConflicts]);
+  useEffect(() => {
+    if (quickEdit.undoOutcome) recordHistoryConflicts("inline", quickEdit.undoOutcome.conflicts.length);
+  }, [quickEdit.undoOutcome, recordHistoryConflicts]);
+  useEffect(() => {
+    if (quickEdit.redoOutcome) recordHistoryConflicts("inline", quickEdit.redoOutcome.conflicts.length);
+  }, [quickEdit.redoOutcome, recordHistoryConflicts]);
+
+  const undoLast = useEvent(() => {
+    if (undoOffer) requestUndo();
+    else if (quickEdit.undoOffer) quickEdit.undo();
+  });
+  const redoLast = useEvent(() => {
+    if (redoWindow.offer) redoWindow.redo();
+    else if (quickEdit.redoOffer) quickEdit.redo();
+  });
+  useHistoryShortcuts({ onUndo: undoLast, onRedo: redoLast });
 
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
@@ -723,6 +843,8 @@ export default function BoardPage() {
       // Only the cards that actually succeeded get an undo step.
       const undoCards = outcomes.flatMap((outcome) => (outcome.undo ? [outcome.undo] : []));
       setUndoOutcomes([]);
+      setRedoOutcomes([]);
+      redoWindow.dismiss();
       offerUndo(undoCards);
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -749,10 +871,16 @@ export default function BoardPage() {
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
+        onIntentPrefetch={() => {
+          void queryClient.prefetchQuery({
+            queryKey: ["task", card.id],
+            queryFn: ({ signal }) => getTask(card.id, signal),
+          });
+        }}
         agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds],
+    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds, queryClient],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -898,6 +1026,12 @@ export default function BoardPage() {
             ) : null}
             <SavedViewsMenu
               controller={savedViews}
+              onIntentPrefetch={() => {
+                void queryClient.prefetchQuery({
+                  queryKey: viewsKey(boardId),
+                  queryFn: ({ signal }) => listViews(boardId, signal),
+                });
+              }}
               filters={filters}
               activeViewId={activeViewId}
               defaultViewId={defaultViewId}
@@ -914,6 +1048,7 @@ export default function BoardPage() {
         presetsBar={
           <FilterPresets
             views={savedViews.views}
+
             activeViewId={activeViewId}
             onApply={handleApplyView}
             onRemove={(view) => void handleDeleteView(view.id)}
@@ -943,6 +1078,13 @@ export default function BoardPage() {
           onArchive={() => bulkMutation.mutate({ type: "archive" })}
           onCancel={(reason) => bulkMutation.mutate({ type: "cancel", reason })}
           onClear={clearSelection}
+        />
+      ) : null}
+      {activeView === "kanban" ? (
+        <ActionHistoryPanel
+          entries={historyEntries}
+          onClear={clearHistory}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
         />
       ) : null}
 
@@ -1031,6 +1173,9 @@ export default function BoardPage() {
           filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
           boardId={boardId}
+          assigneeName={(id) => nameById.get(id) ?? id}
+          authorId={identityId}
+          authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
         />
       ) : activeView === "calendar" ? (
         <CalendarView
@@ -1129,7 +1274,22 @@ export default function BoardPage() {
         pending={undoMutation.isPending}
         outcomes={undoOutcomes}
         onUndo={requestUndo}
-        onDismiss={dismissUndo}
+        onDismiss={dismissBulkUndo}
+        redoOffer={redoWindow.offer}
+        redoPending={redoMutation.isPending}
+        redoOutcomes={redoOutcomes}
+        onRedo={redoWindow.redo}
+      />
+      <InlineUndoToast
+        offer={quickEdit.undoOffer}
+        pending={quickEdit.undoPending}
+        outcome={quickEdit.undoOutcome}
+        onUndo={quickEdit.undo}
+        onDismiss={quickEdit.dismissUndo}
+        redoOffer={quickEdit.redoOffer}
+        redoPending={quickEdit.redoPending}
+        redoOutcome={quickEdit.redoOutcome}
+        onRedo={quickEdit.redo}
       />
       {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>

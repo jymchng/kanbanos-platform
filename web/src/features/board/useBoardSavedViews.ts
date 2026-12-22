@@ -53,7 +53,7 @@ export interface SavedViewsController {
   setSharing: (viewId: string, sharing: string) => Promise<void>;
 }
 
-const viewsKey = (boardId: string) => ["board-views", boardId];
+export const viewsKey = (boardId: string) => ["board-views", boardId];
 
 export function useBoardSavedViews(boardId: string): SavedViewsController {
   const queryClient = useQueryClient();

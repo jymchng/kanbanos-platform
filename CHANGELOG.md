@@ -7,6 +7,74 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation alert routing: ordered rules can direct alerts by task priority,
+  type, assignee or board, with first-match-wins semantics, disabled rules
+  skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
+  missing recipients, a catch-all that is not last) are rejected on create and
+  update, and the rule editor exposes the routing JSON and fallback list.
+- Graph note mentions and card links: `@username` and `#card-number` render
+  as chips in notes, with a mention picker backed by the identity directory.
+  Mentions navigate to that assignee's graph filter and card links focus the
+  referenced card. Unknown or deleted targets stay visible as disabled chips,
+  and Vitest covers parsing, rendering and navigation.
+- Side-by-side template diff viewer: incoming and current-format JSON are
+  aligned by exact JSON path, with renamed/dropped/missing fields highlighted,
+  JSON-path search, collapsed unchanged runs, copy-path actions and
+  previous/next change navigation. Rows are virtualized so large template
+  documents stay responsive.
+- Automation alert digest and escalation: alerts can batch into hourly or
+  daily digests, escalate once per unresolved alert period to extra recipients
+  or webhooks, and respect quiet hours (sends suppressed, history and state
+  kept). Digest windows, quiet-hour boundaries and once-per-state escalation
+  are covered by tests.
+- Dependency graph note search: notes can be filtered by text, author, date
+  and whether they target a node or an edge, and the results list jumps
+  straight to (and focuses) the annotated node or edge. Notes now record their
+  author, and Vitest covers empty and no-match filter states.
+- Board template upgrade assistant: the gallery diffs an incoming template
+  against the current format and lists renamed, dropped and missing fields
+  with suggested fixes before import. Legacy v1/v2 documents show their
+  upgrade diff; unsupported future versions stay blocked.
+- Dependency graph annotations: short notes can be pinned to a graph node or
+  edge, edited and deleted, and are persisted per board in the browser. They
+  render in the graph, can be hidden with a toggle, and are included in SVG/PNG
+  exports and snapshot links. Vitest covers add/edit/delete, persistence and
+  export inclusion.
+- Automation alert history and mute controls: alert sends (failed, resolved
+  and labelled test) are recorded with channels, recipients, suppression and
+  a run link, and are paginated in the automations admin. Per-automation
+  snoozes have an expiry and a reason; muting suppresses sends while failures
+  and recoveries still update state and are recorded as suppressed history.
+- Board template format versioning: exports now carry `format_version`, the
+  import preview reports the version and warns when a template is older or
+  newer, and older documents are upgraded safely on import. Legacy
+  `kanbanos.board/v1` exports without a version still import with a warning;
+  newer or unknown versions are rejected with a clear message until the
+  server supports them.
+- Dependency graph export and sharing: the current graph view (filters,
+  focus and legend) can be downloaded as SVG or PNG, and a copyable snapshot
+  link stores the selected card, depth, expansions, filters and pan/zoom so
+  the same view opens again. Vitest covers URL serialization and export
+  dimensions.
+- Automation failure alerts: a rule's execution policy can opt into in-app,
+  email and webhook notices after a configurable number of consecutive
+  failures, with a cooldown that dedupes repeats. Notices link to the failing
+  run and a single recovery notice is sent when the rule succeeds again.
+- Board template discovery: search templates by name, description, columns,
+  state keys or preset names; filter by category or favorites; and keep
+  per-user favorites and recently used templates. The gallery supports
+  arrow-key navigation between templates, roving focus, and explicit no-match
+  empty states.
+- Dependency graph filters: filter the graph by workflow state, assignee,
+  priority and edge type, with the filter state kept in the URL. A legend
+  matches the node/edge colors, and unrelated nodes are dimmed or hidden
+  without clearing the current focus or saved presets. Presets now capture
+  the graph filters too, and Vitest covers filter combinations and empty
+  results.
+- Automation run diff and outcome timeline in the automations admin: an
+  origin run is compared side by side with its retry/replay per action
+  (outcome, error, timing), with a timeline of started/finished events that
+  filters by phase, action and status.
 - Dependency graph minimap and presets: the graph has a minimap with a
   viewport indicator that can be clicked or dragged to navigate, and each
   board can save focus/expansion presets (selected card, depth and expansion
@@ -17,6 +85,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   every action on confirmation. Child runs link to the original, are guarded
   against double clicks, and reuse the original action keys so comments and
   tags are not duplicated.
+- Board template gallery in the Board Designer: a curated set of exported
+  board configurations with columns, views and filter presets. Previews run
+  the same dry-run import validation as a real import, and one click imports
+  a template through the existing rename/replace/skip conflict flow.
 - Incremental dependency graph exploration: selecting a card can expand its
   upstream or downstream neighbors on demand, with a depth control, cached
   expansions, and a focus mode that hides unrelated cards behind a breadcrumb.

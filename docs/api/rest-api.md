@@ -140,13 +140,16 @@ POST /boards/import                 # {workspace_id, conflict, dry_run, document
 GET|POST /views                     PUT|DELETE /views/{id}
 ```
 
-**Board transfer (card #74).** `GET /boards/{id}/export` returns
-`{format:"kanbanos.board/v1", exported_at, board, saved_views}` with no ids,
-tenant/owner fields, timestamps or credential-looking config values.
-`POST /boards/import` validates the document (format, workflow, columns,
-views, sharing) and returns a dry-run diff or applies it. `conflict` is
-`rename` (default), `replace` or `skip`; each board/saved-view action is
-reported separately. Dry runs never write.
+**Board transfer (cards #74, #90).** `GET /boards/{id}/export` returns
+`{format:"kanbanos.board", format_version:2, exported_at, board, saved_views}`
+with no ids, tenant/owner fields, timestamps or credential-looking config
+values. `POST /boards/import` validates the document (format version,
+workflow, columns, views, sharing) and returns a dry-run diff or applies it.
+`conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
+action is reported separately. Dry runs never write. Version 1 documents
+(`kanbanos.board/v1` or no `format_version`) still import with a warning and
+are upgraded to v2; newer versions preview with a warning but are rejected for
+import until the server supports them.
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
@@ -444,9 +447,14 @@ POST     /agent/tickets          POST /agent/tickets/verify
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
+GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+GET      /automations/{id}/alert-state
+GET      /automations/{id}/alerts
+POST|DELETE /automations/{id}/alert-mute   # snooze with expiry / clear
+POST     /automations/{id}/test-alert      # labelled test notice
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
@@ -486,6 +494,30 @@ error and timestamps) and the run's started/finished times. `POST
 run, and `/replay` re-executes all of them: it is a dry run unless
 `?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
 and `kind`, and action side effects reuse the original run's idempotency keys.
+
+An automation's `execution_policy` may set `alert_channels`
+(`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
+`30m`) and `alert_recipients`. Failure notices are deduped by consecutive
+failures plus the cooldown, carry the failing run's link, and a single recovery
+notice is sent when a later run succeeds. `alert_digest` (hourly/daily) batches
+notices into clock windows, `alert_escalation_after` plus
+`alert_escalation_recipients`/`alert_escalation_webhook` sends one escalation
+per unresolved alert period, and `quiet_hours` (`{start,end,timezone}`)
+suppresses sends while history and state continue to update.
+
+`alert_routing` is an ordered array of `{enabled?, priorities?, type_keys?,
+assignee_ids?, board_id?, recipients}` rules. The first enabled rule whose
+fields all match the task wins (values inside a field are ORed); disabled
+rules are skipped. `alert_fallback_recipients` (then the legacy
+`alert_recipients`, then the rule creator) is used when no rule matches.
+
+Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
+test, channels, recipients, suppressed flag, run link, timestamp; paginated).
+`GET /automations/{id}/alert-state` returns the open/resolved state and any
+snooze. `POST /automations/{id}/alert-mute` takes `{minutes, reason}` (or
+`until`) to snooze sends, `DELETE` clears it, and `POST /automations/{id}/
+test-alert` sends a labelled test. Muting suppresses delivery but failures and
+recoveries still update state and appear in history as suppressed entries.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`

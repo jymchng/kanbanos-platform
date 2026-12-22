@@ -112,6 +112,28 @@ type ExecutionPolicy struct {
 	MaxRunsPerHour    int    `json:"max_runs_per_hour,omitempty"`
 	Debounce          string `json:"debounce,omitempty"`
 	StopOnActionError bool   `json:"stop_on_action_error"`
+
+	// Failure alerts. Channels are in_app, email and/or webhook; an empty
+	// list disables alerting. Consecutive failures must reach the threshold,
+	// then one alert per cooldown window is sent.
+	AlertChannels      []string `json:"alert_channels,omitempty"`
+	AlertAfterFailures int      `json:"alert_after_failures,omitempty"`
+	AlertCooldown      string   `json:"alert_cooldown,omitempty"`
+	AlertRecipients    []string `json:"alert_recipients,omitempty"`
+
+	// Digest batches alerts into one hourly/daily notice; escalation adds
+	// recipients/webhook after a number of unresolved failures; quiet hours
+	// suppress sends without losing history or state.
+	AlertDigest               string      `json:"alert_digest,omitempty"`
+	AlertEscalationAfter      int         `json:"alert_escalation_after,omitempty"`
+	AlertEscalationRecipients []string    `json:"alert_escalation_recipients,omitempty"`
+	AlertEscalationWebhook    bool        `json:"alert_escalation_webhook,omitempty"`
+	QuietHours                *QuietHours `json:"quiet_hours,omitempty"`
+
+	// Ordered routing by task attributes; first enabled match wins. The
+	// fallback list is used when nothing matches, then the legacy recipients.
+	AlertRouting            []AlertRoute `json:"alert_routing,omitempty"`
+	AlertFallbackRecipients []string     `json:"alert_fallback_recipients,omitempty"`
 }
 
 // Definition is an automation rule (PRD 22.1).
@@ -173,6 +195,64 @@ type RunFilter struct {
 	DryRun  *bool
 	From    *time.Time
 	To      *time.Time
+}
+
+// AlertState is the durable per-automation alerting state. ConsecutiveFailures
+// drives the threshold, LastNotifiedAt the cooldown, and Status the
+// open -> resolved transition that produces the recovery notice.
+type AlertState struct {
+	AutomationID        string     `json:"automation_id"`
+	TenantID            string     `json:"tenant_id"`
+	Status              string     `json:"status"` // open | resolved
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	LastRunID           string     `json:"last_run_id,omitempty"`
+	OpenedAt            *time.Time `json:"opened_at,omitempty"`
+	LastNotifiedAt      *time.Time `json:"last_notified_at,omitempty"`
+	ResolvedAt          *time.Time `json:"resolved_at,omitempty"`
+	MutedUntil          *time.Time `json:"muted_until,omitempty"`
+	MuteReason          string     `json:"mute_reason,omitempty"`
+	PendingAlerts       int        `json:"pending_alerts"`
+	LastDigestAt        *time.Time `json:"last_digest_at,omitempty"`
+	EscalatedAt         *time.Time `json:"escalated_at,omitempty"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// Muted reports whether the automation is snoozed at now. An expired snooze
+// is simply not muted; the stored timestamp is kept for the audit view.
+func (s AlertState) Muted(now time.Time) bool {
+	return s.MutedUntil != nil && now.Before(*s.MutedUntil)
+}
+
+// Alert is one automation failure or recovery notice handed to the channel
+// dispatcher (in-app/email/webhook are decided by Channels).
+type Alert struct {
+	TenantID            string   `json:"tenant_id"`
+	AutomationID        string   `json:"automation_id"`
+	AutomationKey       string   `json:"automation_key"`
+	RunID               string   `json:"run_id"`
+	TaskID              string   `json:"task_id,omitempty"`
+	Kind                string   `json:"kind"` // failed | resolved
+	Title               string   `json:"title"`
+	Body                string   `json:"body"`
+	Link                string   `json:"link"`
+	Channels            []string `json:"channels"`
+	Recipients          []string `json:"recipients"`
+	ConsecutiveFailures int      `json:"consecutive_failures"`
+	Count               int      `json:"count,omitempty"`
+}
+
+// AlertHistory is one audited alert delivery attempt (or suppression).
+type AlertHistory struct {
+	ID           string    `json:"id"`
+	TenantID     string    `json:"tenant_id"`
+	AutomationID string    `json:"automation_id"`
+	RunID        string    `json:"run_id,omitempty"`
+	Kind         string    `json:"kind"` // failed | resolved | test
+	Channels     []string  `json:"channels"`
+	Recipients   []string  `json:"recipients"`
+	Suppressed   bool      `json:"suppressed"`
+	Detail       string    `json:"detail,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // StaleTriggerConfig configures a task_stale trigger: how long a card must

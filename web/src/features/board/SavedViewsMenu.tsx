@@ -13,12 +13,15 @@ import {
 } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/components/ui/cn";
 import { BoardFilters, countActiveFilters } from "./boardFilters";
 import { BoardViewOption, SavedViewsController } from "./useBoardSavedViews";
+
+const noop = () => {};
 
 export interface SavedViewsMenuProps {
   controller: SavedViewsController;
@@ -32,6 +35,8 @@ export interface SavedViewsMenuProps {
   onDelete: (viewId: string) => Promise<boolean>;
   onSetSharing: (viewId: string, sharing: string) => Promise<boolean>;
   onCopyLink: () => Promise<boolean>;
+  /** Warm the saved-views query when the trigger is hovered or focused. */
+  onIntentPrefetch?: () => void;
 }
 
 function filterSummary(filters: BoardFilters): string {
@@ -152,6 +157,7 @@ export function SavedViewsMenu({
   onDelete,
   onSetSharing,
   onCopyLink,
+  onIntentPrefetch,
 }: SavedViewsMenuProps) {
   const [open, setOpen] = useState(false);
   const [saveOpen, setSaveOpen] = useState(false);
@@ -165,6 +171,7 @@ export function SavedViewsMenu({
   const containerRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const intent = usePrefetchOnIntent(onIntentPrefetch ?? noop, { enabled: Boolean(onIntentPrefetch) });
 
   const activeView = controller.views.find((view) => view.id === activeViewId) ?? null;
   const activeCount = countActiveFilters(filters);
@@ -337,6 +344,7 @@ export function SavedViewsMenu({
     <div ref={containerRef} className="relative">
       <Button
         ref={triggerRef}
+        {...intent}
         variant={activeView ? "secondary" : "outline"}
         onClick={() => setOpen((value) => !value)}
         aria-expanded={open}

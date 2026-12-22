@@ -13,10 +13,28 @@
  * client is used and responses pass through `unwrap()`. listAutomations and
  * listAutomationRuns use typed helpers.
  */
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
-import { api, listAutomationRuns, listAutomations, replayAutomationRun, retryAutomationRun } from "@/lib/api";
-import type { AutomationDef, AutomationRun } from "@/lib/api";
+import {
+  api,
+  getAutomationAlertState,
+  getAutomationRun,
+  listAutomationAlerts,
+  listAutomationRuns,
+  listAutomations,
+  muteAutomationAlerts,
+  replayAutomationRun,
+  retryAutomationRun,
+  sendTestAutomationAlert,
+  unmuteAutomationAlerts,
+} from "@/lib/api";
+import type {
+  AutomationAlertHistory,
+  AutomationAlertState,
+  AutomationDef,
+  AutomationRun,
+} from "@/lib/api";
 import {
   AutomationRunFilters,
   EMPTY_RUN_FILTERS,
@@ -25,6 +43,16 @@ import {
   canRetry,
   runLabel,
 } from "./automationRuns";
+import {
+  ActionDiffRow,
+  diffRunActions,
+  EMPTY_TIMELINE_FILTER,
+  filterTimeline,
+  runTimeline,
+  TimelineEvent,
+  TimelineFilter,
+  timelineActionTypes,
+} from "./runDiff";
 import {
   Badge,
   Button,
@@ -82,6 +110,19 @@ interface AutomationLocal {
   conditions: ConditionRow[];
   actions: ActionRow[];
   max_runs_per_hour: number | null;
+  alert_channels: string[];
+  alert_after_failures: number | null;
+  alert_cooldown: string;
+  alert_recipients: string;
+  alert_digest: string;
+  alert_escalation_after: number | null;
+  alert_escalation_recipients: string;
+  alert_escalation_webhook: boolean;
+  alert_routing: string; // pretty JSON
+  alert_fallback_recipients: string;
+  quiet_start: string;
+  quiet_end: string;
+  quiet_timezone: string;
   created_at?: string;
 }
 
@@ -144,6 +185,31 @@ function asAutomation(v: unknown): AutomationLocal | null {
       return { type: String(c.type ?? ""), config: jsonOrEmpty(c.config) };
     }),
     max_runs_per_hour: typeof policy.max_runs_per_hour === "number" ? policy.max_runs_per_hour : null,
+    alert_channels: Array.isArray(policy.alert_channels)
+      ? policy.alert_channels.filter((channel): channel is string => typeof channel === "string")
+      : [],
+    alert_after_failures: typeof policy.alert_after_failures === "number" ? policy.alert_after_failures : null,
+    alert_cooldown: typeof policy.alert_cooldown === "string" ? policy.alert_cooldown : "",
+    alert_recipients: Array.isArray(policy.alert_recipients)
+      ? policy.alert_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
+    alert_digest: typeof policy.alert_digest === "string" ? policy.alert_digest : "",
+    alert_escalation_after:
+      typeof policy.alert_escalation_after === "number" ? policy.alert_escalation_after : null,
+    alert_escalation_recipients: Array.isArray(policy.alert_escalation_recipients)
+      ? policy.alert_escalation_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
+    alert_escalation_webhook: policy.alert_escalation_webhook === true,
+    alert_routing: jsonOrEmpty(policy.alert_routing),
+    alert_fallback_recipients: Array.isArray(policy.alert_fallback_recipients)
+      ? policy.alert_fallback_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
+    quiet_start: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.start === "string"
+      ? String((policy.quiet_hours as Record<string, unknown>).start) : "",
+    quiet_end: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.end === "string"
+      ? String((policy.quiet_hours as Record<string, unknown>).end) : "",
+    quiet_timezone: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.timezone === "string"
+      ? String((policy.quiet_hours as Record<string, unknown>).timezone) : "",
     created_at: a.created_at ? String(a.created_at) : undefined,
   };
 }
@@ -161,6 +227,19 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     conditions: [],
     actions: [],
     max_runs_per_hour: null,
+    alert_channels: [],
+    alert_after_failures: null,
+    alert_cooldown: "",
+    alert_recipients: "",
+    alert_digest: "",
+    alert_escalation_after: null,
+    alert_escalation_recipients: "",
+    alert_escalation_webhook: false,
+    alert_routing: "",
+    alert_fallback_recipients: "",
+    quiet_start: "",
+    quiet_end: "",
+    quiet_timezone: "",
   };
 }
 
@@ -200,6 +279,7 @@ export default function AutomationsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [runsFor, setRunsFor] = useState<string | null>(null);
+  const [alertsFor, setAlertsFor] = useState<string | null>(null);
 
   const selected = automations.find((a) => a.id === selectedId) ?? null;
 
@@ -259,6 +339,39 @@ export default function AutomationsPage() {
         triggerConfig = a.trigger_config;
       }
     }
+    const executionPolicy: Record<string, unknown> = {};
+    if (a.max_runs_per_hour) executionPolicy.max_runs_per_hour = a.max_runs_per_hour;
+    if (a.alert_channels.length > 0) executionPolicy.alert_channels = a.alert_channels;
+    if (a.alert_after_failures) executionPolicy.alert_after_failures = a.alert_after_failures;
+    if (a.alert_cooldown.trim()) executionPolicy.alert_cooldown = a.alert_cooldown.trim();
+    if (a.alert_recipients.trim()) {
+      executionPolicy.alert_recipients = a.alert_recipients.split(",").map((id) => id.trim()).filter(Boolean);
+    }
+    if (a.alert_digest) executionPolicy.alert_digest = a.alert_digest;
+    if (a.alert_escalation_after) executionPolicy.alert_escalation_after = a.alert_escalation_after;
+    if (a.alert_escalation_recipients.trim()) {
+      executionPolicy.alert_escalation_recipients = a.alert_escalation_recipients
+        .split(",").map((id) => id.trim()).filter(Boolean);
+    }
+    if (a.alert_escalation_webhook) executionPolicy.alert_escalation_webhook = true;
+    if (a.quiet_start && a.quiet_end) {
+      executionPolicy.quiet_hours = {
+        start: a.quiet_start,
+        end: a.quiet_end,
+        ...(a.quiet_timezone.trim() ? { timezone: a.quiet_timezone.trim() } : {}),
+      };
+    }
+    if (a.alert_routing.trim()) {
+      try {
+        executionPolicy.alert_routing = JSON.parse(a.alert_routing);
+      } catch {
+        executionPolicy.alert_routing = a.alert_routing;
+      }
+    }
+    if (a.alert_fallback_recipients.trim()) {
+      executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
+        .split(",").map((id) => id.trim()).filter(Boolean);
+    }
     return {
       key: a.key,
       name: a.name,
@@ -267,7 +380,7 @@ export default function AutomationsPage() {
       trigger: { type: a.trigger_type, ...(triggerConfig !== undefined ? { config: triggerConfig } : {}) },
       conditions,
       actions,
-      execution_policy: a.max_runs_per_hour ? { max_runs_per_hour: a.max_runs_per_hour } : {},
+      execution_policy: executionPolicy,
     };
   };
 
@@ -357,6 +470,9 @@ export default function AutomationsPage() {
                   <Button size="sm" variant="secondary" onClick={() => setRunsFor(runsFor === selected.id ? null : selected.id)}>
                     {runsFor === selected.id ? "Hide runs" : "View runs"}
                   </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setAlertsFor(alertsFor === selected.id ? null : selected.id)}>
+                    {alertsFor === selected.id ? "Hide alerts" : "View alerts"}
+                  </Button>
                 </span>
               </div>
               {selected.description ? (
@@ -377,6 +493,16 @@ export default function AutomationsPage() {
                   <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Policy</h3>
                   <p className="text-sm text-slate-300">
                     Max runs per hour: {selected.max_runs_per_hour ?? "unlimited"}
+                  </p>
+                  <p className="text-sm text-slate-300">
+                    Alerts: {selected.alert_channels.length > 0 ? selected.alert_channels.join(", ") : "disabled"}
+                    {selected.alert_after_failures ? ` after ${selected.alert_after_failures} failure(s)` : ""}
+                    {selected.alert_cooldown ? ` · cooldown ${selected.alert_cooldown}` : ""}
+                    {selected.alert_digest ? ` · digest ${selected.alert_digest}` : ""}
+                    {selected.alert_escalation_after ? ` · escalate after ${selected.alert_escalation_after}` : ""}
+                    {selected.quiet_start && selected.quiet_end
+                      ? ` · quiet ${selected.quiet_start}-${selected.quiet_end}`
+                      : ""}
                   </p>
                   {selected.created_at ? (
                     <p className="mt-1 text-xs text-slate-500">
@@ -439,6 +565,14 @@ export default function AutomationsPage() {
           )}
 
           {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
+          {alertsFor && selected ? (
+            <AlertsCard
+              key={alertsFor}
+              automationId={alertsFor}
+              name={selected.name}
+              channels={selected.alert_channels}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -490,6 +624,24 @@ function RunsCard(props: { automationId: string; name: string }) {
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
   const [replayPreview, setReplayPreview] = useState<{ runId: string; actions: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [diff, setDiff] = useState<{ origin: AutomationRun; child: AutomationRun } | null>(null);
+  const [diffBusy, setDiffBusy] = useState<string | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>(EMPTY_TIMELINE_FILTER);
+
+  const openDiff = async (run: AutomationRun) => {
+    if (!run.origin_run_id || diffBusy) return;
+    setDiffBusy(run.id);
+    setError(null);
+    try {
+      const origin = await getAutomationRun(props.automationId, run.origin_run_id);
+      setTimelineFilter(EMPTY_TIMELINE_FILTER);
+      setDiff({ origin, child: run });
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setDiffBusy(null);
+    }
+  };
 
   // The busy guard is the double-click protection; the server also rejects a
   // second in-flight child run with a 409.
@@ -649,7 +801,8 @@ function RunsCard(props: { automationId: string; name: string }) {
             {runs.map((r) => {
               const attempted = r.action_results?.length ?? r.actions_run ?? 0;
               return (
-                <tr key={r.id} className="border-b border-slate-900 align-top">
+                <Fragment key={r.id}>
+                <tr className="border-b border-slate-900 align-top">
                   <td className="py-1.5 pr-3 text-xs text-slate-500">{shortTime(r.started_at)}</td>
                   <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
                     <div>{r.trigger_type || r.trigger_event || "-"}</div>
@@ -732,6 +885,16 @@ function RunsCard(props: { automationId: string; name: string }) {
                           Confirm replay ({replayPreview.actions})
                         </Button>
                       ) : null}
+                      {r.origin_run_id ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={diffBusy !== null}
+                          onClick={() => void openDiff(r)}
+                        >
+                          {diffBusy === r.id ? "Loading diff..." : "Diff vs origin"}
+                        </Button>
+                      ) : null}
                     </div>
                   </td>
                   <td className="py-1.5 text-xs text-slate-500">
@@ -743,6 +906,19 @@ function RunsCard(props: { automationId: string; name: string }) {
                     ) : null}
                   </td>
                 </tr>
+                {diff?.child.id === r.id ? (
+                  <tr>
+                    <td colSpan={7} className="border-b border-slate-900 bg-slate-950/60 p-3">
+                      <RunDiffPanel
+                        origin={diff.origin}
+                        child={diff.child}
+                        filter={timelineFilter}
+                        onFilter={setTimelineFilter}
+                      />
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               );
             })}
           </tbody>
@@ -769,6 +945,336 @@ function RunsCard(props: { automationId: string; name: string }) {
   );
 }
 
+// ---------------------------------------------------------------- alerts
+
+function AlertsCard(props: { automationId: string; name: string; channels: string[] }) {
+  const { workspaceId = "" } = useParams();
+  const [state, setState] = useState<AutomationAlertState | null>(null);
+  const [history, setHistory] = useState<AutomationAlertHistory[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [minutes, setMinutes] = useState("60");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const pageSize = 10;
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [historyPage, alertState] = await Promise.all([
+        listAutomationAlerts(props.automationId, { limit: pageSize, offset: page * pageSize }),
+        getAutomationAlertState(props.automationId).catch(() => null),
+      ]);
+      setHistory(historyPage.items);
+      setTotal(historyPage.total);
+      setState(alertState);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [props.automationId, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const muted = Boolean(state?.muted_until && new Date(state.muted_until).getTime() > Date.now());
+
+  const mute = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await muteAutomationAlerts(props.automationId, {
+        minutes: Number(minutes) || undefined,
+        reason: reason.trim() || undefined,
+      });
+      setState(next);
+      setNotice(`Alerts muted until ${next.muted_until ?? "the snooze ends"}.`);
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unmute = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setState(await unmuteAutomationAlerts(props.automationId));
+      setNotice("Alerts unmuted.");
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testAlert = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await sendTestAutomationAlert(props.automationId);
+      setNotice("Test alert sent and recorded.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-slate-100">Alerts: {props.name}</h2>
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-auto"
+          disabled={busy || props.channels.length === 0}
+          title={props.channels.length === 0 ? "Configure alert channels first" : "Send a labelled test alert"}
+          onClick={() => void testAlert()}
+        >
+          Send test alert
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void load()}>Refresh</Button>
+      </div>
+
+      {error ? <Banner kind="error" text={error} /> : null}
+      {notice ? <Banner kind="notice" text={notice} /> : null}
+
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <span>Status: <span className="text-slate-200">{state?.status ?? "no alerts yet"}</span></span>
+        <span>· Consecutive failures: {state?.consecutive_failures ?? 0}</span>
+        {state?.last_run_id ? <span>· Last run <code>{state.last_run_id.slice(0, 8)}</code></span> : null}
+        {muted ? (
+          <Badge className="border-amber-700 text-amber-300">
+            muted until {String(state?.muted_until).slice(0, 19).replace("T", " ")}
+          </Badge>
+        ) : null}
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-end gap-2">
+        <Field label="Snooze minutes">
+          <Input
+            aria-label="Snooze minutes"
+            type="number"
+            min={1}
+            className="w-28"
+            value={minutes}
+            onChange={(event) => setMinutes(event.target.value)}
+          />
+        </Field>
+        <Field label="Reason (optional)">
+          <Input
+            aria-label="Snooze reason"
+            className="w-56"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </Field>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void mute()}>Mute alerts</Button>
+        <Button size="sm" variant="ghost" disabled={busy || !state?.muted_until} onClick={() => void unmute()}>
+          Unmute
+        </Button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner /> Loading alerts...</div>
+      ) : history.length === 0 ? (
+        <p className="text-sm text-slate-500">No alert history yet.</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+              <th className="py-1 pr-3 font-medium">When</th>
+              <th className="py-1 pr-3 font-medium">Kind</th>
+              <th className="py-1 pr-3 font-medium">Channels</th>
+              <th className="py-1 pr-3 font-medium">Recipients</th>
+              <th className="py-1 pr-3 font-medium">Run</th>
+              <th className="py-1 font-medium">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((entry) => (
+              <tr key={entry.id} className="border-b border-slate-900 align-top">
+                <td className="py-1.5 pr-3 text-xs text-slate-500">
+                  {String(entry.created_at).slice(0, 19).replace("T", " ")}
+                </td>
+                <td className="py-1.5 pr-3">
+                  <Badge className={entry.kind === "resolved" ? "border-emerald-700 text-emerald-300" : entry.kind === "test" ? "border-indigo-700 text-indigo-300" : "border-red-800 text-red-300"}>
+                    {entry.kind}
+                  </Badge>
+                  {entry.suppressed ? <Badge className="ml-1 border-amber-700 text-amber-300">suppressed</Badge> : null}
+                </td>
+                <td className="py-1.5 pr-3 font-mono text-[11px] text-slate-400">
+                  {entry.channels.length > 0 ? entry.channels.join(", ") : "-"}
+                </td>
+                <td className="py-1.5 pr-3 text-xs text-slate-400" title={entry.recipients.join(", ")}>
+                  {entry.recipients.length}
+                </td>
+                <td className="py-1.5 pr-3 text-xs">
+                  {entry.run_id ? (
+                    <Link
+                      className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
+                      to={`/workspaces/${workspaceId}/automations?run=${entry.run_id}`}
+                      title={entry.run_id}
+                    >
+                      Open run
+                    </Link>
+                  ) : (
+                    <span className="text-slate-600">-</span>
+                  )}
+                </td>
+                <td className="py-1.5 text-xs text-slate-500">{entry.detail || "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+        <span>{total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}</span>
+        <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+        <Button size="sm" variant="ghost" disabled={(page + 1) * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</Button>
+      </div>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- run diff
+
+function diffStateClass(state: string): string {
+  switch (state) {
+    case "failed": return "border-red-800 text-red-300";
+    case "fixed": return "border-emerald-700 text-emerald-300";
+    case "matching": return "border-slate-700 text-slate-400";
+    case "skipped": return "border-amber-700 text-amber-300";
+    default: return "border-indigo-700 text-indigo-300";
+  }
+}
+
+function ActionSideView(props: { side?: { status: string; error?: string; startedAt?: string; finishedAt?: string | null } }) {
+  if (!props.side) return <span className="text-slate-600">-</span>;
+  return (
+    <div className="space-y-0.5">
+      <div className={props.side.status === "failed" ? "text-red-300" : "text-slate-300"}>{props.side.status}</div>
+      {props.side.error ? <div className="max-w-xs text-[10px] text-red-400">{props.side.error}</div> : null}
+      <div className="text-[10px] text-slate-600">
+        {props.side.startedAt ? String(props.side.startedAt).slice(11, 19) : "-"}
+        {" → "}
+        {props.side.finishedAt ? String(props.side.finishedAt).slice(11, 19) : "-"}
+      </div>
+    </div>
+  );
+}
+
+function RunDiffPanel(props: {
+  origin: AutomationRun;
+  child: AutomationRun;
+  filter: TimelineFilter;
+  onFilter: (filter: TimelineFilter) => void;
+}) {
+  const rows: ActionDiffRow[] = diffRunActions(props.origin, props.child);
+  const events: TimelineEvent[] = runTimeline(props.child);
+  const visible = filterTimeline(events, props.filter);
+  const actionTypes = timelineActionTypes(events);
+  const statuses = Array.from(new Set(events.flatMap((event) => (event.status ? [event.status] : [])))).sort();
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <span>
+          Origin <code className="text-slate-300">{props.origin.id.slice(0, 8)}</code> →{" "}
+          <span className="uppercase text-indigo-300">{props.child.kind ?? "child"}</span>{" "}
+          <code className="text-slate-300">{props.child.id.slice(0, 8)}</code>
+        </span>
+        <Badge className={diffStateClass(props.child.status)}>{props.child.status}</Badge>
+        {props.child.error ? <span className="text-red-300">{props.child.error}</span> : null}
+      </div>
+
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+            <th className="py-1 pr-3 font-medium">Action</th>
+            <th className="py-1 pr-3 font-medium">Origin</th>
+            <th className="py-1 pr-3 font-medium">{props.child.kind ?? "child"}</th>
+            <th className="py-1 font-medium">Diff</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.index} className="border-b border-slate-900 align-top">
+              <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
+                #{row.index} {row.actionType}
+              </td>
+              <td className="py-1.5 pr-3 text-xs"><ActionSideView side={row.origin} /></td>
+              <td className="py-1.5 pr-3 text-xs"><ActionSideView side={row.child} /></td>
+              <td className="py-1.5">
+                <Badge className={diffStateClass(row.state)}>{row.state}</Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Outcome timeline</h3>
+          <Select
+            aria-label="Timeline phase"
+            className="h-7 w-28"
+            value={props.filter.phase}
+            onChange={(event) => props.onFilter({ ...props.filter, phase: event.target.value as TimelineFilter["phase"] })}
+          >
+            <option value="all">All events</option>
+            <option value="started">Started</option>
+            <option value="finished">Finished</option>
+          </Select>
+          <Select
+            aria-label="Timeline action"
+            className="h-7 w-36"
+            value={props.filter.actionType}
+            onChange={(event) => props.onFilter({ ...props.filter, actionType: event.target.value })}
+          >
+            <option value="">Any action</option>
+            {actionTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+          </Select>
+          <Select
+            aria-label="Timeline status"
+            className="h-7 w-32"
+            value={props.filter.status}
+            onChange={(event) => props.onFilter({ ...props.filter, status: event.target.value })}
+          >
+            <option value="">Any status</option>
+            {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+          </Select>
+        </div>
+        <ol className="space-y-0.5">
+          {visible.map((event) => (
+            <li key={event.id} className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="w-16 shrink-0 tabular-nums text-slate-600">{String(event.at).slice(11, 19)}</span>
+              <span className="text-slate-400">{event.kind.replace(/_/g, " ")}</span>
+              <span className="text-slate-300">{event.label}</span>
+            </li>
+          ))}
+          {visible.length === 0 ? <li className="text-[11px] text-slate-600">No events match.</li> : null}
+        </ol>
+      </div>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- create
 
 function CreateAutomationDialog(props: {
@@ -785,6 +1291,19 @@ function CreateAutomationDialog(props: {
   ]);
   const [actions, setActions] = useState<ActionRow[]>([{ type: "send_notification", config: "" }]);
   const [maxRuns, setMaxRuns] = useState("");
+  const [alertChannels, setAlertChannels] = useState<string[]>([]);
+  const [alertAfter, setAlertAfter] = useState("");
+  const [alertCooldown, setAlertCooldown] = useState("");
+  const [alertRecipients, setAlertRecipients] = useState("");
+  const [alertDigest, setAlertDigest] = useState("");
+  const [escalationAfter, setEscalationAfter] = useState("");
+  const [escalationRecipients, setEscalationRecipients] = useState("");
+  const [escalationWebhook, setEscalationWebhook] = useState(false);
+  const [quietStart, setQuietStart] = useState("");
+  const [quietEnd, setQuietEnd] = useState("");
+  const [quietTimezone, setQuietTimezone] = useState("");
+  const [alertRouting, setAlertRouting] = useState("");
+  const [alertFallback, setAlertFallback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -839,7 +1358,28 @@ function CreateAutomationDialog(props: {
             }
             return entry;
           }),
-        execution_policy: maxRuns ? { max_runs_per_hour: Number(maxRuns) } : {},
+        execution_policy: {
+          ...(maxRuns ? { max_runs_per_hour: Number(maxRuns) } : {}),
+          ...(alertChannels.length > 0 ? { alert_channels: alertChannels } : {}),
+          ...(alertAfter ? { alert_after_failures: Number(alertAfter) } : {}),
+          ...(alertCooldown.trim() ? { alert_cooldown: alertCooldown.trim() } : {}),
+          ...(alertRecipients.trim()
+            ? { alert_recipients: alertRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+          ...(alertDigest ? { alert_digest: alertDigest } : {}),
+          ...(escalationAfter ? { alert_escalation_after: Number(escalationAfter) } : {}),
+          ...(escalationRecipients.trim()
+            ? { alert_escalation_recipients: escalationRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+          ...(escalationWebhook ? { alert_escalation_webhook: true } : {}),
+          ...(quietStart && quietEnd
+            ? { quiet_hours: { start: quietStart, end: quietEnd, ...(quietTimezone.trim() ? { timezone: quietTimezone.trim() } : {}) } }
+            : {}),
+          ...(alertRouting.trim() ? { alert_routing: (() => { try { return JSON.parse(alertRouting); } catch { return alertRouting; } })() } : {}),
+          ...(alertFallback.trim()
+            ? { alert_fallback_recipients: alertFallback.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+        },
       };
       await api.post("/automations", body);
       await props.onCreated(`Automation "${name.trim()}" created and enabled.`);
@@ -879,6 +1419,78 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Max runs per hour (optional)">
             <Input type="number" min={1} value={maxRuns} onChange={(e) => setMaxRuns(e.target.value)} />
+          </Field>
+          <Field label="Alert channels">
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
+              {["in_app", "email", "webhook"].map((channel) => (
+                <label key={channel} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={alertChannels.includes(channel)}
+                    onChange={() =>
+                      setAlertChannels((current) =>
+                        current.includes(channel)
+                          ? current.filter((item) => item !== channel)
+                          : [...current, channel],
+                      )
+                    }
+                  />
+                  {channel}
+                </label>
+              ))}
+            </div>
+          </Field>
+          <Field label="Alert after failures (optional)">
+            <Input type="number" min={1} value={alertAfter} onChange={(e) => setAlertAfter(e.target.value)} />
+          </Field>
+          <Field label="Alert cooldown (optional, e.g. 30m)">
+            <Input value={alertCooldown} onChange={(e) => setAlertCooldown(e.target.value)} />
+          </Field>
+          <Field label="Alert recipients (comma-separated ids, optional)">
+            <Input value={alertRecipients} onChange={(e) => setAlertRecipients(e.target.value)} />
+          </Field>
+          <Field label="Alert digest">
+            <Select value={alertDigest} onChange={(e) => setAlertDigest(e.target.value)}>
+              <option value="">Send immediately</option>
+              <option value="hourly">Hourly digest</option>
+              <option value="daily">Daily digest</option>
+            </Select>
+          </Field>
+          <Field label="Escalate after failures (optional)">
+            <Input type="number" min={1} value={escalationAfter} onChange={(e) => setEscalationAfter(e.target.value)} />
+          </Field>
+          <Field label="Escalation recipients (comma-separated ids, optional)">
+            <Input value={escalationRecipients} onChange={(e) => setEscalationRecipients(e.target.value)} />
+          </Field>
+          <Field label="Escalation webhook">
+            <label className="flex items-center gap-1 text-sm text-slate-300">
+              <input type="checkbox" checked={escalationWebhook} onChange={(e) => setEscalationWebhook(e.target.checked)} />
+              also send escalations to webhooks
+            </label>
+          </Field>
+          <Field label="Quiet hours start (HH:MM)">
+            <Input placeholder="22:00" value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
+          </Field>
+          <Field label="Quiet hours end (HH:MM)">
+            <Input placeholder="07:00" value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
+          </Field>
+          <Field label="Quiet hours timezone (optional)">
+            <Input placeholder="UTC" value={quietTimezone} onChange={(e) => setQuietTimezone(e.target.value)} />
+          </Field>
+          <Field label="Fallback recipients (comma-separated ids, optional)">
+            <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
+          </Field>
+          <Field label="Alert routing rules (JSON array, ordered, optional)">
+            <Textarea
+              rows={4}
+              className="font-mono"
+              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
+              value={alertRouting}
+              onChange={(e) => setAlertRouting(e.target.value)}
+            />
+            <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+            </div>
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">

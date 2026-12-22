@@ -1095,6 +1095,87 @@ export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): P
   });
 }
 
+/** Portable board configuration returned by GET /boards/{id}/export. */
+export interface BoardExportDocument {
+  format: string;
+  format_version?: number;
+  exported_at?: string;
+  board: {
+    key: string;
+    name: string;
+    description?: string;
+    icon?: string;
+    color?: string;
+    type_key?: string;
+    workflow_key: string;
+    task_types?: string[];
+    owner_node_id?: string | null;
+    columns: Column[];
+    swimlanes?: { mode?: string; field_key?: string; sort_order?: string };
+    filters?: unknown;
+    wip?: { board_level?: number | null; behavior?: string; notify?: boolean };
+    default_view?: string;
+    allowed_views?: string[];
+    card_fields?: string[];
+  };
+  saved_views?: Array<{
+    name: string;
+    view_type?: string;
+    config?: Record<string, unknown>;
+    sharing?: string;
+    shared_with?: string[];
+  }>;
+}
+
+export type BoardImportConflict = "rename" | "replace" | "skip";
+
+export interface BoardImportInput {
+  workspace_id: string;
+  conflict: BoardImportConflict;
+  dry_run?: boolean;
+  document: BoardExportDocument;
+}
+
+export interface BoardImportAction {
+  item: "board" | "saved_view" | string;
+  name: string;
+  target: string;
+  action: "create" | "replace" | "rename" | "skip" | string;
+  conflict: boolean;
+  reason?: string;
+}
+
+export interface BoardImportVersion {
+  format: string;
+  format_version: number;
+  version: number;
+  current_version: number;
+  status: "current" | "older" | "newer" | "incompatible" | string;
+  compatible: boolean;
+  upgraded?: boolean;
+  warnings?: string[];
+}
+
+export interface BoardImportResult {
+  dry_run: boolean;
+  version?: BoardImportVersion;
+  board_id?: string;
+  actions: BoardImportAction[];
+  created: number;
+  replaced: number;
+  renamed: number;
+  skipped: number;
+}
+
+export async function exportBoardConfig(boardId: string): Promise<BoardExportDocument> {
+  return request<BoardExportDocument>(`/boards/${boardId}/export`);
+}
+
+/** Dry-run (validate + diff) or apply an exported board configuration. */
+export async function importBoardConfig(input: BoardImportInput): Promise<BoardImportResult> {
+  return request<BoardImportResult>("/boards/import", { method: "POST", body: input });
+}
+
 export async function listCycles(boardId: string): Promise<Cycle[]> {
   return request<Cycle[]>(`/boards/${boardId}/cycles`);
 }
@@ -2143,6 +2224,67 @@ export async function listAutomationRuns(
 /** Re-executes only the failed actions of a run. */
 export async function retryAutomationRun(automationId: string, runId: string): Promise<AutomationRun> {
   return request<AutomationRun>(`/automations/${automationId}/runs/${runId}/retry`, { method: "POST" });
+}
+
+/** One run by id, used to load the origin of a retry/replay diff. */
+export async function getAutomationRun(automationId: string, runId: string): Promise<AutomationRun> {
+  return request<AutomationRun>(`/automations/${automationId}/runs/${runId}`);
+}
+
+export interface AutomationAlertState {
+  automation_id: string;
+  tenant_id: string;
+  status: string;
+  consecutive_failures: number;
+  last_run_id?: string;
+  opened_at?: string | null;
+  last_notified_at?: string | null;
+  resolved_at?: string | null;
+  muted_until?: string | null;
+  mute_reason?: string;
+  updated_at?: string;
+}
+
+export interface AutomationAlertHistory {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  run_id?: string;
+  kind: string;
+  channels: string[];
+  recipients: string[];
+  suppressed: boolean;
+  detail?: string;
+  created_at: string;
+}
+
+export async function getAutomationAlertState(automationId: string): Promise<AutomationAlertState> {
+  return request<AutomationAlertState>(`/automations/${automationId}/alert-state`);
+}
+
+export async function listAutomationAlerts(
+  automationId: string,
+  params: { limit?: number; offset?: number } = {},
+): Promise<Page<AutomationAlertHistory>> {
+  return list<AutomationAlertHistory>(`/automations/${automationId}/alerts`, { query: params });
+}
+
+export async function muteAutomationAlerts(
+  automationId: string,
+  input: { minutes?: number; until?: string; reason?: string },
+): Promise<AutomationAlertState> {
+  return request<AutomationAlertState>(`/automations/${automationId}/alert-mute`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function unmuteAutomationAlerts(automationId: string): Promise<AutomationAlertState> {
+  return request<AutomationAlertState>(`/automations/${automationId}/alert-mute`, { method: "DELETE" });
+}
+
+export async function sendTestAutomationAlert(automationId: string): Promise<AutomationAlertHistory> {
+  return request<AutomationAlertHistory>(`/automations/${automationId}/test-alert`, { method: "POST" });
 }
 
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */

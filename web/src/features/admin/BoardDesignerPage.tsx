@@ -30,6 +30,7 @@ import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
 import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+import { BoardTemplateGallery } from "@/features/board/BoardTemplateGallery";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 
 // ---------------------------------------------------------------- helpers
@@ -166,6 +167,7 @@ export default function BoardDesignerPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [showTemplates, setShowTemplates] = useState(false);
 
   const { canCreate: canCreateBoard } = useCanCreateBoard(workspaceId || null);
 
@@ -309,6 +311,14 @@ export default function BoardDesignerPage() {
               <option key={w.id} value={w.id}>{w.name}</option>
             ))}
           </Select>
+          <Button
+            variant="outline"
+            className="shrink-0 whitespace-nowrap"
+            onClick={() => setShowTemplates(true)}
+            disabled={!workspaceId}
+          >
+            Templates
+          </Button>
           <Button
             variant="outline"
             className="shrink-0 whitespace-nowrap"
@@ -583,6 +593,20 @@ export default function BoardDesignerPage() {
         </Card>
       </div>
 
+      {showTemplates && workspaceId ? (
+        <BoardTemplateGallery
+          open
+          workspaceId={workspaceId}
+          onClose={() => setShowTemplates(false)}
+          onImported={(result) => {
+            const imported = result.board_id;
+            setToast({ id: Date.now(), kind: "success", message: "Board template imported." });
+            if (imported) {
+              void loadBoards(workspaceId).then(() => setSelectedId(imported));
+            }
+          }}
+        />
+      ) : null}
       {showCreate && workspaceId ? (
         <CreateBoardDialog
           workspaceId={workspaceId}

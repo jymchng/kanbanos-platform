@@ -164,7 +164,7 @@ func main() {
 		store: store, tags: apptag.NewService(tagRepo, policySvc),
 		notifications: notificationSvc, tasks: automationTasks,
 	}
-	automationSvc := appautomation.NewService(automationRepo, policySvc, executor)
+	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
 
@@ -204,6 +204,12 @@ func main() {
 				staleSpan.RecordError(err)
 			} else if fired > 0 {
 				logger.Info("stale automations fired", "count", fired)
+			}
+			if sent, err := automationSvc.FlushDigests(staleCtx, time.Now().UTC()); err != nil {
+				logger.Error("automation digest flush failed", "error", err)
+				staleSpan.RecordError(err)
+			} else if sent > 0 {
+				logger.Info("automation digests sent", "count", sent)
 			}
 			staleSpan.End()
 			metrics.IncDueScan()

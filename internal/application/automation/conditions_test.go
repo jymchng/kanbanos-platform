@@ -19,13 +19,26 @@ import (
 // ---- fakes ----
 
 type fakeAutoRepo struct {
-	enabled    []dautomation.Definition
-	staleTasks []dautomation.StaleTask
-	runs       map[string]*dautomation.Run
-	runOrder   []string
-	runsSince  int
-	lastFilter dautomation.RunFilter
-	lastPage   pagination.PageRequest
+	enabled         []dautomation.Definition
+	staleTasks      []dautomation.StaleTask
+	runs            map[string]*dautomation.Run
+	runOrder        []string
+	runsSince       int
+	lastFilter      dautomation.RunFilter
+	lastPage        pagination.PageRequest
+	alertState      *dautomation.AlertState
+	alertHistory    []dautomation.AlertHistory
+	lastHistoryPage pagination.PageRequest
+	alerting        []dautomation.Definition
+	claimOK         bool
+	claimCalls      int
+	resolveCalls    int
+	digestOK        bool
+	digestCount     int
+	digestCalls     int
+	escalationOK    bool
+	escalationCalls int
+	taskContext     *dautomation.AlertTaskContext
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -115,6 +128,123 @@ func (f *fakeAutoRepo) GetRun(_ context.Context, tenantID, runID string) (*dauto
 		return nil, apperrors.NotFound("run %q not found", runID)
 	}
 	cp := *r
+	return &cp, nil
+}
+func (f *fakeAutoRepo) RecordAlertFailure(_ context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: tenantID, OpenedAt: &now}
+	}
+	f.alertState.Status = "open"
+	f.alertState.ConsecutiveFailures++
+	f.alertState.LastRunID = runID
+	f.alertState.UpdatedAt = now
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) ClaimAlertNotification(_ context.Context, _ string, _, now time.Time) (bool, error) {
+	f.claimCalls++
+	if !f.claimOK {
+		return false, nil
+	}
+	if f.alertState != nil {
+		f.alertState.LastNotifiedAt = &now
+	}
+	return true, nil
+}
+func (f *fakeAutoRepo) ResolveAlert(_ context.Context, _ string, now time.Time) (bool, error) {
+	f.resolveCalls++
+	if f.alertState == nil || f.alertState.Status != "open" {
+		return false, nil
+	}
+	f.alertState.Status = "resolved"
+	f.alertState.ResolvedAt = &now
+	f.alertState.ConsecutiveFailures = 0
+	f.alertState.PendingAlerts = 0
+	f.alertState.EscalatedAt = nil
+	return true, nil
+}
+func (f *fakeAutoRepo) GetAlertState(_ context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
+	if f.alertState == nil || f.alertState.AutomationID != automationID || f.alertState.TenantID != tenantID {
+		return nil, apperrors.NotFound("alert state")
+	}
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) SetAlertMute(_ context.Context, tenantID, automationID string, until *time.Time, reason string, now time.Time) (*dautomation.AlertState, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: tenantID, Status: "resolved"}
+	}
+	f.alertState.MutedUntil = until
+	f.alertState.MuteReason = reason
+	f.alertState.UpdatedAt = now
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) AddAlertHistory(_ context.Context, entry *dautomation.AlertHistory) error {
+	f.alertHistory = append(f.alertHistory, *entry)
+	return nil
+}
+func (f *fakeAutoRepo) ListAlertHistory(_ context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.AlertHistory, int64, error) {
+	f.lastHistoryPage = page
+	out := []dautomation.AlertHistory{}
+	for _, entry := range f.alertHistory {
+		if entry.TenantID == tenantID && entry.AutomationID == automationID {
+			out = append(out, entry)
+		}
+	}
+	total := int64(len(out))
+	start := page.Offset
+	if start > len(out) {
+		start = len(out)
+	}
+	end := start + page.Limit
+	if end > len(out) {
+		end = len(out)
+	}
+	return out[start:end], total, nil
+}
+func (f *fakeAutoRepo) IncrementPendingAlert(_ context.Context, automationID string) (int, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: "t1", Status: "open"}
+	}
+	f.alertState.PendingAlerts++
+	return f.alertState.PendingAlerts, nil
+}
+func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, now time.Time) (int, bool, error) {
+	f.digestCalls++
+	if !f.digestOK || f.alertState == nil || f.alertState.PendingAlerts == 0 {
+		return 0, false, nil
+	}
+	count := f.alertState.PendingAlerts
+	if f.digestCount > 0 {
+		count = f.digestCount
+	}
+	f.alertState.PendingAlerts = 0
+	f.alertState.LastDigestAt = &now
+	return count, true, nil
+}
+func (f *fakeAutoRepo) ClaimEscalation(_ context.Context, _ string, now time.Time) (bool, error) {
+	f.escalationCalls++
+	if !f.escalationOK {
+		return false, nil
+	}
+	if f.alertState != nil && f.alertState.EscalatedAt == nil {
+		f.alertState.EscalatedAt = &now
+		return true, nil
+	}
+	return false, nil
+}
+func (f *fakeAutoRepo) ListAlerting(context.Context) ([]dautomation.Definition, error) {
+	if f.alerting != nil {
+		return f.alerting, nil
+	}
+	return f.enabled, nil
+}
+func (f *fakeAutoRepo) TaskAlertContext(context.Context, string, string) (*dautomation.AlertTaskContext, error) {
+	if f.taskContext == nil {
+		return &dautomation.AlertTaskContext{}, nil
+	}
+	cp := *f.taskContext
 	return &cp, nil
 }
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
@@ -617,6 +747,27 @@ func TestAutomationCreateValidatesInput(t *testing.T) {
 		}, apperrors.CodeValidation},
 		{"field condition without field", "", func(in appautomation.CreateInput) appautomation.CreateInput {
 			in.Conditions = []dautomation.Condition{{Type: "field", Op: dautomation.OpEquals}}
+			return in
+		}, apperrors.CodeValidation},
+		{"routing rule without recipients", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: []dautomation.AlertRoute{{Priorities: []string{"high"}}},
+			}
+			return in
+		}, apperrors.CodeValidation},
+		{"routing catch-all before another enabled rule", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: []dautomation.AlertRoute{
+					{Recipients: []string{"a1000000-0000-4000-8000-000000000001"}},
+					{Priorities: []string{"high"}, Recipients: []string{"a1000000-0000-4000-8000-000000000002"}},
+				},
+			}
+			return in
+		}, apperrors.CodeValidation},
+		{"routing recipient is not a UUID", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: []dautomation.AlertRoute{{Priorities: []string{"high"}, Recipients: []string{"nope"}}},
+			}
 			return in
 		}, apperrors.CodeValidation},
 	}
