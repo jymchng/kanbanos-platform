@@ -18,6 +18,13 @@ const state = {
     t1: { downstream: true },
     t2: { upstream: true, downstream: true },
   },
+  filters: {
+    stateKey: "backlog",
+    assigneeId: "a1",
+    priority: "high",
+    edgeType: "blocks",
+    mode: "hide" as const,
+  },
 };
 
 describe("dependencyPresets", () => {

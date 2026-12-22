@@ -1,4 +1,5 @@
 import type { ExpansionMap } from "./dependencyExploration";
+import { normalizeGraphFilters, type GraphFilters } from "./dependencyGraphFilters";
 
 export const GRAPH_PRESET_VERSION = 1 as const;
 export const DEFAULT_EXPLORATION_DEPTH = 2;
@@ -8,6 +9,7 @@ export interface GraphPresetState {
   depth: number;
   focusRootId: string | null;
   expansions: ExpansionMap;
+  filters: GraphFilters;
 }
 
 export interface GraphPreset extends GraphPresetState {
@@ -54,6 +56,7 @@ export function presetState(preset: GraphPreset): GraphPresetState {
     depth: normalizeDepth(preset.depth),
     focusRootId: preset.focusRootId,
     expansions: sanitizeExpansions(preset.expansions),
+    filters: normalizeGraphFilters(preset.filters),
   };
 }
 
@@ -72,6 +75,7 @@ export function makeGraphPreset(
     depth: normalizeDepth(state.depth),
     focusRootId: state.focusRootId,
     expansions: sanitizeExpansions(state.expansions),
+    filters: normalizeGraphFilters(state.filters),
   };
 }
 
@@ -99,6 +103,9 @@ export function parseGraphPresets(raw: string | null): GraphPreset[] {
       depth: normalizeDepth(value.depth),
       focusRootId: stringOrNull(value.focusRootId),
       expansions: sanitizeExpansions(value.expansions),
+      filters: normalizeGraphFilters(
+        value.filters && typeof value.filters === "object" ? (value.filters as Partial<GraphFilters>) : null,
+      ),
     });
   }
   return out;
