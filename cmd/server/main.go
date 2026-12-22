@@ -18,6 +18,7 @@ import (
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
+	appanalytics "github.com/kanbanos/platform/internal/application/analytics"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -149,6 +150,7 @@ func main() {
 	agentRepo := postgres.NewAgentRepo(store)
 	agentEventRepo := postgres.NewAgentEventRepo(store)
 	activityRepo := postgres.NewActivityRepo(store)
+	analyticsRepo := postgres.NewAnalyticsRepo(store)
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
 	auditRepo := postgres.NewAuditRepo(store)
@@ -205,6 +207,7 @@ func main() {
 		agentEventSvc.EnableSocketDelivery(appagentevents.SocketDelivery{Check: sockets.Check, MasterSecret: cfg.AuthSecret})
 	}
 	activitySvc := appactivity.NewService(activityRepo)
+	analyticsSvc := appanalytics.NewService(analyticsRepo, policySvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc,
 		appnotification.WithEmailConfig(cfg.Email),
@@ -235,7 +238,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})

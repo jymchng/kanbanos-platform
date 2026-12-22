@@ -11,6 +11,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   and `order=asc|desc` (default number descending). Keyset cursors are bound to
   the sort/order that produced them and pages break ties on id in the same
   direction, so a page walk cannot duplicate or skip rows.
+- Cycle-time and cumulative-flow analytics: `GET /analytics?from=&to=` replays
+  the persisted task events into per-card lead/cycle time and a daily flow
+  snapshot, tenant-scoped, authorized with `view` on the tenant and cached for
+  30 seconds per tenant and range. The workspace dashboard shows the summary,
+  per-card table and flow grid with a date-range filter.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;
