@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card dependencies: tasks can be linked with the existing `blocks` and
+  `depends_on` relationship types. Blocked cards are marked on the board,
+  task list and drawer, the blocked state is filterable, dependency cycles are
+  rejected, and blocked cards cannot move into an active workflow state until
+  the blocker is finished or the dependency is cleared. The drawer has a
+  dependency editor with add, remove and clear actions.
 - Task list sorting: `GET /tasks` accepts `sort=number|created_at|priority`
   and `order=asc|desc` (default number descending). Keyset cursors are bound to
   the sort/order that produced them and pages break ties on id in the same

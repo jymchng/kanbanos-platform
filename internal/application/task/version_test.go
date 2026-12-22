@@ -80,6 +80,16 @@ func (r *versionRepo) DeleteRelationship(_ context.Context, _, relID string) err
 	return nil
 }
 
+func (r *versionRepo) ListRelationships(_ context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error) {
+	out := []dtask.TaskRelationship{}
+	for _, rel := range r.rels {
+		if rel.TenantID == tenantID && (rel.FromTaskID == taskID || rel.ToTaskID == taskID) {
+			out = append(out, rel)
+		}
+	}
+	return out, nil
+}
+
 type inTxKey struct{}
 
 // rollbackTx marks the context it hands out and undoes repository writes when
@@ -174,6 +184,38 @@ func (f *versionFixture) link(from, to string) (*dtask.TaskRelationship, error) 
 	return f.svc.CreateRelationship(identityCtx(), "t1", apptask.CreateRelationshipInput{
 		FromTaskID: from, ToTaskID: to, TypeKey: dtask.RelParentChild,
 	})
+}
+
+func TestCreateRelationshipRejectsDependencyCycle(t *testing.T) {
+	f := newVersionFixture(t)
+	link := func(from, to, typeKey string) error {
+		_, err := f.svc.CreateRelationship(identityCtx(), "t1", apptask.CreateRelationshipInput{
+			FromTaskID: from, ToTaskID: to, TypeKey: typeKey,
+		})
+		return err
+	}
+	if err := link(taskA, taskB, dtask.RelBlocks); err != nil {
+		t.Fatalf("A blocks B: %v", err)
+	}
+	if err := link(taskB, taskC, dtask.RelBlocks); err != nil {
+		t.Fatalf("B blocks C: %v", err)
+	}
+	if err := link(taskC, taskA, dtask.RelBlocks); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("C blocks A = %v, want a validation cycle error", err)
+	}
+
+	// depends_on states the same edge from the other side: A depends on B is
+	// B blocks A, so A -> B -> C -> A closes a cycle across both types.
+	f = newVersionFixture(t)
+	if err := link(taskA, taskB, dtask.RelDependsOn); err != nil {
+		t.Fatalf("A depends on B: %v", err)
+	}
+	if err := link(taskB, taskC, dtask.RelDependsOn); err != nil {
+		t.Fatalf("B depends on C: %v", err)
+	}
+	if err := link(taskC, taskA, dtask.RelDependsOn); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("C depends on A = %v, want a validation cycle error", err)
+	}
 }
 
 func titleUpdate(title string, version int) dtask.UpdateInput {

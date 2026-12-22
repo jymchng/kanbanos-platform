@@ -76,6 +76,22 @@ describe("BoardCard", () => {
     expect(screen.getByTitle("Grace Hopper")).toBeTruthy();
   });
 
+  it("marks a blocked card", () => {
+    render(
+      <BoardCard
+        card={makeCard("a", { blocked: true })}
+        nameById={nameById}
+        dragging={false}
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+      />,
+    );
+    expect(screen.getByText("blocked")).toBeTruthy();
+  });
+
   it("keeps keyboard moves working", () => {
     const onOpen = vi.fn();
     const onKeyboardMove = vi.fn();

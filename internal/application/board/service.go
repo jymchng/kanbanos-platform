@@ -417,6 +417,7 @@ func taskToCard(t dtask.Task) dboard.Card {
 		Version:      t.Version,
 		CancelledAt:  t.CancelledAt,
 		CancelReason: t.CancelReason,
+		Blocked:      t.Blocked,
 	}
 }
 
