@@ -84,6 +84,9 @@ export function ReviewQueue({
   const [activeSavedId, setActiveSavedId] = useState("");
   const [savingName, setSavingName] = useState<string | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(0);
+  // Bumped whenever roving focus is requested, so a request for the index
+  // that is already focused still runs the focus effect.
+  const [focusRequest, setFocusRequest] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<QueueDialog>(null);
 
@@ -141,6 +144,7 @@ export function ReviewQueue({
     }
     if (index === -1) return;
     pendingRowFocus.current = index;
+    setFocusRequest((version) => version + 1);
     setFocusedIndex(index);
     // jsdom (tests) has no scrollIntoView; VirtualList scrolls the active row.
   }, [deepLinkTaskId, items, filtered]);
@@ -174,7 +178,7 @@ export function ReviewQueue({
     if (!node) return;
     pendingRowFocus.current = null;
     node.focus();
-  }, [focusedIndex, filtered.length]);
+  }, [focusRequest, filtered.length]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((current) => {
@@ -200,6 +204,7 @@ export function ReviewQueue({
   const moveFocus = (delta: number) => {
     const next = moveReviewIndex(focusedIndex, filtered.length, delta);
     pendingRowFocus.current = next;
+    setFocusRequest((version) => version + 1);
     setFocusedIndex(next);
   };
 
@@ -535,6 +540,8 @@ export function ReviewQueue({
                       rowRefs.current[index] = node;
                     }}
                     tabIndex={focused ? 0 : -1}
+                    aria-setsize={filtered.length}
+                    aria-posinset={index + 1}
                     aria-label={`${item.number ? `#${item.number} ` : ""}${item.title}, ${item.stateKey}`}
                     onFocus={() => {
                       setFocusedIndex(index);

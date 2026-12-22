@@ -102,6 +102,11 @@ export function VirtualList<T>({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const heightsRef = useRef(new Map<string, number>());
   const autoRequestedFor = useRef(-1);
+  // Auto-scroll only follows a new active row, not a re-measure while the
+  // user is reading somewhere else.
+  const lastActiveIndex = useRef<number | undefined>(undefined);
+  const programmaticScrollTop = useRef(0);
+  const userScrolledSinceActive = useRef(false);
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(400);
   const [measureVersion, setMeasureVersion] = useState(0);
@@ -157,11 +162,21 @@ export function VirtualList<T>({
   }, [start, end, activeIndex, items.length]);
 
   // Keep the active row in view. This runs after the row has mounted, so a
-  // keyboard move never focuses an unmounted row.
+  // keyboard move never focuses an unmounted row. A re-measure does not pull
+  // the list back once the user has scrolled away from the active row.
   useEffect(() => {
-    if (activeIndex === undefined) return;
+    if (activeIndex === undefined) {
+      lastActiveIndex.current = undefined;
+      return;
+    }
     const element = containerRef.current;
     if (!element || activeIndex < 0 || activeIndex >= items.length) return;
+    if (lastActiveIndex.current !== activeIndex) {
+      lastActiveIndex.current = activeIndex;
+      userScrolledSinceActive.current = false;
+    } else if (userScrolledSinceActive.current) {
+      return;
+    }
     const top = offsets[activeIndex] ?? 0;
     const height = heightsRef.current.get(getKey(items[activeIndex], activeIndex)) ?? estimateSize;
     const viewport = element.clientHeight || viewportHeight;
@@ -170,12 +185,16 @@ export function VirtualList<T>({
     if (top >= viewTop && top + height <= viewBottom) return;
     const next = Math.max(0, top - Math.max(0, (viewport - height) / 2));
     element.scrollTop = next;
-    setScrollTop(next);
+    programmaticScrollTop.current = element.scrollTop;
+    setScrollTop(element.scrollTop);
   }, [activeIndex, offsets, items, getKey, estimateSize, viewportHeight]);
 
   const handleScroll = useCallback(
     (event: React.UIEvent<HTMLDivElement>) => {
       const element = event.currentTarget;
+      if (element.scrollTop !== programmaticScrollTop.current) {
+        userScrolledSinceActive.current = true;
+      }
       setScrollTop(element.scrollTop);
       if (hasMore && onEndReached && element.scrollTop + element.clientHeight >= element.scrollHeight - 240) {
         onEndReached();

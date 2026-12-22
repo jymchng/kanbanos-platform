@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { MemoryRouter } from "react-router-dom";
@@ -224,6 +225,8 @@ describe("ReviewQueue", () => {
     const view = renderQueue(many);
     const renderMs = performance.now() - started;
     await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    expect(rows()[0].getAttribute("aria-setsize")).toBe("500");
+    expect(rows()[0].getAttribute("aria-posinset")).toBe("1");
 
     // eslint-disable-next-line no-console
     console.table([
@@ -237,7 +240,24 @@ describe("ReviewQueue", () => {
     scroller.scrollTop = 72 * 200;
     fireEvent.scroll(scroller);
     await waitFor(() => expect(screen.getByText("Task 201")).toBeTruthy());
+    const row201 = rows().find((row) => row.getAttribute("aria-label")?.includes("Task 201"));
+    expect(row201?.getAttribute("aria-posinset")).toBe("201");
     expect(rows().length).toBeLessThan(30);
+  });
+
+  it("refocuses the row when a move lands on the already-focused index", async () => {
+    const user = userEvent.setup();
+    renderQueue(makeItems(1));
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+
+    const search = screen.getByLabelText("Filter review queue");
+    await user.click(search);
+    expect(document.activeElement).toBe(search);
+
+    // A one-item queue clamps j back to the same index; focus must still move
+    // from the search field to the row.
+    press("j");
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
   });
 
   it("keeps the selection when the virtualized queue scrolls", async () => {
