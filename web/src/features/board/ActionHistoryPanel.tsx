@@ -24,6 +24,7 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
   const [filters, setFilters] = useState(emptyHistoryFilters);
   const [activeIndex, setActiveIndex] = useState(0);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
   const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
   const filtered = useMemo(() => filterActionHistory(entries, filters), [entries, filters]);
 
@@ -43,6 +44,9 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
     index: number,
     entry: ActionHistoryEntry,
   ) => {
+    // Card buttons and the inline remove confirmation live inside the row;
+    // their Enter/Delete must not also trigger the row shortcuts.
+    if (event.target !== event.currentTarget) return;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -68,7 +72,7 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
         break;
       case "Delete":
         event.preventDefault();
-        onRemove(entry.id);
+        setConfirmRemoveId(entry.id);
         break;
       default:
         break;
@@ -165,6 +169,24 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
               {entry.conflicts > 0 ? (
                 <span className={cn("rounded border border-amber-800 bg-amber-950/30 px-1 text-[10px] text-amber-300")}>
                   {entry.conflicts} conflict{entry.conflicts === 1 ? "" : "s"}
+                </span>
+              ) : null}
+              {confirmRemoveId === entry.id ? (
+                <span className="flex items-center gap-1">
+                  <span className="text-[10px] text-slate-400">Remove?</span>
+                  <Button
+                    size="sm"
+                    variant="destructive"
+                    onClick={() => {
+                      setConfirmRemoveId(null);
+                      onRemove(entry.id);
+                    }}
+                  >
+                    Remove
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setConfirmRemoveId(null)}>
+                    Cancel
+                  </Button>
                 </span>
               ) : null}
             </li>

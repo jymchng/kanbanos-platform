@@ -60,6 +60,8 @@ describe("ActionHistoryPanel", () => {
     fireEvent.keyDown(first, { key: "Enter" });
     expect(onOpenCard).toHaveBeenCalledWith("task-42");
     fireEvent.keyDown(first, { key: "Delete" });
+    expect(onRemove).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
     expect(onRemove).toHaveBeenCalledWith(entries[0].id);
 
     // The shortcut handler lives on the rows, so the search field keeps its keys.
@@ -72,6 +74,26 @@ describe("ActionHistoryPanel", () => {
     expect(onClear).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(onClear).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not run row shortcuts from a card button", () => {
+    const onOpenCard = vi.fn();
+    const onRemove = vi.fn();
+    render(
+      <ActionHistoryPanel
+        entries={entries}
+        onClear={() => {}}
+        onRemove={onRemove}
+        onOpenCard={onOpenCard}
+      />,
+    );
+    const button = screen.getByRole("button", { name: "Open card #42" });
+    button.focus();
+    fireEvent.keyDown(button, { key: "Enter" });
+    fireEvent.keyDown(button, { key: "Delete" });
+    expect(onOpenCard).not.toHaveBeenCalled();
+    expect(onRemove).not.toHaveBeenCalled();
+    expect(screen.queryByText("Remove?")).toBeNull();
   });
 
   it("opens the affected card by id even when no board row is mounted", async () => {
