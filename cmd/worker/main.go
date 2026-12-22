@@ -44,6 +44,7 @@ func main() {
 	databaseURL := envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable")
 	pollInterval := durationFromEnv(logger, "WORKER_POLL_INTERVAL", 2*time.Second)
 	messageRetention := durationFromEnv(logger, "AGENT_MESSAGE_RETENTION", 24*time.Hour)
+	routingRetention := durationFromEnv(logger, "AUTOMATION_ROUTING_RETENTION", 90*24*time.Hour)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -214,6 +215,7 @@ func main() {
 			staleSpan.End()
 			metrics.IncDueScan()
 			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
+			pruneRoutingAudit(ctx, automationRepo, routingRetention, logger)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
@@ -335,6 +337,25 @@ func pruneAgentMessages(ctx context.Context, repo *postgres.AgentMessageRepo, re
 		if err != nil {
 			if ctx.Err() == nil {
 				logger.Error("agent message cleanup failed", "error", err)
+			}
+			return
+		}
+		if n < batch {
+			return
+		}
+	}
+}
+
+// pruneRoutingAudit bounds the routing audit by age while keeping each
+// automation's newest entry, even when that entry is older than the window.
+func pruneRoutingAudit(ctx context.Context, repo *postgres.AutomationRepo, retain time.Duration, logger *slog.Logger) {
+	const batch = 1000
+	cutoff := time.Now().UTC().Add(-retain)
+	for i := 0; i < 10; i++ {
+		n, err := repo.PruneRoutingAudit(ctx, cutoff, batch)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("routing audit cleanup failed", "error", err)
 			}
 			return
 		}

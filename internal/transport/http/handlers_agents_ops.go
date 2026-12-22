@@ -1,6 +1,7 @@
 package http
 
 import (
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -498,6 +499,57 @@ func (s *Server) handleListAutomationAlerts(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	writePage(w, page)
+}
+
+// handleExportRoutingAudit downloads the filtered routing audit as CSV or
+// JSON (format=csv|json, default csv).
+func (s *Server) handleExportRoutingAudit(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "csv"
+	}
+	if format != "csv" && format != "json" {
+		writeError(w, apperrors.Validation("format must be csv or json"))
+		return
+	}
+	from, err := parseDateParam(r.URL.Query().Get("from"), false)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	to, err := parseDateParam(r.URL.Query().Get("to"), true)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	filter := dautomation.RoutingAuditFilter{ActorID: r.URL.Query().Get("actor")}
+	if !from.IsZero() {
+		filter.From = &from
+	}
+	if !to.IsZero() {
+		filter.To = &to
+	}
+	automationID := pathValue(r, "id")
+	entries, err := s.automations.ExportRoutingAudit(r.Context(), tenantID, automationID, filter, 0)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	w.Header().Set("Content-Disposition", `attachment; filename="`+appautomation.RoutingExportFilename(automationID, format)+`"`)
+	if format == "csv" {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(appautomation.RoutingAuditCSV(entries))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(entries)
 }
 
 // handleListRoutingAudit returns the routing/fallback change log for one
