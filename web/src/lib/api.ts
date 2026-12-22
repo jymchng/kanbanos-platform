@@ -1613,6 +1613,11 @@ export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
 }
 
+/** Published JSON schema for the ordered alert routing rules. */
+export async function getRoutingRuleSchema(): Promise<Record<string, unknown>> {
+  return request<Record<string, unknown>>("/automations/routing-schema");
+}
+
 export interface RoutingWarning {
   code: string;
   rule_index: number;

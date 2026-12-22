@@ -42,6 +42,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   diffs per user (capped), with format version, timestamp, reopen, pin/unpin
   and clear actions. Pinned entries survive the cap, the history is stored in
   localStorage across reloads, and corrupt entries fall back to an empty list.
+- Published routing-rule JSON schema (`GET /automations/routing-schema`)
+  derived from the `AlertRoute` model and the shared UUID pattern, with field
+  descriptions and the catch-all invariant. The raw routing editor validates
+  documents against it, shows path-level issues with the matching field hint,
+  and offers field-hint buttons that insert snippets.
+- Web performance budgets in CI: route pages are lazy chunks, a Vite-manifest
+  based check enforces raw/gzip limits per route chunk and for total JS, and a
+  Vitest smoke budget bounds the render time of a 100-row board list. Reports
+  show actual vs limit, failures are non-zero, and intentional updates use
+  `npm run budget:web:update` / `npm run budget:render:update`.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
