@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run retry and replay: retrying re-executes only the failed
+  actions of a run, while replay previews as a dry run and then re-executes
+  every action on confirmation. Child runs link to the original, are guarded
+  against double clicks, and reuse the original action keys so comments and
+  tags are not duplicated.
 - Incremental dependency graph exploration: selecting a card can expand its
   upstream or downstream neighbors on demand, with a depth control, cached
   expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
