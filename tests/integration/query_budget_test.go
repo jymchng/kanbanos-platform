@@ -16,6 +16,7 @@ import (
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -148,6 +149,92 @@ func BenchmarkBoardActivityFeed(b *testing.B) {
 		if _, _, err := repo.BoardFeed(ctx, seedTenantID, "e0000000-0000-4000-8000-000000000001", page); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+// TestTaskListApproximateCountSkipsCount checks the board listing
+// optimization end to end: an unfiltered board page issues no COUNT(*), still
+// reports a total, and a narrowing filter keeps the exact count.
+func TestTaskListApproximateCountSkipsCount(t *testing.T) {
+	counter := &statementCounter{}
+	ctx, store := requireDatabase(t, postgres.WithQueryTracer(counter))
+	repo := postgres.NewTaskRepo(store)
+	boardID := "e0000000-0000-4000-8000-000000000001"
+	board := &boardID
+
+	// Short page: the whole result fits, so the total is exact for free.
+	counter.reset()
+	_, total, err := repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, ApproximateTotal: true}, pagination.PageRequest{Limit: 100})
+	if err != nil {
+		t.Fatalf("list short page: %v", err)
+	}
+	if total == 0 {
+		t.Error("total = 0, want the board's tasks")
+	}
+	if n := countStatements(counter.snapshot(), "count(*)"); n != 0 {
+		t.Errorf("short page issued %d COUNT(*) statements, want 0", n)
+	}
+
+	// Full page: falls back to the planner estimate, still no COUNT(*).
+	counter.reset()
+	_, total, err = repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, ApproximateTotal: true}, pagination.PageRequest{Limit: 1})
+	if err != nil {
+		t.Fatalf("list full page: %v", err)
+	}
+	statements := counter.snapshot()
+	if n := countStatements(statements, "count(*)"); n != 0 {
+		t.Errorf("full page issued %d COUNT(*) statements, want 0:\n%s", n, strings.Join(statements, "\n---\n"))
+	}
+	if n := countStatements(statements, "EXPLAIN"); n != 1 {
+		t.Errorf("full page issued %d EXPLAIN statements, want 1", n)
+	}
+	if total < 1 {
+		t.Errorf("total = %d, want at least the page", total)
+	}
+
+	// Narrowing filters keep the exact count.
+	counter.reset()
+	if _, _, err := repo.List(ctx, seedTenantID, dtask.Filter{BoardID: board, StateKeys: []string{"backlog"}, ApproximateTotal: true}, pagination.PageRequest{Limit: 1}); err != nil {
+		t.Fatalf("list filtered page: %v", err)
+	}
+	if n := countStatements(counter.snapshot(), "count(*)"); n != 1 {
+		t.Errorf("filtered page issued %d COUNT(*) statements, want 1", n)
+	}
+}
+
+// BenchmarkTaskListCountStrategies compares the exact COUNT(*) path with the
+// approximate board path. Run it against a large board to see the difference:
+//
+//	KANBANOS_INTEGRATION=1 go test ./tests/integration -bench TaskList -run '^$'
+func BenchmarkTaskListCountStrategies(b *testing.B) {
+	if os.Getenv("KANBANOS_INTEGRATION") != "1" {
+		b.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated+seeded Postgres) to run this benchmark")
+	}
+	ctx := context.Background()
+	store, err := postgres.New(ctx, databaseURL())
+	if err != nil {
+		b.Fatalf("connect: %v", err)
+	}
+	b.Cleanup(store.Close)
+	repo := postgres.NewTaskRepo(store)
+	boardID := "e0000000-0000-4000-8000-000000000001"
+	board := &boardID
+	page := pagination.PageRequest{Limit: 50}
+	for _, tc := range []struct {
+		name string
+		f    dtask.Filter
+	}{
+		{"exact", dtask.Filter{BoardID: board}},
+		{"approximate", dtask.Filter{BoardID: board, ApproximateTotal: true}},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				if _, _, err := repo.List(ctx, seedTenantID, tc.f, page); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

@@ -215,29 +215,113 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	return where, args
 }
 
+// hasNarrowingTaskFilters reports whether f restricts the result set beyond
+// the tenant/workspace/board scope. Only a broadly scoped listing may trade an
+// exact total for an estimate; anything the user actually filtered on keeps
+// the exact COUNT(*).
+func hasNarrowingTaskFilters(f dtask.Filter) bool {
+	return f.NodeID != nil || len(f.NodeIDs) > 0 ||
+		len(f.TypeKeys) > 0 || len(f.StateKeys) > 0 || len(f.Priorities) > 0 ||
+		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
+		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
+		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil
+}
+
 func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
 	db := r.store.db(ctx)
 	where, args := buildTaskWhere(tenantID, f)
+	page = page.Normalize()
+	// Board and workspace views can run on huge tables: the page is what the
+	// caller renders, so skip the full COUNT(*) when nothing narrows the
+	// query and the total is allowed to be approximate.
+	if f.ApproximateTotal && !hasNarrowingTaskFilters(f) {
+		return r.listApproximate(ctx, db, where, args, page)
+	}
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count tasks")
 	}
-	args = append(args, page.Limit, page.Offset)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
-		` ORDER BY number DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	items, err := r.listTaskPage(ctx, db, where, args, page)
 	if err != nil {
-		return nil, 0, wrapQuery(err, "list tasks")
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// listTaskPage runs the ordered LIMIT/OFFSET query for one page.
+func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest) ([]dtask.Task, error) {
+	pageArgs := make([]any, 0, len(args)+2)
+	pageArgs = append(pageArgs, args...)
+	pageArgs = append(pageArgs, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
+		` ORDER BY number DESC LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), pageArgs...)
+	if err != nil {
+		return nil, wrapQuery(err, "list tasks")
 	}
 	defer rows.Close()
 	var out []dtask.Task
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, rows.Err()
+}
+
+// listApproximate returns a page and a total that is exact when the page is
+// the whole result set and planner-estimated otherwise.
+func (r *TaskRepo) listApproximate(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest) ([]dtask.Task, int64, error) {
+	items, err := r.listTaskPage(ctx, db, where, args, page)
+	if err != nil {
+		return nil, 0, err
+	}
+	// A short page proves there are no more rows: the total is exact for free.
+	if len(items) < page.Limit {
+		return items, int64(page.Offset + len(items)), nil
+	}
+	total, err := estimateTaskCount(ctx, db, where, args)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Never report fewer rows than the page just proved exist.
+	if floor := int64(page.Offset + len(items)); total < floor {
+		total = floor
+	}
+	return items, total, nil
+}
+
+// estimateTaskCount asks the planner how many rows the filter matches instead
+// of walking every matching index entry with COUNT(*). EXPLAIN does not execute
+// the query, so its cost stays at planning time on large boards.
+func estimateTaskCount(ctx context.Context, db dbtx, where string, args []any) (int64, error) {
+	var plan string
+	if err := db.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT 1 FROM tasks WHERE `+where, args...).Scan(&plan); err != nil {
+		return 0, wrapQuery(err, "estimate task count")
+	}
+	return parseEstimatedRows(plan)
+}
+
+// parseEstimatedRows reads the top plan node's row estimate from an
+// EXPLAIN (FORMAT JSON) document.
+func parseEstimatedRows(plan string) (int64, error) {
+	var nodes []struct {
+		Plan struct {
+			Rows float64 `json:"Plan Rows"`
+		} `json:"Plan"`
+	}
+	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
+		return 0, apperrors.Internal("parse task count estimate: %v", err)
+	}
+	if len(nodes) == 0 {
+		return 0, apperrors.Internal("parse task count estimate: empty plan")
+	}
+	rows := nodes[0].Plan.Rows
+	if rows < 0 {
+		rows = 0
+	}
+	return int64(rows), nil
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {

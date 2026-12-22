@@ -323,6 +323,13 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 		}
 		f.DueAfter = &t
 	}
+	// Board listings may report a planner-estimated total: the page is what
+	// the board renders, and an exact COUNT(*) over a large board doubles the
+	// work. The repository still counts exactly whenever a narrowing filter
+	// is present; count=exact opts out for clients that need the precise total.
+	if f.BoardID != nil && q.Get("count") != "exact" {
+		f.ApproximateTotal = true
+	}
 	return f, nil
 }
 
