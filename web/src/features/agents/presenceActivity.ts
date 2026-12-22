@@ -112,12 +112,18 @@ export interface ActivityFilters {
   kind: ActivityKindFilter;
   actor: string;
   task: string;
+  text: string;
 }
 
-export const emptyActivityFilters: ActivityFilters = { kind: "all", actor: "", task: "" };
+export const emptyActivityFilters: ActivityFilters = { kind: "all", actor: "", task: "", text: "" };
 
 export function hasActiveActivityFilters(filters: ActivityFilters): boolean {
-  return filters.kind !== "all" || filters.actor.trim() !== "" || filters.task.trim() !== "";
+  return (
+    filters.kind !== "all" ||
+    filters.actor.trim() !== "" ||
+    filters.task.trim() !== "" ||
+    filters.text.trim() !== ""
+  );
 }
 
 /** Filters are applied to the entries already loaded from the server. */
@@ -127,6 +133,7 @@ export function filterActivity(
 ): BoardActivityEntry[] {
   const actor = filters.actor.trim().toLowerCase();
   const task = filters.task.trim().toLowerCase();
+  const text = filters.text.trim().toLowerCase();
   return entries.filter((entry) => {
     if (filters.kind !== "all" && entry.kind !== filters.kind) return false;
     if (actor) {
@@ -136,6 +143,24 @@ export function filterActivity(
     if (task) {
       const haystack = [entry.task_title, entry.task_id].filter(Boolean).join(" ").toLowerCase();
       if (!haystack.includes(task)) return false;
+    }
+    if (text) {
+      // Search the text a reader can see, plus the payload note the row shows.
+      const haystack = [
+        entry.kind,
+        entry.action,
+        entry.summary,
+        entry.task_title,
+        entry.task_id,
+        entry.actor_name,
+        entry.actor_id,
+        entry.actor_type,
+        activityDetail(entry),
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(text)) return false;
     }
     return true;
   });
