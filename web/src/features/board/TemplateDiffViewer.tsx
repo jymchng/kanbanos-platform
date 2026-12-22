@@ -14,6 +14,7 @@ import {
   upgradeTemplateDocument,
   type TemplateUpgradeDiff,
 } from "./templateUpgrade";
+import { buildTemplateDiffReport, reportToJSON, reportToMarkdown } from "./templateDiffReport";
 
 const CURRENT = 2;
 
@@ -249,6 +250,18 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
+function downloadText(filename: string, text: string, mime: string): void {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
 export interface TemplateDiffViewerProps {
   document: BoardExportDocument;
   className?: string;
@@ -264,6 +277,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
   const handledHash = useRef("");
   const containerRef = useRef<HTMLElement | null>(null);
   const [hash, setHash] = useState(() => window.location.hash);
+  const [exportCopied, setExportCopied] = useState<"markdown" | "json" | null>(null);
 
   const diff = useMemo(() => diffTemplateDocument(document), [document]);
   const current = useMemo(() => upgradeTemplateDocument(document), [document]);
@@ -278,6 +292,9 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
     [changes, activePath],
   );
   const items = useMemo(() => groupDiffRows(visibleRows, expanded), [visibleRows, expanded]);
+  // Built from the displayed items: search-filtered, and unchanged rows that
+  // are still collapsed are not part of the report.
+  const report = useMemo(() => buildTemplateDiffReport(document, items, search), [document, items, search]);
   const activeIndex = useMemo(() => {
     if (!activePath) return undefined;
     return items.findIndex((item) =>
@@ -347,6 +364,18 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
 
   const onCopyLink = async (path: string) => {
     if (await copyText(diffFragmentURL(path, window.location.href))) setCopied({ kind: "link", path });
+  };
+
+  const reportText = (format: "markdown" | "json") =>
+    format === "json" ? reportToJSON(report) : reportToMarkdown(report);
+
+  const onCopyReport = async (format: "markdown" | "json") => {
+    if (await copyText(reportText(format))) setExportCopied(format);
+  };
+
+  const onDownloadReport = (format: "markdown" | "json") => {
+    if (format === "json") downloadText("template-diff.json", reportText("json"), "application/json");
+    else downloadText("template-diff.md", reportText("markdown"), "text/markdown");
   };
 
   const renderItem = (item: DiffDisplayItem) => {
@@ -458,6 +487,23 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
             {changes.length === 0 || activeChangeIndex < 0 ? `0 / ${changes.length}` : `${activeChangeIndex + 1} / ${changes.length}`}
           </span>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Export</span>
+        <Button size="sm" variant="outline" aria-label="Copy Markdown report" onClick={() => void onCopyReport("markdown")}>
+          Markdown ⧉
+        </Button>
+        <Button size="sm" variant="outline" aria-label="Download Markdown report" onClick={() => onDownloadReport("markdown")}>
+          Markdown ↓
+        </Button>
+        <Button size="sm" variant="outline" aria-label="Copy JSON report" onClick={() => void onCopyReport("json")}>
+          JSON ⧉
+        </Button>
+        <Button size="sm" variant="outline" aria-label="Download JSON report" onClick={() => onDownloadReport("json")}>
+          JSON ↓
+        </Button>
+        {exportCopied ? <span className="text-[11px] text-emerald-400">{exportCopied} copied</span> : null}
       </div>
 
       <div className="grid grid-cols-[minmax(150px,1.1fr)_1fr_1fr] gap-2 border-b border-slate-700 px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
