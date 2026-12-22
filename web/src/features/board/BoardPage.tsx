@@ -22,11 +22,11 @@ import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
-import { Spinner } from "@/components/ui/Spinner";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
+import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
@@ -695,9 +695,7 @@ export default function BoardPage() {
       </div>
 
       {snapshotQuery.isLoading ? (
-        <div className="flex flex-1 items-center justify-center">
-          <Spinner />
-        </div>
+        <BoardSkeleton />
       ) : snapshotQuery.isError ? (
         <div className="flex flex-1 items-center justify-center p-6">
           <EmptyState
