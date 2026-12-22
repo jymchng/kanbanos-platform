@@ -3,6 +3,8 @@
 // falls back to the board's own column order instead of breaking the board.
 
 export const COLUMN_PREFERENCES_VERSION = 1;
+/** v2 stores board defaults plus one override per saved view. */
+export const COLUMN_PREFERENCES_STORE_VERSION = 2;
 const STORAGE_PREFIX = "kanbanos_board_column_prefs:";
 
 export interface ColumnPreferenceState {
@@ -10,6 +12,13 @@ export interface ColumnPreferenceState {
   /** Every known column key, including hidden ones, in display order. */
   order: string[];
   hidden: string[];
+}
+
+export interface ColumnPreferenceStore {
+  version: typeof COLUMN_PREFERENCES_STORE_VERSION;
+  board: ColumnPreferenceState;
+  /** Saved-view id -> its own column preference override. */
+  views: Record<string, ColumnPreferenceState>;
 }
 
 export interface ColumnPreferenceStorage {
@@ -52,22 +61,77 @@ export function normalizeColumnPreferences(value: unknown, columnKeys: string[])
   };
 }
 
+export function defaultColumnPreferenceStore(columnKeys: string[]): ColumnPreferenceStore {
+  return {
+    version: COLUMN_PREFERENCES_STORE_VERSION,
+    board: defaultColumnPreferences(columnKeys),
+    views: {},
+  };
+}
+
+/**
+ * Parses the stored document. The v1 shape was a single board-level
+ * ColumnPreferenceState; it migrates to the board defaults and keeps every
+ * saved view on those defaults until someone overrides one.
+ */
+export function normalizeColumnPreferenceStore(value: unknown, columnKeys: string[]): ColumnPreferenceStore {
+  const fallback = defaultColumnPreferenceStore(columnKeys);
+  if (!value || typeof value !== "object") return fallback;
+  const raw = value as Record<string, unknown>;
+  if (raw.version !== COLUMN_PREFERENCES_STORE_VERSION) {
+    return { ...fallback, board: normalizeColumnPreferences(raw, columnKeys) };
+  }
+  const views: Record<string, ColumnPreferenceState> = {};
+  if (raw.views && typeof raw.views === "object" && !Array.isArray(raw.views)) {
+    for (const [viewId, viewPreferences] of Object.entries(raw.views as Record<string, unknown>)) {
+      if (!viewId || !viewPreferences || typeof viewPreferences !== "object") continue;
+      const value = viewPreferences as Record<string, unknown>;
+      // A corrupt view entry is dropped, not defaulted: the view should fall
+      // back to the board defaults instead of silently showing every column.
+      if (value.version !== COLUMN_PREFERENCES_VERSION) continue;
+      if (!Array.isArray(value.order) || !Array.isArray(value.hidden)) continue;
+      views[viewId] = normalizeColumnPreferences(value, columnKeys);
+    }
+  }
+  return {
+    version: COLUMN_PREFERENCES_STORE_VERSION,
+    board: normalizeColumnPreferences(raw.board, columnKeys),
+    views,
+  };
+}
+
+export function readColumnPreferenceStore(
+  storage: ColumnPreferenceStorage | null,
+  boardId: string,
+  identityId: string,
+  columnKeys: string[],
+): ColumnPreferenceStore {
+  const fallback = defaultColumnPreferenceStore(columnKeys);
+  if (!storage || !boardId) return fallback;
+  try {
+    const raw = storage.getItem(columnPreferenceKey(boardId, identityId));
+    if (!raw) return fallback;
+    return normalizeColumnPreferenceStore(JSON.parse(raw) as unknown, columnKeys);
+  } catch {
+    // Corrupt JSON, quota errors and private-mode storage all mean "defaults".
+    return fallback;
+  }
+}
+
+/**
+ * Current preferences for one view (or the board when viewId is empty). A
+ * saved view without its own override falls back to the board defaults.
+ */
 export function readColumnPreferences(
   storage: ColumnPreferenceStorage | null,
   boardId: string,
   identityId: string,
   columnKeys: string[],
+  viewId?: string | null,
 ): ColumnPreferenceState {
-  const fallback = defaultColumnPreferences(columnKeys);
-  if (!storage || !boardId) return fallback;
-  try {
-    const raw = storage.getItem(columnPreferenceKey(boardId, identityId));
-    if (!raw) return fallback;
-    return normalizeColumnPreferences(JSON.parse(raw) as unknown, columnKeys);
-  } catch {
-    // Corrupt JSON, quota errors and private-mode storage all mean "defaults".
-    return fallback;
-  }
+  const store = readColumnPreferenceStore(storage, boardId, identityId, columnKeys);
+  if (viewId && store.views[viewId]) return store.views[viewId];
+  return store.board;
 }
 
 export function writeColumnPreferences(
@@ -75,23 +139,48 @@ export function writeColumnPreferences(
   boardId: string,
   identityId: string,
   preferences: ColumnPreferenceState,
+  viewId?: string | null,
 ): void {
   if (!storage || !boardId) return;
   try {
-    storage.setItem(columnPreferenceKey(boardId, identityId), JSON.stringify(preferences));
+    // Read the raw document (not the view projection) so writing one view
+    // never drops the board defaults or another view's override.
+    const store = readColumnPreferenceStore(storage, boardId, identityId, preferences.order);
+    const next: ColumnPreferenceStore = viewId
+      ? { ...store, views: { ...store.views, [viewId]: preferences } }
+      : { ...store, board: preferences };
+    storage.setItem(columnPreferenceKey(boardId, identityId), JSON.stringify(next));
   } catch {
     // Preferences stay in memory for this session.
   }
 }
 
+/**
+ * Removes one view's override (reset to board default) or, without a view,
+ * the whole stored document. The caller re-reads the effective preferences.
+ */
 export function clearColumnPreferences(
   storage: ColumnPreferenceStorage | null,
   boardId: string,
   identityId: string,
+  viewId?: string | null,
 ): void {
   if (!storage || !boardId) return;
   try {
-    storage.removeItem(columnPreferenceKey(boardId, identityId));
+    if (!viewId) {
+      storage.removeItem(columnPreferenceKey(boardId, identityId));
+      return;
+    }
+    const raw = storage.getItem(columnPreferenceKey(boardId, identityId));
+    if (!raw) return;
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return;
+    const document = parsed as Record<string, unknown>;
+    if (document.version !== COLUMN_PREFERENCES_STORE_VERSION) return;
+    if (!document.views || typeof document.views !== "object" || Array.isArray(document.views)) return;
+    const views = { ...(document.views as Record<string, unknown>) };
+    delete views[viewId];
+    storage.setItem(columnPreferenceKey(boardId, identityId), JSON.stringify({ ...document, views }));
   } catch {
     // Nothing to clear.
   }
