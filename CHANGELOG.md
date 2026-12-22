@@ -12,6 +12,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   overlapping matches, a missing catch-all and a misplaced catch-all, with a
   readable explanation per warning. Warnings are advisory and never block
   saving, and a deterministic test matrix covers every conflict class.
+- Routing rule import/export: rules can be exported as JSON and imported in
+  merge or replace mode after schema validation (errors carry JSON paths), a
+  conflict preview, and catch-all invariant checks. A rejected import rolls
+  back to the previous rule list.
 - Alert routing simulator in the automations admin: a hypothetical task
   (priority, type, assignee, board) resolves through the same routing function
   as real alerts, showing the matched rule, recipients, channels and the full

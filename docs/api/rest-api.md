@@ -519,6 +519,11 @@ message}]}` for unreachable rules, exact duplicates, overlapping matches, a
 missing catch-all and a misplaced catch-all. The warnings are explanations
 only: they never block creating or updating a valid rule set. The admin rule
 editor shows them behind “Check conflicts”.
+Routing rules can be exported and imported as JSON in the admin editor. Imports
+are schema-validated (issues carry JSON paths such as `[0].recipients[1]`),
+preview conflicts, and apply in `merge` or `replace` mode; a merge keeps the
+catch-all last, and an import that would violate the catch-all invariant rolls
+back to the previous list.
 
 Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
 test, channels, recipients, suppressed flag, run link, timestamp; paginated).
