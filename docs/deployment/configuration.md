@@ -45,6 +45,32 @@ Worker-adjacent:
 |----------|---------|-----------|-------------|
 | `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook deliveries, and for events when no notification arrives. Events normally wake it at once. |
 
+Agent event push (see [agent events](../api/agent-events.md#push-to-a-unix-domain-socket)).
+Set the same values for the server, which checks a path at registration, and
+the worker, which connects and whose check decides. An invalid value is logged
+and leaves the feature off. The worker also needs the server's `AUTH_SECRET`.
+
+| Variable | Default | Consumers | Description |
+|----------|---------|-----------|-------------|
+| `AGENT_EVENT_SOCKET_DIRS` | empty (feature off) | server, worker | Comma-separated absolute directories in which agents may offer sockets. Only sockets below them are ever connected to. |
+| `AGENT_EVENT_SOCKET_UIDS` | empty | server, worker | Comma-separated numeric user ids that may own a socket and run its listener, besides the service's own user. |
+
+Setting up the directory:
+
+- Use a directory made for this purpose, for example `/run/kanbanos-agents`.
+  Never list a directory that holds other services' sockets, such as `/run`.
+- Agents running as the services' user: `install -d -m 0700 -o <service user> /run/kanbanos-agents`.
+- Agents running as other users: give each its own subdirectory (owned by the
+  agent, group of the service, mode `2750`), let the agent make its socket
+  group-writable (mode `0660`), and list the agents' ids in
+  `AGENT_EVENT_SOCKET_UIDS`. Connecting needs write permission on the socket.
+- `/run` is emptied at boot; recreate the directory with `tmpfiles.d` or
+  systemd's `RuntimeDirectory=`.
+- In Docker a socket is reachable only if its directory is mounted, at the same
+  path, into both the server and the worker container. The image runs as user
+  65534, so the agents' user ids must be listed.
+- Requires Linux 5.6 or later (`openat2`) and a mounted `/proc`.
+
 stdio token (not an env of the platform services, but of the MCP client
 session):
 
@@ -98,7 +124,9 @@ session):
 
 ## Guidance
 
-- Use long random `AUTH_SECRET` values (32+ bytes); rotate deliberately.
+- Use long random `AUTH_SECRET` values (32+ bytes); rotate deliberately. A
+  rotation also changes the handshake secrets of socket subscriptions: agents
+  must set `delivery` again to get new ones.
 - Keep `LOG_LEVEL=info` in production; `debug` is noisy and can log
   identifiers.
 - Only enable `MCP_HTTP_ENABLED` where agents should reach the platform;

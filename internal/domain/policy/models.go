@@ -119,6 +119,9 @@ type Decision struct {
 	Allowed      bool     `json:"allowed"`
 	Reason       string   `json:"reason"`
 	MatchedRules []string `json:"matched_rules,omitempty"`
+	// Err is set when access was denied only because the policy data could not
+	// be read; asking again later may give another answer.
+	Err error `json:"-"`
 }
 
 // PermissionInheritance modes for hierarchy nodes (PRD 17.4).

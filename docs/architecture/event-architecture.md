@@ -196,6 +196,14 @@ Agents consume the same outbox through persisted subscriptions
 - Subscribers poll `GET /agent/events?subscription_id=&cursor=` for replay or
   hold `GET /agent/events/stream` open for SSE, and acknowledge deliveries
   with `POST /agent/events/{id}/ack`, which advances the subscription cursor.
+- Subscriptions with a socket target are also pushed (KOS-IMP-38). Once
+  a batch of events is marked published, the worker notifies
+  `kanbanos_agent_push` with the id of each subscription that has something to
+  send. The pusher runs in the worker beside
+  the outbox loop: one goroutine per connection, a lease per subscription in
+  PostgreSQL so that only one worker sends, and a limited share of the
+  database pool, so a slow listener holds up neither the outbox nor other
+  subscribers.
 - Storage is bounded: deliveries older than 7 days or beyond 2000 per
   subscription are pruned, and expired subscriptions are dropped. See
   [agent events](../api/agent-events.md).
