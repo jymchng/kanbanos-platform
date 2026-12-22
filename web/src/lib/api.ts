@@ -119,6 +119,8 @@ interface RequestOptions {
   method?: string;
   body?: unknown;
   query?: Record<string, QueryValue>;
+  /** Sent as If-None-Match so an unchanged resource can answer 304. */
+  ifNoneMatch?: string | null;
 }
 
 function buildQuery(query?: Record<string, QueryValue>): string {
@@ -141,17 +143,23 @@ function buildQuery(query?: Record<string, QueryValue>): string {
 async function requestRaw<T>(
   path: string,
   options: RequestOptions = {},
-): Promise<{ data: T; total: number | null; limit: number; offset: number }> {
+): Promise<{ data: T; total: number | null; limit: number; offset: number; etag: string | null; notModified: boolean }> {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
+  if (options.ifNoneMatch) headers["If-None-Match"] = options.ifNoneMatch;
 
   const response = await fetch(`${API_BASE}${path}${buildQuery(options.query)}`, {
     method: options.method ?? "GET",
     headers,
     body: options.body === undefined ? undefined : JSON.stringify(options.body),
   });
+  const etag = response.headers.get("ETag");
+
+  if (response.status === 304) {
+    return { data: undefined as T, total: null, limit: 0, offset: 0, etag, notModified: true };
+  }
 
   let payload: Envelope<T> | null = null;
   try {
@@ -170,9 +178,11 @@ async function requestRaw<T>(
       total: payload.meta?.total ?? null,
       limit: payload.meta?.limit ?? 0,
       offset: payload.meta?.offset ?? 0,
+      etag,
+      notModified: false,
     };
   }
-  return { data: payload as unknown as T, total: null, limit: 0, offset: 0 };
+  return { data: payload as unknown as T, total: null, limit: 0, offset: 0, etag, notModified: false };
 }
 
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
@@ -914,6 +924,30 @@ export async function getBoardSnapshot(boardId: string): Promise<BoardSnapshot> 
   // Cancelled cards are kept in the snapshot (even when cancellation archived
   // them) so the board's cancelled filter can select them.
   return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, { query: { include_cancelled: true } });
+}
+
+export interface ConditionalSnapshot {
+  /** The snapshot, or null when the server answered 304 Not Modified. */
+  snapshot: BoardSnapshot | null;
+  /** ETag to send back on the next request, when the server provided one. */
+  etag: string | null;
+  notModified: boolean;
+}
+
+/** Fetches a board snapshot, sending `etag` as If-None-Match when known. */
+export async function getBoardSnapshotConditional(
+  boardId: string,
+  etag?: string | null,
+): Promise<ConditionalSnapshot> {
+  const result = await requestRaw<BoardSnapshot>(`/boards/${boardId}/snapshot`, {
+    query: { include_cancelled: true },
+    ifNoneMatch: etag,
+  });
+  return {
+    snapshot: result.notModified ? null : result.data,
+    etag: result.etag,
+    notModified: result.notModified,
+  };
 }
 
 export type TaskListParams = {
