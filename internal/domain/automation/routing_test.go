@@ -42,6 +42,24 @@ func TestResolveAlertRecipientsSkipsDisabled(t *testing.T) {
 	}
 }
 
+func TestMatchAlertRouteFirstMatchAndDisabled(t *testing.T) {
+	policy := ExecutionPolicy{
+		AlertRouting: []AlertRoute{
+			{Enabled: enabled(false), Priorities: []string{"high"}, Recipients: []string{"disabled"}},
+			{Priorities: []string{"high"}, Recipients: []string{"first"}},
+			{Recipients: []string{"second"}},
+		},
+	}
+	index, route := MatchAlertRoute(policy, AlertTaskContext{Priority: "high"})
+	if index != 1 || route == nil || route.Recipients[0] != "first" {
+		t.Errorf("match = %d %+v, want rule 1 first", index, route)
+	}
+	index, route = MatchAlertRoute(policy, AlertTaskContext{Priority: "low"})
+	if index != 2 || route == nil || route.Recipients[0] != "second" {
+		t.Errorf("fallback match = %d %+v, want catch-all rule 2", index, route)
+	}
+}
+
 func TestResolveAlertRecipientsFallback(t *testing.T) {
 	policy := ExecutionPolicy{
 		AlertRouting:            []AlertRoute{{Priorities: []string{"critical"}, Recipients: []string{"oncall"}}},
