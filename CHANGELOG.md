@@ -7,6 +7,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Routing rule editor: an ordered list with drag-and-drop and keyboard move
+  up/down, kept in sync with the raw JSON tab. Validation runs live and a
+  catch-all cannot be dropped above another enabled rule.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,

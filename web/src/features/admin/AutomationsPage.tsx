@@ -52,6 +52,7 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import {
   Badge,
   Button,
@@ -1479,14 +1480,8 @@ function CreateAutomationDialog(props: {
           <Field label="Fallback recipients (comma-separated ids, optional)">
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
-          <Field label="Alert routing rules (JSON array, ordered, optional)">
-            <Textarea
-              rows={4}
-              className="font-mono"
-              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
-              value={alertRouting}
-              onChange={(e) => setAlertRouting(e.target.value)}
-            />
+          <Field label="Alert routing rules (ordered, optional)">
+            <RoutingRuleEditor value={alertRouting} onChange={setAlertRouting} />
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">
