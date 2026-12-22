@@ -451,6 +451,7 @@ GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
 POST|DELETE /automations/{id}/alert-mute   # snooze with expiry / clear
@@ -515,6 +516,12 @@ admin editor offers the ordered rules as a drag-and-drop (or keyboard
 move up/down) list and as raw JSON, kept in sync; a catch-all cannot be placed
 above another enabled rule.
 
+`POST /automations/routing-warnings` runs advisory static analysis over a
+policy's rules and returns `{warnings: [{code, rule_index, related_index,
+message}]}` for unreachable rules, exact duplicates, overlapping matches, a
+missing catch-all and a misplaced catch-all. The warnings are explanations
+only: they never block creating or updating a valid rule set. The admin rule
+editor shows them behind “Check conflicts”.
 Routing rules can be exported and imported as JSON in the admin editor. Imports
 are schema-validated (issues carry JSON paths such as `[0].recipients[1]`),
 preview conflicts, and apply in `merge` or `replace` mode; a merge keeps the

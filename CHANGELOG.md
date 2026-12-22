@@ -10,6 +10,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.
+- Alert routing conflict detection: the admin rule editor can statically
+  analyze ordered routing rules for unreachable rules, exact duplicates,
+  overlapping matches, a missing catch-all and a misplaced catch-all, with a
+  readable explanation per warning. Warnings are advisory and never block
+  saving, and a deterministic test matrix covers every conflict class.
 - Routing rule import/export: rules can be exported as JSON and imported in
   merge or replace mode after schema validation (errors carry JSON paths), a
   conflict preview, and catch-all invariant checks. A rejected import rolls
