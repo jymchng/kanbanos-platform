@@ -6,12 +6,14 @@ import (
 	"net/url"
 	"strconv"
 	"testing"
+	"time"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	didentity "github.com/kanbanos/platform/internal/domain/identity"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
 	httpserver "github.com/kanbanos/platform/internal/transport/http"
 )
 
@@ -37,6 +39,12 @@ func TestIdentityDirectorySearchPagination(t *testing.T) {
 	})
 	handler := server.Handler()
 	token := seededToken(t)
+
+	if !scalar[bool](ctx, t, store, `SELECT EXISTS (
+		SELECT 1 FROM pg_indexes
+		WHERE schemaname = current_schema() AND indexname = 'identities_tenant_created_id_idx')`) {
+		t.Error("identities_tenant_created_id_idx is missing; the keyset page would sort the directory")
+	}
 
 	marker := "card15-" + id.NewID()[:8]
 	created := []string{id.NewID(), id.NewID(), id.NewID()}
@@ -93,5 +101,12 @@ func TestIdentityDirectorySearchPagination(t *testing.T) {
 	rec := get(t, handler, "/api/v1/identities?q="+url.QueryEscape(marker)+"&cursor=not-a-cursor", token)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad cursor status = %d, want 400: %s", rec.Code, rec.Body)
+	}
+	// A decodable cursor whose id is not a UUID must also be rejected before
+	// it reaches the uuid-typed keyset query.
+	notUUID := pagination.Cursor{At: time.Now().UTC(), ID: "not-a-uuid"}.Encode()
+	rec = get(t, handler, "/api/v1/identities?q="+url.QueryEscape(marker)+"&cursor="+url.QueryEscape(notUUID), token)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("non-uuid cursor status = %d, want 400: %s", rec.Code, rec.Body)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
 )
 
 const (
@@ -43,15 +44,15 @@ func DecodeCursor(token string) (*Cursor, error) {
 	if err != nil {
 		return nil, apperrors.Validation("invalid cursor")
 	}
-	at, id, ok := strings.Cut(string(raw), "|")
-	if !ok || id == "" {
+	at, entityID, ok := strings.Cut(string(raw), "|")
+	if !ok || entityID == "" || !id.IsUUID(entityID) {
 		return nil, apperrors.Validation("invalid cursor")
 	}
 	parsed, err := time.Parse(time.RFC3339Nano, at)
 	if err != nil {
 		return nil, apperrors.Validation("invalid cursor")
 	}
-	return &Cursor{At: parsed, ID: id}, nil
+	return &Cursor{At: parsed, ID: entityID}, nil
 }
 
 // CursorRequest describes a single keyset-paginated request.

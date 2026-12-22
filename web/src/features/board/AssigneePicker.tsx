@@ -18,6 +18,37 @@ function identityName(identity: Identity): string {
   return identity.display_name || identity.username || identity.id;
 }
 
+/** Status line under the results: an error must never read as "no matches". */
+export function AssigneeSearchStatus({
+  error,
+  pending,
+  count,
+  onRetry,
+}: {
+  error: boolean;
+  pending: boolean;
+  count: number;
+  onRetry: () => void;
+}) {
+  if (error) {
+    return (
+      <span role="alert" className="flex items-center gap-1.5 text-[11px] text-red-400">
+        Could not search members.
+        <button
+          type="button"
+          className="underline underline-offset-2 hover:text-red-300"
+          onClick={onRetry}
+        >
+          Retry
+        </button>
+      </span>
+    );
+  }
+  if (pending) return <span className="text-[11px] text-slate-500">Searching…</span>;
+  if (count === 0) return <span className="text-[11px] text-slate-600">No members found</span>;
+  return null;
+}
+
 /**
  * Server-backed assignee search. The identity directory can be far larger
  * than one page, so the picker asks the API for matches instead of loading
@@ -28,13 +59,16 @@ export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerPr
   const [search, setSearch] = useState("");
 
   useEffect(() => {
+    if (!open) {
+      // Drop both the typed and the debounced term so reopening the picker
+      // never queries the previous search.
+      setTerm("");
+      setSearch("");
+      return;
+    }
     const timer = window.setTimeout(() => setSearch(term.trim()), SEARCH_DEBOUNCE_MS);
     return () => window.clearTimeout(timer);
-  }, [term]);
-
-  useEffect(() => {
-    if (!open) setTerm("");
-  }, [open]);
+  }, [open, term]);
 
   const matches = useInfiniteQuery({
     queryKey: ["assignee-search", search],
@@ -89,11 +123,12 @@ export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerPr
             {matches.isFetchingNextPage ? "Loading…" : "Load more"}
           </Button>
         ) : null}
-        {matches.isPending ? (
-          <span className="text-[11px] text-slate-500">Searching…</span>
-        ) : results.length === 0 ? (
-          <span className="text-[11px] text-slate-600">No members found</span>
-        ) : null}
+        <AssigneeSearchStatus
+          error={matches.isError}
+          pending={matches.isPending}
+          count={results.length}
+          onRetry={() => void matches.refetch()}
+        />
       </div>
     </div>
   );

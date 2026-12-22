@@ -1,6 +1,7 @@
 package pagination_test
 
 import (
+	"encoding/base64"
 	"testing"
 	"time"
 
@@ -9,7 +10,7 @@ import (
 
 func TestCursorRoundTrip(t *testing.T) {
 	at := time.Date(2026, 12, 21, 10, 11, 12, 123456789, time.UTC)
-	in := pagination.Cursor{At: at, ID: "9f8e7d6c"}
+	in := pagination.Cursor{At: at, ID: "9f8e7d6c-1111-4222-8333-444455556666"}
 	token := in.Encode()
 	if token == "" {
 		t.Fatal("expected a non-empty token")
@@ -40,6 +41,8 @@ func TestDecodeCursorRejectsMalformedTokens(t *testing.T) {
 		"fGVlbQ",                       // empty timestamp
 		"bm90LWEtdGltZXwxMjM",          // valid shape, bad timestamp
 		"MjAyNi0xMi0yMVQxMDoxMToxMlp8", // empty id
+		// Decodable shape but the id is not a UUID; the keyset query casts it.
+		base64.RawURLEncoding.EncodeToString([]byte("2026-12-21T10:11:12Z|not-a-uuid")),
 	} {
 		if _, err := pagination.DecodeCursor(token); err == nil {
 			t.Errorf("DecodeCursor(%q) = nil error, want validation error", token)
