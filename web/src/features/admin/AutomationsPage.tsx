@@ -15,6 +15,7 @@
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
@@ -1490,6 +1491,7 @@ function CreateAutomationDialog(props: {
               onChange={(e) => setAlertRouting(e.target.value)}
             />
             <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
               <RoutingPinsPanel
                 value={alertRouting}
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
