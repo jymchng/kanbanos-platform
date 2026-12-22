@@ -260,7 +260,7 @@ export default function AgentsAdminPage() {
                       className={
                         "mx-0.5 cursor-pointer rounded px-2 py-1.5 text-left outline-none " +
                         (isSelected
-                          ? "bg-indigo-950/70 ring-1 ring-indigo-800"
+                          ? "bg-indigo-950/70 ring-1 ring-indigo-800 focus-visible:ring-2 focus-visible:ring-indigo-600"
                           : "hover:bg-slate-900 focus-visible:ring-1 focus-visible:ring-slate-600")
                       }
                     >

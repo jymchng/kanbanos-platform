@@ -21,6 +21,7 @@ import {
   listWorkspaces,
 } from "@/lib/api";
 import type { BoardDefinition, WorkflowDefinition } from "@/lib/api";
+import { readableChip } from "@/lib/color";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -571,8 +572,8 @@ export default function BoardDesignerPage() {
                   {board.columns.map((c, i) => (
                     <div key={i} className="min-w-[130px] flex-1 rounded border border-slate-800 bg-slate-900/60">
                       <div
-                        className="rounded-t px-2 py-1 text-xs font-semibold text-white"
-                        style={{ backgroundColor: c.color || "#8e2a22" }}
+                        className="rounded-t px-2 py-1 text-xs font-semibold"
+                        style={readableChip(c.color)}
                       >
                         {c.label}
                       </div>
