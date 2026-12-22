@@ -7,7 +7,6 @@ import {
   Card as CardData,
   cancelTask,
   ColumnWithCards,
-  getBoardSnapshot,
   getSessionIdentity,
   getTaskTransitions,
   listIdentities,
@@ -33,6 +32,7 @@ import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
+import { fetchBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
@@ -161,7 +161,7 @@ export default function BoardPage() {
 
   const snapshotQuery = useQuery({
     queryKey: snapshotKey(boardId),
-    queryFn: () => getBoardSnapshot(boardId),
+    queryFn: ({ client }) => fetchBoardSnapshot(client, boardId),
     enabled: boardId !== "",
   });
   const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
