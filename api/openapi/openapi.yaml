@@ -22,7 +22,9 @@ info:
       Tokens carry `sub` (identity id), `tid` (tenant id), `typ` (identity
       type) and `jti` (credential id, used for immediate revocation).
     * Every response is enveloped as `{"data": ...}`; list endpoints add a
-      `meta` object with `total`, `limit`, `offset` (see PageMeta).
+      `meta` object. Offset pages carry `total`, `limit` and `offset`
+      (PageMeta); cursor pages carry `total`, `limit`, `has_more` and
+      `next_cursor` (CursorMeta).
     * Errors are `{"data": {"error": {"code", "message", "details"}}}` with
       codes `not_found | unauthorized | forbidden | validation_failed |
       conflict | invalid_transition | configuration_invalid |
