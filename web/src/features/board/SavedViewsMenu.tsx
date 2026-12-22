@@ -206,6 +206,19 @@ export function SavedViewsMenu({
     triggerRef.current?.focus();
   };
 
+  // Escape closes the popover from anywhere, not only while focus is inside
+  // the panel (the panel is not a focus trap).
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      setOpen(false);
+      triggerRef.current?.focus();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open]);
+
   const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.stopPropagation();

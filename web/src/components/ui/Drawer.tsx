@@ -1,6 +1,7 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "./cn";
+import { useFocusTrap } from "./useFocusTrap";
 
 export interface DrawerProps {
   open: boolean;
@@ -12,6 +13,9 @@ export interface DrawerProps {
 }
 
 export function Drawer({ open, onClose, title, children, footer, widthClassName = "max-w-md" }: DrawerProps) {
+  const panelRef = useRef<HTMLElement>(null);
+  useFocusTrap(open, panelRef);
+
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
@@ -35,8 +39,10 @@ export function Drawer({ open, onClose, title, children, footer, widthClassName 
     <div className="fixed inset-0 z-40 flex">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
       <aside
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-label={typeof title === "string" ? title : undefined}
         className={cn(
           "relative ml-auto flex h-full w-full flex-col border-l border-slate-700 bg-slate-900 shadow-2xl",
@@ -51,6 +57,7 @@ export function Drawer({ open, onClose, title, children, footer, widthClassName 
             type="button"
             onClick={onClose}
             aria-label="Close panel"
+            data-dialog-close
             className="rounded p-1 text-slate-500 hover:bg-slate-950 hover:text-slate-200"
           >
             <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4">

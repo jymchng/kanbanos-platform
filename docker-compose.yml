@@ -18,7 +18,7 @@ services:
   migrate:
     build: .
     entrypoint: ["/app/kanbanos-migrate"]
-    command: ["-database", "postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable", "-seed", "up"]
+    command: ["-database", "postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable", "up"]
     depends_on:
       postgres:
         condition: service_healthy
