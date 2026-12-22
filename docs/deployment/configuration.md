@@ -52,6 +52,26 @@ Worker-adjacent:
 
 Webhook deliveries connect directly: `HTTP_PROXY` and `HTTPS_PROXY` are ignored.
 
+Email notifications (SMTP). Email is off unless `SMTP_HOST` and `SMTP_FROM`
+are set; the worker sends and the server only queues deliveries. Settings are
+validated at startup (port range, address syntax, TLS mode, durations), and
+the password is never logged -- diagnostics show it masked. A recipient
+receives email only when a notification rule targets the `email` channel or
+they explicitly enabled it for a type in their preferences.
+
+| Variable | Default | Consumers | Description |
+|----------|---------|-----------|-------------|
+| `SMTP_HOST` | empty (email off) | server, worker | SMTP server host name or IP. Setting it turns the channel on. |
+| `SMTP_PORT` | `587` | server, worker | SMTP port, 1-65535. |
+| `SMTP_USERNAME` | empty | server, worker | SASL PLAIN user. Empty skips authentication (relay-only setups). |
+| `SMTP_PASSWORD` | empty | server, worker | SASL password. A secret: never logged. Requires `SMTP_USERNAME`. |
+| `SMTP_FROM` | empty (required with a host) | server, worker | `From` header, e.g. `KanbanOS <notify@example.com>`. Its address is also the envelope sender. |
+| `SMTP_TLS_MODE` | `starttls` | server, worker | `none`, `starttls` (upgrade, port 587) or `tls` (implicit TLS, usually port 465). Certificates are verified against `SMTP_HOST`. |
+| `SMTP_TIMEOUT` | `10s` | server, worker | Go duration bounding dial, TLS, auth and data for one send. |
+| `EMAIL_MAX_ATTEMPTS` | `5` | worker | Attempts before a delivery is dead-lettered. |
+| `EMAIL_BACKOFF_BASE` | `30s` | worker | First retry delay; doubles per attempt. |
+| `EMAIL_BACKOFF_MAX` | `1h` | worker | Cap on the retry delay. Must be at least the base. |
+
 Agent event push (see [agent events](../api/agent-events.md#push-to-a-unix-domain-socket)).
 Set the same values for the server, which checks a path at registration, and
 the worker, which connects and whose check decides. An invalid value is logged

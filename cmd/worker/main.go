@@ -26,6 +26,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
@@ -79,8 +80,6 @@ func main() {
 		logger.Error("invalid WEBHOOK_ALLOWED_CIDRS", "error", err)
 		os.Exit(1)
 	}
-	notificationSvc := appnotification.NewService(notificationRepo, apppolicy.NewService(postgres.NewPolicyRepo(store)),
-		appnotification.WithWebhookConfig(webhookConfig))
 
 	// Attachment storage is shared with the server. The worker only needs it
 	// to garbage-collect orphaned blobs left behind by cascade-deleted tasks.
@@ -108,6 +107,38 @@ func main() {
 		go gcRun(ctx) // one pass at startup, then on every tick
 	}
 
+	// Email delivery (KOS-IMP-35): configuration is validated once at
+	// startup; an invalid SMTP setting is a deployment error, not a runtime
+	// surprise. Without SMTP_HOST the channel is disabled.
+	emailCfg, err := appnotification.EmailConfigFromEnv(os.Getenv)
+	if err != nil {
+		logger.Error("invalid email configuration", "error", err)
+		os.Exit(1)
+	}
+	identityRepo := postgres.NewIdentityRepo(store)
+	emailResolver := func(ctx context.Context, tenantID, identityID string) (string, error) {
+		idn, err := identityRepo.GetIdentity(ctx, tenantID, identityID)
+		if err != nil {
+			if apperrors.Is(err, apperrors.CodeNotFound) {
+				return "", nil
+			}
+			return "", err
+		}
+		return idn.Email, nil
+	}
+	notificationOpts := []appnotification.Option{
+		appnotification.WithWebhookConfig(webhookConfig),
+		appnotification.WithEmailConfig(emailCfg),
+		appnotification.WithEmailResolver(emailResolver),
+	}
+	if emailCfg.Enabled() {
+		notificationOpts = append(notificationOpts, appnotification.WithEmailSender(appnotification.NewSMTPSender(emailCfg)))
+		logger.Info("email delivery enabled",
+			"smtp_host", emailCfg.Host, "smtp_port", emailCfg.Port, "smtp_tls", emailCfg.TLSMode,
+			"from", emailCfg.From, "password_set", emailCfg.Password != "")
+	}
+	notificationSvc := appnotification.NewService(notificationRepo, apppolicy.NewService(postgres.NewPolicyRepo(store)), notificationOpts...)
+
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
 	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: notificationSvc}
@@ -119,6 +150,8 @@ func main() {
 	defer dueTicker.Stop()
 	webhookTicker := time.NewTicker(pollInterval)
 	defer webhookTicker.Stop()
+	emailTicker := time.NewTicker(pollInterval)
+	defer emailTicker.Stop()
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
@@ -134,6 +167,8 @@ func main() {
 		wake:         outboxEvents.C(),
 		webhookTick:  webhookTicker.C,
 		webhooks:     func(ctx context.Context) { drainWebhooks(ctx, notificationSvc, logger) },
+		emailTick:    emailTicker.C,
+		emails:       func(ctx context.Context) { drainEmails(ctx, notificationSvc, logger) },
 		dueTick:      dueTicker.C,
 		gcTick:       gcTick,
 		gc:           gcRun,
@@ -317,6 +352,23 @@ func drainWebhooks(ctx context.Context, notifications *appnotification.Service, 
 		if err != nil {
 			if ctx.Err() == nil {
 				logger.Error("webhook delivery failed", "error", err)
+			}
+			return
+		}
+		if n == 0 {
+			return
+		}
+	}
+}
+
+// drainEmails claims and sends due email deliveries outside any transaction,
+// bounded per tick so the worker stays responsive.
+func drainEmails(ctx context.Context, notifications *appnotification.Service, logger *slog.Logger) {
+	for i := 0; i < 5; i++ {
+		n, err := notifications.DeliverDueEmails(ctx, 20)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("email delivery failed", "error", err)
 			}
 			return
 		}
