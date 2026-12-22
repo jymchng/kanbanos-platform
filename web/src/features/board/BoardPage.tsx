@@ -34,6 +34,7 @@ import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
+import { useQuickEditCard, type QuickEditPatch } from "./useQuickEditCard";
 import { useMoveCard } from "./useMoveCard";
 import { fetchBoardSnapshot } from "./boardSnapshot";
 import { useToastQueue } from "./useToastQueue";
@@ -343,6 +344,14 @@ export default function BoardPage() {
     onMoved: announce,
     onFailed: (message) => showToast("error", message),
   });
+  const quickEditMutation = useQuickEditCard({
+    boardId,
+    onSaved: announce,
+    onFailed: (message) => showToast("error", message),
+  });
+  const handleQuickEdit = useEvent((card: CardData, patch: QuickEditPatch) =>
+    quickEditMutation.mutate({ card, patch }),
+  );
   const typeOptions = useMemo(() => {
     const allowed = snapshotQuery.data?.definition.task_types;
     const all = taskTypesQuery.data ?? [];
@@ -574,9 +583,10 @@ export default function BoardPage() {
         onDragEnd={handleDragEnd}
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
+        onQuickEdit={handleQuickEdit}
       />
     ),
-    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard],
+    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit],
   );
 
   const changeFilters = (next: BoardFilters) => {

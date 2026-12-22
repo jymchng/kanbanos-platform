@@ -85,7 +85,7 @@ function LegacyBoard({ columns }: { columns: ColumnWithCards[] }) {
               onDragStart={noop}
               onDragEnd={noop}
               onKeyboardMove={noop}
-              onCancel={noop}
+              onCancel={noop} onQuickEdit={noop}
             />
           ))}
         </BoardColumn>
@@ -119,7 +119,7 @@ function OptimizedBoard({ columns }: { columns: ColumnWithCards[] }) {
                 onDragStart={noop}
                 onDragEnd={noop}
                 onKeyboardMove={noop}
-                onCancel={noop}
+                onCancel={noop} onQuickEdit={noop}
               />
             )}
             label={`${column.column.label} cards`}
