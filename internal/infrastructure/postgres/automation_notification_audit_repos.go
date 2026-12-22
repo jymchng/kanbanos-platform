@@ -343,15 +343,16 @@ func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string) (*d
 func scanAlertState(row pgxRow) (*dautomation.AlertState, error) {
 	var state dautomation.AlertState
 	var lastRunID *string
-	var openedAt, lastNotifiedAt, resolvedAt *time.Time
+	var openedAt, lastNotifiedAt, resolvedAt, mutedUntil *time.Time
 	if err := row.Scan(&state.AutomationID, &state.TenantID, &state.Status, &state.ConsecutiveFailures,
-		&lastRunID, &openedAt, &lastNotifiedAt, &resolvedAt, &state.UpdatedAt); err != nil {
+		&lastRunID, &openedAt, &lastNotifiedAt, &resolvedAt, &mutedUntil, &state.MuteReason, &state.UpdatedAt); err != nil {
 		return nil, wrapQuery(err, "automation alert state")
 	}
 	if lastRunID != nil {
 		state.LastRunID = *lastRunID
 	}
 	state.OpenedAt, state.LastNotifiedAt, state.ResolvedAt = openedAt, lastNotifiedAt, resolvedAt
+	state.MutedUntil = mutedUntil
 	return &state, nil
 }
 
@@ -374,7 +375,7 @@ func (r *AutomationRepo) RecordAlertFailure(
 			resolved_at = NULL,
 			updated_at = EXCLUDED.updated_at
 		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
-		          opened_at, last_notified_at, resolved_at, updated_at`,
+		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, updated_at`,
 		tenantID, automationID, runID, now))
 }
 
@@ -406,6 +407,81 @@ func (r *AutomationRepo) ResolveAlert(ctx context.Context, automationID string, 
 		return false, wrapQuery(err, "resolve automation alert")
 	}
 	return ct.RowsAffected() > 0, nil
+}
+
+func (r *AutomationRepo) GetAlertState(ctx context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
+	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
+		SELECT automation_id, tenant_id, status, consecutive_failures, last_run_id,
+		       opened_at, last_notified_at, resolved_at, muted_until, mute_reason, updated_at
+		FROM automation_alert_state WHERE tenant_id=$1 AND automation_id=$2`, tenantID, automationID))
+}
+
+// SetAlertMute upserts the snooze. A nil until clears it.
+func (r *AutomationRepo) SetAlertMute(
+	ctx context.Context,
+	tenantID, automationID string,
+	until *time.Time,
+	reason string,
+	now time.Time,
+) (*dautomation.AlertState, error) {
+	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
+		INSERT INTO automation_alert_state (id, tenant_id, automation_id, status, muted_until, mute_reason, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, 'resolved', $3, $4, $5)
+		ON CONFLICT (automation_id) DO UPDATE SET
+			muted_until = EXCLUDED.muted_until,
+			mute_reason = EXCLUDED.mute_reason,
+			updated_at = EXCLUDED.updated_at
+		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
+		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, updated_at`,
+		tenantID, automationID, until, reason, now))
+}
+
+func (r *AutomationRepo) AddAlertHistory(ctx context.Context, entry *dautomation.AlertHistory) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		INSERT INTO automation_alert_history
+			(id, tenant_id, automation_id, run_id, kind, channels, recipients, suppressed, detail, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+		entry.ID, entry.TenantID, entry.AutomationID, interfaceOrNilRun(entry.RunID), entry.Kind,
+		entry.Channels, entry.Recipients, entry.Suppressed, entry.Detail, entry.CreatedAt)
+	return wrapQuery(err, "record automation alert history")
+}
+
+func (r *AutomationRepo) ListAlertHistory(
+	ctx context.Context,
+	tenantID, automationID string,
+	page pagination.PageRequest,
+) ([]dautomation.AlertHistory, int64, error) {
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx,
+		`SELECT count(*) FROM automation_alert_history WHERE tenant_id=$1 AND automation_id=$2`,
+		tenantID, automationID).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count automation alert history")
+	}
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, automation_id, run_id, kind, channels, recipients, suppressed, detail, created_at
+		FROM automation_alert_history
+		WHERE tenant_id=$1 AND automation_id=$2
+		ORDER BY created_at DESC, id DESC LIMIT $3 OFFSET $4`,
+		tenantID, automationID, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list automation alert history")
+	}
+	defer rows.Close()
+	out := []dautomation.AlertHistory{}
+	for rows.Next() {
+		var entry dautomation.AlertHistory
+		var runID *string
+		if err := rows.Scan(&entry.ID, &entry.TenantID, &entry.AutomationID, &runID, &entry.Kind,
+			&entry.Channels, &entry.Recipients, &entry.Suppressed, &entry.Detail, &entry.CreatedAt); err != nil {
+			return nil, 0, wrapQuery(err, "automation alert history row")
+		}
+		if runID != nil {
+			entry.RunID = *runID
+		}
+		out = append(out, entry)
+	}
+	return out, total, rows.Err()
 }
 
 // NotificationRepo implements application/notification.Repository.
