@@ -11,6 +11,7 @@ import (
 	"time"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
@@ -257,10 +258,22 @@ func (s *Service) ListProfiles(ctx context.Context, tenantID string, status *dag
 	return pagination.NewPage(items, total, page), nil
 }
 
+// UpdateProfile edits an agent profile. An agent may change its own status and
+// endpoint unless it was disabled. Everything else needs configure, also on
+// its own profile: capabilities feed has_capability policy rules, and limits
+// are quotas.
 func (s *Service) UpdateProfile(ctx context.Context, tenantID, agentID string, in UpdateProfileInput) (*dagent.Profile, error) {
 	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
 	if err != nil {
 		return nil, err
+	}
+	idn, _ := appctx.IdentityFrom(ctx)
+	selfService := idn.ID == agentID && idn.TenantID == tenantID && p.Status != dagent.StatusDisabled &&
+		in.Provider == nil && in.Model == nil && in.Capabilities == nil && in.MaxConcurrentTasks == nil
+	if !selfService {
+		if err := apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, "agent", tenantID); err != nil {
+			return nil, err
+		}
 	}
 	if in.Provider != nil {
 		p.Provider = *in.Provider

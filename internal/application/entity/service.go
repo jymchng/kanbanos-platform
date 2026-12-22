@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -32,6 +34,7 @@ type Repository interface {
 
 	CreateRelationship(ctx context.Context, r *dentity.RelationshipInstance) error
 	ListRelationships(ctx context.Context, tenantID, entityID string) ([]dentity.RelationshipInstance, error)
+	GetRelationship(ctx context.Context, tenantID, relID string) (*dentity.RelationshipInstance, error)
 	DeleteRelationship(ctx context.Context, tenantID, relID string) error
 }
 
@@ -48,10 +51,42 @@ type Filter struct {
 
 // Service implements entity use cases.
 type Service struct {
-	repo Repository
+	repo     Repository
+	enforcer apppolicy.Enforcer
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
+	return &Service{repo: repo, enforcer: enforcer}
+}
+
+// require authorizes action on an entity through the node it is placed on.
+func (s *Service) require(ctx context.Context, action string, e *dentity.Entity) error {
+	return apppolicy.Require(ctx, s.enforcer, action, dpolicy.Resource{
+		Type: "entity", ID: e.ID, TenantID: e.TenantID, NodeID: e.HierarchyNodeID,
+		Attributes: map[string]any{
+			"creator_id": e.CreatedBy, "type_key": e.TypeKey, "workspace_id": e.WorkspaceID,
+		},
+		AnyMembership: true, // an entity outside any node belongs to its workspace
+	})
+}
+
+// requireStored authorizes action on an entity that already exists.
+func (s *Service) requireStored(ctx context.Context, action, tenantID, entityID string) error {
+	e, err := s.repo.GetEntity(ctx, tenantID, entityID)
+	if err != nil {
+		return err
+	}
+	return s.require(ctx, action, e)
+}
+
+// requireRelate authorizes linking two entities: edit on the source, which
+// owns the relationship, and view on the target.
+func (s *Service) requireRelate(ctx context.Context, tenantID, sourceID, targetID string) error {
+	if err := s.requireStored(ctx, dpolicy.ActionEdit, tenantID, sourceID); err != nil {
+		return err
+	}
+	return s.requireStored(ctx, dpolicy.ActionView, tenantID, targetID)
+}
 
 // EntityTypeInput is the input for entity type definition.
 type EntityTypeInput struct {
@@ -75,6 +110,9 @@ func (s *Service) UpsertType(ctx context.Context, in EntityTypeInput) (*dentity.
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, "entity_type", idn.TenantID); err != nil {
+		return nil, err
 	}
 	if err := validate.StableKey("key", in.Key); err != nil {
 		return nil, err
@@ -224,6 +262,11 @@ func (s *Service) CreateEntity(ctx context.Context, in EntityInput) (*dentity.En
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
+	if err := s.require(ctx, dpolicy.ActionCreate, &dentity.Entity{
+		TenantID: idn.TenantID, WorkspaceID: in.WorkspaceID, TypeKey: in.TypeKey, HierarchyNodeID: in.HierarchyNodeID,
+	}); err != nil {
+		return nil, err
+	}
 	if err := validate.RequiredString("title", in.Title, 300); err != nil {
 		return nil, err
 	}
@@ -361,6 +404,9 @@ func (s *Service) Update(ctx context.Context, tenantID, entityID string, in Enti
 	if err != nil {
 		return nil, err
 	}
+	if err := s.require(ctx, dpolicy.ActionEdit, e); err != nil {
+		return nil, err
+	}
 	t, err := s.repo.GetType(ctx, tenantID, e.TypeKey)
 	if err != nil {
 		return nil, err
@@ -436,10 +482,16 @@ func (s *Service) applyFormulas(ctx context.Context, tenantID string, e *dentity
 }
 
 func (s *Service) Archive(ctx context.Context, tenantID, entityID string) error {
+	if err := s.requireStored(ctx, dpolicy.ActionArchive, tenantID, entityID); err != nil {
+		return err
+	}
 	return s.repo.ArchiveEntity(ctx, tenantID, entityID, clock.Now())
 }
 
 func (s *Service) Restore(ctx context.Context, tenantID, entityID string) error {
+	if err := s.requireStored(ctx, dpolicy.ActionRestore, tenantID, entityID); err != nil {
+		return err
+	}
 	return s.repo.RestoreEntity(ctx, tenantID, entityID)
 }
 
@@ -458,6 +510,9 @@ func (s *Service) CreateRelationship(ctx context.Context, in RelationshipInput) 
 	}
 	if in.SourceID == in.TargetID {
 		return nil, apperrors.Validation("an entity cannot relate to itself")
+	}
+	if err := s.requireRelate(ctx, idn.TenantID, in.SourceID, in.TargetID); err != nil {
+		return nil, err
 	}
 	r := &dentity.RelationshipInstance{
 		ID:        id.NewID(),
@@ -480,5 +535,12 @@ func (s *Service) ListRelationships(ctx context.Context, tenantID, entityID stri
 }
 
 func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
+	rel, err := s.repo.GetRelationship(ctx, tenantID, relID)
+	if err != nil {
+		return err
+	}
+	if err := s.requireStored(ctx, dpolicy.ActionEdit, tenantID, rel.SourceID); err != nil {
+		return err
+	}
 	return s.repo.DeleteRelationship(ctx, tenantID, relID)
 }

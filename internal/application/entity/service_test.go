@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -88,6 +89,9 @@ func (r *fakeRepo) CreateRelationship(_ context.Context, _ *dentity.Relationship
 func (r *fakeRepo) ListRelationships(_ context.Context, _, _ string) ([]dentity.RelationshipInstance, error) {
 	return nil, nil
 }
+func (r *fakeRepo) GetRelationship(_ context.Context, _, relID string) (*dentity.RelationshipInstance, error) {
+	return &dentity.RelationshipInstance{ID: relID, SourceID: "e1", TargetID: "e2"}, nil
+}
 func (r *fakeRepo) DeleteRelationship(_ context.Context, _, _ string) error { return nil }
 
 func testContext() context.Context {
@@ -107,7 +111,7 @@ func orderSchema() []dentity.AttributeDefinition {
 
 func TestUpsertTypeValidatesFormulasAndExposesDependencies(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo)
+	svc := NewService(repo, policytest.AllowAll{})
 	got, err := svc.UpsertType(testContext(), EntityTypeInput{Key: "order", Name: "Order", Attributes: orderSchema()})
 	if err != nil {
 		t.Fatalf("UpsertType: %v", err)
@@ -130,7 +134,7 @@ func TestUpsertTypeValidatesFormulasAndExposesDependencies(t *testing.T) {
 }
 
 func TestUpsertTypeRejectsFormulaCycle(t *testing.T) {
-	svc := NewService(newFakeRepo())
+	svc := NewService(newFakeRepo(), policytest.AllowAll{})
 	_, err := svc.UpsertType(testContext(), EntityTypeInput{Key: "order", Name: "Order", Attributes: []dentity.AttributeDefinition{
 		{Key: "alpha", Type: dentity.TypeFormula, Expression: `beta`},
 		{Key: "beta", Type: dentity.TypeFormula, Expression: `alpha`},
@@ -144,7 +148,7 @@ func TestUpsertTypeRejectsFormulaCycle(t *testing.T) {
 }
 
 func TestCreateEntityComputesFormulas(t *testing.T) {
-	svc := NewService(newFakeRepo())
+	svc := NewService(newFakeRepo(), policytest.AllowAll{})
 	if _, err := svc.UpsertType(testContext(), EntityTypeInput{Key: "order", Name: "Order", Attributes: orderSchema()}); err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +173,7 @@ func TestCreateEntityComputesFormulas(t *testing.T) {
 
 func TestGetAndListRecomputeFormulas(t *testing.T) {
 	repo := newFakeRepo()
-	svc := NewService(repo)
+	svc := NewService(repo, policytest.AllowAll{})
 	if _, err := svc.UpsertType(testContext(), EntityTypeInput{Key: "order", Name: "Order", Attributes: orderSchema()}); err != nil {
 		t.Fatal(err)
 	}
