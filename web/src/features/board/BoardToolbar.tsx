@@ -1,10 +1,12 @@
 import { ReactNode } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
 import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 import { AssigneePicker } from "./AssigneePicker";
+import { SWIMLANE_OPTIONS, SwimlaneGroup } from "./swimlanes";
 
 export interface BoardToolbarProps {
   title: string;
@@ -23,6 +25,8 @@ export interface BoardToolbarProps {
   views: BoardViewMode[];
   activeView: BoardViewMode;
   onChangeView: (view: BoardViewMode) => void;
+  swimlaneBy: SwimlaneGroup;
+  onChangeSwimlane: (group: SwimlaneGroup) => void;
 }
 
 function FilterChip({
@@ -114,6 +118,8 @@ export function BoardToolbar({
   views,
   activeView,
   onChangeView,
+  swimlaneBy,
+  onChangeSwimlane,
 }: BoardToolbarProps) {
   const activeCount = countActiveFilters(filters);
 
@@ -153,6 +159,20 @@ export function BoardToolbar({
             className="w-full sm:w-56"
             aria-label="Search cards"
           />
+          {activeView === "kanban" ? (
+            <Select
+              aria-label="Swimlanes"
+              value={swimlaneBy}
+              onChange={(event) => onChangeSwimlane(event.target.value as SwimlaneGroup)}
+              className="h-8 w-40"
+            >
+              {SWIMLANE_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          ) : null}
           <Button
             variant={panelOpen ? "secondary" : "outline"}
             onClick={onTogglePanel}
