@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation alert routing: ordered rules can direct alerts by task priority,
+  type, assignee or board, with first-match-wins semantics, disabled rules
+  skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
+  missing recipients, a catch-all that is not last) are rejected on create and
+  update, and the rule editor exposes the routing JSON and fallback list.
 - Graph note mentions and card links: `@username` and `#card-number` render
   as chips in notes, with a mention picker backed by the identity directory.
   Mentions navigate to that assignee's graph filter and card links focus the
