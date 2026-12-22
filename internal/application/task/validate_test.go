@@ -46,6 +46,9 @@ func (f *fakeTaskRepo) Restore(context.Context, string, string) error           
 func (f *fakeTaskRepo) List(context.Context, string, dtask.Filter, pagination.PageRequest) ([]dtask.Task, int64, error) {
 	return []dtask.Task{}, 0, nil
 }
+func (f *fakeTaskRepo) ListCursor(context.Context, string, dtask.Filter, pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+	return pagination.CursorPage[dtask.Task]{}, 0, nil
+}
 func (f *fakeTaskRepo) CountByStates(context.Context, string, string, []string) (int, error) {
 	return 0, nil
 }

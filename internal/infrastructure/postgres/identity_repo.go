@@ -87,6 +87,59 @@ func (r *IdentityRepo) ListIdentities(ctx context.Context, tenantID string, iden
 	return out, total, rows.Err()
 }
 
+// ListIdentitiesPage returns one keyset page of the identity directory,
+// oldest first. The cursor is the (created_at, id) of the last row on the
+// page, so a caller can keep paging while people are being added.
+func (r *IdentityRepo) ListIdentitiesPage(ctx context.Context, tenantID string, identityType *didentity.IdentityType, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error) {
+	req = req.Normalize()
+	db := r.store.db(ctx)
+	where := `tenant_id=$1`
+	args := []any{tenantID}
+	if identityType != nil {
+		args = append(args, *identityType)
+		where += ` AND type=$` + itoaArg(len(args))
+	}
+	if search != "" {
+		args = append(args, "%"+search+"%")
+		n := itoaArg(len(args))
+		where += ` AND (username ILIKE $` + n + ` OR display_name ILIKE $` + n + `)`
+	}
+	if cursor := req.Cursor; cursor != nil {
+		atArg, idArg := itoaArg(len(args)+1), itoaArg(len(args)+2)
+		args = append(args, cursor.At, cursor.ID)
+		where += ` AND (created_at, id) > ($` + atArg + `, $` + idArg + `::uuid)`
+	}
+	args = append(args, req.Limit+1)
+	rows, err := db.Query(ctx,
+		`SELECT `+identityCols+` FROM identities WHERE `+where+
+			` ORDER BY created_at ASC, id ASC LIMIT $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return pagination.CursorPage[didentity.Identity]{}, wrapQuery(err, "list identities")
+	}
+	defer rows.Close()
+	out := []didentity.Identity{}
+	for rows.Next() {
+		i, err := scanIdentity(rows)
+		if err != nil {
+			return pagination.CursorPage[didentity.Identity]{}, err
+		}
+		out = append(out, *i)
+	}
+	if err := rows.Err(); err != nil {
+		return pagination.CursorPage[didentity.Identity]{}, wrapQuery(err, "list identities")
+	}
+	hasMore := len(out) > req.Limit
+	if hasMore {
+		out = out[:req.Limit]
+	}
+	var next *pagination.Cursor
+	if hasMore {
+		last := out[len(out)-1]
+		next = &pagination.Cursor{At: last.CreatedAt, ID: last.ID}
+	}
+	return pagination.NewCursorPage(out, hasMore, next, req.Limit), nil
+}
+
 func (r *IdentityRepo) UpdateIdentity(ctx context.Context, i *didentity.Identity) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `

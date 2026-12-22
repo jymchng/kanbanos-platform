@@ -8,6 +8,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { SkeletonList } from "@/components/ui/Skeleton";
+import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
 import { formatRelative, initialsOf } from "@/lib/format";
 import { moveReviewIndex, ReviewAction, ReviewItem } from "./reviewHelpers";
@@ -58,6 +59,8 @@ function errorMessage(error: unknown): string | undefined {
   return undefined;
 }
 
+const reviewItemKey = (item: ReviewItem) => item.id;
+
 type QueueDialog =
   | { kind: "single"; item: ReviewItem; action: ReviewAction }
   | { kind: "bulk" }
@@ -81,11 +84,15 @@ export function ReviewQueue({
   const [activeSavedId, setActiveSavedId] = useState("");
   const [savingName, setSavingName] = useState<string | null>(null);
   const [focusedIndex, setFocusedIndex] = useState(0);
+  // Bumped whenever roving focus is requested, so a request for the index
+  // that is already focused still runs the focus effect.
+  const [focusRequest, setFocusRequest] = useState(0);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [dialog, setDialog] = useState<QueueDialog>(null);
 
   const searchRef = useRef<HTMLInputElement>(null);
-  const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
+  const rowRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const pendingRowFocus = useRef<number | null>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
   const deepLinkHandled = useRef("");
 
@@ -136,11 +143,10 @@ export function ReviewQueue({
       index = items.findIndex((item) => item.id === deepLinkTaskId);
     }
     if (index === -1) return;
+    pendingRowFocus.current = index;
+    setFocusRequest((version) => version + 1);
     setFocusedIndex(index);
-    const node = rowRefs.current[index];
-    node?.focus();
-    // jsdom (tests) has no scrollIntoView; the focus move is the important part.
-    if (node && typeof node.scrollIntoView === "function") node.scrollIntoView({ block: "center" });
+    // jsdom (tests) has no scrollIntoView; VirtualList scrolls the active row.
   }, [deepLinkTaskId, items, filtered]);
 
   useEffect(() => {
@@ -158,9 +164,21 @@ export function ReviewQueue({
   // Land keyboard focus on the first row so j/k work immediately, without
   // stealing focus when the queue is embedded next to other controls.
   useEffect(() => {
+    if (pendingRowFocus.current !== null) return;
     if (document.activeElement === document.body) rowRefs.current[0]?.focus();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Roving focus: after a keyboard move or deep link, focus the target row once
+  // VirtualList has mounted it (it may be outside the rendered window).
+  useEffect(() => {
+    const target = pendingRowFocus.current;
+    if (target === null) return;
+    const node = rowRefs.current[target];
+    if (!node) return;
+    pendingRowFocus.current = null;
+    node.focus();
+  }, [focusRequest, filtered.length]);
 
   const toggleSelect = (id: string) => {
     setSelectedIds((current) => {
@@ -185,8 +203,9 @@ export function ReviewQueue({
 
   const moveFocus = (delta: number) => {
     const next = moveReviewIndex(focusedIndex, filtered.length, delta);
+    pendingRowFocus.current = next;
+    setFocusRequest((version) => version + 1);
     setFocusedIndex(next);
-    rowRefs.current[next]?.focus();
   };
 
   // Global shortcuts stay out of text fields, dialogs and modified key combos.
@@ -503,97 +522,110 @@ export function ReviewQueue({
         />
       ) : (
         <Card>
-          <ul role="list" aria-label="Review queue items" className="divide-y divide-slate-800">
-            {filtered.map((item, index) => {
-              const selected = selectedIds.has(item.id);
-              const focused = index === focusedIndex;
-              const deepLinked = item.id === deepLinkTaskId;
-              return (
-                <li
-                  key={item.id}
-                  ref={(node) => {
-                    rowRefs.current[index] = node;
-                  }}
-                  tabIndex={focused ? 0 : -1}
-                  aria-label={`${item.number ? `#${item.number} ` : ""}${item.title}, ${item.stateKey}`}
-                  onFocus={() => {
-                    setFocusedIndex(index);
-                    if (deepLinkTaskId && item.id !== deepLinkTaskId) clearDeepLink();
-                  }}
-                  className={cn(
-                    "flex flex-wrap items-center gap-2 px-4 py-3 outline-none transition-colors",
-                    focused && "bg-slate-800/40 ring-2 ring-inset ring-indigo-500",
-                    deepLinked && "border-l-2 border-indigo-400",
-                    selected && "bg-indigo-950/30",
-                  )}
-                >
-                  <input
-                    type="checkbox"
-                    checked={selected}
-                    onChange={() => toggleSelect(item.id)}
-                    aria-label={`Select ${item.number ? `#${item.number} ` : ""}${item.title}`}
-                    className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-                  />
-                  {item.number !== undefined ? (
-                    <span className="text-xs text-slate-400">#{item.number}</span>
-                  ) : null}
-                  <button
-                    type="button"
-                    onClick={() => onOpenTask(item.id)}
-                    className="min-w-0 max-w-md truncate text-left text-sm text-slate-100 hover:text-indigo-300"
-                    title={item.title}
+          <div role="list" aria-label="Review queue items">
+            <VirtualList
+              items={filtered}
+              getKey={reviewItemKey}
+              activeIndex={focusedIndex}
+              estimateSize={72}
+              className="max-h-[70vh]"
+              renderItem={(item, index) => {
+                const selected = selectedIds.has(item.id);
+                const focused = index === focusedIndex;
+                const deepLinked = item.id === deepLinkTaskId;
+                return (
+                  <div
+                    role="listitem"
+                    ref={(node) => {
+                      rowRefs.current[index] = node;
+                    }}
+                    tabIndex={focused ? 0 : -1}
+                    aria-setsize={filtered.length}
+                    aria-posinset={index + 1}
+                    aria-label={`${item.number ? `#${item.number} ` : ""}${item.title}, ${item.stateKey}`}
+                    onFocus={() => {
+                      setFocusedIndex(index);
+                      if (deepLinkTaskId && item.id !== deepLinkTaskId) clearDeepLink();
+                    }}
+                    className={cn(
+                      "flex flex-wrap items-center gap-2 border-b border-slate-800 px-4 py-3 outline-none transition-colors",
+                      focused && "bg-slate-800/40 ring-2 ring-inset ring-indigo-500",
+                      deepLinked && "border-l-2 border-indigo-400",
+                      selected && "bg-indigo-950/30",
+                    )}
                   >
-                    {item.title}
-                  </button>
-                  <Badge variant={stateVariant(item.stateKey)}>{item.stateKey}</Badge>
-                  {item.typeKey ? <Badge variant="slate">{item.typeKey}</Badge> : null}
-                  {item.priority ? <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge> : null}
-                  {item.requestedFromMe ? <Badge variant="amber">requested from me</Badge> : null}
-                  {item.boardName ? <span className="text-[10px] text-slate-500">{item.boardName}</span> : null}
-                  {item.requestedBy ? (
-                    <span className="text-[10px] text-slate-500">by {nameOf(item.requestedBy)}</span>
-                  ) : null}
-                  {item.requestedAt ? (
-                    <span className="text-[10px] text-slate-500" title={item.requestedAt}>
-                      requested {formatRelative(item.requestedAt)}
-                    </span>
-                  ) : null}
-                  <div className="ml-auto flex flex-wrap items-center gap-2">
-                    {item.assigneeIds.length > 0 ? (
-                      <div className="flex -space-x-1.5">
-                        {item.assigneeIds.slice(0, 3).map((id) => (
-                          <span
-                            key={id}
-                            title={nameOf(id)}
-                            className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-[10px] font-semibold text-slate-300"
-                          >
-                            {initialsOf(nameOf(id))}
-                          </span>
-                        ))}
-                      </div>
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => toggleSelect(item.id)}
+                      aria-label={`Select ${item.number ? `#${item.number} ` : ""}${item.title}`}
+                      className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+                    />
+                    {item.number !== undefined ? (
+                      <span className="text-xs text-slate-400">#{item.number}</span>
                     ) : null}
-                    <Button size="sm" variant="outline" onClick={() => onOpenTask(item.id)}>
-                      Open
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      onClick={() => setDialog({ kind: "single", item, action: "approve" })}
+                    <button
+                      type="button"
+                      onClick={() => onOpenTask(item.id)}
+                      className="min-w-0 max-w-md truncate text-left text-sm text-slate-100 hover:text-indigo-300"
+                      title={item.title}
                     >
-                      Approve
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="destructive"
-                      onClick={() => setDialog({ kind: "single", item, action: "request_changes" })}
-                    >
-                      Request changes
-                    </Button>
+                      {item.title}
+                    </button>
+                    <Badge variant={stateVariant(item.stateKey)}>{item.stateKey}</Badge>
+                    {item.typeKey ? <Badge variant="slate">{item.typeKey}</Badge> : null}
+                    {item.priority ? (
+                      <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge>
+                    ) : null}
+                    {item.requestedFromMe ? <Badge variant="amber">requested from me</Badge> : null}
+                    {item.boardName ? (
+                      <span className="text-[10px] text-slate-500">{item.boardName}</span>
+                    ) : null}
+                    {item.requestedBy ? (
+                      <span className="text-[10px] text-slate-500">by {nameOf(item.requestedBy)}</span>
+                    ) : null}
+                    {item.requestedAt ? (
+                      <span className="text-[10px] text-slate-500" title={item.requestedAt}>
+                        requested {formatRelative(item.requestedAt)}
+                      </span>
+                    ) : null}
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      {item.assigneeIds.length > 0 ? (
+                        <div className="flex -space-x-1.5">
+                          {item.assigneeIds.slice(0, 3).map((id) => (
+                            <span
+                              key={id}
+                              title={nameOf(id)}
+                              className="flex h-6 w-6 items-center justify-center rounded-full border border-slate-700 bg-slate-800 text-[10px] font-semibold text-slate-300"
+                            >
+                              {initialsOf(nameOf(id))}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null}
+                      <Button size="sm" variant="outline" onClick={() => onOpenTask(item.id)}>
+                        Open
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => setDialog({ kind: "single", item, action: "approve" })}
+                      >
+                        Approve
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="destructive"
+                        onClick={() => setDialog({ kind: "single", item, action: "request_changes" })}
+                      >
+                        Request changes
+                      </Button>
+                    </div>
                   </div>
-                </li>
-              );
-            })}
-          </ul>
+                );
+              }}
+            />
+          </div>
         </Card>
       )}
 

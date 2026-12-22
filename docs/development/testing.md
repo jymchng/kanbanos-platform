@@ -44,6 +44,10 @@ make vet           # static analysis gate
 make lint          # golangci-lint (config in .golangci.yml)
 ```
 
+Benchmarks are opt-in and need the integration database too; see
+[benchmarks](benchmarks.md) for the task-list pagination benchmark and its
+recorded output.
+
 The integration test under `tests/integration/` is opt-in: set
 `KANBANOS_INTEGRATION=1` and point it at a seeded PostgreSQL (CI applies
 migrations first). Without it the stdio test skips, so `go test ./...` needs

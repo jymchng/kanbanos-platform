@@ -15,7 +15,12 @@ Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
 [authentication](authentication.md)). Optional `X-Workspace-ID` header adds
 workspace context. List endpoints accept `limit`/`offset` (default limit 50,
-max 200) and return `meta: {total, limit, offset}`.
+max 200) and return `meta: {total, limit, offset}`. `GET /tasks` also accepts
+an opaque `cursor`: when present, `offset` is ignored and the page is
+keyset-paginated over `(number DESC, id DESC)`, returning
+`meta: {total, limit, has_more, next_cursor}`. Offset task pages include
+`next_cursor` for their last row, so a client can switch to keyset paging for
+deep pages.
 
 ## Auth and self
 
@@ -61,7 +66,8 @@ description}`.
 ## Identities, credentials, memberships
 
 ```
-GET|POST /identities?type=&q=     GET|PUT /identities/{id}
+GET  /identities?type=&q=&cursor=&limit=  GET|PUT /identities/{id}
+POST /identities                         (cursor opts into keyset pages; q searches the directory)
 POST /identities/{id}/credentials {type: api_key|agent_token, name, ttl_hours}
 GET  /identities/{id}/credentials
 DELETE /credentials/{id}          (revocation)
@@ -187,7 +193,9 @@ Workflow definition document shape: see
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&include_cancelled_archived=&
-         due_before=&due_after=
+         due_before=&due_after=&count=exact
+         # board listings may return an estimated meta.total; count=exact
+         # forces COUNT(*). A short page or any narrowing filter is exact.
 POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
@@ -205,6 +213,10 @@ POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summar
 GET  /review-queue                     (pending reviews for the caller)
 GET|POST /tasks/{id}/handoffs
 ```
+
+Board task listings (`board_id=...`) may report a planner-estimated
+`meta.total`; pass `count=exact` to force an exact `COUNT(*)`. A short page
+or any narrowing filter still reports an exact total.
 
 Attachment uploads are limited to PNG/JPEG/WebP/GIF, 10 MiB, validated by
 magic bytes and stored content-addressed. See

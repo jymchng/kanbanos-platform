@@ -277,6 +277,13 @@ type Filter struct {
 	// metadata in the result set. Board snapshots use it so cancelled cards
 	// stay selectable by the board's cancelled filter instead of vanishing.
 	IncludeCancelledArchived bool `json:"include_cancelled_archived,omitempty"`
+
+	// ApproximateTotal permits the repository to report an estimated total
+	// instead of running an exact COUNT(*) when the filter only scopes a
+	// board or workspace. Narrowing filters always keep the exact count, so
+	// this is a hint, not a guarantee. It is a query-planning concern and is
+	// never serialized as part of the filter itself.
+	ApproximateTotal bool `json:"-"`
 }
 
 // FieldConflict is the submitted value and the currently stored value of one

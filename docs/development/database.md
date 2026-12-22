@@ -52,6 +52,15 @@ Representative indexes from `000001_init.up.sql`:
   `tasks(tenant_id, workspace_id, state_key)`, `tasks(tenant_id, board_id,
   archived_at)`, `identities(tenant_id, type)`,
   `memberships(tenant_id, resource_type, resource_id)`.
+- **Board reads**: `tasks(tenant_id, board_id, number DESC) WHERE
+  archived_at IS NULL` (000020) is the ordered path for board-scoped queries
+  -- one board's live cards, newest first. State filters arrive as
+  `state_key = ANY($n)` and are applied to the indexed rows in number order
+  instead of forcing a sort. When `workspace_id` is also present (the board
+  snapshot page), the planner may use the workspace unique index
+  `tasks(tenant_id, workspace_id, number)` instead; it still walks that index
+  backward in number order, so there is no Sort either way. `tasks_board_idx`
+  remains for board-wide archived lookups.
 - **GIN on jsonb** (`jsonb_path_ops`): `tasks_assignee_gin` +
   `tasks_tags_gin` (assignee/tag filters), `entities_attributes_gin`
   (attribute queries).

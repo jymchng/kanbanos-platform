@@ -2,6 +2,8 @@ package identity_test
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,6 +58,51 @@ func (r *memRepo) ListIdentities(_ context.Context, tenant string, _ *didentity.
 	}
 	return out, int64(len(out)), nil
 }
+func (r *memRepo) ListIdentitiesPage(_ context.Context, tenant string, identityType *didentity.IdentityType, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error) {
+	req = req.Normalize()
+	needle := strings.ToLower(search)
+	var all []didentity.Identity
+	for _, i := range r.identities {
+		if i.TenantID != tenant {
+			continue
+		}
+		if identityType != nil && i.Type != *identityType {
+			continue
+		}
+		if needle != "" && !strings.Contains(strings.ToLower(i.Username), needle) &&
+			!strings.Contains(strings.ToLower(i.DisplayName), needle) {
+			continue
+		}
+		all = append(all, *i)
+	}
+	sort.Slice(all, func(a, b int) bool {
+		if all[a].CreatedAt.Equal(all[b].CreatedAt) {
+			return all[a].ID < all[b].ID
+		}
+		return all[a].CreatedAt.Before(all[b].CreatedAt)
+	})
+	start := 0
+	if c := req.Cursor; c != nil {
+		for start < len(all) &&
+			!all[start].CreatedAt.After(c.At) &&
+			!(all[start].CreatedAt.Equal(c.At) && all[start].ID > c.ID) {
+			start++
+		}
+	}
+	end := start + req.Limit
+	if end > len(all) {
+		end = len(all)
+	}
+	items := all[start:end]
+	hasMore := end < len(all)
+	var next *pagination.Cursor
+	if hasMore && len(items) > 0 {
+		last := items[len(items)-1]
+		next = &pagination.Cursor{At: last.CreatedAt, ID: last.ID}
+	}
+	return pagination.NewCursorPage(items, hasMore, next, req.Limit), nil
+}
+
 func (r *memRepo) UpdateIdentity(_ context.Context, i *didentity.Identity) error {
 	r.writes++
 	r.identities[i.ID] = i

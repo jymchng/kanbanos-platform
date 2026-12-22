@@ -175,7 +175,24 @@ func (s *Server) handleListIdentities(w http.ResponseWriter, r *http.Request) {
 	if t := r.URL.Query().Get("type"); t != "" {
 		identityType = &t
 	}
-	page, err := s.identities.ListIdentitiesTyped(r.Context(), tenantID, identityType, r.URL.Query().Get("q"), pageFromRequest(r))
+	search := r.URL.Query().Get("q")
+	// `cursor` opts into keyset pagination (the picker sends it on every page,
+	// empty for the first). Plain calls keep the offset contract.
+	if r.URL.Query().Has("cursor") {
+		req, err := cursorFromRequest(r)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		page, err := s.identities.ListIdentitiesPageTyped(r.Context(), tenantID, identityType, search, req)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeCursorPage(w, page)
+		return
+	}
+	page, err := s.identities.ListIdentitiesTyped(r.Context(), tenantID, identityType, search, pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return

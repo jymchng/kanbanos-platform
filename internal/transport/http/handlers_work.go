@@ -15,6 +15,7 @@ import (
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
 // Board handlers (PRD 11).
@@ -271,12 +272,38 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	page, err := s.tasks.List(r.Context(), tenantID, f, pageFromRequest(r))
+	page := pageFromRequest(r).Normalize()
+	cursor, err := pagination.DecodeNumberCursor(r.URL.Query().Get("cursor"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	writePage(w, page)
+	if cursor != nil {
+		// Keyset paging: offset is ignored, the cursor is the position.
+		result, total, err := s.tasks.ListCursor(r.Context(), tenantID, f,
+			pagination.NumberCursorRequest{Limit: page.Limit, Cursor: cursor})
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeTaskCursorPage(w, result, total)
+		return
+	}
+	result, err := s.tasks.List(r.Context(), tenantID, f, page)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	// Hand the client a cursor for the last row so it can switch to keyset
+	// paging for deep pages without guessing the opaque token. Only when the
+	// page is full and the total says something follows it.
+	var next string
+	if items := result.Items; len(items) == page.Limit &&
+		int64(page.Offset+len(items)) < result.Total {
+		last := items[len(items)-1]
+		next = pagination.NumberCursor{Number: last.Number, ID: last.ID}.Encode()
+	}
+	writeTaskPage(w, result, next)
 }
 
 func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
@@ -322,6 +349,13 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 			return f, apperrors.Validation("due_after must be RFC3339")
 		}
 		f.DueAfter = &t
+	}
+	// Board listings may report a planner-estimated total: the page is what
+	// the board renders, and an exact COUNT(*) over a large board doubles the
+	// work. The repository still counts exactly whenever a narrowing filter
+	// is present; count=exact opts out for clients that need the precise total.
+	if f.BoardID != nil && q.Get("count") != "exact" {
+		f.ApproximateTotal = true
 	}
 	return f, nil
 }

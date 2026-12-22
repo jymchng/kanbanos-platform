@@ -344,9 +344,11 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	if limit <= 0 || limit > 2000 {
 		limit = 1000
 	}
+	// The snapshot derives its own total from the cards below, so it never
+	// needs the exact COUNT(*) for a large board.
 	tasksPage, err := s.tasks.List(ctx, tenantID, dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
-		IncludeCancelledArchived: opts.IncludeCancelled,
+		IncludeCancelledArchived: opts.IncludeCancelled, ApproximateTotal: true,
 	}, pagination.PageRequest{Limit: limit})
 	if err != nil {
 		return nil, err

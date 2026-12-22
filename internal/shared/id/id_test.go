@@ -80,3 +80,29 @@ func TestIsValidRejectsMalformed(t *testing.T) {
 		}
 	}
 }
+
+func TestIsUUIDAcceptsAnyVersionAndRejectsJunk(t *testing.T) {
+	valid := []string{
+		"a2000000-0000-4000-8000-000000000001", // v4
+		"a2000000-0000-1000-8000-000000000001", // v1
+		"A2000000-0000-4000-8000-000000000001", // uppercase
+	}
+	for _, s := range valid {
+		if !id.IsUUID(s) {
+			t.Errorf("IsUUID(%q) = false, want true", s)
+		}
+	}
+	invalid := []string{
+		"",
+		"not-a-uuid",
+		"a2000000-0000-4000-8000-00000000000",    // too short
+		"a2000000_0000_4000_8000_000000000001",   // wrong separators
+		"a2000000000040008000000000000001",       // no dashes
+		"{a2000000-0000-4000-8000-000000000001}", // braces
+	}
+	for _, s := range invalid {
+		if id.IsUUID(s) {
+			t.Errorf("IsUUID(%q) = true, want false", s)
+		}
+	}
+}

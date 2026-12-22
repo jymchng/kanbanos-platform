@@ -238,6 +238,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   memoized cards, a toast queue and a Vitest suite for board rendering,
   drag-and-drop and render performance (not yet run by CI).
 - MCP `resolve_task_comment` tool (the catalogue is now 35 tools).
+- Keyset pagination for the task list: `GET /tasks` accepts an opaque `cursor`
+  (taken from any page's `meta.next_cursor`) and then pages by
+  `(number DESC, id DESC)` instead of `LIMIT/OFFSET`, so a deep page costs the same
+  as the first and concurrent inserts cannot shift rows between pages. The
+  `limit`/`offset` parameters and the `total`/`limit` envelope are unchanged;
+  migration `000019_task_list_keyset_idx` backs the ordered scan.
 
 ### Removed
 
@@ -255,6 +261,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   migrated before it existed never got it; 000017 re-asserts the extension and
   the index idempotently. On a 100k-task table a selective 3-char search drops
   from a ~38 ms sequential scan to a ~0.3 ms bitmap index scan.
+- Board reads keep their newest-first order from a new partial composite
+  index, `tasks_board_column_idx` on `tasks(tenant_id, board_id, number DESC)
+  WHERE archived_at IS NULL` (migration `000020_board_column_index`). The
+  existing board index cannot order by card number, and a `state_key` column
+  before `number` cannot satisfy the production `state_key = ANY($n)` filter
+  without a sort. Integration EXPLAIN tests assert neither page sorts, and
+  that the `ANY` page uses the index.
 - The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
   event issues `pg_notify` in the same statement; the worker blocks on a
   dedicated `LISTEN` connection, drains full batches without pausing and

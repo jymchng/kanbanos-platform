@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -20,10 +22,13 @@ type mustAttributeDef = dentity.AttributeDefinition
 // repository. Task claims use atomic conditional UPDATEs for cross-process
 // correctness (PRD 18.7, 27.7).
 type TaskRepo struct {
-	store *Store
+	store        *Store
+	commentStats *commentStatsCache
 }
 
-func NewTaskRepo(store *Store) *TaskRepo { return &TaskRepo{store: store} }
+func NewTaskRepo(store *Store) *TaskRepo {
+	return &TaskRepo{store: store, commentStats: newCommentStatsCache(commentStatsTTL)}
+}
 
 const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state`
 
@@ -215,29 +220,283 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	return where, args
 }
 
+// hasNarrowingTaskFilters reports whether f restricts the result set beyond
+// the tenant/workspace/board scope. Only a broadly scoped listing may trade an
+// exact total for an estimate; anything the user actually filtered on keeps
+// the exact COUNT(*).
+func hasNarrowingTaskFilters(f dtask.Filter) bool {
+	return f.NodeID != nil || len(f.NodeIDs) > 0 ||
+		len(f.TypeKeys) > 0 || len(f.StateKeys) > 0 || len(f.Priorities) > 0 ||
+		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
+		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
+		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil ||
+		len(f.Attributes) > 0
+}
+
+// exactTaskCount walks the matching rows once; used when an estimate would be
+// meaningless or the caller needs a real total.
+func (r *TaskRepo) exactTaskCount(ctx context.Context, db dbtx, where string, args []any) (int64, error) {
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+		return 0, wrapQuery(err, "count tasks")
+	}
+	return total, nil
+}
+
 func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
 	db := r.store.db(ctx)
 	where, args := buildTaskWhere(tenantID, f)
-	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
-		return nil, 0, wrapQuery(err, "count tasks")
+	page = page.Normalize()
+	// Board and workspace views can run on huge tables: the page is what the
+	// caller renders, so skip the full COUNT(*) when nothing narrows the
+	// query and the total is allowed to be approximate.
+	if f.ApproximateTotal && !hasNarrowingTaskFilters(f) {
+		items, total, err := r.listApproximate(ctx, db, where, args, page)
+		if err != nil {
+			return nil, 0, err
+		}
+		if err := r.attachCommentStats(ctx, tenantID, items); err != nil {
+			return nil, 0, err
+		}
+		return items, total, nil
 	}
-	args = append(args, page.Limit, page.Offset)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
-		` ORDER BY number DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	total, err := r.exactTaskCount(ctx, db, where, args)
 	if err != nil {
-		return nil, 0, wrapQuery(err, "list tasks")
+		return nil, 0, err
+	}
+	items, err := r.listTaskPage(ctx, db, where, args, page)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := r.attachCommentStats(ctx, tenantID, items); err != nil {
+		return nil, 0, err
+	}
+	return items, total, nil
+}
+
+// listTaskPage runs the ordered LIMIT/OFFSET query for one page.
+func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest) ([]dtask.Task, error) {
+	pageArgs := make([]any, 0, len(args)+2)
+	pageArgs = append(pageArgs, args...)
+	pageArgs = append(pageArgs, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
+		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), pageArgs...)
+	if err != nil {
+		return nil, wrapQuery(err, "list tasks")
 	}
 	defer rows.Close()
 	var out []dtask.Task
 	for rows.Next() {
 		t, err := scanTask(rows)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, rows.Err()
+}
+
+// listApproximate returns a page and a total that is exact when the page is
+// the whole result set and planner-estimated otherwise.
+func (r *TaskRepo) listApproximate(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest) ([]dtask.Task, int64, error) {
+	items, err := r.listTaskPage(ctx, db, where, args, page)
+	if err != nil {
+		return nil, 0, err
+	}
+	// A short page proves there are no more rows after it. With a non-zero
+	// offset that is only an exact total when the page actually returned a
+	// row: an empty page at offset N may mean the table has fewer than N rows,
+	// so N is an upper bound, not the total.
+	if len(items) < page.Limit {
+		if page.Offset == 0 || len(items) > 0 {
+			return items, int64(page.Offset + len(items)), nil
+		}
+		total, err := r.exactTaskCount(ctx, db, where, args)
+		if err != nil {
+			return nil, 0, err
+		}
+		return items, total, nil
+	}
+	total, err := estimateTaskCount(ctx, db, where, args)
+	if err != nil {
+		return nil, 0, err
+	}
+	// Never report fewer rows than the page just proved exist.
+	if floor := int64(page.Offset + len(items)); total < floor {
+		total = floor
+	}
+	return items, total, nil
+}
+
+// estimateTaskCount asks the planner how many rows the filter matches instead
+// of walking every matching index entry with COUNT(*). EXPLAIN does not execute
+// the query, so its cost stays at planning time on large boards.
+func estimateTaskCount(ctx context.Context, db dbtx, where string, args []any) (int64, error) {
+	var plan string
+	if err := db.QueryRow(ctx, `EXPLAIN (FORMAT JSON) SELECT 1 FROM tasks WHERE `+where, args...).Scan(&plan); err != nil {
+		return 0, wrapQuery(err, "estimate task count")
+	}
+	return parseEstimatedRows(plan)
+}
+
+// parseEstimatedRows reads the top plan node's row estimate from an
+// EXPLAIN (FORMAT JSON) document.
+func parseEstimatedRows(plan string) (int64, error) {
+	var nodes []struct {
+		Plan struct {
+			Rows float64 `json:"Plan Rows"`
+		} `json:"Plan"`
+	}
+	if err := json.Unmarshal([]byte(plan), &nodes); err != nil {
+		return 0, apperrors.Internal("parse task count estimate: %v", err)
+	}
+	if len(nodes) == 0 {
+		return 0, apperrors.Internal("parse task count estimate: empty plan")
+	}
+	rows := nodes[0].Plan.Rows
+	if rows < 0 {
+		rows = 0
+	}
+	return int64(rows), nil
+}
+
+// appendTaskCursor adds the keyset predicate for the (number DESC, id DESC)
+// order. The row comparison matches the multicolumn index, so it narrows the
+// index range instead of filtering rows the scan already read. The id is
+// validated as a UUID here because the predicate casts it in SQL: a forged
+// cursor must be a validation error (400), not a database error (500).
+func appendTaskCursor(where string, args []any, c *pagination.NumberCursor) (string, []any, error) {
+	if c == nil {
+		return where, args, nil
+	}
+	var uuid pgtype.UUID
+	if err := uuid.Scan(c.ID); err != nil {
+		return "", nil, apperrors.Validation("invalid cursor")
+	}
+	args = append(args, c.Number, c.ID)
+	return where + ` AND (number, id) < ($` + itoaArg(len(args)-1) + `, $` + itoaArg(len(args)) + `::uuid)`, args, nil
+}
+
+// ListCursor returns one keyset page of tasks ordered by number DESC, id DESC.
+// The cursor is optional (nil starts at the newest task), and the total is
+// still counted so the HTTP envelope keeps its existing shape. Pages are
+// stable under concurrent inserts: a new task has a higher number than the
+// cursor and never shifts rows into or out of a later page.
+func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+	req = req.Normalize()
+	db := r.store.db(ctx)
+	where, args := buildTaskWhere(tenantID, f)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "count tasks")
+	}
+	where, args, err := appendTaskCursor(where, args, req.Cursor)
+	if err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, err
+	}
+	args = append(args, req.Limit+1)
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
+		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
+	}
+	defer rows.Close()
+	out := []dtask.Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return pagination.CursorPage[dtask.Task]{}, 0, err
+		}
+		out = append(out, *t)
+	}
+	if err := rows.Err(); err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
+	}
+	hasMore := len(out) > req.Limit
+	if hasMore {
+		out = out[:req.Limit]
+	}
+	// Close before the aggregate: inside a transaction the rows and the next
+	// query share one connection.
+	rows.Close()
+	if err := r.attachCommentStats(ctx, tenantID, out); err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, err
+	}
+	var next *pagination.NumberCursor
+	if hasMore {
+		last := out[len(out)-1]
+		next = &pagination.NumberCursor{Number: last.Number, ID: last.ID}
+	}
+	return pagination.NewNumberCursorPage(out, hasMore, next, req.Limit), total, nil
+}
+
+// attachCommentStats fills each task's discussion summary with one grouped
+// query for the whole page, so a list costs O(1) comment queries, not O(n).
+// Cached totals (kept until a comment changes) avoid the query on repeat reads.
+func (r *TaskRepo) attachCommentStats(ctx context.Context, tenantID string, tasks []dtask.Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	stats := make(map[string]dtask.CommentStats, len(tasks))
+	missing := make([]string, 0, len(tasks))
+	for i := range tasks {
+		if s, ok := r.commentStats.get(commentStatsKey(tenantID, tasks[i].ID)); ok {
+			stats[tasks[i].ID] = s
+			continue
+		}
+		missing = append(missing, tasks[i].ID)
+	}
+	if len(missing) > 0 {
+		loaded, err := r.countCommentsForTasks(ctx, tenantID, missing)
+		if err != nil {
+			return err
+		}
+		for _, taskID := range missing {
+			s := loaded[taskID] // zero value when the task has no comments
+			r.commentStats.put(commentStatsKey(tenantID, taskID), s)
+			stats[taskID] = s
+		}
+	}
+	for i := range tasks {
+		s := stats[tasks[i].ID]
+		if s.Total == 0 {
+			// Keep the JSON compact: omitempty means no badge for an empty
+			// discussion.
+			continue
+		}
+		statsCopy := s
+		tasks[i].CommentStats = &statsCopy
+	}
+	return nil
+}
+
+// countCommentsForTasks aggregates the discussion totals of a whole page in a
+// single query keyed by task id.
+func (r *TaskRepo) countCommentsForTasks(ctx context.Context, tenantID string, taskIDs []string) (map[string]dtask.CommentStats, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT task_id,
+                       count(*),
+                       count(*) FILTER (WHERE resolved_at IS NOT NULL),
+                       count(*) FILTER (WHERE resolved_at IS NULL),
+                       count(*) FILTER (WHERE parent_id IS NOT NULL)
+                FROM task_comments
+                WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])
+                GROUP BY task_id`, tenantID, taskIDs)
+	if err != nil {
+		return nil, wrapQuery(err, "count task comments")
+	}
+	defer rows.Close()
+	out := make(map[string]dtask.CommentStats, len(taskIDs))
+	for rows.Next() {
+		var taskID string
+		var s dtask.CommentStats
+		if err := rows.Scan(&taskID, &s.Total, &s.Resolved, &s.Unresolved, &s.Replies); err != nil {
+			return nil, wrapQuery(err, "task comment stats row")
+		}
+		out[taskID] = s
+	}
+	return out, rows.Err()
+
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
@@ -371,7 +630,11 @@ func (r *TaskRepo) AddComment(ctx context.Context, c *dtask.Comment) error {
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		c.ID, c.TenantID, c.TaskID, interfaceOrNil(c.ParentID), c.AuthorID, c.AuthorType, c.Body, c.Internal,
 		jsonArray(mustJSON(c.Mentions)), timePtr(c.ResolvedAt), c.ResolvedBy, c.ResolutionNote, c.CreatedAt, c.UpdatedAt)
-	return wrapQuery(err, "add comment")
+	if err != nil {
+		return wrapQuery(err, "add comment")
+	}
+	r.commentStats.invalidate(commentStatsKey(c.TenantID, c.TaskID))
+	return nil
 }
 
 func (r *TaskRepo) GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error) {
@@ -499,10 +762,15 @@ func (r *TaskRepo) UpdateCommentResolution(ctx context.Context, c *dtask.Comment
 	if ct.RowsAffected() == 0 {
 		return errNotFound("comment")
 	}
+	r.commentStats.invalidate(commentStatsKey(c.TenantID, c.TaskID))
 	return nil
 }
 
 func (r *TaskRepo) CountComments(ctx context.Context, tenantID, taskID string) (dtask.CommentStats, error) {
+	key := commentStatsKey(tenantID, taskID)
+	if s, ok := r.commentStats.get(key); ok {
+		return s, nil
+	}
 	var s dtask.CommentStats
 	err := r.store.db(ctx).QueryRow(ctx, `
                 SELECT count(*),
@@ -511,7 +779,11 @@ func (r *TaskRepo) CountComments(ctx context.Context, tenantID, taskID string) (
                        count(*) FILTER (WHERE parent_id IS NOT NULL)
                 FROM task_comments WHERE tenant_id=$1 AND task_id=$2`, tenantID, taskID).
 		Scan(&s.Total, &s.Resolved, &s.Unresolved, &s.Replies)
-	return s, wrapQuery(err, "count comments")
+	if err != nil {
+		return s, wrapQuery(err, "count comments")
+	}
+	r.commentStats.put(key, s)
+	return s, nil
 }
 
 func (r *TaskRepo) AddAttachment(ctx context.Context, a *dtask.Attachment) error {
