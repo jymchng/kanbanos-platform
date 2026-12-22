@@ -13,6 +13,7 @@ import {
 import { EmptyState } from "@/components/ui/EmptyState";
 import { CardContent } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { AnalyticsPanel } from "@/features/analytics/AnalyticsPanel";
 
 function formatWhen(iso?: string | null): string {
   if (!iso) return "";
@@ -197,6 +198,8 @@ export default function DashboardPage() {
           </div>
         )}
       </section>
+
+      <AnalyticsPanel />
 
       <section className="mt-8">
         <div className="flex items-baseline gap-3 border-b border-slate-800 pb-2">
