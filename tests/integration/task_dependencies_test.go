@@ -1,0 +1,80 @@
+package integration
+
+import (
+	"slices"
+	"testing"
+	"time"
+
+	dtask "github.com/kanbanos/platform/internal/domain/task"
+	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+func TestTaskDependenciesBlockAndFilter(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	board, taskIDs := fixtureBoard(t, ctx, store, 3)
+	a, b, c := taskIDs[0], taskIDs[1], taskIDs[2]
+	repo := postgres.NewTaskRepo(store)
+
+	link := func(from, to, typeKey string) *dtask.TaskRelationship {
+		t.Helper()
+		rel := &dtask.TaskRelationship{
+			ID: id.NewID(), TenantID: seedTenantID,
+			FromTaskID: from, ToTaskID: to, TypeKey: typeKey,
+			CreatedBy: seedHumanID, CreatedAt: time.Now(),
+		}
+		if err := repo.CreateRelationship(ctx, rel); err != nil {
+			t.Fatalf("create relationship: %v", err)
+		}
+		return rel
+	}
+	// B blocks A; C depends on A (the same edge A -> C stated backwards).
+	link(b, a, dtask.RelBlocks)
+	cDependsOnA := link(c, a, dtask.RelDependsOn)
+
+	ids := func(blocked bool) []string {
+		t.Helper()
+		items, total, err := repo.List(ctx, seedTenantID, dtask.Filter{BoardID: &board, Blocked: &blocked}, pagination.PageRequest{Limit: 10})
+		if err != nil {
+			t.Fatalf("list blocked=%v: %v", blocked, err)
+		}
+		if total != int64(len(items)) {
+			t.Errorf("blocked=%v total = %d, items = %d", blocked, total, len(items))
+		}
+		out := make([]string, len(items))
+		for i, item := range items {
+			out[i] = item.ID
+		}
+		slices.Sort(out)
+		return out
+	}
+
+	wantBlocked := []string{a, c}
+	slices.Sort(wantBlocked)
+	if got := ids(true); !slices.Equal(got, wantBlocked) {
+		t.Errorf("blocked ids = %v, want %v", got, wantBlocked)
+	}
+	if got, want := ids(false), []string{b}; !slices.Equal(got, want) {
+		t.Errorf("unblocked ids = %v, want %v", got, want)
+	}
+
+	// A terminal blocker no longer blocks, without deleting the edge.
+	mustExec(ctx, t, store, `UPDATE tasks SET state_key='completed' WHERE id=$1::uuid`, b)
+	if task, err := repo.Get(ctx, seedTenantID, a); err != nil {
+		t.Fatal(err)
+	} else if task.Blocked {
+		t.Error("A must be unblocked once B is terminal")
+	}
+	if got, want := ids(true), []string{c}; !slices.Equal(got, want) {
+		t.Errorf("blocked ids after B completed = %v, want %v", got, want)
+	}
+
+	// Clearing A's remaining dependency unblocks C.
+	if err := repo.DeleteRelationship(ctx, seedTenantID, cDependsOnA.ID); err != nil {
+		t.Fatalf("delete relationship: %v", err)
+	}
+	if got := ids(true); len(got) != 0 {
+		t.Errorf("blocked ids after clearing = %v, want none", got)
+	}
+}

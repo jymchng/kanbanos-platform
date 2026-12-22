@@ -134,4 +134,6 @@ type Card struct {
 	// Cancellation metadata lets the board render cancelled cards distinctly.
 	CancelledAt  *time.Time `json:"cancelled_at,omitempty"`
 	CancelReason string     `json:"cancel_reason,omitempty"`
+	// Blocked mirrors the task's dependency state for the card badge.
+	Blocked bool `json:"blocked,omitempty"`
 }

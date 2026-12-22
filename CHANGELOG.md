@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card dependencies: tasks can be linked with the existing `blocks` and
+  `depends_on` relationship types. Blocked cards are marked on the board,
+  task list and drawer, the blocked state is filterable, dependency cycles are
+  rejected, and blocked cards cannot move into an active workflow state until
+  the blocker is finished or the dependency is cleared. The drawer has a
+  dependency editor with add, remove and clear actions.
 - Board cards show an aging badge with the time spent in their current
   workflow state, using configurable warning/stale/critical thresholds stored
   per board; the tooltip gives the full duration and since timestamp.
