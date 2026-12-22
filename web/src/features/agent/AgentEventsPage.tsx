@@ -119,9 +119,10 @@ function statusVariant(status: StreamStatus): "green" | "amber" | "red" | "slate
   }
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
       role={kind === "error" ? "alert" : "status"}
       className={
         "rounded border px-3 py-2 text-sm " +

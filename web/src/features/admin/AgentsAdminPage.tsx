@@ -74,9 +74,11 @@ function errText(e: unknown): string {
   return String(e);
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -644,13 +646,13 @@ function RegisterAgentDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="Register agent" widthClassName="max-w-xl">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id="register-agent-error" kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />
+            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "register-agent-error" : undefined} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />
           </Field>
           <Field label="Display name">
-            <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Atlas" />
+            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "register-agent-error" : undefined} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Atlas" />
           </Field>
           <Field label="Provider">
             <Input value={provider} onChange={(e) => setProvider(e.target.value)} />

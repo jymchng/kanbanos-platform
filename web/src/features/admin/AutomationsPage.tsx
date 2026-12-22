@@ -264,9 +264,11 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
   };
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -1772,13 +1774,24 @@ function CreateAutomationDialog(props: {
       title="New automation rule"
     >
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id="new-automation-error" kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Key (stable identifier)">
-            <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="stale_bug_escalation" />
+            <Input
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "new-automation-error" : undefined}
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder="stale_bug_escalation"
+            />
           </Field>
           <Field label="Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Input
+              aria-invalid={error ? true : undefined}
+              aria-describedby={error ? "new-automation-error" : undefined}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
           </Field>
         </div>
         <Field label="Description">

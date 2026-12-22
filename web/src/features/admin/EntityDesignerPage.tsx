@@ -127,9 +127,11 @@ function normTypes(list: EntityTypeDefinition[]): EntityTypeLocal[] {
   });
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -796,12 +798,12 @@ function CreateTypeDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New entity type">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id="new-entity-type-error" kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
+          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-entity-type-error" : undefined} value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-entity-type-error" : undefined} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />

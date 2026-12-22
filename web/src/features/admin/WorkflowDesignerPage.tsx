@@ -126,9 +126,11 @@ function asDocument(v: unknown): WorkflowDoc {
   };
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -906,12 +908,12 @@ function CreateWorkflowDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New workflow">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id="new-workflow-error" kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="software_dev" />
+          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-workflow-error" : undefined} value={key} onChange={(e) => setKey(e.target.value)} placeholder="software_dev" />
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Development" />
+          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-workflow-error" : undefined} value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Development" />
         </Field>
         <p className="text-xs text-slate-500">
           The draft starts with a minimal todo-done flow; edit states and transitions after creation.

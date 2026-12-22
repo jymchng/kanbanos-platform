@@ -96,9 +96,11 @@ function asDocument(v: unknown): SchemaDocument {
   };
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -743,12 +745,12 @@ function CreateSchemaDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New hierarchy schema">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id="new-schema-error" kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="engineering_org" />
+          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-schema-error" : undefined} value={key} onChange={(e) => setKey(e.target.value)} placeholder="engineering_org" />
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Organization" />
+          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-schema-error" : undefined} value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Organization" />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />

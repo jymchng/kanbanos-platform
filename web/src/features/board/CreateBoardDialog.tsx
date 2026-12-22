@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
@@ -52,13 +52,35 @@ function fieldFromServerMessage(message: string): FieldKey {
 }
 
 function Field(props: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  const hintId = `${id}-hint`;
+  const describedBy = props.error ? errorId : props.hint ? hintId : undefined;
+  // The error/hint lives inside the label, so without this the message would
+  // become part of the control's accessible name instead of its description.
+  const child = React.isValidElement(props.children)
+    ? React.cloneElement(props.children as React.ReactElement<Record<string, unknown>>, {
+        "aria-invalid": props.error ? true : undefined,
+        "aria-describedby": describedBy,
+      })
+    : props.children;
   return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-slate-300">{props.label}</span>
-      {props.children}
-      {props.error ? <span className="mt-1 block text-xs text-red-400">{props.error}</span> : null}
-      {!props.error && props.hint ? <span className="mt-1 block text-xs text-slate-500">{props.hint}</span> : null}
-    </label>
+    <div className="block text-sm">
+      <label className="block">
+        <span className="mb-1 block text-slate-300">{props.label}</span>
+        {child}
+      </label>
+      {props.error ? (
+        <span id={errorId} role="alert" className="mt-1 block text-xs text-red-400">
+          {props.error}
+        </span>
+      ) : null}
+      {!props.error && props.hint ? (
+        <span id={hintId} className="mt-1 block text-xs text-slate-500">
+          {props.hint}
+        </span>
+      ) : null}
+    </div>
   );
 }
 
@@ -184,7 +206,9 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
     <Dialog open onClose={onClose} title="New board" widthClassName="max-w-2xl">
       <div className="space-y-4">
         {errorBanner ? (
-          <div className="rounded border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200">{errorBanner}</div>
+          <div role="alert" className="rounded border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200">
+            {errorBanner}
+          </div>
         ) : null}
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

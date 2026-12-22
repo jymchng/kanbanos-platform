@@ -93,9 +93,11 @@ function errText(e: unknown): string {
   return String(e);
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -705,20 +707,20 @@ function CreateUserDialog(props: {
       title="Create user"
     >
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id="create-user-error" kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} />
+            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "create-user-error" : undefined} value={username} onChange={(e) => setUsername(e.target.value)} />
           </Field>
           <Field label="Display name">
-            <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "create-user-error" : undefined} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
           </Field>
         </div>
         <Field label="Email (optional)">
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         <Field label="Password" hint="At least 8 characters; stored as PBKDF2 hash.">
-          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Input type="password" aria-invalid={error ? true : undefined} aria-describedby={error ? "create-user-error" : undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="secondary" onClick={props.onClose}>Cancel</Button>
