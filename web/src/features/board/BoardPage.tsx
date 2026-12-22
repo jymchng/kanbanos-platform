@@ -1,6 +1,6 @@
 import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   BoardSnapshot,
@@ -8,9 +8,9 @@ import {
   cancelTask,
   ColumnWithCards,
   getBoardSnapshot,
+  getIdentity,
   getSessionIdentity,
   getTaskTransitions,
-  listIdentities,
   listTaskTypes,
   transitionTask,
   WorkflowTransition,
@@ -156,7 +156,6 @@ export default function BoardPage() {
     enabled: boardId !== "",
   });
   const taskTypesQuery = useQuery({ queryKey: ["task-types"], queryFn: listTaskTypes });
-  const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
   const savedViews = useBoardSavedViews(boardId);
 
   const views = allowedViewModes(snapshotQuery.data?.definition);
@@ -349,14 +348,6 @@ export default function BoardPage() {
     onMoved: announce,
     onFailed: (message) => showToast("error", message),
   });
-  const nameById = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const item of identitiesQuery.data ?? []) {
-      map.set(item.id, item.display_name || item.username || item.id);
-    }
-    return map;
-  }, [identitiesQuery.data]);
-
   const typeOptions = useMemo(() => {
     const allowed = snapshotQuery.data?.definition.task_types;
     const all = taskTypesQuery.data ?? [];
@@ -372,6 +363,32 @@ export default function BoardPage() {
     () => snapshotQuery.data?.columns.flatMap((column) => column.cards) ?? [],
     [snapshotQuery.data],
   );
+
+  // Only the identities this board actually mentions are fetched. The full
+  // directory is searched on demand by the assignee picker instead.
+  const assigneeIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const card of allCards) for (const id of card.assignee_ids ?? []) ids.add(id);
+    for (const id of filters.assigneeIds) if (id !== UNASSIGNED) ids.add(id);
+    return Array.from(ids).sort();
+  }, [allCards, filters.assigneeIds]);
+
+  const nameById = useQueries({
+    queries: assigneeIds.map((identityId) => ({
+      queryKey: ["identity", identityId],
+      queryFn: () => getIdentity(identityId),
+      staleTime: 5 * 60_000,
+      retry: false,
+    })),
+    combine: (results) => {
+      const names = new Map<string, string>();
+      for (const result of results) {
+        const identity = result.data;
+        if (identity) names.set(identity.id, identity.display_name || identity.username || identity.id);
+      }
+      return names;
+    },
+  });
 
   const priorityOptions = useMemo(() => {
     const values = new Set<string>(PRIORITIES);

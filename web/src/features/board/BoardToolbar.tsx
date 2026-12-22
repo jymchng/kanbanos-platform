@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/Input";
 import { cn } from "@/components/ui/cn";
 import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
 import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
+import { AssigneePicker } from "./AssigneePicker";
 
 export interface BoardToolbarProps {
   title: string;
@@ -236,6 +237,16 @@ export function BoardToolbar({
                   {assignee.name}
                 </FilterChip>
               ))}
+              <AssigneePicker
+                open={panelOpen}
+                selectedIds={filters.assigneeIds}
+                onToggle={(identityId) =>
+                  onChangeFilters({
+                    ...filters,
+                    assigneeIds: toggleValue(filters.assigneeIds, identityId),
+                  })
+                }
+              />
             </FilterGroup>
 
             <FilterGroup label="Tag">

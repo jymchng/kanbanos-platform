@@ -1197,6 +1197,31 @@ export async function listIdentities(params: { type?: string; q?: string; limit?
   return list<Identity>("/identities", { query: params });
 }
 
+export async function getIdentity(identityId: string): Promise<Identity> {
+  return request<Identity>(`/identities/${identityId}`);
+}
+
+export interface IdentitySearchParams {
+  type?: string;
+  q?: string;
+  limit?: number;
+  cursor?: string;
+}
+
+/**
+ * Keyset-paginated identity search for on-demand pickers. The `cursor`
+ * parameter is always sent (empty on the first page) because its presence is
+ * what switches the endpoint from offset to cursor pagination.
+ */
+export async function searchIdentities(params: IdentitySearchParams = {}): Promise<CursorPage<Identity>> {
+  const query = new URLSearchParams();
+  if (params.type) query.set("type", params.type);
+  if (params.q) query.set("q", params.q);
+  if (params.limit) query.set("limit", String(params.limit));
+  query.set("cursor", params.cursor ?? "");
+  return cursorList<Identity>(`/identities?${query.toString()}`);
+}
+
 export async function listAgentExecutions(
   params: { agent_id?: string; task_id?: string } = {},
 ): Promise<Page<AgentExecution>> {

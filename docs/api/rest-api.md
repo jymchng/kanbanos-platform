@@ -61,7 +61,8 @@ description}`.
 ## Identities, credentials, memberships
 
 ```
-GET|POST /identities?type=&q=     GET|PUT /identities/{id}
+GET  /identities?type=&q=&cursor=&limit=  GET|PUT /identities/{id}
+POST /identities                         (cursor opts into keyset pages; q searches the directory)
 POST /identities/{id}/credentials {type: api_key|agent_token, name, ttl_hours}
 GET  /identities/{id}/credentials
 DELETE /credentials/{id}          (revocation)

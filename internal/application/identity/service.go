@@ -31,6 +31,7 @@ type Repository interface {
 	GetIdentity(ctx context.Context, tenantID, identityID string) (*didentity.Identity, error)
 	GetIdentityByUsername(ctx context.Context, tenantID, username string) (*didentity.Identity, error)
 	ListIdentities(ctx context.Context, tenantID string, identityType *didentity.IdentityType, search string, page pagination.PageRequest) ([]didentity.Identity, int64, error)
+	ListIdentitiesPage(ctx context.Context, tenantID string, identityType *didentity.IdentityType, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error)
 	UpdateIdentity(ctx context.Context, i *didentity.Identity) error
 
 	CreateCredential(ctx context.Context, c *didentity.Credential) error
@@ -456,12 +457,27 @@ func (s *Service) ListIdentities(ctx context.Context, tenantID string, identityT
 
 // ListIdentitiesTyped accepts the identity type as a plain string.
 func (s *Service) ListIdentitiesTyped(ctx context.Context, tenantID string, identityType *string, search string, page pagination.PageRequest) (pagination.Page[didentity.Identity], error) {
-	var t *didentity.IdentityType
-	if identityType != nil {
-		v := didentity.IdentityType(*identityType)
-		t = &v
+	return s.ListIdentities(ctx, tenantID, identityTypeOf(identityType), search, page)
+}
+
+// ListIdentitiesPage is the keyset-paginated directory listing used by
+// on-demand pickers: q narrows the directory and the cursor walks it without
+// paying for an exact COUNT or skipping rows.
+func (s *Service) ListIdentitiesPage(ctx context.Context, tenantID string, identityType *didentity.IdentityType, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error) {
+	return s.repo.ListIdentitiesPage(ctx, tenantID, identityType, search, req.Normalize())
+}
+
+// ListIdentitiesPageTyped accepts the identity type as a plain string.
+func (s *Service) ListIdentitiesPageTyped(ctx context.Context, tenantID string, identityType *string, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error) {
+	return s.ListIdentitiesPage(ctx, tenantID, identityTypeOf(identityType), search, req)
+}
+
+func identityTypeOf(identityType *string) *didentity.IdentityType {
+	if identityType == nil {
+		return nil
 	}
-	return s.ListIdentities(ctx, tenantID, t, search, page)
+	v := didentity.IdentityType(*identityType)
+	return &v
 }
 
 func generateSecret() string {
