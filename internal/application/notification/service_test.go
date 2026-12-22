@@ -39,6 +39,11 @@ type fakeRepo struct {
 	lastGroup   string
 	lastMute    *dnotification.Mute
 	deletedMute []string
+
+	// Email channel state.
+	emails          []dnotification.EmailDelivery
+	claimedEmails   []dnotification.EmailDelivery
+	completedEmails []fakeEmailCompletion
 }
 
 // fakeCompletion records one delivery outcome written back by the service.
@@ -156,6 +161,50 @@ func (r *fakeRepo) ListWebhookDeliveries(_ context.Context, _, endpointID string
 	var out []dnotification.WebhookDelivery
 	for _, d := range r.deliveries {
 		if endpointID == "" || d.EndpointID == endpointID {
+			out = append(out, d)
+		}
+	}
+	return out, int64(len(out)), nil
+}
+
+// fakeEmailCompletion records one email delivery outcome written back by the
+// service.
+type fakeEmailCompletion struct {
+	ID     string
+	Result appnotification.EmailAttemptResult
+}
+
+func (r *fakeRepo) CreateEmailDeliveries(_ context.Context, deliveries []dnotification.EmailDelivery) error {
+	r.emails = append(r.emails, deliveries...)
+	return nil
+}
+
+func (r *fakeRepo) ClaimEmailDeliveries(_ context.Context, _ time.Time, limit int) ([]dnotification.EmailDelivery, error) {
+	if len(r.claimedEmails) > limit {
+		return r.claimedEmails[:limit], nil
+	}
+	return r.claimedEmails, nil
+}
+
+func (r *fakeRepo) CompleteEmailDelivery(_ context.Context, id string, result appnotification.EmailAttemptResult) error {
+	r.completedEmails = append(r.completedEmails, fakeEmailCompletion{ID: id, Result: result})
+	return nil
+}
+
+func (r *fakeRepo) GetEmailDelivery(_ context.Context, _, deliveryID string) (*dnotification.EmailDelivery, error) {
+	for _, d := range r.emails {
+		if d.ID == deliveryID {
+			cp := d
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("email delivery")
+}
+
+func (r *fakeRepo) ListEmailDeliveries(_ context.Context, _, recipientID string, _ pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error) {
+	var out []dnotification.EmailDelivery
+	for _, d := range r.emails {
+		if d.RecipientID == recipientID {
 			out = append(out, d)
 		}
 	}
