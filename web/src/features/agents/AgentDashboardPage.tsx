@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useParams } from "react-router-dom";
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AgentExecution,
   AgentProfile,
   getBoardSnapshot,
+  getTask,
   getSessionIdentity,
   Identity,
   listAgentCapabilities,
@@ -17,6 +18,8 @@ import {
   Task,
 } from "@/lib/api";
 import { Badge, stateVariant } from "@/components/ui/Badge";
+import { getPrefetchBudget } from "@/lib/prefetchBudget";
+import { useListPrefetch } from "@/lib/useListPrefetch";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -148,6 +151,14 @@ export default function AgentDashboardPage() {
     return map;
   }, [tasksQuery.data]);
 
+  const queryClient = useQueryClient();
+  const listIntent = useListPrefetch((taskId) => {
+    void getPrefetchBudget(queryClient).prefetch({
+      queryKey: ["task", taskId],
+      queryFn: ({ signal }) => getTask(taskId, signal),
+    });
+  });
+
   const agentRows = useMemo<AgentRow[]>(() => {
     const agentIdentities = Array.from(identitiesQuery.data ?? []).filter((identity) => identity.type === "agent");
     const executions = Array.from(executionsQuery.data ?? []);
@@ -239,7 +250,7 @@ export default function AgentDashboardPage() {
             description="Register an agent in the Agent Registry to see its presence and current work here."
           />
         ) : (
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div {...listIntent} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             {agentRows.map((row) => (
               <AgentCard
                 key={row.identity.id}
@@ -349,7 +360,7 @@ function AgentCard({ row, capabilityByKey, onOpenTask }: AgentCardProps) {
         ) : (
           <ul className="mt-1 space-y-1">
             {currentTasks.map((task) => (
-              <li key={task.id}>
+              <li key={task.id} data-prefetch-id={task.id}>
                 <button
                   type="button"
                   onClick={() => onOpenTask(task.id)}
