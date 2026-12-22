@@ -7,6 +7,7 @@ SERVER_PKG   := ./cmd/server
 WORKER_PKG   := ./cmd/worker
 MIGRATE_PKG  := ./cmd/migrate
 MCP_PKG      := ./cmd/mcp-stdio
+BRIDGE_PKG   := ./cmd/bridge
 BIN_DIR      := ./bin
 MIGRATIONS   := ./migrations
 
