@@ -14,11 +14,14 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
+  analyzeAutomationRouting,
   api,
   getAutomationAlertState,
+  getSessionIdentity,
   getAutomationRun,
   listAutomationAlerts,
   listAutomationRuns,
@@ -36,6 +39,7 @@ import type {
   AutomationDef,
   AutomationRun,
   RoutingSimulation,
+  RoutingWarning,
 } from "@/lib/api";
 import {
   AutomationRunFilters,
@@ -57,6 +61,15 @@ import {
 } from "./runDiff";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
+import {
+  applyRoutingImport,
+  type ApplyResult,
+  exportRoutingRules,
+  type ImportMode,
+  hasImportErrors,
+  parseRoutingImport,
+  type ValidationIssue,
+} from "./routingImportExport";
 import {
   Badge,
   Button,
@@ -1563,8 +1576,98 @@ function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [importText, setImportText] = useState("");
+  const [importMode, setImportMode] = useState<ImportMode>("merge");
+  const [importPreview, setImportPreview] = useState<ApplyResult | null>(null);
+  const [importIssues, setImportIssues] = useState<ValidationIssue[]>([]);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
+  const [routingChecked, setRoutingChecked] = useState(false);
+  const [routingError, setRoutingError] = useState<string | null>(null);
+  const [routingBusy, setRoutingBusy] = useState(false);
+
+  // Every routing edit (textarea or structured panel) goes through here so
+  // warnings from an older rule set never linger.
+  const changeRouting = (next: string) => {
+    setAlertRouting(next);
+    setRoutingWarnings([]);
+    setRoutingChecked(false);
+    setRoutingError(null);
+  };
+
+  const checkRouting = async () => {
+    let parsed: unknown = [];
+    if (alertRouting.trim()) {
+      try {
+        parsed = JSON.parse(alertRouting);
+      } catch {
+        setRoutingError("Routing JSON is not valid JSON.");
+        setRoutingWarnings([]);
+        setRoutingChecked(false);
+        return;
+      }
+    }
+    setRoutingError(null);
+    setRoutingChecked(false);
+    setRoutingBusy(true);
+    try {
+      const ids = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
+      const warnings = await analyzeAutomationRouting({
+        alert_routing: parsed,
+        alert_fallback_recipients: ids(alertFallback),
+        alert_recipients: ids(alertRecipients),
+      });
+      setRoutingWarnings(warnings);
+      setRoutingChecked(true);
+    } catch (e) {
+      setRoutingError(errText(e));
+    } finally {
+      setRoutingBusy(false);
+    }
+  };
+
+  const previewImport = () => {
+    const imported = parseRoutingImport(importText);
+    if (hasImportErrors(imported.issues)) {
+      setImportIssues(imported.issues);
+      setImportPreview(null);
+      return;
+    }
+    const current = parseRoutingImport(alertRouting);
+    if (hasImportErrors(current.issues)) {
+      setImportIssues([
+        ...imported.issues,
+        ...current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })),
+      ]);
+      setImportPreview(null);
+      return;
+    }
+    setImportIssues([
+      ...imported.issues,
+      ...current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })),
+    ]);
+    setImportNotice(null);
+    setImportPreview(applyRoutingImport(current.rules, imported.rules, importMode));
+  };
+
+  const applyImport = () => {
+    if (!importPreview || importPreview.rolledBack) return;
+    setAlertRouting(exportRoutingRules(importPreview.rules));
+    setImportPreview(null);
+    setImportText("");
+    setImportNotice(`Applied ${importMode} import (${importPreview.rules.length} rules).`);
+  };
+
+  const exportRouting = async () => {
+    try {
+      await navigator.clipboard?.writeText(exportRoutingRules(parseRoutingImport(alertRouting).rules));
+      setImportNotice("Routing JSON copied to the clipboard.");
+    } catch {
+      setImportNotice("Clipboard unavailable; use the JSON field directly.");
+    }
+  };
 
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
@@ -1745,10 +1848,130 @@ function CreateAutomationDialog(props: {
               className="font-mono"
               placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
               value={alertRouting}
-              onChange={(e) => setAlertRouting(e.target.value)}
+              onChange={(e) => {
+                changeRouting(e.target.value);
+                setImportPreview(null);
+              }}
             />
             <div className="mt-2">
-              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+              <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
+              <RoutingVersionsPanel
+                value={alertRouting}
+                onChange={changeRouting}
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                disabled={routingBusy}
+                onClick={() => void checkRouting()}
+              >
+                {routingBusy ? "Checking…" : "Check conflicts"}
+              </Button>
+              {routingError ? <span role="alert" className="text-[11px] text-red-300">{routingError}</span> : null}
+              {routingChecked && routingWarnings.length === 0 ? (
+                <span className="text-[11px] text-emerald-300">No routing conflicts.</span>
+              ) : null}
+            </div>
+            {routingWarnings.length > 0 ? (
+              <ul aria-label="Routing warnings" className="mt-1 space-y-1">
+                {routingWarnings.map((warning, index) => (
+                  <li key={`${warning.code}-${warning.rule_index}-${index}`} className="flex items-start gap-1.5 text-[11px]">
+                    <Badge className="border-amber-700 text-amber-300">{warning.code}</Badge>
+                    <span className="text-amber-200">{warning.message}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="mt-2 space-y-1.5 rounded border border-slate-800 bg-slate-950/40 p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Import / export
+                </span>
+                <Select
+                  aria-label="Import mode"
+                  className="h-7 w-28"
+                  value={importMode}
+                  onChange={(e) => {
+                    setImportMode(e.target.value as ImportMode);
+                    setImportPreview(null);
+                  }}
+                >
+                  <option value="merge">Merge</option>
+                  <option value="replace">Replace</option>
+                </Select>
+                <Button size="sm" type="button" variant="ghost" onClick={() => void exportRouting()}>
+                  Copy routing JSON
+                </Button>
+              </div>
+              <Textarea
+                aria-label="Import routing JSON"
+                rows={3}
+                className="font-mono"
+                placeholder="Paste an exported routing JSON array..."
+                value={importText}
+                onChange={(e) => {
+                  setImportText(e.target.value);
+                  setImportPreview(null);
+                  setImportIssues([]);
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" type="button" variant="secondary" onClick={previewImport}>
+                  Preview import
+                </Button>
+                {importPreview ? (
+                  <Button
+                    size="sm"
+                    type="button"
+                    variant={importPreview.rolledBack ? "ghost" : "primary"}
+                    disabled={importPreview.rolledBack}
+                    onClick={applyImport}
+                  >
+                    Apply {importMode}
+                  </Button>
+                ) : null}
+                {importNotice ? <span className="text-[11px] text-emerald-300">{importNotice}</span> : null}
+              </div>
+              {importIssues.length > 0 ? (
+                <ul aria-label="Import issues" className="space-y-0.5">
+                  {importIssues.map((issue, index) => (
+                    <li
+                      key={`${issue.path}-${index}`}
+                      className={issue.severity === "warning" ? "text-[11px] text-amber-300" : "text-[11px] text-red-300"}
+                    >
+                      <code>{issue.path}</code>: {issue.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {importPreview ? (
+                <div className="space-y-1">
+                  {importPreview.rolledBack ? (
+                    <p role="alert" className="text-[11px] text-red-300">
+                      Import rolled back: {importPreview.error}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-400">
+                      {importPreview.rules.length} rules after {importPreview.mode};{" "}
+                      {importPreview.conflicts.length} conflict(s) to review.
+                    </p>
+                  )}
+                  {importPreview.conflicts.length > 0 ? (
+                    <ul aria-label="Import conflicts" className="space-y-0.5">
+                      {importPreview.conflicts.map((conflict, index) => (
+                        <li key={`${conflict.code}-${index}`} className="text-[11px] text-amber-300">
+                          <span className="uppercase">{conflict.code}</span>: {conflict.message}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </Field>
         </div>
