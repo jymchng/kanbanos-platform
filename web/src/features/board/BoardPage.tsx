@@ -15,6 +15,7 @@ import {
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
+import { TOGGLE_BOARD_FILTERS_EVENT } from "@/lib/commandEvents";
 import { useEvent } from "@/lib/useEvent";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
@@ -142,6 +143,14 @@ export default function BoardPage() {
   const { toast, pushToast: showToast, dismissToast } = useToastQueue();
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+
+  // The command palette lives in AppShell; it asks this page to toggle the
+  // filter panel through a window event.
+  useEffect(() => {
+    const toggle = () => setFilterPanelOpen((open) => !open);
+    window.addEventListener(TOGGLE_BOARD_FILTERS_EVENT, toggle);
+    return () => window.removeEventListener(TOGGLE_BOARD_FILTERS_EVENT, toggle);
+  }, []);
 
   const announce = useCallback((message: string) => setAnnouncement(message), []);
   const focusCard = useCallback((cardId: string) => {

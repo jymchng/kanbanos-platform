@@ -1,11 +1,12 @@
-import { ReactNode, useEffect, useMemo, useState } from "react";
-import { NavLink, Navigate, Outlet, useNavigate, useParams } from "react-router-dom";
+import { ReactNode, useCallback, useEffect, useMemo, useState } from "react";
+import { NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getWorkspace,
   getToken,
   getSessionIdentity,
   listBoards,
+  listTasks,
   listWorkspaces,
   searchHierarchy,
   setActiveWorkspace,
@@ -17,6 +18,7 @@ import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import { rememberWorkspaceId } from "@/lib/workspace";
+import { requestToggleBoardFilters } from "@/lib/commandEvents";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { ConnectionStatus } from "@/features/realtime/ConnectionStatus";
 import { Button } from "@/components/ui/Button";
@@ -24,8 +26,11 @@ import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
 import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
+import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
+import type { CommandItem } from "./commandPalette";
 
 interface NavEntry {
   to: string;
@@ -103,6 +108,7 @@ function BrandMark() {
 export default function AppShell() {
   const params = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const terms = useTerminology();
   const workspaceId = params.workspaceId ?? null;
@@ -111,7 +117,12 @@ export default function AppShell() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
+  const [createTaskOpen, setCreateTaskOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
+
+  const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
+  useCommandPaletteHotkey(togglePalette);
 
   // Header must be set before any workspace-scoped query fires.
   setActiveWorkspace(workspaceId);
@@ -134,6 +145,14 @@ export default function AppShell() {
     queryKey: ["hierarchy-roots", workspaceId],
     queryFn: () => searchHierarchy(workspaceId as string, "", { limit: 200 }),
     enabled: !!workspaceId,
+  });
+  // Recent tasks only load once the palette is opened, so the shell does not
+  // pay for an extra request on every page.
+  const recentTasksQuery = useQuery({
+    queryKey: ["tasks", "recent", workspaceId],
+    queryFn: () => listTasks({ workspace_id: workspaceId as string, limit: 20 }),
+    enabled: paletteOpen && !!workspaceId,
+    staleTime: 30_000,
   });
 
   useEffect(() => {
@@ -207,6 +226,93 @@ export default function AppShell() {
     : [];
 
   const { canCreate: canCreateBoard } = useCanCreateBoard(workspaceId);
+
+  const recentTasks = useMemo(
+    () =>
+      [...(recentTasksQuery.data ?? [])]
+        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))
+        .slice(0, 12),
+    [recentTasksQuery.data],
+  );
+
+  const isBoardRoute = /\/boards\/[^/]+/.test(location.pathname);
+  // Cmd on Apple platforms, Ctrl elsewhere; the palette accepts both.
+  const isApplePlatform =
+    typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+  const paletteShortcut = isApplePlatform ? "⌘K" : "Ctrl K";
+
+  const commandItems = useMemo<CommandItem[]>(() => {
+    const items: CommandItem[] = [];
+
+    if (workspaceId) {
+      items.push({
+        id: "action:new-task",
+        label: `New ${terms.task}`,
+        group: "Actions",
+        hint: "Create",
+        keywords: ["create", "add", "task"],
+        run: () => setCreateTaskOpen(true),
+      });
+    }
+    if (isBoardRoute) {
+      items.push({
+        id: "action:toggle-filters",
+        label: "Toggle board filters",
+        group: "Actions",
+        hint: "Board",
+        keywords: ["filter", "panel", "show", "hide"],
+        run: requestToggleBoardFilters,
+      });
+    }
+
+    for (const board of boardsQuery.data ?? []) {
+      items.push({
+        id: `board:${board.id}`,
+        label: board.name,
+        group: `${terms.board}s`,
+        hint: board.key,
+        keywords: ["board", board.key],
+        run: () => navigate(`/workspaces/${workspaceId}/boards/${board.id}`),
+      });
+    }
+
+    for (const task of recentTasks) {
+      items.push({
+        id: `task:${task.id}`,
+        label: `#${task.number} ${task.title}`,
+        group: `Recent ${terms.task}s`,
+        hint: task.state_key,
+        keywords: ["task", task.type_key, task.state_key],
+        run: () => navigate(`/workspaces/${workspaceId}/tasks?task=${task.id}`),
+      });
+    }
+
+    const navigation: Array<[string, string]> = workspaceId
+      ? [
+          ["Dashboard", `/workspaces/${workspaceId}`],
+          [`${terms.task}s`, `/workspaces/${workspaceId}/tasks`],
+          ["Hierarchy", `/workspaces/${workspaceId}/hierarchy`],
+          ["Automations", `/workspaces/${workspaceId}/automations`],
+          ["Settings", `/workspaces/${workspaceId}/settings`],
+        ]
+      : [
+          ["Agent Console", "/agents"],
+          ["Messages", "/agents/messages"],
+          ["Event Stream", "/agents/events"],
+          ["Notifications", "/notifications"],
+        ];
+    for (const [label, to] of navigation) {
+      items.push({
+        id: `nav:${to}`,
+        label,
+        group: "Go to",
+        keywords: ["navigate", "page"],
+        run: () => navigate(to),
+      });
+    }
+
+    return items;
+  }, [workspaceId, terms.task, terms.board, isBoardRoute, boardsQuery.data, recentTasks, navigate]);
 
   const handleWorkspaceChange = (nextId: string) => {
     if (!nextId) return;
@@ -412,6 +518,20 @@ export default function AppShell() {
 
           <div className="hidden flex-1 md:block" />
 
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            aria-label="Open command palette"
+            aria-keyshortcuts="Meta+K Control+K"
+            className="flex items-center gap-1.5 rounded border border-slate-800 bg-slate-900 px-1.5 py-1 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+          >
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+              <circle cx="9" cy="9" r="5.5" />
+              <path d="M13.5 13.5 17 17" strokeLinecap="round" />
+            </svg>
+            <kbd className="hidden font-mono text-[10px] uppercase tracking-label md:inline">{paletteShortcut}</kbd>
+          </button>
+
           <ConnectionStatus />
           <NotificationBell />
 
@@ -472,6 +592,17 @@ export default function AppShell() {
           onCreated={handleBoardCreated}
         />
       ) : null}
+      {workspaceId ? (
+        <CreateTaskDialog
+          open={createTaskOpen}
+          onClose={() => setCreateTaskOpen(false)}
+          workspaceId={workspaceId}
+          onCreated={(task) =>
+            setToast({ id: Date.now(), kind: "success", message: `${terms.task} #${task.number} created` })
+          }
+        />
+      ) : null}
+      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
       ) : null}
