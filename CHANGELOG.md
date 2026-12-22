@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- REST JSON responses of 1 KiB or more are gzip-compressed when the client
+  sends `Accept-Encoding: gzip`. Negotiation is advertised with
+  `Vary: Accept-Encoding`; compressed responses carry a weak ETag and drop
+  the identity `Content-Length`. Small bodies, non-JSON responses, HEAD/204/304
+  and streaming or hijacked connections stay uncompressed.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;
