@@ -16,6 +16,10 @@ import (
 // collapses all events of one transaction into a single notification.
 const EventsChannel = "kanbanos_events"
 
+// NotificationsChannel is notified, with an empty payload, inside the
+// transaction that creates an in-app notification.
+const NotificationsChannel = "kanbanos_notifications"
+
 const (
 	// DefaultPollFallback bounds a wait whose caller gave no usable limit.
 	DefaultPollFallback = 2 * time.Second

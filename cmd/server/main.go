@@ -68,6 +68,10 @@ func loadConfig() config {
 	return cfg
 }
 
+// listenChannels are the PostgreSQL channels this process waits on. They all
+// share the one listener connection created in main.
+var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel}
+
 func main() {
 	cfg := loadConfig()
 	logger := newLogger(cfg.LogLevel)
@@ -162,8 +166,13 @@ func main() {
 	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
 	automationSvc = appautomation.NewService(automationRepo, executor)
 
-	// WebSocket hub with outbox replay.
+	listener := store.NewListener(logger, listenChannels...)
+	go listener.Run(ctx)
+
+	// WebSocket hub: tails the event log and the notifications table.
 	hub := websocket.NewHub(logger, cfg.AuthSecret, identitySvc, store)
+	go hub.Run(ctx, listener.Subscribe(postgres.EventsChannel, nil).C(),
+		listener.Subscribe(postgres.NotificationsChannel, nil).C())
 
 	// HTTP server.
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
@@ -227,6 +236,10 @@ func main() {
 	logger.Info("shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Hijacked WebSocket connections are not covered by httpServer.Shutdown.
+	if err := hub.Shutdown(shutdownCtx); err != nil {
+		logger.Warn("websocket connections did not close in time", "error", err)
+	}
 	_ = httpServer.Shutdown(shutdownCtx)
 }
 
