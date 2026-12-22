@@ -18,6 +18,7 @@ import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import { rememberWorkspaceId } from "@/lib/workspace";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
+import { ConnectionStatus } from "@/features/realtime/ConnectionStatus";
 import { Button } from "@/components/ui/Button";
 import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
@@ -409,6 +410,7 @@ export default function AppShell() {
 
           <div className="hidden flex-1 md:block" />
 
+          <ConnectionStatus />
           <NotificationBell />
 
 
