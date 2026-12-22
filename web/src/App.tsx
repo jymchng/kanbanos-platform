@@ -12,7 +12,9 @@ import AutomationsPage from "@/features/admin/AutomationsPage";
 import SettingsPage from "@/features/admin/SettingsPage";
 import AgentConsolePage from "@/features/agent/AgentConsolePage";
 import AgentEventsPage from "@/features/agent/AgentEventsPage";
+import MessagingPage from "@/features/messaging/MessagingPage";
 import AgentDashboardPage from "@/features/agents/AgentDashboardPage";
+import PresenceActivityPage from "@/features/agents/PresenceActivityPage";
 import NotificationsPage from "@/features/notifications/NotificationsPage";
 import NotificationSettingsPage from "@/features/notifications/NotificationSettingsPage";
 import DashboardPage from "@/features/board/DashboardPage";
@@ -59,11 +61,13 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/entity-designer" element={<EntityDesignerPage />} />
         <Route path="/workspaces/:workspaceId/board-designer" element={<BoardDesignerPage />} />
         <Route path="/workspaces/:workspaceId/agents" element={<AgentsAdminPage />} />
+        <Route path="/workspaces/:workspaceId/agents/presence" element={<PresenceActivityPage />} />
         <Route path="/workspaces/:workspaceId/agent-dashboard" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/review-queue" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
         <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
         <Route path="/agents" element={<AgentConsolePage />} />
+        <Route path="/agents/messages" element={<MessagingPage />} />
         <Route path="/agents/events" element={<AgentEventsPage />} />
         <Route path="/notifications" element={<NotificationsPage />} />
         <Route path="/notifications/settings" element={<NotificationSettingsPage />} />

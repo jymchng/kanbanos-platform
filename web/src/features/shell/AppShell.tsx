@@ -193,10 +193,12 @@ export default function AppShell() {
     ...(workspaceId
       ? [
           { to: `/workspaces/${workspaceId}/agent-dashboard`, label: "Agent Dashboard" },
+          { to: `/workspaces/${workspaceId}/agents/presence`, label: "Presence & Activity" },
           { to: `/workspaces/${workspaceId}/review-queue`, label: "Review Queue" },
-          { to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry" },
+          { to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry", end: true },
         ]
       : []),
+    { to: "/agents/messages", label: "Messages" },
     { to: "/agents", label: "Agent Console" },
     { to: "/agents/events", label: "Event Stream" },
   ];

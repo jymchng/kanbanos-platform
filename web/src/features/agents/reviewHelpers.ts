@@ -20,7 +20,9 @@ export interface ReviewItem {
   title: string;
   stateKey: string;
   priority?: string;
+  typeKey?: string;
   assigneeIds: string[];
+  boardId?: string | null;
   boardName?: string;
   origin: "board" | "task-list";
   /** True when the platform review queue has a pending request for me. */
@@ -29,6 +31,7 @@ export interface ReviewItem {
   reviewId?: string;
   reviewStatus?: string;
   requestedBy?: string;
+  requestedAt?: string;
 }
 
 /**
@@ -41,6 +44,7 @@ export function buildReviewItems(
   snapshots: Array<BoardSnapshot | undefined>,
   tasks: Task[],
   queueItems: ReviewQueueItem[] = [],
+  boardNames?: Map<string, string>,
 ): ReviewItem[] {
   const items = new Map<string, ReviewItem>();
 
@@ -59,7 +63,9 @@ export function buildReviewItems(
           title: card.title,
           stateKey: card.state_key,
           priority: card.priority,
+          typeKey: card.type_key,
           assigneeIds: card.assignee_ids ?? [],
+          boardId: snapshot.definition.id,
           boardName: snapshot.definition.name,
           origin: "board",
         });
@@ -75,7 +81,10 @@ export function buildReviewItems(
       title: task.title,
       stateKey: task.state_key,
       priority: task.priority,
+      typeKey: task.type_key,
       assigneeIds: task.assignee_ids ?? [],
+      boardId: task.board_id,
+      boardName: task.board_id ? boardNames?.get(task.board_id) : undefined,
       origin: "task-list",
     });
   }
@@ -87,6 +96,10 @@ export function buildReviewItems(
       existing.reviewId = queued.id;
       existing.reviewStatus = queued.status;
       existing.requestedBy = queued.requested_by;
+      existing.requestedAt = queued.requested_at;
+      existing.typeKey = existing.typeKey ?? queued.task_type_key;
+      existing.boardId = existing.boardId ?? queued.board_id;
+      if (!existing.boardName && queued.board_id) existing.boardName = boardNames?.get(queued.board_id);
       continue;
     }
     items.set(queued.task_id, {
@@ -94,12 +107,16 @@ export function buildReviewItems(
       title: queued.task_title,
       stateKey: queued.task_state_key,
       priority: queued.task_priority,
+      typeKey: queued.task_type_key,
       assigneeIds: [],
+      boardId: queued.board_id,
+      boardName: queued.board_id ? boardNames?.get(queued.board_id) : undefined,
       origin: "task-list",
       requestedFromMe: true,
       reviewId: queued.id,
       reviewStatus: queued.status,
       requestedBy: queued.requested_by,
+      requestedAt: queued.requested_at,
     });
   }
 
