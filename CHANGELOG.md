@@ -13,6 +13,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   (`tasks`, `roll-forward`, `burndown`, plus `/boards/{id}/velocity`), with
   migration `000022_cycles` adding the `cycles` table and `tasks.cycle_id`.
   The board UI gets a cycle strip with picker, charts and card assignment.
+- REST JSON responses of 1 KiB or more are gzip-compressed when the client
+  sends `Accept-Encoding: gzip`. Negotiation is advertised with
+  `Vary: Accept-Encoding`; compressed responses carry a weak ETag and drop
+  the identity `Content-Length`. Small bodies, non-JSON responses, HEAD/204/304
+  and streaming or hijacked connections stay uncompressed.
 - Cycle-time and cumulative-flow analytics: `GET /analytics?from=&to=` replays
   the persisted task events into per-card lead/cycle time and a daily flow
   snapshot, tenant-scoped, authorized with `view` on the tenant and cached for
