@@ -1,4 +1,4 @@
-import { DragEvent, ReactNode } from "react";
+import { DragEvent, ReactNode, useEffect, useRef } from "react";
 import { ColumnWithCards } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
 import { DEFAULT_WIP_THRESHOLDS, WipThresholds, wipLabel, wipState } from "./wipWarnings";
@@ -6,8 +6,15 @@ import { DEFAULT_WIP_THRESHOLDS, WipThresholds, wipLabel, wipState } from "./wip
 /** Shared with the loading skeleton so the board never changes width when data arrives. */
 export const BOARD_COLUMN_WIDTH_CLASS = "w-[min(17rem,85vw)] shrink-0 sm:w-72";
 
+export interface ColumnSelection {
+  selected: number;
+  total: number;
+  onToggleAll: () => void;
+}
+
 export interface BoardColumnProps {
   column: ColumnWithCards;
+  selection?: ColumnSelection;
   dragOver: boolean;
   onDragOver: (event: DragEvent<HTMLElement>, column: ColumnWithCards) => void;
   onDragLeave: (event: DragEvent<HTMLElement>) => void;
@@ -16,8 +23,28 @@ export interface BoardColumnProps {
   wipThresholds?: WipThresholds;
 }
 
+function SelectAllCheckbox({ selection }: { selection: ColumnSelection }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const all = selection.total > 0 && selection.selected === selection.total;
+  const some = selection.selected > 0 && !all;
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = some;
+  }, [some]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={all}
+      onChange={selection.onToggleAll}
+      aria-label={all ? "Deselect all cards in column" : "Select all cards in column"}
+      className="h-3 w-3 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+    />
+  );
+}
+
 export function BoardColumn({
   column,
+  selection,
   dragOver,
   onDragOver,
   onDragLeave,
@@ -58,6 +85,7 @@ export function BoardColumn({
           {column.column.label}
         </span>
         <span className="font-mono text-[10px] tabular-nums text-slate-500">{column.cards.length}</span>
+        {selection ? <SelectAllCheckbox selection={selection} /> : null}
         {wip !== "none" ? (
           <span
             title={

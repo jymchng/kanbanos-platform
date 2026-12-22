@@ -123,6 +123,11 @@ type Task struct {
 	TriagedBy         string      `json:"triaged_by,omitempty"`
 	TriageNote        string      `json:"triage_note,omitempty"`
 	DuplicateOfTaskID *string     `json:"duplicate_of_task_id,omitempty"`
+
+	// Blocked is true when an unfinished blocker task still points at this
+	// task (an incoming blocks edge or an outgoing depends_on edge). It is
+	// computed by the repository and is not persisted on the task row.
+	Blocked bool `json:"blocked,omitempty"`
 }
 
 // IsCancelled reports whether the task carries cancellation metadata.
@@ -359,6 +364,9 @@ type Filter struct {
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".
 	Cancelled *bool `json:"cancelled,omitempty"`
+	// Blocked selects tasks with (true) or without (false) an unfinished
+	// blocker. Nil means "no constraint".
+	Blocked *bool `json:"blocked,omitempty"`
 	// IncludeCancelledArchived keeps archived cards that carry cancellation
 	// metadata in the result set. Board snapshots use it so cancelled cards
 	// stay selectable by the board's cancelled filter instead of vanishing.

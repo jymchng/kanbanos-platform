@@ -55,6 +55,7 @@ export default function TaskListPage() {
   const [typeFilter, setTypeFilter] = useState("");
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [blockedFilter, setBlockedFilter] = useState("");
   const [search, setSearch] = useState("");
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
@@ -74,13 +75,14 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
         type: typeFilter ? [typeFilter] : undefined,
         state: stateFilter ? [stateFilter] : undefined,
         priority: priorityFilter ? [priorityFilter] : undefined,
+        blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -170,6 +172,16 @@ export default function TaskListPage() {
               </option>
             ))}
           </Select>
+          <Select
+            value={blockedFilter}
+            onChange={(event) => setBlockedFilter(event.target.value)}
+            className="w-full sm:w-32"
+            aria-label="Filter by blocked state"
+          >
+            <option value="">All cards</option>
+            <option value="true">Blocked</option>
+            <option value="false">Unblocked</option>
+          </Select>
           <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
             New {terms.task}
           </Button>
@@ -230,6 +242,11 @@ export default function TaskListPage() {
                   {task.cancelled_at ? (
                     <Badge variant="red" className="ml-1" title={task.cancel_reason}>
                       cancelled
+                    </Badge>
+                  ) : null}
+                  {task.blocked ? (
+                    <Badge variant="amber" className="ml-1" title="An unfinished dependency still blocks this task">
+                      blocked
                     </Badge>
                   ) : null}
                 </TableCell>
