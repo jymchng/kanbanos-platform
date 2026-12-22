@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, createTask, listBoards, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
+import { useOfflineMutation } from "@/lib/offline";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -69,7 +70,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
   );
   const attributeKeys = (selectedType?.attribute_schema ?? []).map((attribute) => attribute.key);
 
-  const createMutation = useMutation({
+  const createMutation = useOfflineMutation({
     mutationFn: async (): Promise<Task> => {
       let attributes: Record<string, unknown> = {};
       const raw = attributesText.trim();
