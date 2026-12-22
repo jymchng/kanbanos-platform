@@ -80,7 +80,7 @@ export function AnalyticsPanel() {
           </div>
 
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
-            <div className="border border-slate-800 bg-slate-900">
+            <div className="min-w-0 border border-slate-800 bg-slate-900">
               <div className="border-b border-slate-800 px-3 py-2 font-mono text-[10px] uppercase tracking-label text-slate-500">
                 Per card
               </div>
@@ -116,7 +116,7 @@ export function AnalyticsPanel() {
               )}
             </div>
 
-            <div className="border border-slate-800 bg-slate-900">
+            <div className="min-w-0 border border-slate-800 bg-slate-900">
               <div className="border-b border-slate-800 px-3 py-2 font-mono text-[10px] uppercase tracking-label text-slate-500">
                 Cumulative flow
               </div>

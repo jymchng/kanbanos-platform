@@ -431,7 +431,7 @@ export default function AutomationsPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(280px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Rules ({automations.length})
           </h2>
@@ -475,7 +475,7 @@ export default function AutomationsPage() {
           )}
         </Card>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {selected ? (
             <Card className="p-4">
               <div className="mb-3 flex flex-wrap items-center gap-2">
