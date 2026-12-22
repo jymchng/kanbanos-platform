@@ -301,6 +301,15 @@ func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task
 	return t, nil
 }
 
+// RequireView checks that the caller may view the task.
+func (s *Service) RequireView(ctx context.Context, tenantID, taskID string) error {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	return s.require(ctx, dpolicy.ActionView, taskResource(t))
+}
+
 // List returns a filtered page of tasks.
 func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error) {
 	items, total, err := s.repo.List(ctx, tenantID, f, page.Normalize())

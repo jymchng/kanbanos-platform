@@ -33,7 +33,8 @@ const outboxBatchSize = 50
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	databaseURL := envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable")
-	pollInterval := pollIntervalFromEnv(logger)
+	pollInterval := durationFromEnv(logger, "WORKER_POLL_INTERVAL", 2*time.Second)
+	messageRetention := durationFromEnv(logger, "AGENT_MESSAGE_RETENTION", 24*time.Hour)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -64,6 +65,7 @@ func main() {
 	automationRepo := postgres.NewAutomationRepo(store)
 	notificationRepo := postgres.NewNotificationRepo(store)
 	tagRepo := postgres.NewTagRepo(store)
+	agentMessageRepo := postgres.NewAgentMessageRepo(store)
 	agentEventRepo := postgres.NewAgentEventRepo(store)
 	agentEventDispatcher := appagentevents.NewDispatcher(agentEventRepo, logger, appagentevents.DispatcherOptions{})
 
@@ -99,6 +101,7 @@ func main() {
 			runDueDateScan(scanCtx, store, notificationSvc, logger)
 			scanSpan.End()
 			metrics.IncDueScan()
+			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
@@ -161,16 +164,36 @@ func main() {
 	logger.Info("worker stopping")
 }
 
-// pollIntervalFromEnv reads WORKER_POLL_INTERVAL: how often the worker checks
-// for due webhook deliveries, and for events when no notification arrives.
-func pollIntervalFromEnv(logger *slog.Logger) time.Duration {
-	raw := envOr("WORKER_POLL_INTERVAL", "2s")
+// durationFromEnv reads a positive Go duration, or returns def.
+func durationFromEnv(logger *slog.Logger, key string, def time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
 	d, err := time.ParseDuration(raw)
 	if err != nil || d <= 0 {
-		logger.Warn("invalid WORKER_POLL_INTERVAL, using the default", "value", raw, "default", "2s")
-		return 2 * time.Second
+		logger.Warn("invalid "+key+", using the default", "value", raw, "default", def.String())
+		return def
 	}
 	return d
+}
+
+// pruneAgentMessages deletes agent messages past their retention, bounded per
+// run so the worker stays responsive.
+func pruneAgentMessages(ctx context.Context, repo *postgres.AgentMessageRepo, retain time.Duration, logger *slog.Logger) {
+	const batch = 1000
+	for i := 0; i < 10; i++ {
+		n, err := repo.PruneAgentMessages(ctx, retain, batch)
+		if err != nil {
+			if ctx.Err() == nil {
+				logger.Error("agent message cleanup failed", "error", err)
+			}
+			return
+		}
+		if n < batch {
+			return
+		}
+	}
 }
 
 // drainWebhooks claims and sends due webhook deliveries outside any

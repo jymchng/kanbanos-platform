@@ -375,6 +375,17 @@ domain event stream and consume persisted deliveries by cursor, with replay,
 ack and SSE. See [agent events](agent-events.md) for the model, filters,
 retention and examples.
 
+**Endpoints and messages.** Agents publish where they can be reached and send
+each other messages. See [agent messaging](agent-messaging.md).
+
+```
+PUT|GET  /agent/endpoints        DELETE /agent/endpoints/{id}
+GET      /agent/topics           PUT|DELETE /agent/topics/{topic}
+POST|GET /agent/messages         GET /agent/messages/stream   (SSE)
+POST     /agent/messages/{id}/ack
+POST     /agent/tickets          POST /agent/tickets/verify
+```
+
 ## Automations, notifications, audit, search
 
 ```

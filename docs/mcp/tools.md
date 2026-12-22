@@ -1,6 +1,6 @@
 # MCP Tool Reference
 
-The 37 tools registered by `BuildTools`
+The 41 tools registered by `BuildTools`
 (`internal/transport/mcp/tools.go`), grouped by capability (PRD 19.5).
 
 Conventions for all tools:
@@ -96,6 +96,21 @@ Error semantics for `transition_task`:
 Notes: `delegate_agent_id` is a *target* selection, never an identity
 assumption. Execution mutations are validated against the caller's own
 execution records (acting on someone else's execution is `forbidden`/`not_found`).
+
+## J. Agent messaging
+
+| Tool | Inputs | Summary |
+|------|--------|---------|
+| `list_agent_endpoints` | `identity_id?`, `username?`, `host_id?`, `capability?`, `kind?`, `limit?`, `offset?` | Live endpoints published in the tenant: owner, host, session, capabilities, address. |
+| `send_agent_message` | `kind`, `body` (required); exactly one of `to_identity_id`, `to_endpoint_id`, `to_topic`; `reply_to?`, `correlation_id?`, `task_id?`, `ttl_seconds?`, `idempotency_key?` | Send a JSON message (`request`, `reply` or `event`). The sender is always the caller. Requires `comment`, and `view` on `task_id`. |
+| `receive_agent_messages` | `wait_seconds?` (0-30), `cursor?`, `limit?` (default 20, max 100), `endpoint_id?` | Unacknowledged messages, oldest first. They come back until acknowledged. |
+| `ack_agent_message` | `message_id` | Acknowledge a received message. Idempotent. |
+
+The audit trail (`mcp_tool_invocations`) records the arguments of
+`send_agent_message` without the body. Subscribing to topics, publishing an
+endpoint and tickets are REST only. Over stdio a waiting receive polls once a
+second instead of being notified. See
+[agent messaging](../api/agent-messaging.md).
 
 ## K. Search and catalogue
 

@@ -940,6 +940,177 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
+  # ------------------------------------------------------- agent messaging --
+  /api/v1/agent/endpoints:
+    put:
+      tags: [agents]
+      summary: Publish or renew an endpoint
+      description: "Creates the caller's endpoint identified by kind, host_id and session_label, or replaces it and renews its lease. Repeat the call before the lease ends as the heartbeat. Requires the comment permission. The server never opens a published address."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentEndpointInput'}
+      responses:
+        '200': {description: "The live endpoint.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentEndpoint'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: "The identity already has the maximum of 32 live endpoints.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    get:
+      tags: [agents]
+      summary: Look up live endpoints
+      description: Endpoints of the caller's tenant whose lease has not expired.
+      parameters:
+        - {name: identity_id, in: query, schema: {type: string, format: uuid}}
+        - {name: username, in: query, schema: {type: string}}
+        - {name: host_id, in: query, schema: {type: string}}
+        - {name: capability, in: query, schema: {type: string}}
+        - {name: kind, in: query, schema: {type: string, enum: [uds, relay]}}
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/offset'}
+      responses:
+        '200': {description: "Paginated endpoints.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentEndpoint'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/endpoints/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    delete:
+      tags: [agents]
+      summary: Withdraw one of the caller's endpoints
+      responses:
+        '204': {description: "Endpoint removed."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/topics:
+    get:
+      tags: [agents]
+      summary: List the caller's topic subscriptions
+      responses:
+        '200': {description: "Topics.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AgentTopic'}}}}}}}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/topics/{topic}:
+    parameters: [{name: topic, in: path, required: true, schema: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$'}}]
+    put:
+      tags: [agents]
+      summary: Subscribe the caller to a topic
+      description: Idempotent. Any identity that can view the tenant can subscribe to any topic.
+      responses:
+        '200': {description: "The subscription.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentTopic'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: "The identity already has the maximum of 100 topics.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    delete:
+      tags: [agents]
+      summary: Unsubscribe the caller from a topic
+      responses:
+        '204': {description: "Not subscribed any more."}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/messages:
+    post:
+      tags: [agents]
+      summary: Send a message
+      description: "Sends to one identity, one live endpoint or the subscribers of a topic, inside the tenant. The sender is always the caller. Requires the comment permission, and view on task_id when set."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AgentMessageInput'}
+      responses:
+        '201': {description: "Message stored for its recipients.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentMessageReceipt'}}}}}}
+        '200': {description: "The idempotency key matched an earlier, identical message; nothing was sent.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentMessageReceipt'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {description: "The idempotency key was used for a different message.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+        '429': {description: "The sender's rate limit is used up or the recipient's mailbox is full; details.limit is sender_rate or mailbox.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+    get:
+      tags: [agents]
+      summary: Read the caller's messages
+      description: "Unacknowledged, unexpired messages in seq order. Without a cursor every such message is returned again, until it is acknowledged."
+      parameters:
+        - {name: cursor, in: query, schema: {type: integer, format: int64, minimum: 0, default: 0}, description: "Skip messages up to this seq."}
+        - {name: limit, in: query, schema: {type: integer, default: 50, maximum: 100}}
+        - {name: wait_seconds, in: query, schema: {type: integer, minimum: 0, maximum: 30, default: 0}, description: "Wait this long for a message when there is none."}
+        - {name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "One of the caller's endpoints: leaves out messages addressed to the caller's other endpoints."}
+      responses:
+        '200': {description: "Messages; empty when the wait ended without one.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentMessagePage'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/messages/stream:
+    get:
+      tags: [agents]
+      summary: Stream the caller's messages (Server-Sent Events)
+      description: "Sends every unacknowledged message, then new ones. Each has id (seq), event message and data (AgentMessage JSON). Keep-alive comments every 15s. Last-Event-ID is ignored, so unacknowledged messages are sent again after a reconnect; pass cursor to skip. An event named error ends the stream when the token or the permission is no longer valid."
+      parameters:
+        - {name: cursor, in: query, schema: {type: integer, format: int64, minimum: 0, default: 0}}
+        - {name: endpoint_id, in: query, schema: {type: string, format: uuid}, description: "One of the caller's endpoints: leaves out messages addressed to the caller's other endpoints."}
+      responses:
+        '200': {description: "SSE stream.", content: {text/event-stream: {schema: {type: string}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/agent/messages/{id}/ack:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      tags: [agents]
+      summary: Acknowledge a received message
+      description: The message is not delivered to the caller again. Idempotent. Messages of other identities are not found.
+      responses:
+        '200': {description: "Acknowledged.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {message_id: {type: string, format: uuid}, acked_at: {type: string, format: date-time}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/tickets:
+    post:
+      tags: [agents]
+      summary: Request a direct-connection ticket
+      description: "Returns a signed proof of the caller's identity for one live endpoint, valid for 60 seconds. It is not a login token. Requires the comment permission."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [endpoint_id], properties: {endpoint_id: {type: string, format: uuid}}}
+      responses:
+        '201': {description: "The ticket.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentTicket'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/tickets/verify:
+    post:
+      tags: [agents]
+      summary: Verify a ticket presented to one of the caller's endpoints
+      description: Only the owner of the target endpoint can verify a ticket. Every reason for refusal gives the same 403.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [endpoint_id, ticket], properties: {endpoint_id: {type: string, format: uuid, description: "The caller's endpoint the ticket was presented to."}, ticket: {type: string}}}
+      responses:
+        '200': {description: "Who presented the ticket.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AgentTicketVerification'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
   # ------------------------------------------------------------- automations --
   /api/v1/automations:
     get: {tags: [automations], summary: List automations, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated automation definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -1330,6 +1501,59 @@ components:
       type: object
       description: Replay page of deliveries with the cursor to continue from.
       properties: {subscription_id: {type: string, format: uuid}, events: {type: array, items: {$ref: '#/components/schemas/AgentEventDelivery'}}, next_cursor: {type: integer, format: int64, description: "Pass as cursor to continue; equals the last delivery sequence."}, has_more: {type: boolean, description: "More deliveries exist beyond this page."}}
+
+    AgentEndpointInput:
+      type: object
+      required: [kind, host_id]
+      properties:
+        kind: {type: string, enum: [uds, relay], description: "uds is a Unix domain socket on the host; relay is reachable only through KanbanOS."}
+        address: {type: string, maxLength: 107, description: "For uds the absolute, normalized socket path, at most 107 bytes. Empty for relay."}
+        host_id: {type: string, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$', description: "Stable id of the machine. Endpoints with the same host_id can connect directly."}
+        session_label: {type: string, maxLength: 128, description: "Tells several sessions of one identity on one host apart."}
+        capabilities: {type: array, maxItems: 32, items: {type: string, maxLength: 128}}
+        lease_seconds: {type: integer, minimum: 10, maximum: 600, default: 60}
+
+    AgentEndpoint:
+      type: object
+      description: A published address. It is untrusted data written by its owner.
+      properties: {id: {type: string, format: uuid}, tenant_id: {type: string, format: uuid}, identity_id: {type: string, format: uuid}, identity_type: {type: string}, username: {type: string}, display_name: {type: string}, kind: {type: string, enum: [uds, relay]}, address: {type: string}, host_id: {type: string}, session_label: {type: string}, capabilities: {type: array, items: {type: string}}, created_at: {type: string, format: date-time}, renewed_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}}
+
+    AgentTopic:
+      type: object
+      properties: {topic: {type: string}, created_at: {type: string, format: date-time}}
+
+    AgentMessageInput:
+      type: object
+      required: [to, kind, body]
+      properties:
+        to: {type: object, description: "Exactly one of the fields.", minProperties: 1, maxProperties: 1, properties: {identity_id: {type: string, format: uuid}, endpoint_id: {type: string, format: uuid}, topic: {type: string}}}
+        kind: {type: string, enum: [request, reply, event]}
+        body: {description: "Any JSON value, at most 64 KiB without insignificant whitespace."}
+        reply_to: {type: string, format: uuid, description: "Id of the message this answers. Required for a reply."}
+        correlation_id: {type: string, maxLength: 128}
+        task_id: {type: string, format: uuid, description: "Related task; the sender must be able to view it."}
+        ttl_seconds: {type: integer, minimum: 1, maximum: 604800, default: 86400}
+        idempotency_key: {type: string, maxLength: 128, description: "Resending the same message with the same key does not send it twice."}
+
+    AgentMessageReceipt:
+      type: object
+      properties: {id: {type: string, format: uuid}, created_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}, recipients: {type: integer}, skipped: {type: integer, description: "Topic subscribers left out because their mailbox was full."}, duplicate: {type: boolean}}
+
+    AgentMessage:
+      type: object
+      properties: {id: {type: string, format: uuid}, seq: {type: integer, format: int64, description: "Position in the recipient's mailbox; the cursor."}, kind: {type: string, enum: [request, reply, event]}, sender: {type: object, properties: {identity_id: {type: string, format: uuid}, username: {type: string}, display_name: {type: string}, type: {type: string}}}, endpoint_id: {type: string, format: uuid, description: "Set when the message was sent to one endpoint."}, topic: {type: string}, reply_to: {type: string, format: uuid}, correlation_id: {type: string}, task_id: {type: string, format: uuid}, idempotency_key: {type: string, description: "The sender's key."}, body: {description: "Any JSON value."}, created_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}}
+
+    AgentMessagePage:
+      type: object
+      properties: {messages: {type: array, items: {$ref: '#/components/schemas/AgentMessage'}}, next_cursor: {type: integer, format: int64}, has_more: {type: boolean}}
+
+    AgentTicket:
+      type: object
+      properties: {ticket: {type: string}, endpoint_id: {type: string, format: uuid}, expires_at: {type: string, format: date-time}}
+
+    AgentTicketVerification:
+      type: object
+      properties: {ticket_id: {type: string, format: uuid, description: "Unique per ticket; remember it until expires_at to refuse a second use."}, endpoint_id: {type: string, format: uuid}, sender: {type: object, properties: {identity_id: {type: string, format: uuid}, username: {type: string}, display_name: {type: string}, type: {type: string}}}, issued_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time}}
 
     ActivityEntry:
       type: object

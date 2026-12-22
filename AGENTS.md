@@ -51,7 +51,7 @@ internal/
     http/            handlers_*.go, server.go (route table), middleware.go,
                      respond.go (envelope), helpers.go
     websocket/hub.go subscriptions, replay, push
-    mcp/             protocol.go (JSON-RPC + auth), tools.go (35 tools),
+    mcp/             protocol.go (JSON-RPC + auth), tools.go (41 tools),
                      registry.go, resources.go (resources + prompts)
   shared/            errors, authx, hash, ctx, id, clock, pagination, validate
 migrations/          000001_init.up.sql (schema), 000002_seed_demo.up.sql, 000003-000005 feature migrations
