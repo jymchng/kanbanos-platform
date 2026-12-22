@@ -8,20 +8,39 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
-// NumberCursor is an opaque keyset position for listings ordered by a numeric
-// key with an ID tiebreaker -- the task list orders by number DESC, id DESC.
-// It mirrors Cursor, which carries a timestamp key instead.
+// NumberCursor is an opaque keyset position for a sorted listing with an ID
+// tiebreaker. Sort and Order identify the order the cursor belongs to, Key is
+// the primary sort value (a number, a timestamp or a priority rank) and Number
+// keeps the numeric key for the historical number-ordered task list. It
+// mirrors Cursor, which carries a timestamp key instead.
 type NumberCursor struct {
 	Number int64
 	ID     string
+	Sort   string
+	Order  string
+	Key    string
 }
 
-// Encode renders the cursor as an opaque, URL-safe token.
+// Encode renders the cursor as an opaque, URL-safe token. The four-part form
+// carries the order so a cursor from one sort cannot silently page another.
+// Two-part number|id tokens from older clients still decode.
 func (c NumberCursor) Encode() string {
 	if c.ID == "" {
 		return ""
 	}
-	raw := strconv.FormatInt(c.Number, 10) + "|" + c.ID
+	sort := c.Sort
+	if sort == "" {
+		sort = "number"
+	}
+	order := c.Order
+	if order == "" {
+		order = "desc"
+	}
+	key := c.Key
+	if key == "" {
+		key = strconv.FormatInt(c.Number, 10)
+	}
+	raw := sort + "|" + order + "|" + key + "|" + c.ID
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
 }
 
@@ -37,15 +56,31 @@ func DecodeNumberCursor(token string) (*NumberCursor, error) {
 	if err != nil {
 		return nil, apperrors.Validation("invalid cursor")
 	}
-	num, id, ok := strings.Cut(string(raw), "|")
-	if !ok || !isUUID(id) {
+	parts := strings.Split(string(raw), "|")
+	switch len(parts) {
+	case 2: // legacy number|id, implicitly number DESC
+		number, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || !isUUID(parts[1]) {
+			return nil, apperrors.Validation("invalid cursor")
+		}
+		return &NumberCursor{Number: number, ID: parts[1], Sort: "number", Order: "desc", Key: parts[0]}, nil
+	case 4:
+		sort, order, key, id := parts[0], parts[1], parts[2], parts[3]
+		if sort == "" || (order != "asc" && order != "desc") || key == "" || !isUUID(id) {
+			return nil, apperrors.Validation("invalid cursor")
+		}
+		c := &NumberCursor{ID: id, Sort: sort, Order: order, Key: key}
+		if sort == "number" {
+			number, err := strconv.ParseInt(key, 10, 64)
+			if err != nil {
+				return nil, apperrors.Validation("invalid cursor")
+			}
+			c.Number = number
+		}
+		return c, nil
+	default:
 		return nil, apperrors.Validation("invalid cursor")
 	}
-	number, err := strconv.ParseInt(num, 10, 64)
-	if err != nil {
-		return nil, apperrors.Validation("invalid cursor")
-	}
-	return &NumberCursor{Number: number, ID: id}, nil
 }
 
 // isUUID reports whether s is a canonical 8-4-4-4-12 hexadecimal UUID. Task ids
