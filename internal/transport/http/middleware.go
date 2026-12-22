@@ -1,7 +1,9 @@
 package http
 
 import (
+	"bufio"
 	"log/slog"
+	"net"
 	"net/http"
 	"time"
 
@@ -23,16 +25,23 @@ func (r *statusRecorder) WriteHeader(code int) {
 	r.ResponseWriter.WriteHeader(code)
 }
 
-// Unwrap keeps the underlying writer reachable for http.ResponseController
-// (websocket upgrades, flushing) through the logging middleware.
+// Unwrap keeps the underlying writer reachable for http.ResponseController.
 func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
-// Flush forwards flushes so streaming handlers (SSE) work through the
-// logging wrapper.
+// Flush forwards flushes, through any inner wrappers, so streaming handlers
+// (SSE) that assert http.Flusher work through the logging wrapper.
 func (r *statusRecorder) Flush() {
-	if f, ok := r.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
+}
+
+// Hijack hands over the connection for WebSocket upgrades: gorilla/websocket
+// asserts http.Hijacker and does not use Unwrap.
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil {
+		r.status = http.StatusSwitchingProtocols
 	}
+	return conn, rw, err
 }
 
 // recoverMiddleware converts panics into 500 responses (graceful errors).

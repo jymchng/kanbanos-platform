@@ -63,7 +63,7 @@ reusable part. One dedicated connection, outside the pool, serves all channels
 and waiters of a process:
 
 ```go
-listener := store.NewListener(logger, postgres.EventsChannel)
+listener := store.NewListener(logger, postgres.EventsChannel) // or several channels
 go listener.Run(ctx) // reconnects with backoff, 250 ms to 30 s
 
 sub := listener.Subscribe(postgres.EventsChannel, nil) // optional payload filter
@@ -108,23 +108,71 @@ fetch the aggregate.
 
 Endpoint: `GET /api/v1/ws?token=<jwt>` (same authx JWT semantics as REST).
 
-Client -> server messages:
+Client -> server messages (at most 32 KiB each):
 
 | Message | Shape | Purpose |
 |---------|-------|---------|
-| `subscribe` | `{"type":"subscribe","types":["board","task","agent_execution","all"],"ids":[...]}` | scope the push stream by event type and aggregate ids |
-| `unsubscribe` | `{"type":"unsubscribe", ...}` | drop subscriptions |
-| `replay` | `{"type":"replay","replay":{"since_seq":123}}` | re-deliver events with `seq > since_seq` from the outbox |
-| `ping` | `{"type":"ping"}` | liveness |
+| `subscribe` | `{"type":"subscribe","types":["board","task","project","agent_execution","all"],"ids":[...]}` | add subscriptions (at most 256 per connection); answered with `subscribed` and their number |
+| `unsubscribe` | `{"type":"unsubscribe"}` | drop all subscriptions |
+| `replay` | `{"type":"replay","replay":{"since_seq":123}}` | send the subscribed events with `seq > since_seq` that this connection has not received |
+| `ping` | `{"type":"ping"}` | liveness, answered with `pong` |
 
 Server -> client messages:
 
-- `{"type":"event","seq":N,"event":{...}}` -- one domain event.
+- `{"type":"event","seq":N,"event":{...}}` -- one domain event, **without its
+  `payload`**. Everybody in the tenant who subscribed receives it, whether or
+  not they may view the task, so it only says what changed (`type`,
+  `aggregate_type`, `aggregate_id`, actor, time). Fetch the content through
+  REST, where permissions apply.
 - `{"type":"notification","payload":{...}}` -- an in-app notification for
   the connected user (assignments, mentions, due dates).
+- `{"type":"replay_truncated","seq":N}` -- the client was too far behind;
+  see below.
 
-Replay is what makes clients crash-safe: reconnect, replay since the last
-seen `seq`, then resume live delivery.
+### Delivery path
+
+1. `OutboxPublisher.Publish` and `NotificationRepo.CreateNotification` notify
+   `kanbanos_events` and `kanbanos_notifications` when their transaction
+   commits, whichever process it ran in.
+2. The server's `postgres.Listener` wakes `Hub.Run`. The channels a server
+   process listens on are listed once, in `listenChannels`
+   (`cmd/server/main.go`).
+3. The hub reads what is new (`internal/infrastructure/postgres/live_updates.go`),
+   in batches of 500, and hands each row to the matching clients. A 5 s poll
+   covers lost wake-ups. The hub never writes `published_at`; that is the
+   worker's position, not the hub's.
+4. Each connection has a queue of 1024 messages and one writer goroutine.
+
+The tail starts at the end of the log when the first client connects and stops
+when the last one leaves, so an idle server runs no queries. Every server
+process tails on its own; no coordination or sticky sessions are needed.
+
+**Late commits.** A transaction takes its `seq` before it commits, so a lower
+`seq` can become visible after a higher one. The tail remembers the numbers it
+skipped (at most 1000) and asks for them again on every read for one minute;
+those of rolled-back transactions simply expire. Such an event reaches clients
+after higher numbers. Notifications have no sequence, so the last minute is
+re-read and those already seen are skipped. After connecting, a client may
+therefore receive notifications up to a minute old.
+
+**Replay** makes reconnects safe: subscribe, replay since the last seen `seq`,
+then continue live. Live events wait until the replay is finished, so they
+arrive in order, and a connection never receives the same `seq` twice. One
+request reads at most 5000 events of the tenant; if more exist, the server
+sends `replay_truncated` and the client should reload what it shows. An event
+that commits late while the client is disconnected, with a lower `seq` than
+the client's last one, is not replayed.
+
+**Ending connections.** The server closes a connection when:
+
+- its queue is full, code 1013 (a slow client never delays the others);
+- the token expires or the credential is revoked, code 1008 (checked every
+  30 s);
+- nothing was received for 60 s (the server pings every 54 s);
+- the server shuts down, code 1001.
+
+`Hub.Presence(tenantID)` lists the identities with at least one open
+connection to this process.
 
 ## Agent event subscriptions
 

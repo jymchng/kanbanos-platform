@@ -1,6 +1,6 @@
 // Package websocket implements real-time collaboration (PRD 21): a
-// subscription hub for board/task/project events with authorization-aware
-// delivery, reconnect support via event replay, and presence.
+// subscription hub that streams the event log and in-app notifications to
+// connected clients, with replay after a reconnect and presence.
 package websocket
 
 import (
@@ -14,8 +14,8 @@ import (
 	"github.com/gorilla/websocket"
 
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/authx"
-	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -23,26 +23,40 @@ const (
 	writeWait  = 10 * time.Second
 	pongWait   = 60 * time.Second
 	pingPeriod = (pongWait * 9) / 10
+	// credentialCheckPeriod bounds how long a revoked credential keeps its
+	// connection (plus one queryTimeout).
+	credentialCheckPeriod = 30 * time.Second
+	// pollFallback bounds the delay of an event whose wake-up was lost.
+	pollFallback = 5 * time.Second
+	queryTimeout = 10 * time.Second
+	// closeGrace is how long a closing connection may take to accept what is
+	// already being written and the close frame.
+	closeGrace = time.Second
+
+	readLimit        = 32 << 10
+	sendQueueSize    = 1024
+	maxSubscriptions = 256
 )
 
-// EventSource supplies replayable events (implemented by the outbox store).
-type EventSource interface {
+// Source is the persisted event log and inbox the hub tails (implemented by
+// the PostgreSQL store). Its methods only read.
+type Source interface {
+	// EventHead returns the highest committed sequence number and the recent
+	// numbers below it that are not visible: rolled back, or still in flight.
+	EventHead(ctx context.Context) (head int64, missing []int64, err error)
+	// EventsAfter returns, in sequence order, up to limit events of all
+	// tenants above seq, plus those of missing that have become visible.
+	EventsAfter(ctx context.Context, seq int64, missing []int64, limit int) ([]devent.Event, error)
+	// ReplaySince returns up to limit events of one tenant above sinceSeq.
 	ReplaySince(ctx context.Context, tenantID string, sinceSeq int64, limit int) ([]devent.Event, error)
+	// NotificationsFor returns, oldest first, up to limit notifications of
+	// the recipients created at or after since, without those in exclude.
+	NotificationsFor(ctx context.Context, recipients []dnotification.Recipient, since time.Time, exclude []string, limit int) ([]dnotification.Notification, error)
 }
 
-// Subscription identifies what a client listens to (PRD 21.1).
-type Subscription struct {
-	Type string // board | task | project | agent_execution | all
-	ID   string
-}
-
-// client is one connected session.
-type client struct {
-	conn     *websocket.Conn
-	tenantID string
-	identity string
-	subs     map[Subscription]bool
-	mu       sync.Mutex
+// Authenticator verifies that a token's credential is still valid.
+type Authenticator interface {
+	CheckCredentialActive(ctx context.Context, credentialID string) error
 }
 
 // Hub maintains connections and fan-out.
@@ -50,120 +64,34 @@ type Hub struct {
 	logger     *slog.Logger
 	secret     string
 	identities Authenticator
-	source     EventSource
+	source     Source
 
-	mu       sync.RWMutex
-	clients  map[*client]bool
-	presence map[string]time.Time // identityID -> last seen
+	credentialCheck time.Duration
+	poll            time.Duration
+
+	// started wakes Run when a connection arrives.
+	started chan struct{}
+	// startMu serializes startTail.
+	startMu sync.Mutex
+
+	mu      sync.Mutex
+	clients map[string]map[*client]struct{} // by tenant
+	open    int                             // connections, including those still in the handshake
+	closed  bool
+	// tail is nil while nobody is connected. Only Run uses its content.
+	tail *tail
+	// handlers counts the open connections for Shutdown.
+	handlers sync.WaitGroup
 }
 
-// Authenticator verifies tokens for the WS endpoint.
-type Authenticator interface {
-	CheckCredentialActive(ctx context.Context, credentialID string) error
-}
-
-// NewHub creates a hub.
-func NewHub(logger *slog.Logger, secret string, identities Authenticator, source EventSource) *Hub {
+// NewHub creates a hub. Run must be running for anything to be delivered.
+func NewHub(logger *slog.Logger, secret string, identities Authenticator, source Source) *Hub {
 	return &Hub{
-		logger: logger, secret: secret, identities: identities,
-		clients: make(map[*client]bool), presence: make(map[string]time.Time),
+		logger: logger, secret: secret, identities: identities, source: source,
+		credentialCheck: credentialCheckPeriod, poll: pollFallback,
+		started: make(chan struct{}, 1),
+		clients: make(map[string]map[*client]struct{}),
 	}
-}
-
-// HandleWS upgrades and serves a websocket connection. The token is passed
-// via the "token" query parameter because browsers cannot set headers on
-// websocket upgrades; the caller identity always comes from the verified
-// token, never from client-supplied fields (PRD 19.4).
-func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
-	token := r.URL.Query().Get("token")
-	if token == "" {
-		writeWSError(w, apperrors.Unauthorized("missing token"))
-		return
-	}
-	claims, err := authx.ParseToken([]byte(h.secret), token)
-	if err != nil {
-		writeWSError(w, err)
-		return
-	}
-	sub, _ := claims[authx.ClaimSub].(string)
-	tenantID, _ := claims[authx.ClaimTenant].(string)
-	credID, _ := claims[authx.ClaimCred].(string)
-	if credID != "" && h.identities != nil {
-		if err := h.identities.CheckCredentialActive(r.Context(), credID); err != nil {
-			writeWSError(w, err)
-			return
-		}
-	}
-
-	conn, err := upgrader.Upgrade(w, r, nil)
-	if err != nil {
-		return
-	}
-	c := &client{
-		conn: conn, tenantID: tenantID, identity: sub,
-		subs: make(map[Subscription]bool),
-	}
-	h.mu.Lock()
-	h.clients[c] = true
-	h.presence[sub] = time.Now()
-	h.mu.Unlock()
-
-	defer func() {
-		h.mu.Lock()
-		delete(h.clients, c)
-		delete(h.presence, sub)
-		h.mu.Unlock()
-		_ = conn.Close()
-	}()
-
-	// Reader loop: subscriptions and pings.
-	for {
-		var msg struct {
-			Type   string   `json:"type"`
-			Types  []string `json:"types"` // subscription types: board|task|project|all
-			IDs    []string `json:"ids"`
-			Replay *struct {
-				SinceSeq int64 `json:"since_seq"`
-			} `json:"replay"`
-		}
-		if err := conn.ReadJSON(&msg); err != nil {
-			break
-		}
-		switch msg.Type {
-		case "subscribe":
-			h.mu.Lock()
-			for _, t := range msg.Types {
-				if len(msg.IDs) == 0 {
-					c.subs[Subscription{Type: t, ID: "*"}] = true
-				}
-				for _, id := range msg.IDs {
-					c.subs[Subscription{Type: t, ID: id}] = true
-				}
-			}
-			h.mu.Unlock()
-			_ = c.safeWriteJSON(map[string]any{"type": "subscribed", "subscriptions": len(c.subs)})
-		case "unsubscribe":
-			h.mu.Lock()
-			c.subs = make(map[Subscription]bool)
-			h.mu.Unlock()
-		case "replay":
-			if msg.Replay != nil && h.source != nil {
-				events, err := h.source.ReplaySince(r.Context(), tenantID, msg.Replay.SinceSeq, 500)
-				if err == nil {
-					for _, evt := range events {
-						_ = c.safeWriteJSON(map[string]any{"type": "event", "seq": evt.Seq, "event": evt})
-					}
-				}
-			}
-		case "ping":
-			_ = c.safeWriteJSON(map[string]any{"type": "pong", "time": time.Now().UTC()})
-		}
-	}
-}
-
-func writeWSError(w http.ResponseWriter, err error) {
-	w.WriteHeader(http.StatusUnauthorized)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
 }
 
 var upgrader = websocket.Upgrader{
@@ -174,91 +102,196 @@ var upgrader = websocket.Upgrader{
 	CheckOrigin: func(r *http.Request) bool { return true },
 }
 
-func (c *client) safeWriteJSON(v any) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_ = c.conn.SetWriteDeadline(time.Now().Add(writeWait))
-	return c.conn.WriteJSON(v)
+// HandleWS upgrades and serves a websocket connection. The token is passed
+// via the "token" query parameter because browsers cannot set headers on
+// websocket upgrades; the caller identity always comes from the verified
+// token, never from client-supplied fields (PRD 19.4).
+func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
+	session, err := h.authenticate(r)
+	if err != nil {
+		writeWSError(w, http.StatusUnauthorized, err)
+		return
+	}
+	if !h.acquire() {
+		writeWSError(w, http.StatusServiceUnavailable, apperrors.Internal("server is shutting down"))
+		return
+	}
+	defer h.release()
+	// The tail must be positioned before the client is told it is connected,
+	// or an event committed right after that would be skipped.
+	if err := h.startTail(r.Context()); err != nil {
+		h.logger.Error("websocket event tail could not start", "error", err)
+		writeWSError(w, http.StatusServiceUnavailable, apperrors.Internal("live updates are unavailable"))
+		return
+	}
+
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return // the upgrader has answered
+	}
+	ctx, cancel := context.WithCancel(r.Context())
+	c := newClient(conn, session, cancel)
+	var workers sync.WaitGroup
+	workers.Go(func() { c.writeLoop(ctx) })
+	workers.Go(func() { h.watchCredential(ctx, c) })
+	h.register(c)
+	h.readLoop(ctx, c)
+	h.unregister(c)
+	c.close(websocket.CloseNormalClosure, "")
+	workers.Wait()
 }
 
-// matches reports whether the event matches one subscription.
-func (c *client) matches(evt devent.Event) bool {
-	if c.tenantID != evt.TenantID {
+func (h *Hub) authenticate(r *http.Request) (session, error) {
+	var s session
+	token := r.URL.Query().Get("token")
+	if token == "" {
+		return s, apperrors.Unauthorized("missing token")
+	}
+	claims, err := authx.ParseToken([]byte(h.secret), token)
+	if err != nil {
+		return s, err
+	}
+	if s.identityID, err = authx.StringClaim(claims, authx.ClaimSub); err != nil {
+		return s, err
+	}
+	if s.tenantID, err = authx.StringClaim(claims, authx.ClaimTenant); err != nil {
+		return s, err
+	}
+	s.credentialID, _ = claims[authx.ClaimCred].(string)
+	if exp, ok := claims[authx.ClaimExpiry].(float64); ok {
+		s.expiresAt = time.Unix(int64(exp), 0)
+	}
+	return s, h.checkCredential(r.Context(), s)
+}
+
+func (h *Hub) checkCredential(ctx context.Context, s session) error {
+	if s.credentialID == "" || h.identities == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	return h.identities.CheckCredentialActive(ctx, s.credentialID)
+}
+
+// watchCredential closes the connection once its token expires or its
+// credential is no longer active.
+func (h *Hub) watchCredential(ctx context.Context, c *client) {
+	var expired <-chan time.Time
+	if !c.expiresAt.IsZero() {
+		timer := time.NewTimer(time.Until(c.expiresAt))
+		defer timer.Stop()
+		expired = timer.C
+	}
+	check := time.NewTicker(h.credentialCheck)
+	defer check.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-expired:
+			c.close(websocket.ClosePolicyViolation, "token expired")
+			return
+		case <-check.C:
+			if err := h.checkCredential(ctx, c.session); err != nil {
+				c.close(websocket.ClosePolicyViolation, "credential is no longer valid")
+				return
+			}
+		}
+	}
+}
+
+// acquire counts a connection. It reports false once the hub is shut down.
+func (h *Hub) acquire() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
 		return false
 	}
-	for sub := range c.subs {
-		switch sub.Type {
-		case "all":
-			return true
-		case "board":
-			if evt.AggregateType == "board" || (evt.Type == "task.created" || evt.Type == "task.updated" || evt.Type == "task.transitioned") {
-				return true // board-level subscription receives task events; finer filtering is client-side
-			}
-		case "task":
-			if evt.AggregateType == "task" {
-				if sub.ID == "*" {
-					return true
-				}
-				if sub.ID == evt.AggregateID {
-					return true
-				}
-			}
-		case "project":
-			if evt.Type == "hierarchy.node.created" || evt.Type == "hierarchy.node.moved" {
-				return true
-			}
-		case "agent_execution":
-			if evt.AggregateType == "agent_execution" {
-				return true
-			}
-		}
-	}
-	return false
+	h.open++
+	h.handlers.Add(1)
+	return true
 }
 
-// BroadcastEvent fans out one event to all matching, authorized clients
-// (PRD 21.2, 21.3).
-func (h *Hub) BroadcastEvent(evt devent.Event) {
-	h.mu.RLock()
-	targets := make([]*client, 0)
-	for c := range h.clients {
-		if c.matches(evt) {
-			targets = append(targets, c)
-		}
+func (h *Hub) release() {
+	h.mu.Lock()
+	h.open--
+	h.mu.Unlock()
+	h.handlers.Done()
+}
+
+func (h *Hub) register(c *client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		c.close(websocket.CloseGoingAway, "server is shutting down")
+		return
 	}
-	h.mu.RUnlock()
-	for _, c := range targets {
-		if err := c.safeWriteJSON(map[string]any{"type": "event", "seq": evt.Seq, "event": evt}); err != nil {
-			h.logger.Debug("ws write failed", "identity", c.identity, "error", err)
-		}
+	if h.clients[c.tenantID] == nil {
+		h.clients[c.tenantID] = make(map[*client]struct{})
+	}
+	h.clients[c.tenantID][c] = struct{}{}
+}
+
+func (h *Hub) unregister(c *client) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.clients[c.tenantID], c)
+	if len(h.clients[c.tenantID]) == 0 {
+		delete(h.clients, c.tenantID)
 	}
 }
 
-// NotifyUser delivers a user-targeted notification (PRD 23 websocket channel).
-func (h *Hub) NotifyUser(tenantID, recipientID string, payload map[string]any) {
-	h.mu.RLock()
-	targets := make([]*client, 0)
-	for c := range h.clients {
-		if c.tenantID == tenantID && c.identity == recipientID {
-			targets = append(targets, c)
-		}
-	}
-	h.mu.RUnlock()
-	for _, c := range targets {
-		_ = c.safeWriteJSON(map[string]any{"type": "notification", "payload": payload})
-	}
-}
-
-// Presence returns currently connected identity IDs (PRD 21 presence).
-func (h *Hub) Presence(tenantID string) []string {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	out := []string{}
-	for id := range h.presence {
-		out = append(out, id)
+// tenantClients returns a tenant's connected clients.
+func (h *Hub) tenantClients(tenantID string) []*client {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	out := make([]*client, 0, len(h.clients[tenantID]))
+	for c := range h.clients[tenantID] {
+		out = append(out, c)
 	}
 	return out
 }
 
-// Ensure the shared ctx import is used (tenant scoping helpers).
-var _ = appctx.ActorSystem
+// Shutdown refuses new connections, closes the open ones and waits until
+// their handlers have returned or ctx is done. http.Server.Shutdown does not
+// do this: it ignores hijacked connections.
+func (h *Hub) Shutdown(ctx context.Context) error {
+	h.mu.Lock()
+	h.closed = true
+	for _, clients := range h.clients {
+		for c := range clients {
+			c.close(websocket.CloseGoingAway, "server is shutting down")
+		}
+	}
+	h.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		h.handlers.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// Presence returns the identities of one tenant that have at least one open
+// connection (PRD 21 presence).
+func (h *Hub) Presence(tenantID string) []string {
+	seen := make(map[string]bool)
+	out := []string{}
+	for _, c := range h.tenantClients(tenantID) {
+		if !seen[c.identityID] {
+			seen[c.identityID] = true
+			out = append(out, c.identityID)
+		}
+	}
+	return out
+}
+
+func writeWSError(w http.ResponseWriter, status int, err error) {
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+}

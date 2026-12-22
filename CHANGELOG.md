@@ -184,6 +184,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- WebSocket live updates work (KOS-IMP-34). Every upgrade of `/api/v1/ws`
+  failed with a 500 because the logging, metrics and tracing wrappers hid the
+  connection, and nothing fed the hub. The server now tails `domain_events`
+  and `notifications`, woken by `LISTEN/NOTIFY`, so boards and the
+  notification bell update without a reload. Event messages carry ids and
+  types but no `payload`. Replay after a reconnect works, a slow client is
+  dropped instead of delaying the others, presence is per tenant, and a
+  connection ends within a minute of its credential being revoked or its
+  token expiring. `GET /agent/events/stream` is flushed per event, and the
+  MCP `GET /mcp` stream no longer fails, when metrics are enabled.
 - `GET /boards/{id}/activity` no longer fails with a 500 on every request
   (KOS-IMP-35). Each source of the feed is now limited to the requested page
   and read through the board's tasks, and the caller needs `view` on that
