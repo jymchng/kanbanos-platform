@@ -19,17 +19,19 @@ import (
 // ---- fakes ----
 
 type fakeAutoRepo struct {
-	enabled      []dautomation.Definition
-	staleTasks   []dautomation.StaleTask
-	runs         map[string]*dautomation.Run
-	runOrder     []string
-	runsSince    int
-	lastFilter   dautomation.RunFilter
-	lastPage     pagination.PageRequest
-	alertState   *dautomation.AlertState
-	claimOK      bool
-	claimCalls   int
-	resolveCalls int
+	enabled         []dautomation.Definition
+	staleTasks      []dautomation.StaleTask
+	runs            map[string]*dautomation.Run
+	runOrder        []string
+	runsSince       int
+	lastFilter      dautomation.RunFilter
+	lastPage        pagination.PageRequest
+	alertState      *dautomation.AlertState
+	alertHistory    []dautomation.AlertHistory
+	lastHistoryPage pagination.PageRequest
+	claimOK         bool
+	claimCalls      int
+	resolveCalls    int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -151,6 +153,46 @@ func (f *fakeAutoRepo) ResolveAlert(_ context.Context, _ string, now time.Time) 
 	f.alertState.ResolvedAt = &now
 	f.alertState.ConsecutiveFailures = 0
 	return true, nil
+}
+func (f *fakeAutoRepo) GetAlertState(_ context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
+	if f.alertState == nil || f.alertState.AutomationID != automationID || f.alertState.TenantID != tenantID {
+		return nil, apperrors.NotFound("alert state")
+	}
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) SetAlertMute(_ context.Context, tenantID, automationID string, until *time.Time, reason string, now time.Time) (*dautomation.AlertState, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: tenantID, Status: "resolved"}
+	}
+	f.alertState.MutedUntil = until
+	f.alertState.MuteReason = reason
+	f.alertState.UpdatedAt = now
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) AddAlertHistory(_ context.Context, entry *dautomation.AlertHistory) error {
+	f.alertHistory = append(f.alertHistory, *entry)
+	return nil
+}
+func (f *fakeAutoRepo) ListAlertHistory(_ context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.AlertHistory, int64, error) {
+	f.lastHistoryPage = page
+	out := []dautomation.AlertHistory{}
+	for _, entry := range f.alertHistory {
+		if entry.TenantID == tenantID && entry.AutomationID == automationID {
+			out = append(out, entry)
+		}
+	}
+	total := int64(len(out))
+	start := page.Offset
+	if start > len(out) {
+		start = len(out)
+	}
+	end := start + page.Limit
+	if end > len(out) {
+		end = len(out)
+	}
+	return out[start:end], total, nil
 }
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil

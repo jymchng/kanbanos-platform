@@ -329,6 +329,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /automations/{id}/runs/{runId}/retry", s.handleRetryAutomationRun)
 	api.HandleFunc("POST /automations/{id}/runs/{runId}/replay", s.handleReplayAutomationRun)
 	api.HandleFunc("POST /automations/{id}/dry-run", s.handleDryRunAutomation)
+	api.HandleFunc("GET /automations/{id}/alert-state", s.handleGetAutomationAlertState)
+	api.HandleFunc("GET /automations/{id}/alerts", s.handleListAutomationAlerts)
+	api.HandleFunc("POST /automations/{id}/alert-mute", s.handleMuteAutomationAlerts)
+	api.HandleFunc("DELETE /automations/{id}/alert-mute", s.handleUnmuteAutomationAlerts)
+	api.HandleFunc("POST /automations/{id}/test-alert", s.handleTestAutomationAlert)
 
 	// Notifications.
 	api.HandleFunc("GET /notifications", s.handleListNotifications)
