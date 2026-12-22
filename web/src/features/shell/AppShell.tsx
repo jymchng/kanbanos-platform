@@ -484,7 +484,7 @@ export default function AppShell() {
                     type="button"
                     aria-label="New board"
                     onClick={() => setCreateBoardOpen(true)}
-                    className="rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-label text-indigo-400 hover:bg-slate-800 hover:text-indigo-300"
+                    className="inline-flex min-h-6 items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-label text-indigo-400 hover:bg-slate-800 hover:text-indigo-300"
                   >
                     + New
                   </button>

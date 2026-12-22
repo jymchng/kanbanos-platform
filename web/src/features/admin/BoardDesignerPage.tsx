@@ -501,7 +501,7 @@ export default function BoardDesignerPage() {
                         <span className="pb-1">
                           <button
                             type="button"
-                            className="text-xs text-red-400 hover:text-red-300"
+                            className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                             onClick={() =>
                               setBoard({ ...board, columns: board.columns.filter((_, idx) => idx !== i) })
                             }

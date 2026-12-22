@@ -566,20 +566,22 @@ export function ReviewQueue({
                       selected && "bg-indigo-950/30",
                     )}
                   >
-                    <input
-                      type="checkbox"
-                      checked={selected}
-                      onChange={() => toggleSelect(item.id)}
-                      aria-label={`Select ${item.number ? `#${item.number} ` : ""}${item.title}`}
-                      className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
-                    />
+                    <label className="flex h-6 w-6 shrink-0 items-center justify-center">
+                      <input
+                        type="checkbox"
+                        checked={selected}
+                        onChange={() => toggleSelect(item.id)}
+                        aria-label={`Select ${item.number ? `#${item.number} ` : ""}${item.title}`}
+                        className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+                      />
+                    </label>
                     {item.number !== undefined ? (
                       <span className="text-xs text-slate-400">#{item.number}</span>
                     ) : null}
                     <button
                       type="button"
                       onClick={() => onOpenTask(item.id)}
-                      className="min-w-0 max-w-md truncate text-left text-sm text-slate-100 hover:text-indigo-300"
+                      className="inline-flex min-h-6 min-w-0 max-w-md items-center truncate text-left text-sm text-slate-100 hover:text-indigo-300"
                       title={item.title}
                     >
                       {item.title}

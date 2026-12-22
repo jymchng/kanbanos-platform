@@ -506,7 +506,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                 <span className="truncate font-medium">{s.label}</span>
                 <button
                   type="button"
-                  className="ml-auto text-xs text-red-400 hover:text-red-300"
+                  className="ml-auto inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                   onClick={() =>
                     onChange({
                       ...doc,
@@ -645,7 +645,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                     <GuardsEditor guards={t.guards} onChange={(guards) => patchTransition(i, { guards })} />
                     <button
                       type="button"
-                      className="ml-2 text-xs text-red-400 hover:text-red-300"
+                      className="ml-2 inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                       onClick={() =>
                         onChange({ ...doc, transitions: doc.transitions.filter((_, idx) => idx !== i) })
                       }
@@ -716,7 +716,7 @@ function GuardsEditor(props: { guards: WfGuard[]; onChange: (g: WfGuard[]) => vo
           />
           <button
             type="button"
-            className="text-xs text-red-400 hover:text-red-300"
+            className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
             onClick={() => onChange(guards.filter((_, idx) => idx !== i))}
           >
             x
@@ -725,7 +725,7 @@ function GuardsEditor(props: { guards: WfGuard[]; onChange: (g: WfGuard[]) => vo
       ))}
       <button
         type="button"
-        className="text-xs text-indigo-300 hover:text-indigo-200"
+        className="inline-flex min-h-6 items-center text-xs text-indigo-300 hover:text-indigo-200"
         onClick={() => onChange([...guards, { type: "field_not_empty", field: "" }])}
       >
         + guard

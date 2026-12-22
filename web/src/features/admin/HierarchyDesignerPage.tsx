@@ -439,7 +439,7 @@ function EditorTab(props: { doc: SchemaDocument; onChange: (d: SchemaDocument) =
                 <span className="truncate font-medium text-slate-100">{t.label}</span>
                 <button
                   type="button"
-                  className="ml-auto text-xs text-red-400 hover:text-red-300"
+                  className="ml-auto inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                   onClick={() =>
                     onChange({
                       ...doc,
@@ -530,7 +530,7 @@ function EditorTab(props: { doc: SchemaDocument; onChange: (d: SchemaDocument) =
                   <td className="py-1 text-right">
                     <button
                       type="button"
-                      className="text-xs text-red-400 hover:text-red-300"
+                      className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                       onClick={() =>
                         onChange({
                           ...doc,

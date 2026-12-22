@@ -425,7 +425,7 @@ function TypeEditor(props: {
                 <td className="py-1.5 text-right">
                   <button
                     type="button"
-                    className="text-xs text-red-400 hover:text-red-300"
+                    className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
                     onClick={() => patch({ ...draft, attributes: draft.attributes.filter((_, idx) => idx !== i) })}
                   >
                     remove

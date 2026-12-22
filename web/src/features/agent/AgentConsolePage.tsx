@@ -309,7 +309,7 @@ export default function AgentConsolePage() {
         <div className="flex w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto">
           <Link
             to="/agents/events"
-            className="whitespace-nowrap text-sm text-indigo-400 hover:text-indigo-300"
+            className="inline-flex min-h-6 items-center whitespace-nowrap text-sm text-indigo-400 hover:text-indigo-300"
           >
             Event stream
           </Link>

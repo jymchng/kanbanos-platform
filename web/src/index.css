@@ -121,6 +121,25 @@
     outline-color: var(--accent);
   }
 
+  /* Entrance animations, pulsing dots and skeletons are decorative. Keep the
+     spinner turning (it communicates an in-flight request) but stop every
+     other animation and transition for people who ask for reduced motion. */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    ::before,
+    ::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+
+    .animate-spin {
+      animation-duration: 1.4s !important;
+      animation-iteration-count: infinite !important;
+    }
+  }
+
   input[type="checkbox"] {
     accent-color: var(--accent);
   }
