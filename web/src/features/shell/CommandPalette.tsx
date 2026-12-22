@@ -1,0 +1,192 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Dialog } from "@/components/ui/Dialog";
+import { Input } from "@/components/ui/Input";
+import { cn } from "@/components/ui/cn";
+import { CommandItem, groupCommands } from "./commandPalette";
+
+export interface CommandPaletteProps {
+  open: boolean;
+  onClose: () => void;
+  items: CommandItem[];
+  placeholder?: string;
+}
+
+/**
+ * Cmd/Ctrl+K palette with fuzzy search, grouped results and full keyboard
+ * navigation. The surrounding Dialog owns focus entry and restoration.
+ */
+export function CommandPalette({
+  open,
+  onClose,
+  items,
+  placeholder = "Search boards, tasks and actions...",
+}: CommandPaletteProps) {
+  const baseId = useId();
+  const listId = `${baseId}-list`;
+  const [query, setQuery] = useState("");
+  const [activeIndex, setActiveIndex] = useState(0);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const groups = useMemo(() => groupCommands(items, query), [items, query]);
+  const visible = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+  const indexById = useMemo(() => new Map(visible.map((item, index) => [item.id, index])), [visible]);
+  const activeItem = visible[activeIndex];
+
+  // Every open starts from a clean query and selection.
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setActiveIndex(0);
+  }, [open]);
+
+  useEffect(() => {
+    setActiveIndex(0);
+  }, [query]);
+
+  useEffect(() => {
+    setActiveIndex((index) => (visible.length === 0 ? 0 : Math.min(index, visible.length - 1)));
+  }, [visible.length]);
+
+  // Keep the keyboard selection inside the scroll viewport.
+  useEffect(() => {
+    if (!open) return;
+    const node = listRef.current?.querySelector<HTMLElement>(`[data-command-index="${activeIndex}"]`);
+    node?.scrollIntoView?.({ block: "nearest" });
+  }, [activeIndex, open]);
+
+  const choose = (item: CommandItem) => {
+    onClose();
+    item.run();
+  };
+
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      setActiveIndex((index) => (visible.length === 0 ? 0 : (index + 1) % visible.length));
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      setActiveIndex((index) => (visible.length === 0 ? 0 : (index - 1 + visible.length) % visible.length));
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      setActiveIndex(0);
+    } else if (event.key === "End") {
+      event.preventDefault();
+      setActiveIndex(Math.max(visible.length - 1, 0));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (activeItem) choose(activeItem);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    }
+  };
+
+  return (
+    <Dialog open={open} onClose={onClose} title="Command palette" widthClassName="max-w-xl">
+      <div className="space-y-3">
+        <Input
+          data-autofocus
+          role="combobox"
+          aria-label="Command search"
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-activedescendant={activeItem ? `${listId}-option-${indexById.get(activeItem.id)}` : undefined}
+          aria-autocomplete="list"
+          placeholder={placeholder}
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+
+        <div
+          ref={listRef}
+          id={listId}
+          role="listbox"
+          aria-label="Commands"
+          className="max-h-[50vh] overflow-y-auto"
+        >
+          {groups.length === 0 ? (
+            <p role="status" className="px-2 py-6 text-center text-xs text-slate-500">
+              No matching commands.
+            </p>
+          ) : (
+            groups.map((group, groupIndex) => (
+              <div
+                key={group.name}
+                role="group"
+                aria-labelledby={`${baseId}-group-${groupIndex}`}
+                className="pb-1"
+              >
+                <p
+                  id={`${baseId}-group-${groupIndex}`}
+                  className="px-2 pb-1 pt-2 font-mono text-[10px] uppercase tracking-label text-slate-500"
+                >
+                  {group.name}
+                </p>
+                {group.items.map((item) => {
+                  const index = indexById.get(item.id) ?? 0;
+                  const selected = index === activeIndex;
+                  return (
+                    <div
+                      key={item.id}
+                      id={`${listId}-option-${index}`}
+                      role="option"
+                      aria-selected={selected}
+                      data-command-index={index}
+                      onMouseMove={() => setActiveIndex(index)}
+                      onClick={() => choose(item)}
+                      className={cn(
+                        "flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-[13px] transition-colors",
+                        selected
+                          ? "bg-indigo-600/20 text-indigo-100"
+                          : "text-slate-300 hover:bg-slate-800/70",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                      {item.hint ? (
+                        <span className="shrink-0 font-mono text-[10px] uppercase tracking-label text-slate-500">
+                          {item.hint}
+                        </span>
+                      ) : null}
+                      {item.shortcut ? (
+                        <kbd className="shrink-0 rounded border border-slate-700 px-1 font-mono text-[10px] text-slate-400">
+                          {item.shortcut}
+                        </kbd>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+
+        <p className="border-t border-slate-800 pt-2 font-mono text-[10px] uppercase tracking-label text-slate-600">
+          ↑↓ navigate · Enter select · Esc close
+        </p>
+      </div>
+    </Dialog>
+  );
+}
+
+/** True for Cmd+K on macOS and Ctrl+K elsewhere. */
+export function isCommandPaletteShortcut(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">,
+): boolean {
+  return (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k";
+}
+
+/** Registers the global Cmd/Ctrl+K listener while `enabled`. */
+export function useCommandPaletteHotkey(onOpen: () => void, enabled = true): void {
+  useEffect(() => {
+    if (!enabled) return;
+    const handle = (event: KeyboardEvent) => {
+      if (!isCommandPaletteShortcut(event)) return;
+      event.preventDefault();
+      onOpen();
+    };
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [enabled, onOpen]);
+}

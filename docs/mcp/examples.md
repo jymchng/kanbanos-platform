@@ -167,6 +167,7 @@ Scout, in its own session, picks the work up via the standard flow
   `POST /mcp`.
 - Successful tool responses show only `structuredContent` here for brevity;
   the server also returns `content:[{type:"text",...}]` with the same JSON.
-- Ids shown are the seeded demo ids (see
-  [docs/development/setup.md](../development/setup.md) for the full seed
+- Ids shown are illustrative examples, not guaranteed to exist in your
+  database: the demo seed no longer creates placeholder cards (see
+  [docs/development/setup.md](../development/setup.md) for the seed
   inventory).
