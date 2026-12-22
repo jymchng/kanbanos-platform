@@ -31,8 +31,9 @@ func (s *Service) Export(ctx context.Context, tenantID, ownerID, boardID string)
 		return nil, err
 	}
 	doc := &dboard.TransferDocument{
-		Format:     dboard.TransferFormat,
-		ExportedAt: clock.Now().UTC(),
+		Format:        dboard.TransferFormat,
+		FormatVersion: dboard.CurrentTransferVersion,
+		ExportedAt:    clock.Now().UTC(),
 		Board: dboard.BoardExport{
 			Key: b.Key, Name: b.Name, Description: b.Description, Icon: b.Icon, Color: b.Color,
 			TypeKey: b.TypeKey, WorkflowKey: b.WorkflowKey, TaskTypes: b.TaskTypes, OwnerNodeID: b.OwnerNodeID,
@@ -81,9 +82,23 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 	default:
 		return nil, apperrors.Validation("conflict must be rename, replace or skip")
 	}
-	if in.Document.Format != dboard.TransferFormat {
-		return nil, apperrors.Validation("unsupported board document format %q (want %q)", in.Document.Format, dboard.TransferFormat)
+	version := dboard.CheckTransferVersion(in.Document)
+	if version.Status == dboard.TransferVersionIncompatible {
+		return nil, apperrors.Validation("%s", strings.Join(version.Warnings, "; "))
 	}
+	if !version.Compatible {
+		if !in.DryRun {
+			// A preview shows the warning; an actual import refuses to guess
+			// at fields a newer format may have added.
+			return nil, apperrors.Validation("%s", strings.Join(version.Warnings, "; "))
+		}
+		return &dboard.TransferResult{
+			DryRun: true, Version: version, Actions: []dboard.TransferAction{},
+		}, nil
+	}
+	// Older documents are upgraded in memory; their content is still
+	// validated below before anything is written.
+	in.Document = dboard.UpgradeTransferDocument(in.Document)
 	exported, err := s.validateBoardExport(ctx, tenantID, in.Document.Board)
 	if err != nil {
 		return nil, err
@@ -102,7 +117,7 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		}
 	}
 
-	result := &dboard.TransferResult{DryRun: in.DryRun, Actions: []dboard.TransferAction{}}
+	result := &dboard.TransferResult{DryRun: in.DryRun, Version: version, Actions: []dboard.TransferAction{}}
 	boardAction := dboard.TransferAction{
 		Item: dboard.TransferItemBoard, Name: exported.Key, Target: exported.Key, Action: dboard.TransferActionCreate,
 	}

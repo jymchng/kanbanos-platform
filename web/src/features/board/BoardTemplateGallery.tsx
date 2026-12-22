@@ -393,6 +393,28 @@ export function BoardTemplateGallery({
                       ) : null}
                     </div>
 
+                    {preview.data?.version ? (
+                      <div className="mb-1 flex flex-wrap items-center gap-1.5">
+                        <Badge
+                          variant={preview.data.version.compatible ? (preview.data.version.upgraded ? "amber" : "slate") : "red"}
+                        >
+                          format v{preview.data.version.version} · {preview.data.version.status}
+                        </Badge>
+                        {preview.data.version.upgraded ? (
+                          <span className="text-[11px] text-slate-500">
+                            will upgrade to v{preview.data.version.current_version}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {preview.data?.version?.warnings?.length ? (
+                      <ul role="status" className="mb-1 space-y-0.5 text-[11px] text-amber-300">
+                        {preview.data.version.warnings.map((warning) => (
+                          <li key={warning}>{warning}</li>
+                        ))}
+                      </ul>
+                    ) : null}
+
                     {!workspaceId ? (
                       <p className="text-xs text-amber-300">Choose a workspace before importing a template.</p>
                     ) : preview.isLoading ? (
@@ -458,7 +480,13 @@ export function BoardTemplateGallery({
                     </label>
                     <Button
                       variant="primary"
-                      disabled={!workspaceId || preview.isLoading || preview.isError || apply.isPending}
+                      disabled={
+                        !workspaceId ||
+                        preview.isLoading ||
+                        preview.isError ||
+                        preview.data?.version?.compatible === false ||
+                        apply.isPending
+                      }
                       onClick={() => selected && apply.mutate(selected)}
                     >
                       {apply.isPending ? "Importing…" : "Use template"}

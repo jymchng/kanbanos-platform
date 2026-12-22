@@ -35,7 +35,8 @@ export const BUILT_IN_BOARD_TEMPLATES: BoardTemplate[] = [
     category: "Engineering",
     description: "A full delivery flow from backlog to done, with review and testing columns.",
     document: {
-      format: "kanbanos.board/v1",
+      format: "kanbanos.board",
+      format_version: 2,
       board: {
         key: "software_delivery",
         name: "Software delivery",
@@ -68,7 +69,8 @@ export const BUILT_IN_BOARD_TEMPLATES: BoardTemplate[] = [
     category: "Quality",
     description: "An intake board for defects: triage, investigate, fix, verify.",
     document: {
-      format: "kanbanos.board/v1",
+      format: "kanbanos.board",
+      format_version: 2,
       board: {
         key: "bug_triage",
         name: "Bug triage",
@@ -100,7 +102,8 @@ export const BUILT_IN_BOARD_TEMPLATES: BoardTemplate[] = [
     category: "Support",
     description: "A lightweight queue for incoming requests, with an unassigned preset.",
     document: {
-      format: "kanbanos.board/v1",
+      format: "kanbanos.board",
+      format_version: 2,
       board: {
         key: "support_queue",
         name: "Support queue",
