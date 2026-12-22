@@ -74,7 +74,7 @@ func (r *inboxRepo) CountInbox(_ context.Context, tenantID, recipientID string) 
 
 func TestInboxCountsUsesTheAuthenticatedIdentity(t *testing.T) {
 	repo := &inboxRepo{}
-	srv := NewServer(Deps{Tools: BuildTools(ToolDeps{Notifications: appnotification.NewService(repo)})})
+	srv := NewServer(Deps{Tools: BuildTools(ToolDeps{Notifications: appnotification.NewService(repo, nil)})})
 	callerID, tenantID := id.NewID(), id.NewID()
 	ctx := appctx.WithIdentity(context.Background(), appctx.IdentityContext{ID: callerID, TenantID: tenantID})
 
