@@ -262,7 +262,7 @@ export default function HierarchyDesignerPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(260px,1fr)_3fr]">
         {/* config list */}
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Schemas ({configs.length})
           </h2>
@@ -303,7 +303,7 @@ export default function HierarchyDesignerPage() {
         </Card>
 
         {/* editor */}
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           {!selected ? (
             <EmptyState title="Select a schema" description="Pick a schema on the left, or create a new one." />
           ) : busy && !doc ? (
@@ -486,6 +486,7 @@ function EditorTab(props: { doc: SchemaDocument; onChange: (d: SchemaDocument) =
         {doc.relationships.length === 0 ? (
           <p className="mb-2 text-sm text-slate-500">No parent-child rules defined.</p>
         ) : (
+          <div className="overflow-x-auto">
           <table className="mb-3 w-full text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -545,8 +546,9 @@ function EditorTab(props: { doc: SchemaDocument; onChange: (d: SchemaDocument) =
               ))}
             </tbody>
           </table>
+          </div>
         )}
-        <div className="flex items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-2">
+        <div className="flex flex-wrap items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-2">
           <Field label="Parent type">
             <Select className="w-44" value={relParent} onChange={(e) => setRelParent(e.target.value)}>
               <option value="">select...</option>

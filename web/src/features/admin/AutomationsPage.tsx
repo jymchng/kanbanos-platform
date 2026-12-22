@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
@@ -24,6 +25,7 @@ import {
   getAutomationAlertState,
   getSessionIdentity,
   getAutomationRun,
+  getRoutingRuleSchema,
   listAutomationAlerts,
   listAutomationRuns,
   listAutomations,
@@ -60,6 +62,7 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
 import {
@@ -432,7 +435,7 @@ export default function AutomationsPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(280px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Rules ({automations.length})
           </h2>
@@ -476,7 +479,7 @@ export default function AutomationsPage() {
           )}
         </Card>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {selected ? (
             <Card className="p-4">
               <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -1577,6 +1580,7 @@ function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [routingSchema, setRoutingSchema] = useState<Record<string, unknown> | null>(null);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState<ImportMode>("merge");
   const [importPreview, setImportPreview] = useState<ApplyResult | null>(null);
@@ -1669,6 +1673,14 @@ function CreateAutomationDialog(props: {
       setImportNotice("Clipboard unavailable; use the JSON field directly.");
     }
   };
+
+  useEffect(() => {
+    let active = true;
+    getRoutingRuleSchema()
+      .then((schema) => { if (active) setRoutingSchema(schema); })
+      .catch(() => { if (active) setRoutingSchema(null); });
+    return () => { active = false; };
+  }, []);
 
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
@@ -1843,18 +1855,20 @@ function CreateAutomationDialog(props: {
           <Field label="Fallback recipients (comma-separated ids, optional)">
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
-          <Field label="Alert routing rules (JSON array, ordered, optional)">
-            <Textarea
-              rows={4}
-              className="font-mono"
-              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
+          <Field label="Alert routing rules (ordered, optional)">
+            <RoutingRuleEditor
               value={alertRouting}
-              onChange={(e) => {
-                changeRouting(e.target.value);
+              onChange={(value) => {
+                changeRouting(value);
                 setImportPreview(null);
               }}
+              schema={routingSchema}
             />
             <div className="mt-2">
+              <RoutingTransferPanel
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
               <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
               <RoutingVersionsPanel
                 value={alertRouting}

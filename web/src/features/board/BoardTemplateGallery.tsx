@@ -36,7 +36,7 @@ import {
   type TemplatePreferenceStorage,
 } from "./templatePreferences";
 import { diffTemplateDocument } from "./templateUpgrade";
-import { TemplateDiffViewer } from "./TemplateDiffViewer";
+import { parseDiffFragment, TemplateDiffViewer } from "./TemplateDiffViewer";
 import {
   clearTemplateDiffHistory,
   readTemplateDiffHistory,
@@ -116,14 +116,33 @@ export function BoardTemplateGallery({
   const [category, setCategory] = useState("all");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [conflict, setConflict] = useState<BoardImportConflict>("rename");
-  const [diffOpen, setDiffOpen] = useState(false);
+  // A deep link must mount the viewer, otherwise its row cannot be focused.
+  const [diffOpen, setDiffOpen] = useState(() => parseDiffFragment(window.location.hash) !== null);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const lastSelected = useRef(selectedId);
 
   useEffect(() => {
     if (!open) return;
     setPreferences(readTemplatePreferences(storage, userId));
     setDiffHistory(readTemplateDiffHistory(historyStorage, userId).entries);
   }, [open, storage, historyStorage, userId]);
+
+  useEffect(() => {
+    const sync = () => setDiffOpen(parseDiffFragment(window.location.hash) !== null);
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  // A fragment belongs to the template it was opened on; changing templates
+  // closes the panel and drops the stale fragment instead of focusing nothing.
+  useEffect(() => {
+    if (lastSelected.current === selectedId) return;
+    lastSelected.current = selectedId;
+    setDiffOpen(false);
+    if (parseDiffFragment(window.location.hash)) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }, [selectedId]);
 
   const categories = useMemo(() => templateCategories(templates), [templates]);
   const query: TemplateQuery = {

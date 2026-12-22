@@ -220,7 +220,7 @@ export default function EntityDesignerPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Types ({types.length})
           </h2>
@@ -257,7 +257,7 @@ export default function EntityDesignerPage() {
           )}
         </Card>
 
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           {!selected ? (
             <EmptyState title="Select an entity type" description="Pick a type on the left to edit its attributes." />
           ) : (
