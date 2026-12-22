@@ -1,6 +1,7 @@
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
-import type { QuickEditUndo, QuickEditUndoOutcome } from "./useQuickEditCard";
+import type { QuickEditRedoOutcome, QuickEditUndo, QuickEditUndoOutcome } from "./useQuickEditCard";
+import type { RedoOffer } from "./useRedoWindow";
 
 export interface InlineUndoToastProps {
   offer: QuickEditUndo | null;
@@ -8,11 +9,25 @@ export interface InlineUndoToastProps {
   outcome: QuickEditUndoOutcome | null;
   onUndo: () => void;
   onDismiss: () => void;
+  redoOffer?: RedoOffer<QuickEditUndo> | null;
+  redoPending?: boolean;
+  redoOutcome?: QuickEditRedoOutcome | null;
+  onRedo?: () => void;
 }
 
 /** Bottom-right undo window for inline title/priority/due-date edits. */
-export function InlineUndoToast({ offer, pending, outcome, onUndo, onDismiss }: InlineUndoToastProps) {
-  if (!offer && !outcome) return null;
+export function InlineUndoToast({
+  offer,
+  pending,
+  outcome,
+  onUndo,
+  onDismiss,
+  redoOffer = null,
+  redoPending = false,
+  redoOutcome = null,
+  onRedo,
+}: InlineUndoToastProps) {
+  if (!offer && !outcome && !redoOffer && !redoOutcome) return null;
   return (
     <div
       role="status"
@@ -60,9 +75,35 @@ export function InlineUndoToast({ offer, pending, outcome, onUndo, onDismiss }: 
               </li>
             ))}
           </ul>
-          <Button size="sm" variant="ghost" className="mt-1" onClick={onDismiss}>
-            Close
-          </Button>
+          {redoOffer ? (
+            <div className="mt-2 flex items-center gap-2">
+              <Button size="sm" variant="primary" onClick={onRedo} disabled={redoPending}>
+                {redoPending ? "Redoing…" : "Redo"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={onDismiss} disabled={redoPending}>
+                Dismiss
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="ghost" className="mt-1" onClick={onDismiss}>
+              Close
+            </Button>
+          )}
+          {redoOutcome ? (
+            <ul aria-label="Redo results" className="mt-1 max-h-24 overflow-y-auto">
+              {redoOutcome.reversed.map((field) => (
+                <li key={field} className="py-0.5 text-[11px] text-slate-400">
+                  <span aria-hidden="true">✓</span> <span className="font-mono">{field}</span> reapplied
+                </li>
+              ))}
+              {redoOutcome.conflicts.map((conflict) => (
+                <li key={conflict.field} className="py-0.5 text-[11px] text-red-300">
+                  <span aria-hidden="true">✗</span> <span className="font-mono">{conflict.field}</span>{" "}
+                  {conflict.reason}
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </>
       ) : null}
     </div>
