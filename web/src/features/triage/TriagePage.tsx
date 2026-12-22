@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  getTask,
   listTriage,
   triageTasks,
   type Task,
@@ -10,6 +11,8 @@ import {
 } from "@/lib/api";
 import { AssigneePicker } from "@/features/board/AssigneePicker";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
+import { getPrefetchBudget } from "@/lib/prefetchBudget";
+import { useListPrefetch } from "@/lib/useListPrefetch";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -42,6 +45,12 @@ export default function TriagePage() {
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
   const queryClient = useQueryClient();
+  const listIntent = useListPrefetch((taskId) => {
+    void getPrefetchBudget(queryClient).prefetch({
+      queryKey: ["task", taskId],
+      queryFn: ({ signal }) => getTask(taskId, signal),
+    });
+  });
   const [selected, setSelected] = useState<string[]>([]);
   const [decision, setDecision] = useState<Decision | null>(null);
   const [draft, setDraft] = useState<TriageDraft>(emptyTriageDraft);
@@ -144,9 +153,9 @@ export default function TriagePage() {
           description="Every incoming card has been triaged. New unassigned cards will appear here."
         />
       ) : (
-        <ul className="divide-y divide-slate-800 rounded border border-slate-800">
+        <ul {...listIntent} className="divide-y divide-slate-800 rounded border border-slate-800">
           {cards.map((card: Task) => (
-            <li key={card.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+            <li key={card.id} data-prefetch-id={card.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
               <input
                 type="checkbox"
                 aria-label={`Select ${card.title}`}
