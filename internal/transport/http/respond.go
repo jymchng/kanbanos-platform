@@ -56,6 +56,36 @@ func writeCursorPage[T any](w http.ResponseWriter, page pagination.CursorPage[T]
 	_ = enc.Encode(envelope{Data: page.Items, Meta: meta})
 }
 
+// writeTaskPage keeps the offset task list envelope and adds an opaque
+// next_cursor for the last row, so clients can continue with keyset paging.
+func writeTaskPage[T any](w http.ResponseWriter, page pagination.Page[T], next string) {
+	meta := map[string]any{"total": page.Total, "limit": page.Limit, "offset": page.Offset, "next_cursor": nil}
+	if next != "" {
+		meta["next_cursor"] = next
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(envelope{Data: page.Items, Meta: meta})
+}
+
+// writeTaskCursorPage writes a keyset task page. total and limit stay in meta
+// for compatibility with the offset shape; offset is replaced by has_more and
+// next_cursor.
+func writeTaskCursorPage[T any](w http.ResponseWriter, page pagination.CursorPage[T], total int64) {
+	meta := map[string]any{
+		"total":       total,
+		"limit":       page.Limit,
+		"has_more":    page.HasMore,
+		"next_cursor": nil,
+	}
+	if page.NextCursor != "" {
+		meta["next_cursor"] = page.NextCursor
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(envelope{Data: page.Items, Meta: meta})
+}
+
 func writeCreated(w http.ResponseWriter, v any) {
 	writeJSON(w, http.StatusCreated, v)
 }

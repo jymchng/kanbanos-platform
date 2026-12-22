@@ -32,6 +32,10 @@ type Repository interface {
 	Archive(ctx context.Context, tenantID, taskID string, at time.Time) error
 	Restore(ctx context.Context, tenantID, taskID string) error
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error)
+	// ListCursor returns a keyset page ordered by number DESC, id DESC. The
+	// cursor is opaque and optional (nil starts at the newest task); the
+	// total is still returned so the HTTP envelope keeps its shape.
+	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
 	SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error)
 
@@ -372,6 +376,13 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 		return pagination.Page[dtask.Task]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
+}
+
+// ListCursor returns one keyset page of tasks, newest number first. Omitting
+// the cursor starts at the newest task; limiting the scan to a page keeps deep
+// pages as cheap as the first one.
+func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
 }
 
 // Update applies an optimistic-concurrency update (PRD 20.4). The write and

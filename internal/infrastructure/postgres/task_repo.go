@@ -224,7 +224,7 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	}
 	args = append(args, page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
-		` ORDER BY number DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list tasks")
 	}
@@ -238,6 +238,61 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 		out = append(out, *t)
 	}
 	return out, total, rows.Err()
+}
+
+// appendTaskCursor adds the keyset predicate for the (number DESC, id DESC)
+// order. The row comparison matches the multicolumn index, so it narrows the
+// index range instead of filtering rows the scan already read.
+func appendTaskCursor(where string, args []any, c *pagination.NumberCursor) (string, []any) {
+	if c == nil {
+		return where, args
+	}
+	args = append(args, c.Number, c.ID)
+	return where + ` AND (number, id) < ($` + itoaArg(len(args)-1) + `, $` + itoaArg(len(args)) + `::uuid)`, args
+}
+
+// ListCursor returns one keyset page of tasks ordered by number DESC, id DESC.
+// The cursor is optional (nil starts at the newest task), and the total is
+// still counted so the HTTP envelope keeps its existing shape. Pages are
+// stable under concurrent inserts: a new task has a higher number than the
+// cursor and never shifts rows into or out of a later page.
+func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+	req = req.Normalize()
+	db := r.store.db(ctx)
+	where, args := buildTaskWhere(tenantID, f)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "count tasks")
+	}
+	where, args = appendTaskCursor(where, args, req.Cursor)
+	args = append(args, req.Limit+1)
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
+		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
+	}
+	defer rows.Close()
+	out := []dtask.Task{}
+	for rows.Next() {
+		t, err := scanTask(rows)
+		if err != nil {
+			return pagination.CursorPage[dtask.Task]{}, 0, err
+		}
+		out = append(out, *t)
+	}
+	if err := rows.Err(); err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
+	}
+	hasMore := len(out) > req.Limit
+	if hasMore {
+		out = out[:req.Limit]
+	}
+	var next *pagination.NumberCursor
+	if hasMore {
+		last := out[len(out)-1]
+		next = &pagination.NumberCursor{Number: last.Number, ID: last.ID}
+	}
+	return pagination.NewNumberCursorPage(out, hasMore, next, req.Limit), total, nil
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {

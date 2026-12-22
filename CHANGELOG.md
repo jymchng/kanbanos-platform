@@ -238,6 +238,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   memoized cards, a toast queue and a Vitest suite for board rendering,
   drag-and-drop and render performance (not yet run by CI).
 - MCP `resolve_task_comment` tool (the catalogue is now 35 tools).
+- Keyset pagination for the task list: `GET /tasks` accepts an opaque `cursor`
+  (taken from any page's `meta.next_cursor`) and then pages by
+  `(number DESC, id)` instead of `LIMIT/OFFSET`, so a deep page costs the same
+  as the first and concurrent inserts cannot shift rows between pages. The
+  `limit`/`offset` parameters and the `total`/`limit` envelope are unchanged;
+  migration `000019_task_list_keyset_idx` backs the ordered scan.
 
 ### Removed
 
