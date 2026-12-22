@@ -33,6 +33,10 @@ func (s *snapshotTasks) List(context.Context, string, dtask.Filter, pagination.P
 	return pagination.Page[dtask.Task]{Items: s.tasks, Total: int64(len(s.tasks))}, nil
 }
 
+func (s *snapshotTasks) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
+	return []dtask.TaskRelationship{}, nil
+}
+
 func (s *snapshotTasks) StateEnteredAt(_ context.Context, _ string, taskIDs []string) (map[string]time.Time, error) {
 	out := make(map[string]time.Time, len(taskIDs))
 	for _, taskID := range taskIDs {

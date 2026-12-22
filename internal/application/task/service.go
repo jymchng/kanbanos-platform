@@ -46,6 +46,7 @@ type Repository interface {
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
 	GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error)
 	DeleteRelationship(ctx context.Context, tenantID, relID string) error
+	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
 	// LockTaskTree serializes parent changes within a tenant until the
 	// ambient transaction ends.
 	LockTaskTree(ctx context.Context, tenantID string) error
@@ -1742,6 +1743,12 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 
 func (s *Service) ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error) {
 	return s.repo.ListRelationships(ctx, tenantID, taskID)
+}
+
+// ListBoardDependencies returns the blocks/depends_on edges with both ends on
+// one board, for the read-only dependency graph.
+func (s *Service) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
+	return s.repo.ListBoardDependencies(ctx, tenantID, boardID)
 }
 
 // LinkAsOrigin records a typed relationship from a newly filed card to the
