@@ -13,8 +13,16 @@ import { getMe, listRoles } from "@/lib/api";
  * matching workspace, or hierarchy node scope).
  */
 export function useCanCreateBoard(workspaceId: string | null): { canCreate: boolean; loading: boolean } {
-  const meQuery = useQuery({ queryKey: ["me"], queryFn: getMe, staleTime: 60_000 });
-  const rolesQuery = useQuery({ queryKey: ["roles"], queryFn: listRoles, staleTime: 60_000 });
+  const meQuery = useQuery({
+    queryKey: ["me"],
+    queryFn: ({ signal }) => getMe(signal),
+    staleTime: 60_000,
+  });
+  const rolesQuery = useQuery({
+    queryKey: ["roles"],
+    queryFn: ({ signal }) => listRoles(signal),
+    staleTime: 60_000,
+  });
 
   const canCreate = useMemo(() => {
     const memberships = meQuery.data?.memberships ?? [];

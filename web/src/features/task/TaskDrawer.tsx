@@ -68,7 +68,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
   const taskQuery = useQuery({
     queryKey: ["task", taskId],
-    queryFn: () => getTask(taskId as string),
+    queryFn: ({ signal }) => getTask(taskId as string, signal),
     enabled: !!taskId,
   });
   // Opening a task is what feeds the command palette's recent list.
@@ -84,35 +84,38 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   }, [openedTask]);
   const transitionsQuery = useQuery({
     queryKey: ["task-transitions", taskId],
-    queryFn: () => getTaskTransitions(taskId as string),
+    queryFn: ({ signal }) => getTaskTransitions(taskId as string, signal),
     enabled: !!taskId,
   });
   // The thread and timeline are lazy and cursor-paginated: opening the drawer
   // never downloads the full discussion or history.
   const commentsQuery = useInfiniteQuery({
     queryKey: ["task-comments", taskId],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       listTaskComments(taskId as string, {
         limit: THREAD_PAGE_SIZE,
         cursor: pageParam as string | null,
-      }),
+      }, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor : undefined),
     enabled: !!taskId && (tab === "thread" || tab === "activity"),
   });
   const historyQuery = useInfiniteQuery({
     queryKey: ["task-history", taskId],
-    queryFn: ({ pageParam }) =>
+    queryFn: ({ pageParam, signal }) =>
       listTaskHistory(taskId as string, {
         limit: TIMELINE_PAGE_SIZE,
         cursor: pageParam as string | null,
-      }),
+      }, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor : undefined),
     // The timeline is lazy-mounted on its tab; do not fetch history until then.
     enabled: !!taskId && tab === "activity",
   });
-  const identitiesQuery = useQuery({ queryKey: ["identities"], queryFn: () => listIdentities({ limit: 500 }) });
+  const identitiesQuery = useQuery({
+    queryKey: ["identities"],
+    queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
+  });
 
   // Review and handoff data are lazy: reviews load with the Details tab, the
   // handoff timeline only when its own tab opens.
