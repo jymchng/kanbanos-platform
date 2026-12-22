@@ -55,7 +55,14 @@ Liveness probe.
 ```
 GET|POST /tenants            GET|PUT /tenants/{id}
 GET|POST /workspaces         GET /workspaces/{id}
+GET      /feature-flags      GET|PUT|DELETE /feature-flags/{key}
 ```
+
+Tenant feature flags have `mode` `default|off|on|rollout` and a rollout
+`percentage`. Rollout uses a deterministic FNV bucket of tenant + flag, so the
+same tenant always gets the same decision and N% enables exactly buckets
+0..N-1. `default` inherits the platform catalogue default; a missing override
+is `default`. Resolution is cached per process and invalidated on every write.
 
 Callers only see their own tenant (any other id is `404`), and `POST /tenants`
 is reserved for the platform operator. Required permissions for this section

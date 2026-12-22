@@ -9,6 +9,7 @@ import EntityDesignerPage from "@/features/admin/EntityDesignerPage";
 import BoardDesignerPage from "@/features/admin/BoardDesignerPage";
 import AgentsAdminPage from "@/features/admin/AgentsAdminPage";
 import AutomationsPage from "@/features/admin/AutomationsPage";
+import FeatureFlagsPage from "@/features/admin/FeatureFlagsPage";
 import SettingsPage from "@/features/admin/SettingsPage";
 import AgentConsolePage from "@/features/agent/AgentConsolePage";
 import AgentEventsPage from "@/features/agent/AgentEventsPage";
@@ -67,6 +68,7 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/agent-dashboard" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/review-queue" element={<AgentDashboardPage />} />
         <Route path="/workspaces/:workspaceId/automations" element={<AutomationsPage />} />
+        <Route path="/workspaces/:workspaceId/feature-flags" element={<FeatureFlagsPage />} />
         <Route path="/workspaces/:workspaceId/settings" element={<SettingsPage />} />
         <Route path="/agents" element={<AgentConsolePage />} />
         <Route path="/agents/messages" element={<MessagingPage />} />

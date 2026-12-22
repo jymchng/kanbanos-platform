@@ -244,7 +244,10 @@ export default function AppShell() {
       ]
     : [];
   const automationEntries: NavEntry[] = workspaceId
-    ? [{ to: `/workspaces/${workspaceId}/automations`, label: "Automations" }]
+    ? [
+        { to: `/workspaces/${workspaceId}/automations`, label: "Automations" },
+        { to: `/workspaces/${workspaceId}/feature-flags`, label: "Feature Flags" },
+      ]
     : [];
   const agentEntries: NavEntry[] = [
     ...(workspaceId

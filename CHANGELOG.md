@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
+  with deterministic tenant bucketing, a process cache invalidated on every
+  admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
+  hook that hides disabled features cleanly. Board swimlanes respect the
+  `board_swimlanes` flag.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
