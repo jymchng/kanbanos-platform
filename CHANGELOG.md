@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Jira-style swimlanes on the board: group cards by assignee, priority or
+  task type, collapse each lane, and keep the workflow columns and drop
+  targets inside every lane. The grouping is remembered per board and saved
+  view, filters apply inside lanes, and card lists stay virtualized.
 - The web shell shows an offline banner, and non-idempotent mutations pause
   while offline and resume on reconnect. Repeated actions while offline queue
   at most once per mutation hook, so a reconnect cannot replay duplicates.
