@@ -23,6 +23,7 @@ import (
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
@@ -90,12 +91,16 @@ func main() {
 	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(postgres.NewBoardRepo(store), taskSvc, workflowSvc, policySvc)
 	agentSvc := appagent.NewService(postgres.NewAgentRepo(store), taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
+	// No notification listener here: a waiting receive polls instead, which
+	// saves a database connection per agent.
+	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, *secret,
+		appagentmsg.Options{Limits: appagentmsg.LimitsFromEnv()})
 	searchSvc := appsearch.NewService(stdioSearch{taskSvc, hierarchySvc, boardSvc})
 
 	toolsDeps := mcpserver.ToolDeps{
 		Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 		Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
-		TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+		TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
 	}
 	// In-process counters for the rate limiter; stdio has no scrape endpoint.
 	metrics := observability.NewMetrics()

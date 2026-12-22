@@ -488,7 +488,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 		decision := s.deps.RateLimiter.Allow(identityID, sessionID, tool.Name)
 		if !decision.Allowed {
 			if s.deps.Recorder != nil {
-				_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, params.Arguments, "rate_limited", "rate limit exceeded", 0)
+				_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, tool.auditInput(params.Arguments), "rate_limited", "rate limit exceeded", 0)
 			}
 			return rateLimitResponse(req.ID, tool.Name, decision)
 		}
@@ -523,7 +523,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	span.End()
 	s.deps.Metrics.ObserveMCPTool(tool.Name, status, duration)
 	if s.deps.Recorder != nil {
-		_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, params.Arguments, status, errMsg, int(duration.Milliseconds()))
+		_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, tool.auditInput(params.Arguments), status, errMsg, int(duration.Milliseconds()))
 	}
 	if err != nil {
 		return errorResponse(req.ID, codeInternalError, err.Error(), map[string]any{"tool": tool.Name})

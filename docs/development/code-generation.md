@@ -56,7 +56,7 @@ Recommended order if adopted: hierarchy repo (most SQL surface), task repo
 Tool input schemas are constructed with small helpers (`strProp`,
 `numProp`, `strSliceProp`, `schema`) in `internal/transport/mcp/tools.go`.
 If the catalogue grows, a generation step could derive `tools/list` JSON
-Schemas from Go structs; today the helpers keep the 35 tools readable in one
+Schemas from Go structs; today the helpers keep the 41 tools readable in one
 file.
 
 ## Reproducibility notes

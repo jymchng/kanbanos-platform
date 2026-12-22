@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
   <a href="go.mod"><img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&amp;logoColor=white"></a>
   <a href="docker-compose.yml"><img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&amp;logoColor=white"></a>
-  <a href="docs/mcp/overview.md"><img alt="MCP: 35 tools" src="https://img.shields.io/badge/MCP-35%20tools-6E56CF"></a>
+  <a href="docs/mcp/overview.md"><img alt="MCP: 41 tools" src="https://img.shields.io/badge/MCP-41%20tools-6E56CF"></a>
   <a href="api/openapi/openapi.yaml"><img alt="OpenAPI 3" src="https://img.shields.io/badge/OpenAPI-3.0-85EA2D?logo=openapiinitiative&amp;logoColor=black"></a>
   <a href="docs/api/rest-api.md"><img alt="REST + WebSocket" src="https://img.shields.io/badge/API-REST%20%2B%20WebSocket-0EA5E9"></a>
   <a href="docs/architecture/domain-model.md"><img alt="Multi-tenant" src="https://img.shields.io/badge/tenancy-multi--tenant-7C3AED"></a>
@@ -81,7 +81,7 @@ Laboratory > Experiment > Dataset > Analysis > Workboard) on the same binaries.
                 +---------------------+              |
                 | MCP (stdio binary + |              |
                 | Streamable HTTP)    |              |
-                | 35 tools, resources,|              |
+                | 41 tools, resources,|              |
                 | prompts             |              |
                 +---------+-----------+              |
                           |                          |
@@ -285,7 +285,7 @@ PRD acceptance scenarios A-H remain manual. Strategy and planned scenarios:
   entities, tags, agent orchestration (claim/complete/delegate/executions,
   presence heartbeats), `@username` mentions + agent inbox, policy engine,
   automations + notifications + audit, outbox + WebSocket hub with replay,
-  webhook delivery (signed, retried, dead-lettered), MCP (37 tools, resources,
+  webhook delivery (signed, retried, dead-lettered), MCP (41 tools, resources,
   prompts, server-initiated notifications, plus an explicit per-identity
   token-bucket rate limiter) over stdio and Streamable HTTP, formula attribute
   evaluation, Prometheus metrics and OTLP tracing.
@@ -320,7 +320,8 @@ The complete index is [docs/index.md](docs/index.md). Highlights:
   [attachments](docs/api/attachments.md),
   [cancellation](docs/api/cancellation.md),
   [agent mentions and inbox](docs/api/agent-inbox.md),
-  [agent events](docs/api/agent-events.md)
+  [agent events](docs/api/agent-events.md),
+  [agent messaging](docs/api/agent-messaging.md)
 - MCP: [overview](docs/mcp/overview.md), [setup](docs/mcp/setup.md),
   [authentication](docs/mcp/authentication.md), [tools](docs/mcp/tools.md),
   [resources](docs/mcp/resources.md), [prompts](docs/mcp/prompts.md),

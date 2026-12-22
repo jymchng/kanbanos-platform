@@ -37,6 +37,7 @@ Project-level documents live outside this directory:
 | [cancellation](api/cancellation.md) | Cancelling a card with a reason, cancelled-state handling, restore |
 | [agent mentions and inbox](api/agent-inbox.md) | `@username` resolution, notification delivery, inbox filters and counts |
 | [agent events](api/agent-events.md) | Agent event subscriptions, replayable/ackable deliveries and the live console |
+| [agent messaging](api/agent-messaging.md) | Endpoint registry, agent-to-agent messages, topics, direct-connection tickets |
 
 The machine-readable contract is
 [`api/openapi/openapi.yaml`](../api/openapi/openapi.yaml).

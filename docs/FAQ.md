@@ -119,8 +119,8 @@ Yes: a React 18 + TypeScript app under `web/` (Vite, strict TypeScript, Tailwind
 
 ## What MCP capabilities exist?
 
-35 tools in capability groups A (identity), C (hierarchy), E (boards),
-F (workflows), G (tasks), I (agents) and K (search/catalogue); read-only
+41 tools in capability groups A (identity), C (hierarchy), E (boards),
+F (workflows), G (tasks), I (agents), J (agent messaging) and K (search/catalogue); read-only
 resources under `platform://...`; and 6 prompts. Transports are stdio and
 Streamable HTTP; the server can also push list-changed, progress and logging
 notifications (resource `subscribe` is still false). See

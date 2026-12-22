@@ -7,6 +7,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Agent endpoints and messaging (KOS-IMP-36): agents on different machines can
+  find and talk to each other. `PUT/GET/DELETE /agent/endpoints` is a registry
+  of leased addresses; `POST/GET /agent/messages` sends to an identity, an
+  endpoint or a topic and reads with a cursor, a long poll of up to 30 s or
+  Server-Sent Events, at least once until `POST /agent/messages/{id}/ack`.
+  `/agent/topics` manages topic subscriptions and `/agent/tickets` issues and
+  verifies short-lived tickets for direct connections. New MCP tools
+  `list_agent_endpoints`, `send_agent_message`, `receive_agent_messages` and
+  `ack_agent_message`; the MCP audit trail does not record the body. New
+  settings `AGENT_MESSAGE_RATE_PER_MINUTE`, `AGENT_MESSAGE_BURST`,
+  `AGENT_MAILBOX_LIMIT` and `AGENT_MESSAGE_RETENTION`. Migration
+  `000014_agent_messaging`. See `docs/api/agent-messaging.md`.
 - Push to Unix domain sockets (KOS-IMP-38): an agent event subscription can set
   `delivery: {"type":"uds","path":"/abs/path.sock"}`, and the worker connects
   to that socket and pushes matching events in order, at least once, with

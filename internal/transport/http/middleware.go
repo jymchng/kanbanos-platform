@@ -2,6 +2,7 @@ package http
 
 import (
 	"bufio"
+	"context"
 	"log/slog"
 	"net"
 	"net/http"
@@ -110,41 +111,10 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		token, err := authx.BearerToken(header)
+		idn, err := s.authenticate(r.Context(), header)
 		if err != nil {
 			writeError(w, err)
 			return
-		}
-		claims, err := authx.ParseToken([]byte(s.config.AuthSecret), token)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		sub, err := authx.StringClaim(claims, authx.ClaimSub)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		tenantID, err := authx.StringClaim(claims, authx.ClaimTenant)
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		typ, _ := claims[authx.ClaimType].(string)
-		credID, _ := claims[authx.ClaimCred].(string)
-		if credID != "" {
-			if err := s.identities.CheckCredentialActive(r.Context(), credID); err != nil {
-				writeError(w, err)
-				return
-			}
-		}
-		idn := appctx.IdentityContext{
-			ID:       sub,
-			TenantID: tenantID,
-			Type:     appctx.ActorType(typ),
-		}
-		if idn.Type == "" {
-			idn.Type = appctx.ActorHuman
 		}
 		ctx := apppolicy.WithRequestMemo(appctx.WithIdentity(r.Context(), idn))
 		if wsID := r.Header.Get("X-Workspace-ID"); wsID != "" {
@@ -152,6 +122,44 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})
+}
+
+// authenticate checks an Authorization header: signature, expiry and, for
+// tokens bound to a credential, that it has not been revoked.
+func (s *Server) authenticate(ctx context.Context, header string) (appctx.IdentityContext, error) {
+	none := appctx.IdentityContext{}
+	token, err := authx.BearerToken(header)
+	if err != nil {
+		return none, err
+	}
+	claims, err := authx.ParseToken([]byte(s.config.AuthSecret), token)
+	if err != nil {
+		return none, err
+	}
+	sub, err := authx.StringClaim(claims, authx.ClaimSub)
+	if err != nil {
+		return none, err
+	}
+	tenantID, err := authx.StringClaim(claims, authx.ClaimTenant)
+	if err != nil {
+		return none, err
+	}
+	typ, _ := claims[authx.ClaimType].(string)
+	credID, _ := claims[authx.ClaimCred].(string)
+	if credID != "" {
+		if err := s.identities.CheckCredentialActive(ctx, credID); err != nil {
+			return none, err
+		}
+	}
+	idn := appctx.IdentityContext{
+		ID:       sub,
+		TenantID: tenantID,
+		Type:     appctx.ActorType(typ),
+	}
+	if idn.Type == "" {
+		idn.Type = appctx.ActorHuman
+	}
+	return idn, nil
 }
 
 // requireAuth rejects unauthenticated requests (protected route helper).

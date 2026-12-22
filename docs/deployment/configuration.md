@@ -16,6 +16,9 @@ Complete environment variable reference. Sources of truth:
 | `MCP_RATE_LIMIT_ENABLED` | `true` | server, mcp-stdio | Token-bucket limiter around MCP `tools/call`, keyed per identity/session. Set `false` to disable. |
 | `MCP_RATE_LIMIT_RPS` | `50` | server, mcp-stdio | Tokens refilled per second per identity/session. |
 | `MCP_RATE_LIMIT_BURST` | `100` | server, mcp-stdio | Maximum burst size of the bucket. |
+| `AGENT_MESSAGE_RATE_PER_MINUTE` | `120` | server, mcp-stdio | Agent messages one identity can send per minute, sustained. Shared by all processes through the database. |
+| `AGENT_MESSAGE_BURST` | `60` | server, mcp-stdio | Agent messages one identity can send at once. |
+| `AGENT_MAILBOX_LIMIT` | `1000` | server, mcp-stdio | Unacknowledged agent messages one identity can hold. |
 | `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
 | `STORAGE_DRIVER` | `local` | server, worker | Attachment blob driver: `local` (filesystem) or `s3` (any S3-compatible object store). An unknown value fails startup with the supported names. |
 | `STORAGE_LOCAL_DIR` | `./data/attachments` | server, worker | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. Ignored by the S3 driver. |
@@ -44,6 +47,7 @@ Worker-adjacent:
 | Variable | Default | Consumers | Description |
 |----------|---------|-----------|-------------|
 | `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook deliveries, and for events when no notification arrives. Events normally wake it at once. |
+| `AGENT_MESSAGE_RETENTION` | `24h` | worker | Go duration. How long agent messages are kept after they were sent, once they are acknowledged or expired. Also how long an idempotency key is remembered. |
 
 Agent event push (see [agent events](../api/agent-events.md#push-to-a-unix-domain-socket)).
 Set the same values for the server, which checks a path at registration, and

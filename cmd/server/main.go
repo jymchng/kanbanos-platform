@@ -17,6 +17,7 @@ import (
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
+	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
@@ -89,7 +90,7 @@ func loadConfig() config {
 
 // listenChannels are the PostgreSQL channels this process waits on. They all
 // share the one listener connection created in main.
-var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel}
+var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
 
 func main() {
 	cfg := loadConfig()
@@ -173,6 +174,10 @@ func main() {
 	entitySvc := appentity.NewService(entityRepo)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
 	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
+	listener := store.NewListener(logger, listenChannels...)
+	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, cfg.AuthSecret, appagentmsg.Options{
+		Limits: appagentmsg.LimitsFromEnv(), Wakeups: listener.AgentMessageWakeups, Stopping: ctx.Done(),
+	})
 	if sockets, err := agentsocket.FromEnv(os.Getenv); err != nil {
 		logger.Error("socket delivery is off: invalid configuration", "error", err)
 	} else if sockets != nil {
@@ -196,7 +201,6 @@ func main() {
 	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
 	automationSvc = appautomation.NewService(automationRepo, executor)
 
-	listener := store.NewListener(logger, listenChannels...)
 	go listener.Run(ctx)
 
 	// WebSocket hub: tails the event log and the notifications table.
@@ -208,7 +212,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, Activity: activitySvc,
+		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})
@@ -223,7 +227,7 @@ func main() {
 		Tools: mcpserver.BuildTools(mcpserver.ToolDeps{
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
-			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
 		}),
 		Resources: mcpserver.StaticResources(),
 		Prompts:   mcpserver.BuildPrompts(),
@@ -233,7 +237,7 @@ func main() {
 		ToolsDeps: mcpserver.ToolDeps{
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
-			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc,
+			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
 		},
 	})
 

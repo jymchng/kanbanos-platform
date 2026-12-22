@@ -331,6 +331,15 @@ func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task
 	return t, nil
 }
 
+// RequireView checks that the caller may view the task.
+func (s *Service) RequireView(ctx context.Context, tenantID, taskID string) error {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	return s.require(ctx, dpolicy.ActionView, taskResource(t))
+}
+
 // ListVersions returns one page of a task's version timeline. It is
 // authorized like a read of the task itself and uses the transactional event
 // log as the source of truth, so every entry carries the actor and the fields
