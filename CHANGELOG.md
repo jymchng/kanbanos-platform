@@ -38,6 +38,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   current filtered view as Markdown or JSON, including the format version,
   warnings, per-path values, states and suggested fixes. Collapsed unchanged
   sections stay out of the report until expanded.
+- Recent template diff history: the gallery keeps the last viewed template
+  diffs per user (capped), with format version, timestamp, reopen, pin/unpin
+  and clear actions. Pinned entries survive the cap, the history is stored in
+  localStorage across reloads, and corrupt entries fall back to an empty list.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
