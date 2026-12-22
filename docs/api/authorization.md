@@ -79,6 +79,8 @@ resources. The permission must come from a tenant-scoped membership.
 | `POST /tenants` | system actor | always `403` through REST |
 | `GET /workspaces`, `GET /workspaces/{id}` | authentication | own tenant only |
 | `POST /workspaces` | `configure` | |
+| `/webhooks`, `/webhooks/{id}`, `/webhooks/{id}/test`, `/webhooks/deliveries[/{id}]` | `configure` | reads too: deliveries carry event payloads and receiver responses |
+| `GET /notification-rules`, `POST /notification-rules` | authentication | own rules; another owner's need `configure` |
 
 **No granting above yourself.** A membership can only carry roles whose
 permissions are all held by the caller through its own tenant-scoped

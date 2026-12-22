@@ -449,6 +449,14 @@ the attempt budget. Requests carry `X-KanbanOS-Signature`
 (`sha256=HMAC(secret, "<timestamp>.<body>")`), `X-KanbanOS-Timestamp`,
 `X-KanbanOS-Delivery` and `X-KanbanOS-Event`.
 
+Every webhook route, reads included, needs `configure` on the tenant. The URL
+must be `http(s)` with a host and without credentials. The worker checks the
+address when it connects and refuses loopback, private, link-local and other
+non-public addresses unless `WEBHOOK_ALLOWED_CIDRS` lists the range (see
+[configuration](../deployment/configuration.md)); a refusal is recorded as a
+failed attempt whose error starts with `refused:`. Redirects are not followed:
+a 3xx answer is a failed attempt.
+
 **Email deliveries.** When SMTP is configured, routed notifications whose
 recipient opted in to the `email` channel are queued and sent by the worker
 with retries and backoff. `GET /email/deliveries` lists the caller's own

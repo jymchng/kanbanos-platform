@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"testing"
 	"time"
 
@@ -22,6 +23,8 @@ func fastWebhooks(maxAttempts int) appnotification.Option {
 		BackoffBase: 10 * time.Millisecond,
 		BackoffMax:  time.Second,
 		HTTPTimeout: 2 * time.Second,
+		// httptest receivers listen on loopback.
+		AllowedCIDRs: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128")},
 	})
 }
 
@@ -68,8 +71,8 @@ func TestWebhookEventMatches(t *testing.T) {
 
 func TestCreateWebhookReturnsSecretOnce(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
-	ep, secret, err := svc.CreateWebhook(context.Background(), "t1", appnotification.CreateWebhookInput{URL: "https://example.test/hook"})
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
+	ep, secret, err := svc.CreateWebhook(agentCtx("tenant_admin"), "t1", appnotification.CreateWebhookInput{URL: "https://example.test/hook"})
 	if err != nil {
 		t.Fatalf("CreateWebhook: %v", err)
 	}
@@ -82,20 +85,20 @@ func TestCreateWebhookReturnsSecretOnce(t *testing.T) {
 	if len(repo.webhooks) != 1 || repo.webhooks[0].ID != ep.ID {
 		t.Fatalf("endpoint not persisted: %+v", repo.webhooks)
 	}
-	if _, _, err := svc.CreateWebhook(context.Background(), "t1", appnotification.CreateWebhookInput{URL: "ftp://nope"}); !apperrors.Is(err, apperrors.CodeValidation) {
+	if _, _, err := svc.CreateWebhook(agentCtx("tenant_admin"), "t1", appnotification.CreateWebhookInput{URL: "ftp://nope"}); !apperrors.Is(err, apperrors.CodeValidation) {
 		t.Fatalf("expected validation for a non-http URL, got %v", err)
 	}
 }
 
 func TestUpdateWebhookEnableDisable(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
-	ep, _, err := svc.CreateWebhook(context.Background(), "t1", appnotification.CreateWebhookInput{URL: "https://example.test/hook"})
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
+	ep, _, err := svc.CreateWebhook(agentCtx("tenant_admin"), "t1", appnotification.CreateWebhookInput{URL: "https://example.test/hook"})
 	if err != nil {
 		t.Fatalf("CreateWebhook: %v", err)
 	}
 	inactive := false
-	updated, err := svc.UpdateWebhook(context.Background(), "t1", ep.ID, appnotification.UpdateWebhookInput{Active: &inactive})
+	updated, err := svc.UpdateWebhook(agentCtx("tenant_admin"), "t1", ep.ID, appnotification.UpdateWebhookInput{Active: &inactive})
 	if err != nil {
 		t.Fatalf("UpdateWebhook: %v", err)
 	}
@@ -103,7 +106,7 @@ func TestUpdateWebhookEnableDisable(t *testing.T) {
 		t.Fatal("endpoint should be disabled")
 	}
 	active := true
-	if _, err := svc.UpdateWebhook(context.Background(), "t1", ep.ID, appnotification.UpdateWebhookInput{Active: &active}); err != nil {
+	if _, err := svc.UpdateWebhook(agentCtx("tenant_admin"), "t1", ep.ID, appnotification.UpdateWebhookInput{Active: &active}); err != nil {
 		t.Fatalf("re-enable: %v", err)
 	}
 	if !repo.webhooks[0].Active {
@@ -118,7 +121,7 @@ func TestEnqueueWebhookEventFiltersEndpoints(t *testing.T) {
 		{ID: "e3", TenantID: "t1", URL: "https://three.test", Active: false, Events: []string{"task.created"}},
 		{ID: "e4", TenantID: "t1", URL: "https://four.test", Active: true},
 	}}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
 	err := svc.EnqueueWebhookEvent(context.Background(), devent.Event{
 		ID: "evt-1", TenantID: "t1", Type: "task.created",
 		AggregateType: "task", AggregateID: "task-1",
@@ -167,7 +170,7 @@ func TestDeliverWebhookSignsAndRecordsSuccess(t *testing.T) {
 		Payload: payload, Attempts: 0, MaxAttempts: 3, Status: dnotification.WebhookDelivering,
 		TargetURL: srv.URL, Secret: secret, EndpointActive: true,
 	}}}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
 	n, err := svc.DeliverDueWebhooks(context.Background(), 10)
 	if err != nil {
 		t.Fatalf("DeliverDueWebhooks: %v", err)
@@ -210,7 +213,7 @@ func TestDeliverWebhookRetriesThenDeadLetters(t *testing.T) {
 		TargetURL: srv.URL, Secret: "s", EndpointActive: true,
 	}
 	repo := &fakeRepo{claimed: []dnotification.WebhookDelivery{base}}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
 
 	if _, err := svc.DeliverDueWebhooks(context.Background(), 10); err != nil {
 		t.Fatalf("first attempt: %v", err)
@@ -262,7 +265,7 @@ func TestDeliverWebhookConnectionErrorRetries(t *testing.T) {
 		ID: "d3", TenantID: "t1", EndpointID: "e1", EventType: "task.created",
 		Payload: json.RawMessage(`{}`), MaxAttempts: 3, TargetURL: url, Secret: "s", EndpointActive: true,
 	}}}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
 	if _, err := svc.DeliverDueWebhooks(context.Background(), 10); err != nil {
 		t.Fatalf("DeliverDueWebhooks: %v", err)
 	}
@@ -284,7 +287,7 @@ func TestDeliverWebhookDisabledEndpointCancels(t *testing.T) {
 		Payload: json.RawMessage(`{}`), MaxAttempts: 3, TargetURL: "https://unused.test",
 		Secret: "s", EndpointActive: false,
 	}}}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
 	if _, err := svc.DeliverDueWebhooks(context.Background(), 10); err != nil {
 		t.Fatalf("DeliverDueWebhooks: %v", err)
 	}
@@ -295,12 +298,12 @@ func TestDeliverWebhookDisabledEndpointCancels(t *testing.T) {
 
 func TestTestWebhookQueuesDelivery(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo, fastWebhooks(3))
-	ep, _, err := svc.CreateWebhook(context.Background(), "t1", appnotification.CreateWebhookInput{URL: "https://example.test/hook"})
+	svc := appnotification.NewService(repo, testPolicy(), fastWebhooks(3))
+	ep, _, err := svc.CreateWebhook(agentCtx("tenant_admin"), "t1", appnotification.CreateWebhookInput{URL: "https://example.test/hook"})
 	if err != nil {
 		t.Fatalf("CreateWebhook: %v", err)
 	}
-	delivery, err := svc.TestWebhook(context.Background(), "t1", ep.ID)
+	delivery, err := svc.TestWebhook(agentCtx("tenant_admin"), "t1", ep.ID)
 	if err != nil {
 		t.Fatalf("TestWebhook: %v", err)
 	}
@@ -310,7 +313,7 @@ func TestTestWebhookQueuesDelivery(t *testing.T) {
 	if len(repo.deliveries) != 1 {
 		t.Fatalf("test delivery not persisted: %+v", repo.deliveries)
 	}
-	if _, err := svc.TestWebhook(context.Background(), "t1", "missing"); !apperrors.Is(err, apperrors.CodeNotFound) {
+	if _, err := svc.TestWebhook(agentCtx("tenant_admin"), "t1", "missing"); !apperrors.Is(err, apperrors.CodeNotFound) {
 		t.Fatalf("expected not found, got %v", err)
 	}
 }

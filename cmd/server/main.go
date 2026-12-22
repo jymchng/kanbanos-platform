@@ -206,7 +206,7 @@ func main() {
 	}
 	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
-	notificationSvc := appnotification.NewService(notificationRepo,
+	notificationSvc := appnotification.NewService(notificationRepo, policySvc,
 		appnotification.WithEmailConfig(cfg.Email),
 		appnotification.WithEmailResolver(emailResolver))
 	searchSvc := appsearch.NewService(searchAdapters{
