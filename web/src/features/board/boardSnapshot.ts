@@ -18,14 +18,18 @@ export const snapshotEtagKey = (boardId: string) => ["board-snapshot-etag", boar
  * board returns 200 with a new ETag, which websocket-driven invalidations then
  * pick up like any other refetch.
  */
-export async function fetchBoardSnapshot(client: QueryClient, boardId: string): Promise<BoardSnapshot> {
+export async function fetchBoardSnapshot(
+  client: QueryClient,
+  boardId: string,
+  signal?: AbortSignal,
+): Promise<BoardSnapshot> {
   const etag = client.getQueryData<string>(snapshotEtagKey(boardId));
-  const result = await getBoardSnapshotConditional(boardId, etag);
+  const result = await getBoardSnapshotConditional(boardId, etag, signal);
   if (result.notModified) {
     const cached = client.getQueryData<BoardSnapshot>(snapshotKey(boardId));
     if (cached) return cached;
     // Nothing cached to reuse: fetch the body even though the tag matched.
-    return getBoardSnapshot(boardId);
+    return getBoardSnapshot(boardId, signal);
   }
   if (result.etag) {
     client.setQueryData(snapshotEtagKey(boardId), result.etag);

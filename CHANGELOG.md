@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Board and task requests now propagate an `AbortSignal` through the web API
+  client and React Query hooks, so navigating away, closing the drawer or
+  changing filters cancels in-flight reads. Aborted responses are ignored
+  instead of surfacing as errors or overwriting newer state.
 - REST JSON responses of 1 KiB or more are gzip-compressed when the client
   sends `Accept-Encoding: gzip`. Negotiation is advertised with
   `Vary: Accept-Encoding`; compressed responses carry a weak ETag and drop
