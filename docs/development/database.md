@@ -52,6 +52,11 @@ Representative indexes from `000001_init.up.sql`:
   `tasks(tenant_id, workspace_id, state_key)`, `tasks(tenant_id, board_id,
   archived_at)`, `identities(tenant_id, type)`,
   `memberships(tenant_id, resource_type, resource_id)`.
+- **Board columns**: `tasks(tenant_id, board_id, state_key, number DESC)
+  WHERE archived_at IS NULL` (000019) matches the column read -- one board's
+  cards in a workflow state, newest first -- so the ordered page is an index
+  scan with no sort and per-column counts are index-only scans.
+  `tasks_board_idx` remains for board-wide listings.
 - **GIN on jsonb** (`jsonb_path_ops`): `tasks_assignee_gin` +
   `tasks_tags_gin` (assignee/tag filters), `entities_attributes_gin`
   (attribute queries).
