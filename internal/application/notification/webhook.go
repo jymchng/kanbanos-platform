@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/netip"
 	"strconv"
 	"time"
 
@@ -53,6 +55,9 @@ type WebhookConfig struct {
 	BackoffBase time.Duration
 	BackoffMax  time.Duration
 	HTTPTimeout time.Duration
+	// AllowedCIDRs opts internal ranges in; by default deliveries only reach
+	// public addresses.
+	AllowedCIDRs []netip.Prefix
 }
 
 // DefaultWebhookConfig returns the production delivery settings.
@@ -90,7 +95,8 @@ func WithWebhookConfig(cfg WebhookConfig) Option {
 	return func(s *Service) { s.webhook = cfg.withDefaults() }
 }
 
-// WithHTTPClient injects the webhook HTTP client.
+// WithHTTPClient injects the webhook HTTP client. The caller's client replaces
+// the destination checks and the redirect policy of the default one.
 func WithHTTPClient(c *http.Client) Option {
 	return func(s *Service) { s.httpClient = c }
 }
@@ -111,6 +117,9 @@ type UpdateWebhookInput struct {
 // CreateWebhook stores an endpoint and returns it with its HMAC secret. The
 // secret is shown exactly once; only the endpoint itself is serialized later.
 func (s *Service) CreateWebhook(ctx context.Context, tenantID string, in CreateWebhookInput) (*dnotification.WebhookEndpoint, string, error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return nil, "", err
+	}
 	if err := validateURL(in.URL); err != nil {
 		return nil, "", err
 	}
@@ -137,6 +146,9 @@ func (s *Service) CreateWebhook(ctx context.Context, tenantID string, in CreateW
 
 // UpdateWebhook edits URL/events or enables/disables an endpoint.
 func (s *Service) UpdateWebhook(ctx context.Context, tenantID, webhookID string, in UpdateWebhookInput) (*dnotification.WebhookEndpoint, error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return nil, err
+	}
 	w, err := s.repo.GetWebhook(ctx, tenantID, webhookID)
 	if err != nil {
 		return nil, err
@@ -163,22 +175,34 @@ func (s *Service) UpdateWebhook(ctx context.Context, tenantID, webhookID string,
 // GetWebhook returns one endpoint. The HMAC secret is loaded for delivery
 // but never serialized (json:"-").
 func (s *Service) GetWebhook(ctx context.Context, tenantID, webhookID string) (*dnotification.WebhookEndpoint, error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return nil, err
+	}
 	return s.repo.GetWebhook(ctx, tenantID, webhookID)
 }
 
 // ListWebhooks returns the tenant's endpoints (secrets omitted).
 func (s *Service) ListWebhooks(ctx context.Context, tenantID string) ([]dnotification.WebhookEndpoint, error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return nil, err
+	}
 	return s.repo.ListWebhooks(ctx, tenantID)
 }
 
 // DeleteWebhook removes an endpoint and cascades its delivery records.
 func (s *Service) DeleteWebhook(ctx context.Context, tenantID, webhookID string) error {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return err
+	}
 	return s.repo.DeleteWebhook(ctx, tenantID, webhookID)
 }
 
 // TestWebhook queues a signed test delivery for an endpoint and returns the
 // delivery record. The worker performs the HTTP call and records the result.
 func (s *Service) TestWebhook(ctx context.Context, tenantID, webhookID string) (*dnotification.WebhookDelivery, error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return nil, err
+	}
 	w, err := s.repo.GetWebhook(ctx, tenantID, webhookID)
 	if err != nil {
 		return nil, err
@@ -213,6 +237,9 @@ func (s *Service) TestWebhook(ctx context.Context, tenantID, webhookID string) (
 // ListWebhookDeliveries returns delivery records for one endpoint (or all
 // endpoints of the tenant when endpointID is empty).
 func (s *Service) ListWebhookDeliveries(ctx context.Context, tenantID, endpointID string, page pagination.PageRequest) (pagination.Page[dnotification.WebhookDelivery], error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return pagination.Page[dnotification.WebhookDelivery]{}, err
+	}
 	items, total, err := s.repo.ListWebhookDeliveries(ctx, tenantID, endpointID, page.Normalize())
 	if err != nil {
 		return pagination.Page[dnotification.WebhookDelivery]{}, err
@@ -222,6 +249,9 @@ func (s *Service) ListWebhookDeliveries(ctx context.Context, tenantID, endpointI
 
 // GetWebhookDelivery returns one delivery record.
 func (s *Service) GetWebhookDelivery(ctx context.Context, tenantID, deliveryID string) (*dnotification.WebhookDelivery, error) {
+	if err := s.requireConfigure(ctx, tenantID, "webhook"); err != nil {
+		return nil, err
+	}
 	return s.repo.GetWebhookDelivery(ctx, tenantID, deliveryID)
 }
 
@@ -320,6 +350,9 @@ func (s *Service) deliverOne(ctx context.Context, d *dnotification.WebhookDelive
 	req.Header.Set(dnotification.WebhookSignatureHeader, dnotification.SignWebhookPayload(d.Secret, timestamp, d.Payload))
 
 	resp, err := s.httpClient.Do(req)
+	if errors.Is(err, errWebhookAddressRefused) {
+		return s.recordAttempt(ctx, d, attempts, 0, "", errWebhookAddressRefused.Error())
+	}
 	if err != nil {
 		return s.recordAttempt(ctx, d, attempts, 0, "", "request failed: "+err.Error())
 	}
@@ -335,7 +368,11 @@ func (s *Service) deliverOne(ctx context.Context, d *dnotification.WebhookDelive
 			DeliveredAt:    &now,
 		})
 	}
-	return s.recordAttempt(ctx, d, attempts, resp.StatusCode, string(body), "non-2xx response")
+	reason := "non-2xx response"
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		reason = "non-2xx response: redirects are not followed"
+	}
+	return s.recordAttempt(ctx, d, attempts, resp.StatusCode, string(body), reason)
 }
 
 // recordAttempt schedules a retry or dead-letters the delivery once the

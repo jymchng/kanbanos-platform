@@ -17,6 +17,7 @@ import (
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
@@ -67,11 +68,19 @@ func main() {
 	agentEventRepo := postgres.NewAgentEventRepo(store)
 	agentEventDispatcher := appagentevents.NewDispatcher(agentEventRepo, logger, appagentevents.DispatcherOptions{})
 
+	webhookConfig := appnotification.DefaultWebhookConfig()
+	webhookConfig.AllowedCIDRs, err = appnotification.ParseAllowedCIDRs(os.Getenv("WEBHOOK_ALLOWED_CIDRS"))
+	if err != nil {
+		logger.Error("invalid WEBHOOK_ALLOWED_CIDRS", "error", err)
+		os.Exit(1)
+	}
+	notificationSvc := appnotification.NewService(notificationRepo, apppolicy.NewService(postgres.NewPolicyRepo(store)),
+		appnotification.WithWebhookConfig(webhookConfig))
+
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: appnotification.NewService(notificationRepo)}
+	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: notificationSvc}
 	automationSvc := appautomation.NewService(automationRepo, executor)
-	notificationSvc := appnotification.NewService(notificationRepo)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
 

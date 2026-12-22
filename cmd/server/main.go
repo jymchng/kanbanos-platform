@@ -150,7 +150,7 @@ func main() {
 	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
 	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
-	notificationSvc := appnotification.NewService(notificationRepo)
+	notificationSvc := appnotification.NewService(notificationRepo, policySvc)
 	searchSvc := appsearch.NewService(searchAdapters{
 		tasks:    taskSvc,
 		entities: entitySvc,
