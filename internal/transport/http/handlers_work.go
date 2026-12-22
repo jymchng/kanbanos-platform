@@ -295,9 +295,11 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Hand the client a cursor for the last row so it can switch to keyset
-	// paging for deep pages without guessing the opaque token.
+	// paging for deep pages without guessing the opaque token. Only when the
+	// page is full and the total says something follows it.
 	var next string
-	if items := result.Items; len(items) == page.Limit {
+	if items := result.Items; len(items) == page.Limit &&
+		int64(page.Offset+len(items)) < result.Total {
 		last := items[len(items)-1]
 		next = pagination.NumberCursor{Number: last.Number, ID: last.ID}.Encode()
 	}

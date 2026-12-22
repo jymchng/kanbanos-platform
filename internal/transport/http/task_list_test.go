@@ -111,6 +111,27 @@ func TestTaskListCursorPageUsesKeyset(t *testing.T) {
 	}
 }
 
+func TestTaskListOffsetPageOmitsCursorOnLastPage(t *testing.T) {
+	repo := &listTaskRepo{
+		items: []dtask.Task{
+			{ID: "task-2", Number: 2, Title: "older"},
+			{ID: "task-1", Number: 1, Title: "oldest"},
+		},
+		total: 6,
+	}
+	rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?limit=2&offset=4")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+	}
+	meta, _ := decodeEnvelope(t, rec)["meta"].(map[string]any)
+	if meta["total"] != float64(6) || meta["offset"] != float64(4) {
+		t.Errorf("meta = %v, want total 6 offset 4", meta)
+	}
+	if cursor, ok := meta["next_cursor"]; ok && cursor != nil {
+		t.Errorf("next_cursor = %v on the last page, want null", cursor)
+	}
+}
+
 func TestTaskListRejectsMalformedCursor(t *testing.T) {
 	repo := &listTaskRepo{}
 	rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?cursor=not-a-cursor")

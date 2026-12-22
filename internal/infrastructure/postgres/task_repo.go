@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgtype"
+
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -242,13 +244,19 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 
 // appendTaskCursor adds the keyset predicate for the (number DESC, id DESC)
 // order. The row comparison matches the multicolumn index, so it narrows the
-// index range instead of filtering rows the scan already read.
-func appendTaskCursor(where string, args []any, c *pagination.NumberCursor) (string, []any) {
+// index range instead of filtering rows the scan already read. The id is
+// validated as a UUID here because the predicate casts it in SQL: a forged
+// cursor must be a validation error (400), not a database error (500).
+func appendTaskCursor(where string, args []any, c *pagination.NumberCursor) (string, []any, error) {
 	if c == nil {
-		return where, args
+		return where, args, nil
+	}
+	var uuid pgtype.UUID
+	if err := uuid.Scan(c.ID); err != nil {
+		return "", nil, apperrors.Validation("invalid cursor")
 	}
 	args = append(args, c.Number, c.ID)
-	return where + ` AND (number, id) < ($` + itoaArg(len(args)-1) + `, $` + itoaArg(len(args)) + `::uuid)`, args
+	return where + ` AND (number, id) < ($` + itoaArg(len(args)-1) + `, $` + itoaArg(len(args)) + `::uuid)`, args, nil
 }
 
 // ListCursor returns one keyset page of tasks ordered by number DESC, id DESC.
@@ -264,7 +272,10 @@ func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filt
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "count tasks")
 	}
-	where, args = appendTaskCursor(where, args, req.Cursor)
+	where, args, err := appendTaskCursor(where, args, req.Cursor)
+	if err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, err
+	}
 	args = append(args, req.Limit+1)
 	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
 		` ORDER BY number DESC, id DESC LIMIT $`+itoaArg(len(args)), args...)
