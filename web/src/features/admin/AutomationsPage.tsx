@@ -1311,6 +1311,16 @@ function CreateAutomationDialog(props: {
   const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
   const [routingChecked, setRoutingChecked] = useState(false);
   const [routingError, setRoutingError] = useState<string | null>(null);
+  const [routingBusy, setRoutingBusy] = useState(false);
+
+  // Every routing edit (textarea or structured panel) goes through here so
+  // warnings from an older rule set never linger.
+  const changeRouting = (next: string) => {
+    setAlertRouting(next);
+    setRoutingWarnings([]);
+    setRoutingChecked(false);
+    setRoutingError(null);
+  };
 
   const checkRouting = async () => {
     let parsed: unknown = [];
@@ -1326,6 +1336,7 @@ function CreateAutomationDialog(props: {
     }
     setRoutingError(null);
     setRoutingChecked(false);
+    setRoutingBusy(true);
     try {
       const ids = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
       const warnings = await analyzeAutomationRouting({
@@ -1337,6 +1348,8 @@ function CreateAutomationDialog(props: {
       setRoutingChecked(true);
     } catch (e) {
       setRoutingError(errText(e));
+    } finally {
+      setRoutingBusy(false);
     }
   };
 
@@ -1519,18 +1532,20 @@ function CreateAutomationDialog(props: {
               className="font-mono"
               placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
               value={alertRouting}
-              onChange={(e) => {
-                setAlertRouting(e.target.value);
-                setRoutingWarnings([]);
-                setRoutingChecked(false);
-              }}
+              onChange={(e) => changeRouting(e.target.value)}
             />
             <div className="mt-2">
-              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+              <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="ghost" type="button" onClick={() => void checkRouting()}>
-                Check conflicts
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                disabled={routingBusy}
+                onClick={() => void checkRouting()}
+              >
+                {routingBusy ? "Checking…" : "Check conflicts"}
               </Button>
               {routingError ? <span role="alert" className="text-[11px] text-red-300">{routingError}</span> : null}
               {routingChecked && routingWarnings.length === 0 ? (

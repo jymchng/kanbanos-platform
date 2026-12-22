@@ -1255,8 +1255,12 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, f
 }
 
 // AnalyzeRouting returns non-blocking warnings for an ordered rule list.
-func (s *Service) AnalyzeRouting(policy dautomation.ExecutionPolicy) []dautomation.RoutingWarning {
-	return dautomation.AnalyzeAlertRouting(policy)
+// It is authorized like the other automation administration endpoints.
+func (s *Service) AnalyzeRouting(ctx context.Context, tenantID string, policy dautomation.ExecutionPolicy) ([]dautomation.RoutingWarning, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	return dautomation.AnalyzeAlertRouting(policy), nil
 }
 
 // GetRun returns one run, scoped to its tenant and automation.

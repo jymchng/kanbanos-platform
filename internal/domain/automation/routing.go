@@ -183,6 +183,11 @@ func AnalyzeAlertRouting(policy ExecutionPolicy) []RoutingWarning {
 			enabled = append(enabled, indexed{index: index, route: route})
 		}
 	}
+	// An empty or fully disabled list has nothing to conflict: fallback
+	// recipients are the normal outcome, so do not nag about a catch-all.
+	if len(enabled) == 0 {
+		return []RoutingWarning{}
+	}
 	warnings := []RoutingWarning{}
 	seenPairs := map[[2]int]bool{}
 
