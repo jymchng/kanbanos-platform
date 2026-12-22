@@ -87,6 +87,27 @@ describe("BoardTemplateGallery", () => {
     );
   });
 
+  it("warns about a newer template version and disables import", async () => {
+    importBoardConfig.mockResolvedValue({
+      ...dryRunResult,
+      actions: [],
+      created: 0,
+      version: {
+        format: "kanbanos.board",
+        format_version: 3,
+        version: 3,
+        current_version: 2,
+        status: "newer",
+        compatible: false,
+        warnings: ["template format v3 is newer than the supported v2; upgrade KanbanOS before importing"],
+      },
+    });
+    renderGallery();
+
+    expect(await screen.findByText(/newer than the supported v2/)).toBeTruthy();
+    expect((screen.getByRole("button", { name: "Use template" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("shows an empty state when there are no templates", () => {
     renderGallery({ templates: [] });
     expect(screen.getByText("No templates yet")).toBeTruthy();
