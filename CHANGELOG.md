@@ -253,6 +253,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Webhook administration is authorized and deliveries can no longer reach
+  internal services (KOS-IMP-32). Before, any authenticated identity could
+  register a receiver for every tenant event, and could make the worker request
+  internal addresses and read the answer. All `/webhooks` routes and other
+  owners' notification rules now need `configure`. The worker checks the
+  address it connects to and refuses everything that is not public, does not
+  follow redirects and ignores proxy variables. **Upgrade note:** receivers on
+  an internal network stop getting deliveries until their range is listed in
+  the new worker setting `WEBHOOK_ALLOWED_CIDRS`.
 - Identity, credential, membership, tenant and workspace administration is now
   authorized (KOS-IMP-30). Before, any authenticated identity, including a
   `viewer`, could grant itself `tenant_admin`. Identity, credential and
