@@ -331,6 +331,7 @@ func (s *Server) Handler() http.Handler {
 	// Automations.
 	api.HandleFunc("GET /automations", s.handleListAutomations)
 	api.HandleFunc("POST /automations", s.handleCreateAutomation)
+	api.HandleFunc("POST /automations/routing-warnings", s.handleAnalyzeAutomationRouting)
 	api.HandleFunc("GET /automations/{id}", s.handleGetAutomation)
 	api.HandleFunc("PUT /automations/{id}", s.handleUpdateAutomation)
 	api.HandleFunc("DELETE /automations/{id}", s.handleDeleteAutomation)

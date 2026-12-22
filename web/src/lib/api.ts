@@ -1613,6 +1613,26 @@ export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
 }
 
+export interface RoutingWarning {
+  code: string;
+  rule_index: number;
+  related_index: number;
+  message: string;
+}
+
+/** Advisory static analysis for unsaved ordered routing rules. */
+export async function analyzeAutomationRouting(policy: {
+  alert_routing?: unknown;
+  alert_fallback_recipients?: string[];
+  alert_recipients?: string[];
+}): Promise<RoutingWarning[]> {
+  const result = await request<{ warnings: RoutingWarning[] }>("/automations/routing-warnings", {
+    method: "POST",
+    body: policy,
+  });
+  return result.warnings;
+}
+
 export async function listTags(q?: string): Promise<Page<Tag>> {
   return list<Tag>("/tags", { query: { q } });
 }

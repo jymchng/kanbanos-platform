@@ -34,6 +34,8 @@ import { cn } from "@/components/ui/cn";
 import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
 import { PrefetchSettingsDialog } from "./PrefetchSettingsDialog";
 import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
+import { TourOverlay } from "./TourOverlay";
+import { useTour } from "./useTour";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
 import { OfflineBanner } from "./OfflineBanner";
@@ -139,6 +141,7 @@ export default function AppShell() {
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
+  const tour = useTour();
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
   useCommandPaletteHotkey(togglePalette);
   const openQuickAdd = useCallback(() => setCreateTaskOpen(true), []);
@@ -440,7 +443,7 @@ export default function AppShell() {
           </div>
         </div>
 
-        <nav className="flex-1 overflow-y-auto py-1" onClick={() => setMobileNavOpen(false)}>
+        <nav data-tour="board-navigation" className="flex-1 overflow-y-auto py-1" onClick={() => setMobileNavOpen(false)}>
           {overviewEntry ? (
             <NavSection title="Overview">
               <NavItem entry={overviewEntry} />
@@ -587,6 +590,7 @@ export default function AppShell() {
 
           <button
             type="button"
+            data-tour="command-palette"
             onClick={() => setPaletteOpen(true)}
             aria-label="Open command palette"
             aria-keyshortcuts="Meta+K Control+K"
@@ -599,8 +603,24 @@ export default function AppShell() {
             <kbd className="hidden font-mono text-[10px] uppercase tracking-label md:inline">{paletteShortcut}</kbd>
           </button>
 
+          {workspaceId ? (
+            <button
+              type="button"
+              data-tour="quick-add"
+              onClick={() => setCreateTaskOpen(true)}
+              aria-label="Quick add task"
+              aria-keyshortcuts="c"
+              className="flex h-7 w-7 items-center justify-center rounded border border-slate-800 bg-slate-900 text-slate-400 transition-colors hover:border-slate-600 hover:text-slate-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5" className="h-4 w-4" aria-hidden="true">
+                <path d="M10 4v12M4 10h12" strokeLinecap="round" />
+              </svg>
+            </button>
+          ) : null}
+
           <button
             type="button"
+            data-tour="shortcut-sheet"
             onClick={() => setShortcutSheetOpen(true)}
             aria-label="Keyboard shortcuts"
             aria-keyshortcuts="?"
@@ -683,6 +703,7 @@ export default function AppShell() {
       ) : null}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
       <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
+      <TourOverlay open={tour.open} onClose={tour.close} />
       <PrefetchSettingsDialog open={prefetchSettingsOpen} onClose={() => setPrefetchSettingsOpen(false)} />
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
