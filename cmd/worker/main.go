@@ -101,8 +101,9 @@ func main() {
 
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: appnotification.NewService(notificationRepo)}
-	automationSvc := appautomation.NewService(automationRepo, executor)
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo, policySvc), notifications: appnotification.NewService(notificationRepo)}
+	automationSvc := appautomation.NewService(automationRepo, policySvc, executor)
 	notificationSvc := appnotification.NewService(notificationRepo)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -24,11 +26,12 @@ type TaskTypeRepository interface {
 
 // TaskTypeService manages task type definitions (PRD 13.1).
 type TaskTypeService struct {
-	repo TaskTypeRepository
+	repo     TaskTypeRepository
+	enforcer apppolicy.Enforcer
 }
 
-func NewTaskTypeService(repo TaskTypeRepository) *TaskTypeService {
-	return &TaskTypeService{repo: repo}
+func NewTaskTypeService(repo TaskTypeRepository, enforcer apppolicy.Enforcer) *TaskTypeService {
+	return &TaskTypeService{repo: repo, enforcer: enforcer}
 }
 
 var _ TaskTypeReader = (*TaskTypeService)(nil)
@@ -45,9 +48,12 @@ func (s *TaskTypeService) List(ctx context.Context, tenantID string, workspaceID
 	return pagination.NewPage(items, total, page), nil
 }
 
-// Upsert creates or updates a task type directly. The configuration-engine
-// publication hook calls this with published documents.
+// Upsert creates or updates a task type directly; it needs configure. The
+// configuration publication hook uses UpsertMaterialized instead.
 func (s *TaskTypeService) Upsert(ctx context.Context, tenantID string, in TaskTypeInput) (*dtask.TaskType, error) {
+	if err := apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, "task_type", tenantID); err != nil {
+		return nil, err
+	}
 	if err := validate.StableKey("key", in.Key); err != nil {
 		return nil, err
 	}

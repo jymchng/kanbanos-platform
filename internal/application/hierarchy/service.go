@@ -10,8 +10,10 @@ import (
 	"strings"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -46,10 +48,38 @@ type Repository interface {
 
 // Service implements hierarchy use cases.
 type Service struct {
-	repo Repository
+	repo     Repository
+	enforcer apppolicy.Enforcer
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
+	return &Service{repo: repo, enforcer: enforcer}
+}
+
+// require authorizes action on a node; memberships on an ancestor count.
+func (s *Service) require(ctx context.Context, action string, n *dhierarchy.Node) error {
+	return apppolicy.Require(ctx, s.enforcer, action, dpolicy.Resource{
+		Type: "hierarchy_node", ID: n.ID, TenantID: n.TenantID, NodeID: &n.ID,
+		Attributes: map[string]any{
+			"creator_id": n.CreatedBy, "node_type_key": n.NodeTypeKey, "workspace_id": n.WorkspaceID,
+		},
+	})
+}
+
+// requireRoot authorizes action at the top of the tree, which no node covers:
+// only tenant-scoped memberships count.
+func (s *Service) requireRoot(ctx context.Context, action, tenantID string) error {
+	return apppolicy.RequireTenant(ctx, s.enforcer, action, "hierarchy_node", tenantID)
+}
+
+// requireStored authorizes action on a node that already exists.
+func (s *Service) requireStored(ctx context.Context, action, tenantID, nodeID string) error {
+	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	if err != nil {
+		return err
+	}
+	return s.require(ctx, action, node)
+}
 
 // SyncSchema materializes a published hierarchy schema document into node
 // types and relationship rules (PRD 9.1). Called by the configuration
@@ -195,11 +225,24 @@ type CreateNodeInput struct {
 // CreateNode creates a node instance, validating the configured schema:
 // node type activity, parent-child relationship rules, cardinality, and
 // metadata schema conformance (PRD 9.3, 9.4).
-func (s *Service) CreateNode(ctx context.Context, actor string, in CreateNodeInput) (*dhierarchy.Node, error) {
+func (s *Service) CreateNode(ctx context.Context, tenantID, actor string, in CreateNodeInput) (*dhierarchy.Node, error) {
 	if err := validate.RequiredString("name", in.Name, 200); err != nil {
 		return nil, err
 	}
-	nodeType, err := s.repo.GetNodeType(ctx, "", in.SchemaID, in.NodeTypeKey)
+	// Creating a node changes its parent's subtree, so the parent decides.
+	var parent *dhierarchy.Node
+	if in.ParentID != nil && *in.ParentID != "" {
+		var err error
+		if parent, err = s.repo.GetNode(ctx, tenantID, *in.ParentID); err != nil {
+			return nil, err
+		}
+		if err := s.require(ctx, dpolicy.ActionCreate, parent); err != nil {
+			return nil, err
+		}
+	} else if err := s.requireRoot(ctx, dpolicy.ActionCreate, tenantID); err != nil {
+		return nil, err
+	}
+	nodeType, err := s.repo.GetNodeType(ctx, tenantID, in.SchemaID, in.NodeTypeKey)
 	if err != nil {
 		return nil, err
 	}
@@ -207,18 +250,13 @@ func (s *Service) CreateNode(ctx context.Context, actor string, in CreateNodeInp
 		return nil, apperrors.ConfigurationInvalid("node type %q is not active", in.NodeTypeKey)
 	}
 
-	var parent *dhierarchy.Node
 	var parentPath string
 	depth := 0
-	if in.ParentID != nil && *in.ParentID != "" {
-		parent, err = s.repo.GetNode(ctx, nodeType.TenantID, *in.ParentID)
-		if err != nil {
-			return nil, err
-		}
+	if parent != nil {
 		if parent.ArchivedAt != nil {
 			return nil, apperrors.Conflict("cannot create a child under an archived node")
 		}
-		parentType, err := s.repo.GetNodeType(ctx, nodeType.TenantID, parent.SchemaID, parent.NodeTypeKey)
+		parentType, err := s.repo.GetNodeType(ctx, tenantID, parent.SchemaID, parent.NodeTypeKey)
 		if err != nil {
 			return nil, err
 		}
@@ -229,7 +267,7 @@ func (s *Service) CreateNode(ctx context.Context, actor string, in CreateNodeInp
 		depth = parent.Depth + 1
 	} else {
 		// Root nodes: allowed only for types that are not a child of any rule.
-		rules, err := s.repo.ListRelationshipRules(ctx, nodeType.TenantID, nodeType.SchemaID)
+		rules, err := s.repo.ListRelationshipRules(ctx, tenantID, nodeType.SchemaID)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +286,7 @@ func (s *Service) CreateNode(ctx context.Context, actor string, in CreateNodeInp
 	nodeID := id.NewID()
 	node := &dhierarchy.Node{
 		ID:          nodeID,
-		TenantID:    nodeType.TenantID,
+		TenantID:    tenantID,
 		WorkspaceID: in.WorkspaceID,
 		SchemaID:    nodeType.SchemaID,
 		NodeTypeKey: nodeType.Key,
@@ -316,6 +354,9 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 	if err != nil {
 		return nil, err
 	}
+	if err := s.require(ctx, dpolicy.ActionMove, node); err != nil {
+		return nil, err
+	}
 	if node.ArchivedAt != nil {
 		return nil, apperrors.Conflict("cannot move an archived node")
 	}
@@ -329,6 +370,9 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 		}
 		newParent, err = s.repo.GetNode(ctx, tenantID, *in.NewParentID)
 		if err != nil {
+			return nil, err
+		}
+		if err := s.require(ctx, dpolicy.ActionMove, newParent); err != nil {
 			return nil, err
 		}
 		// Cycle prevention: the new parent must not be inside the subtree.
@@ -349,6 +393,9 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 		newPath = newParent.Path + nodeID + dhierarchy.PathSeparator
 		newDepth = newParent.Depth + 1
 	} else {
+		if err := s.requireRoot(ctx, dpolicy.ActionMove, tenantID); err != nil {
+			return nil, err
+		}
 		// Root move: verify the type may be a root.
 		rules, err := s.repo.ListRelationshipRules(ctx, tenantID, node.SchemaID)
 		if err != nil {
@@ -440,6 +487,9 @@ func (s *Service) UpdateNode(ctx context.Context, tenantID, nodeID string, in Up
 	if err != nil {
 		return nil, err
 	}
+	if err := s.require(ctx, dpolicy.ActionEdit, node); err != nil {
+		return nil, err
+	}
 	if in.Name != nil {
 		if err := validate.RequiredString("name", *in.Name, 200); err != nil {
 			return nil, err
@@ -473,10 +523,16 @@ type UpdateNodeInput struct {
 }
 
 func (s *Service) ArchiveNode(ctx context.Context, tenantID, nodeID string) error {
+	if err := s.requireStored(ctx, dpolicy.ActionArchive, tenantID, nodeID); err != nil {
+		return err
+	}
 	return s.repo.ArchiveNode(ctx, tenantID, nodeID, clock.Now())
 }
 
 func (s *Service) RestoreNode(ctx context.Context, tenantID, nodeID string) error {
+	if err := s.requireStored(ctx, dpolicy.ActionRestore, tenantID, nodeID); err != nil {
+		return err
+	}
 	return s.repo.RestoreNode(ctx, tenantID, nodeID)
 }
 
@@ -496,6 +552,13 @@ var allowedRelTypes = map[string]bool{
 func (s *Service) AddNodeRelationship(ctx context.Context, tenantID, actor string, in NodeRelationshipInput) (dhierarchy.NodeRelationship, error) {
 	if !allowedRelTypes[in.RelType] {
 		return dhierarchy.NodeRelationship{}, apperrors.Validation("rel_type must be one of related_to|depends_on|owned_by|sponsored_by|reports_to|part_of|references")
+	}
+	// The relationship belongs to the source node; the target is only named.
+	if err := s.requireStored(ctx, dpolicy.ActionEdit, tenantID, in.FromNodeID); err != nil {
+		return dhierarchy.NodeRelationship{}, err
+	}
+	if err := s.requireStored(ctx, dpolicy.ActionView, tenantID, in.ToNodeID); err != nil {
+		return dhierarchy.NodeRelationship{}, err
 	}
 	rel := dhierarchy.NodeRelationship{
 		ID:         id.NewID(),

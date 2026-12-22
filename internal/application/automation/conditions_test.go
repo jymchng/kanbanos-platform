@@ -8,6 +8,7 @@ import (
 	"time"
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
@@ -131,7 +132,7 @@ func autoDef(key string, conds []dautomation.Condition) dautomation.Definition {
 func newAutoService(def dautomation.Definition) (*appautomation.Service, *fakeAutoRepo, *fakeExecutor) {
 	repo := &fakeAutoRepo{enabled: []dautomation.Definition{def}}
 	exec := &fakeExecutor{}
-	return appautomation.NewService(repo, exec), repo, exec
+	return appautomation.NewService(repo, policytest.AllowAll{}, exec), repo, exec
 }
 
 // ---- tests ----
@@ -419,7 +420,7 @@ func TestAutomationActionFailureMarksRunFailed(t *testing.T) {
 	exec := &fakeExecutor{failOn: map[dautomation.ActionType]string{
 		dautomation.ActionAddTag: "boom",
 	}}
-	svc := appautomation.NewService(repo, exec)
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, exec)
 
 	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
 		t.Fatalf("HandleEvent must not fail: HandleEvent itself returns nil, got %v", err)
@@ -451,7 +452,7 @@ func TestAutomationStopOnActionError(t *testing.T) {
 	exec := &fakeExecutor{failOn: map[dautomation.ActionType]string{
 		dautomation.ActionAddTag: "stop here",
 	}}
-	svc := appautomation.NewService(repo, exec)
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, exec)
 
 	if err := svc.HandleEvent(context.Background(), transitionEvent(`{}`)); err != nil {
 		t.Fatalf("HandleEvent failed: %v", err)
@@ -512,7 +513,7 @@ func TestAutomationTriggerMatching(t *testing.T) {
 func TestAutomationCreateValidatesInput(t *testing.T) {
 	repo := &fakeAutoRepo{}
 	exec := &fakeExecutor{}
-	svc := appautomation.NewService(repo, exec)
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, exec)
 	ctx := appctx.WithIdentity(context.Background(), appctx.IdentityContext{
 		ID: "u1", TenantID: "t1", Type: appctx.ActorHuman,
 	})
