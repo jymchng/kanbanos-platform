@@ -19,6 +19,7 @@ import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
+  analyzeAutomationRouting,
   api,
   getAutomationAlertState,
   getSessionIdentity,
@@ -39,6 +40,7 @@ import type {
   AutomationDef,
   AutomationRun,
   RoutingSimulation,
+  RoutingWarning,
 } from "@/lib/api";
 import {
   AutomationRunFilters,
@@ -1582,6 +1584,50 @@ function CreateAutomationDialog(props: {
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
+  const [routingChecked, setRoutingChecked] = useState(false);
+  const [routingError, setRoutingError] = useState<string | null>(null);
+  const [routingBusy, setRoutingBusy] = useState(false);
+
+  // Every routing edit (textarea or structured panel) goes through here so
+  // warnings from an older rule set never linger.
+  const changeRouting = (next: string) => {
+    setAlertRouting(next);
+    setRoutingWarnings([]);
+    setRoutingChecked(false);
+    setRoutingError(null);
+  };
+
+  const checkRouting = async () => {
+    let parsed: unknown = [];
+    if (alertRouting.trim()) {
+      try {
+        parsed = JSON.parse(alertRouting);
+      } catch {
+        setRoutingError("Routing JSON is not valid JSON.");
+        setRoutingWarnings([]);
+        setRoutingChecked(false);
+        return;
+      }
+    }
+    setRoutingError(null);
+    setRoutingChecked(false);
+    setRoutingBusy(true);
+    try {
+      const ids = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
+      const warnings = await analyzeAutomationRouting({
+        alert_routing: parsed,
+        alert_fallback_recipients: ids(alertFallback),
+        alert_recipients: ids(alertRecipients),
+      });
+      setRoutingWarnings(warnings);
+      setRoutingChecked(true);
+    } catch (e) {
+      setRoutingError(errText(e));
+    } finally {
+      setRoutingBusy(false);
+    }
+  };
 
   const previewImport = () => {
     const imported = parseRoutingImport(importText);
@@ -1804,15 +1850,15 @@ function CreateAutomationDialog(props: {
               placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
               value={alertRouting}
               onChange={(e) => {
-                setAlertRouting(e.target.value);
+                changeRouting(e.target.value);
                 setImportPreview(null);
               }}
             />
             <div className="mt-2">
-              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+              <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
               <RoutingVersionsPanel
                 value={alertRouting}
-                onChange={setAlertRouting}
+                onChange={changeRouting}
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
                 rulesetKey={key.trim() || "new-automation"}
               />
@@ -1822,6 +1868,31 @@ function CreateAutomationDialog(props: {
                 rulesetKey={key.trim() || "new-automation"}
               />
             </div>
+            <div className="mt-1 flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                type="button"
+                disabled={routingBusy}
+                onClick={() => void checkRouting()}
+              >
+                {routingBusy ? "Checking…" : "Check conflicts"}
+              </Button>
+              {routingError ? <span role="alert" className="text-[11px] text-red-300">{routingError}</span> : null}
+              {routingChecked && routingWarnings.length === 0 ? (
+                <span className="text-[11px] text-emerald-300">No routing conflicts.</span>
+              ) : null}
+            </div>
+            {routingWarnings.length > 0 ? (
+              <ul aria-label="Routing warnings" className="mt-1 space-y-1">
+                {routingWarnings.map((warning, index) => (
+                  <li key={`${warning.code}-${warning.rule_index}-${index}`} className="flex items-start gap-1.5 text-[11px]">
+                    <Badge className="border-amber-700 text-amber-300">{warning.code}</Badge>
+                    <span className="text-amber-200">{warning.message}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             <div className="mt-2 space-y-1.5 rounded border border-slate-800 bg-slate-950/40 p-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
