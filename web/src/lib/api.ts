@@ -2112,6 +2112,36 @@ export async function listRoles(signal?: AbortSignal): Promise<Page<Role>> {
   return list<Role>("/roles", { signal });
 }
 
+export interface FeatureFlag {
+  key: string;
+  description: string;
+  mode: string;
+  percentage: number;
+  enabled: boolean;
+  default: boolean;
+  configured: boolean;
+  updated_at?: string | null;
+}
+
+export async function listFeatureFlags(signal?: AbortSignal): Promise<Page<FeatureFlag>> {
+  return list<FeatureFlag>("/feature-flags", { signal });
+}
+
+export async function getFeatureFlag(key: string): Promise<{ key: string; enabled: boolean }> {
+  return request<{ key: string; enabled: boolean }>(`/feature-flags/${encodeURIComponent(key)}`);
+}
+
+export async function setFeatureFlag(
+  key: string,
+  input: { mode: string; percentage?: number; description?: string },
+): Promise<FeatureFlag> {
+  return request<FeatureFlag>(`/feature-flags/${encodeURIComponent(key)}`, { method: "PUT", body: input });
+}
+
+export async function deleteFeatureFlag(key: string): Promise<void> {
+  await request(`/feature-flags/${encodeURIComponent(key)}`, { method: "DELETE" });
+}
+
 export interface AgentCapability {
   key: string;
   name: string;
