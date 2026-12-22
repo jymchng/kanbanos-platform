@@ -113,6 +113,13 @@ interface AutomationLocal {
   alert_after_failures: number | null;
   alert_cooldown: string;
   alert_recipients: string;
+  alert_digest: string;
+  alert_escalation_after: number | null;
+  alert_escalation_recipients: string;
+  alert_escalation_webhook: boolean;
+  quiet_start: string;
+  quiet_end: string;
+  quiet_timezone: string;
   created_at?: string;
 }
 
@@ -183,6 +190,19 @@ function asAutomation(v: unknown): AutomationLocal | null {
     alert_recipients: Array.isArray(policy.alert_recipients)
       ? policy.alert_recipients.filter((id): id is string => typeof id === "string").join(", ")
       : "",
+    alert_digest: typeof policy.alert_digest === "string" ? policy.alert_digest : "",
+    alert_escalation_after:
+      typeof policy.alert_escalation_after === "number" ? policy.alert_escalation_after : null,
+    alert_escalation_recipients: Array.isArray(policy.alert_escalation_recipients)
+      ? policy.alert_escalation_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
+    alert_escalation_webhook: policy.alert_escalation_webhook === true,
+    quiet_start: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.start === "string"
+      ? String((policy.quiet_hours as Record<string, unknown>).start) : "",
+    quiet_end: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.end === "string"
+      ? String((policy.quiet_hours as Record<string, unknown>).end) : "",
+    quiet_timezone: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.timezone === "string"
+      ? String((policy.quiet_hours as Record<string, unknown>).timezone) : "",
     created_at: a.created_at ? String(a.created_at) : undefined,
   };
 }
@@ -204,6 +224,13 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     alert_after_failures: null,
     alert_cooldown: "",
     alert_recipients: "",
+    alert_digest: "",
+    alert_escalation_after: null,
+    alert_escalation_recipients: "",
+    alert_escalation_webhook: false,
+    quiet_start: "",
+    quiet_end: "",
+    quiet_timezone: "",
   };
 }
 
@@ -310,6 +337,20 @@ export default function AutomationsPage() {
     if (a.alert_cooldown.trim()) executionPolicy.alert_cooldown = a.alert_cooldown.trim();
     if (a.alert_recipients.trim()) {
       executionPolicy.alert_recipients = a.alert_recipients.split(",").map((id) => id.trim()).filter(Boolean);
+    }
+    if (a.alert_digest) executionPolicy.alert_digest = a.alert_digest;
+    if (a.alert_escalation_after) executionPolicy.alert_escalation_after = a.alert_escalation_after;
+    if (a.alert_escalation_recipients.trim()) {
+      executionPolicy.alert_escalation_recipients = a.alert_escalation_recipients
+        .split(",").map((id) => id.trim()).filter(Boolean);
+    }
+    if (a.alert_escalation_webhook) executionPolicy.alert_escalation_webhook = true;
+    if (a.quiet_start && a.quiet_end) {
+      executionPolicy.quiet_hours = {
+        start: a.quiet_start,
+        end: a.quiet_end,
+        ...(a.quiet_timezone.trim() ? { timezone: a.quiet_timezone.trim() } : {}),
+      };
     }
     return {
       key: a.key,
@@ -437,6 +478,11 @@ export default function AutomationsPage() {
                     Alerts: {selected.alert_channels.length > 0 ? selected.alert_channels.join(", ") : "disabled"}
                     {selected.alert_after_failures ? ` after ${selected.alert_after_failures} failure(s)` : ""}
                     {selected.alert_cooldown ? ` · cooldown ${selected.alert_cooldown}` : ""}
+                    {selected.alert_digest ? ` · digest ${selected.alert_digest}` : ""}
+                    {selected.alert_escalation_after ? ` · escalate after ${selected.alert_escalation_after}` : ""}
+                    {selected.quiet_start && selected.quiet_end
+                      ? ` · quiet ${selected.quiet_start}-${selected.quiet_end}`
+                      : ""}
                   </p>
                   {selected.created_at ? (
                     <p className="mt-1 text-xs text-slate-500">
@@ -1229,6 +1275,13 @@ function CreateAutomationDialog(props: {
   const [alertAfter, setAlertAfter] = useState("");
   const [alertCooldown, setAlertCooldown] = useState("");
   const [alertRecipients, setAlertRecipients] = useState("");
+  const [alertDigest, setAlertDigest] = useState("");
+  const [escalationAfter, setEscalationAfter] = useState("");
+  const [escalationRecipients, setEscalationRecipients] = useState("");
+  const [escalationWebhook, setEscalationWebhook] = useState(false);
+  const [quietStart, setQuietStart] = useState("");
+  const [quietEnd, setQuietEnd] = useState("");
+  const [quietTimezone, setQuietTimezone] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1290,6 +1343,15 @@ function CreateAutomationDialog(props: {
           ...(alertCooldown.trim() ? { alert_cooldown: alertCooldown.trim() } : {}),
           ...(alertRecipients.trim()
             ? { alert_recipients: alertRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+          ...(alertDigest ? { alert_digest: alertDigest } : {}),
+          ...(escalationAfter ? { alert_escalation_after: Number(escalationAfter) } : {}),
+          ...(escalationRecipients.trim()
+            ? { alert_escalation_recipients: escalationRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+          ...(escalationWebhook ? { alert_escalation_webhook: true } : {}),
+          ...(quietStart && quietEnd
+            ? { quiet_hours: { start: quietStart, end: quietEnd, ...(quietTimezone.trim() ? { timezone: quietTimezone.trim() } : {}) } }
             : {}),
         },
       };
@@ -1360,6 +1422,34 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Alert recipients (comma-separated ids, optional)">
             <Input value={alertRecipients} onChange={(e) => setAlertRecipients(e.target.value)} />
+          </Field>
+          <Field label="Alert digest">
+            <Select value={alertDigest} onChange={(e) => setAlertDigest(e.target.value)}>
+              <option value="">Send immediately</option>
+              <option value="hourly">Hourly digest</option>
+              <option value="daily">Daily digest</option>
+            </Select>
+          </Field>
+          <Field label="Escalate after failures (optional)">
+            <Input type="number" min={1} value={escalationAfter} onChange={(e) => setEscalationAfter(e.target.value)} />
+          </Field>
+          <Field label="Escalation recipients (comma-separated ids, optional)">
+            <Input value={escalationRecipients} onChange={(e) => setEscalationRecipients(e.target.value)} />
+          </Field>
+          <Field label="Escalation webhook">
+            <label className="flex items-center gap-1 text-sm text-slate-300">
+              <input type="checkbox" checked={escalationWebhook} onChange={(e) => setEscalationWebhook(e.target.checked)} />
+              also send escalations to webhooks
+            </label>
+          </Field>
+          <Field label="Quiet hours start (HH:MM)">
+            <Input placeholder="22:00" value={quietStart} onChange={(e) => setQuietStart(e.target.value)} />
+          </Field>
+          <Field label="Quiet hours end (HH:MM)">
+            <Input placeholder="07:00" value={quietEnd} onChange={(e) => setQuietEnd(e.target.value)} />
+          </Field>
+          <Field label="Quiet hours timezone (optional)">
+            <Input placeholder="UTC" value={quietTimezone} onChange={(e) => setQuietTimezone(e.target.value)} />
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">

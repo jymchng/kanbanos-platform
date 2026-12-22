@@ -29,9 +29,15 @@ type fakeAutoRepo struct {
 	alertState      *dautomation.AlertState
 	alertHistory    []dautomation.AlertHistory
 	lastHistoryPage pagination.PageRequest
+	alerting        []dautomation.Definition
 	claimOK         bool
 	claimCalls      int
 	resolveCalls    int
+	digestOK        bool
+	digestCount     int
+	digestCalls     int
+	escalationOK    bool
+	escalationCalls int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -152,6 +158,8 @@ func (f *fakeAutoRepo) ResolveAlert(_ context.Context, _ string, now time.Time) 
 	f.alertState.Status = "resolved"
 	f.alertState.ResolvedAt = &now
 	f.alertState.ConsecutiveFailures = 0
+	f.alertState.PendingAlerts = 0
+	f.alertState.EscalatedAt = nil
 	return true, nil
 }
 func (f *fakeAutoRepo) GetAlertState(_ context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
@@ -193,6 +201,43 @@ func (f *fakeAutoRepo) ListAlertHistory(_ context.Context, tenantID, automationI
 		end = len(out)
 	}
 	return out[start:end], total, nil
+}
+func (f *fakeAutoRepo) IncrementPendingAlert(_ context.Context, automationID string) (int, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: "t1", Status: "open"}
+	}
+	f.alertState.PendingAlerts++
+	return f.alertState.PendingAlerts, nil
+}
+func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, now time.Time) (int, bool, error) {
+	f.digestCalls++
+	if !f.digestOK || f.alertState == nil || f.alertState.PendingAlerts == 0 {
+		return 0, false, nil
+	}
+	count := f.alertState.PendingAlerts
+	if f.digestCount > 0 {
+		count = f.digestCount
+	}
+	f.alertState.PendingAlerts = 0
+	f.alertState.LastDigestAt = &now
+	return count, true, nil
+}
+func (f *fakeAutoRepo) ClaimEscalation(_ context.Context, _ string, now time.Time) (bool, error) {
+	f.escalationCalls++
+	if !f.escalationOK {
+		return false, nil
+	}
+	if f.alertState != nil && f.alertState.EscalatedAt == nil {
+		f.alertState.EscalatedAt = &now
+		return true, nil
+	}
+	return false, nil
+}
+func (f *fakeAutoRepo) ListAlerting(context.Context) ([]dautomation.Definition, error) {
+	if f.alerting != nil {
+		return f.alerting, nil
+	}
+	return f.enabled, nil
 }
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil

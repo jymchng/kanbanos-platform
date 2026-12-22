@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	daudit "github.com/kanbanos/platform/internal/domain/audit"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
@@ -343,16 +344,17 @@ func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string) (*d
 func scanAlertState(row pgxRow) (*dautomation.AlertState, error) {
 	var state dautomation.AlertState
 	var lastRunID *string
-	var openedAt, lastNotifiedAt, resolvedAt, mutedUntil *time.Time
+	var openedAt, lastNotifiedAt, resolvedAt, mutedUntil, lastDigestAt, escalatedAt *time.Time
 	if err := row.Scan(&state.AutomationID, &state.TenantID, &state.Status, &state.ConsecutiveFailures,
-		&lastRunID, &openedAt, &lastNotifiedAt, &resolvedAt, &mutedUntil, &state.MuteReason, &state.UpdatedAt); err != nil {
+		&lastRunID, &openedAt, &lastNotifiedAt, &resolvedAt, &mutedUntil, &state.MuteReason,
+		&state.PendingAlerts, &lastDigestAt, &escalatedAt, &state.UpdatedAt); err != nil {
 		return nil, wrapQuery(err, "automation alert state")
 	}
 	if lastRunID != nil {
 		state.LastRunID = *lastRunID
 	}
 	state.OpenedAt, state.LastNotifiedAt, state.ResolvedAt = openedAt, lastNotifiedAt, resolvedAt
-	state.MutedUntil = mutedUntil
+	state.MutedUntil, state.LastDigestAt, state.EscalatedAt = mutedUntil, lastDigestAt, escalatedAt
 	return &state, nil
 }
 
@@ -375,7 +377,7 @@ func (r *AutomationRepo) RecordAlertFailure(
 			resolved_at = NULL,
 			updated_at = EXCLUDED.updated_at
 		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
-		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, updated_at`,
+		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, pending_alerts, last_digest_at, escalated_at, updated_at`,
 		tenantID, automationID, runID, now))
 }
 
@@ -401,7 +403,8 @@ func (r *AutomationRepo) ClaimAlertNotification(
 func (r *AutomationRepo) ResolveAlert(ctx context.Context, automationID string, now time.Time) (bool, error) {
 	ct, err := r.store.db(ctx).Exec(ctx, `
 		UPDATE automation_alert_state
-		SET status='resolved', resolved_at=$2, updated_at=$2, consecutive_failures=0
+		SET status='resolved', resolved_at=$2, updated_at=$2, consecutive_failures=0,
+		    pending_alerts=0, escalated_at=NULL
 		WHERE automation_id=$1 AND status='open'`, automationID, now)
 	if err != nil {
 		return false, wrapQuery(err, "resolve automation alert")
@@ -412,7 +415,7 @@ func (r *AutomationRepo) ResolveAlert(ctx context.Context, automationID string, 
 func (r *AutomationRepo) GetAlertState(ctx context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
 	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
 		SELECT automation_id, tenant_id, status, consecutive_failures, last_run_id,
-		       opened_at, last_notified_at, resolved_at, muted_until, mute_reason, updated_at
+		       opened_at, last_notified_at, resolved_at, muted_until, mute_reason, pending_alerts, last_digest_at, escalated_at, updated_at
 		FROM automation_alert_state WHERE tenant_id=$1 AND automation_id=$2`, tenantID, automationID))
 }
 
@@ -432,7 +435,7 @@ func (r *AutomationRepo) SetAlertMute(
 			mute_reason = EXCLUDED.mute_reason,
 			updated_at = EXCLUDED.updated_at
 		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
-		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, updated_at`,
+		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, pending_alerts, last_digest_at, escalated_at, updated_at`,
 		tenantID, automationID, until, reason, now))
 }
 
@@ -482,6 +485,78 @@ func (r *AutomationRepo) ListAlertHistory(
 		out = append(out, entry)
 	}
 	return out, total, rows.Err()
+}
+
+// IncrementPendingAlert adds one batched alert and returns the pending count.
+func (r *AutomationRepo) IncrementPendingAlert(ctx context.Context, automationID string) (int, error) {
+	var pending int
+	err := r.store.db(ctx).QueryRow(ctx, `
+		UPDATE automation_alert_state SET pending_alerts = pending_alerts + 1, updated_at = now()
+		WHERE automation_id=$1 RETURNING pending_alerts`, automationID).Scan(&pending)
+	return pending, wrapQuery(err, "increment pending alerts")
+}
+
+// ClaimDigest atomically takes the pending alerts for a due digest window.
+// Only one worker gets the non-zero count.
+func (r *AutomationRepo) ClaimDigest(
+	ctx context.Context,
+	automationID string,
+	windowStart, now time.Time,
+) (int, bool, error) {
+	var count int
+	err := r.store.db(ctx).QueryRow(ctx, `
+		WITH due AS (
+			SELECT automation_id, pending_alerts FROM automation_alert_state
+			WHERE automation_id=$1 AND pending_alerts > 0
+			  AND (last_digest_at IS NULL OR last_digest_at < $2)
+			FOR UPDATE
+		), claimed AS (
+			UPDATE automation_alert_state s
+			SET pending_alerts=0, last_digest_at=$3, updated_at=$3
+			FROM due WHERE s.automation_id = due.automation_id
+			RETURNING due.pending_alerts
+		)
+		SELECT pending_alerts FROM claimed`, automationID, windowStart, now).Scan(&count)
+	if err == pgx.ErrNoRows {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, wrapQuery(err, "claim alert digest")
+	}
+	return count, true, nil
+}
+
+// ClaimEscalation takes the once-per-open-alert escalation slot.
+func (r *AutomationRepo) ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error) {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_alert_state SET escalated_at=$2, updated_at=$2
+		WHERE automation_id=$1 AND status='open' AND escalated_at IS NULL`, automationID, now)
+	if err != nil {
+		return false, wrapQuery(err, "claim alert escalation")
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// ListAlerting returns enabled automations with at least one alert channel.
+func (r *AutomationRepo) ListAlerting(ctx context.Context) ([]dautomation.Definition, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT `+autoCols+` FROM automation_definitions
+		WHERE enabled=TRUE
+		  AND jsonb_array_length(COALESCE(execution_policy->'alert_channels', '[]'::jsonb)) > 0
+		ORDER BY created_at`)
+	if err != nil {
+		return nil, wrapQuery(err, "list alerting automations")
+	}
+	defer rows.Close()
+	out := []dautomation.Definition{}
+	for rows.Next() {
+		a, err := scanAutomation(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
 }
 
 // NotificationRepo implements application/notification.Repository.
