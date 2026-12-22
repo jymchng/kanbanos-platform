@@ -39,6 +39,7 @@ import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
 import { DependencyGraphView } from "./DependencyGraphView";
+import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -265,6 +266,12 @@ export default function BoardPage() {
   // saved-view and filter params, so keep it when those rewrites happen.
   const withPresentationParams = (base: URLSearchParams): URLSearchParams => {
     for (const key of ["presentation", "span", "date"] as const) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
+    // The dependency graph owns its filter keys; a board-filter rewrite must
+    // not drop them.
+    for (const key of GRAPH_FILTER_PARAM_KEYS) {
       const value = searchParams.get(key);
       if (value) base.set(key, value);
     }
@@ -1031,6 +1038,7 @@ export default function BoardPage() {
           filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
           boardId={boardId}
+          assigneeName={(id) => nameById.get(id) ?? id}
         />
       ) : activeView === "calendar" ? (
         <CalendarView
