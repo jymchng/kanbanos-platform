@@ -472,6 +472,98 @@ func (s *Server) handleDryRunAutomation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, preview)
 }
 
+func (s *Server) handleGetAutomationAlertState(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	state, err := s.automations.GetAlertState(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleListAutomationAlerts(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.automations.ListAlertHistory(r.Context(), tenantID, pathValue(r, "id"), pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
+func (s *Server) handleMuteAutomationAlerts(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in struct {
+		Until   *time.Time `json:"until"`
+		Minutes *int       `json:"minutes"`
+		Reason  string     `json:"reason"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	until := in.Until
+	if in.Minutes != nil {
+		if *in.Minutes <= 0 {
+			writeError(w, apperrors.Validation("minutes must be positive"))
+			return
+		}
+		at := time.Now().UTC().Add(time.Duration(*in.Minutes) * time.Minute)
+		until = &at
+	}
+	if until == nil {
+		writeError(w, apperrors.Validation("until or minutes is required"))
+		return
+	}
+	state, err := s.automations.MuteAlert(r.Context(), tenantID, pathValue(r, "id"), until, in.Reason)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleUnmuteAutomationAlerts(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	state, err := s.automations.UnmuteAlert(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, state)
+}
+
+func (s *Server) handleTestAutomationAlert(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	entry, err := s.automations.SendTestAlert(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, entry)
+}
+
 func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {

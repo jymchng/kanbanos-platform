@@ -47,6 +47,10 @@ type Repository interface {
 	RecordAlertFailure(ctx context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error)
 	ClaimAlertNotification(ctx context.Context, automationID string, notBefore, now time.Time) (bool, error)
 	ResolveAlert(ctx context.Context, automationID string, now time.Time) (bool, error)
+	GetAlertState(ctx context.Context, tenantID, automationID string) (*dautomation.AlertState, error)
+	SetAlertMute(ctx context.Context, tenantID, automationID string, until *time.Time, reason string, now time.Time) (*dautomation.AlertState, error)
+	AddAlertHistory(ctx context.Context, entry *dautomation.AlertHistory) error
+	ListAlertHistory(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.AlertHistory, int64, error)
 }
 
 // ActionExecutor executes one declarative action. Implemented in the
@@ -365,19 +369,68 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 			return
 		}
 		claimed, err := s.repo.ClaimAlertNotification(ctx, def.ID, now.Add(-alertCooldown(def.Policy)), now)
-		if err != nil || !claimed || s.alerts == nil {
+		if err != nil || !claimed {
 			return
 		}
-		_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "failed", channels, state.ConsecutiveFailures))
+		muted := state.Muted(now)
+		s.recordAlertHistory(ctx, def, run, "failed", channels, muted)
+		if !muted && s.alerts != nil {
+			_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "failed", channels, state.ConsecutiveFailures))
+		}
 		return
 	}
 	if run.Status == "completed" {
 		resolved, err := s.repo.ResolveAlert(ctx, def.ID, now)
-		if err != nil || !resolved || len(channels) == 0 || s.alerts == nil {
+		if err != nil || !resolved || len(channels) == 0 {
 			return
 		}
-		_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "resolved", channels, 0))
+		muted := false
+		if state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID); err == nil && state != nil {
+			muted = state.Muted(now)
+		}
+		s.recordAlertHistory(ctx, def, run, "resolved", channels, muted)
+		if !muted && s.alerts != nil {
+			_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "resolved", channels, 0))
+		}
 	}
+}
+
+// recordAlertHistory audits every would-be alert, including suppressed ones,
+// so muting hides the send but not the reason it would have fired.
+func (s *Service) recordAlertHistory(
+	ctx context.Context,
+	def *dautomation.Definition,
+	run *dautomation.Run,
+	kind string,
+	channels []string,
+	suppressed bool,
+) {
+	detail := fmt.Sprintf("automation %s %s for run %s", def.Key, kind, run.ID)
+	if suppressed {
+		detail += " (suppressed by mute)"
+	}
+	_ = s.repo.AddAlertHistory(ctx, &dautomation.AlertHistory{
+		ID:           appid.NewID(),
+		TenantID:     def.TenantID,
+		AutomationID: def.ID,
+		RunID:        run.ID,
+		Kind:         kind,
+		Channels:     channels,
+		Recipients:   alertRecipients(def),
+		Suppressed:   suppressed,
+		Detail:       detail,
+		CreatedAt:    time.Now().UTC(),
+	})
+}
+
+func alertRecipients(def *dautomation.Definition) []string {
+	if len(def.Policy.AlertRecipients) > 0 {
+		return def.Policy.AlertRecipients
+	}
+	if def.CreatedBy != "" {
+		return []string{def.CreatedBy}
+	}
+	return nil
 }
 
 func alertCooldown(policy dautomation.ExecutionPolicy) time.Duration {
@@ -388,29 +441,107 @@ func alertCooldown(policy dautomation.ExecutionPolicy) time.Duration {
 }
 
 func alertFor(def *dautomation.Definition, run *dautomation.Run, kind string, channels []string, failures int) dautomation.Alert {
-	workspace := ""
-	if def.WorkspaceID != nil {
-		workspace = *def.WorkspaceID
-	}
-	link := fmt.Sprintf("/automations?run=%s", run.ID)
-	if workspace != "" {
-		link = fmt.Sprintf("/workspaces/%s/automations?run=%s", workspace, run.ID)
-	}
+	link := automationLink(def, run.ID)
 	title := fmt.Sprintf("Automation %s failed", def.Key)
 	body := fmt.Sprintf("Run %s failed after %d consecutive failure(s).", run.ID, failures)
 	if kind == "resolved" {
 		title = fmt.Sprintf("Automation %s recovered", def.Key)
 		body = fmt.Sprintf("Run %s succeeded; the failure alert is resolved.", run.ID)
 	}
-	recipients := def.Policy.AlertRecipients
-	if len(recipients) == 0 && def.CreatedBy != "" {
-		recipients = []string{def.CreatedBy}
-	}
+	recipients := alertRecipients(def)
 	return dautomation.Alert{
 		TenantID: def.TenantID, AutomationID: def.ID, AutomationKey: def.Key,
 		RunID: run.ID, TaskID: run.TaskID, Kind: kind, Title: title, Body: body,
 		Link: link, Channels: channels, Recipients: recipients, ConsecutiveFailures: failures,
 	}
+}
+
+func automationLink(def *dautomation.Definition, runID string) string {
+	base := "/automations"
+	if def.WorkspaceID != nil && *def.WorkspaceID != "" {
+		base = fmt.Sprintf("/workspaces/%s/automations", *def.WorkspaceID)
+	}
+	if runID == "" {
+		return base
+	}
+	return fmt.Sprintf("%s?run=%s", base, runID)
+}
+
+// GetAlertState returns the current open/resolved and mute state.
+func (s *Service) GetAlertState(ctx context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
+	return s.repo.GetAlertState(ctx, tenantID, automationID)
+}
+
+// MuteAlert snoozes alert sends until the given time (nil clears the mute).
+// State keeps updating while muted.
+func (s *Service) MuteAlert(
+	ctx context.Context,
+	tenantID, automationID string,
+	until *time.Time,
+	reason string,
+) (*dautomation.AlertState, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	if until != nil && !until.After(time.Now()) {
+		return nil, apperrors.Validation("mute expiry must be in the future")
+	}
+	return s.repo.SetAlertMute(ctx, tenantID, automationID, until, reason, time.Now().UTC())
+}
+
+func (s *Service) UnmuteAlert(ctx context.Context, tenantID, automationID string) (*dautomation.AlertState, error) {
+	return s.MuteAlert(ctx, tenantID, automationID, nil, "")
+}
+
+// ListAlertHistory returns the tenant-scoped alert audit page.
+func (s *Service) ListAlertHistory(
+	ctx context.Context,
+	tenantID, automationID string,
+	page pagination.PageRequest,
+) (pagination.Page[dautomation.AlertHistory], error) {
+	items, total, err := s.repo.ListAlertHistory(ctx, tenantID, automationID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dautomation.AlertHistory]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
+// SendTestAlert dispatches a clearly labelled test notice on the configured
+// channels and records it in history (suppressed when snoozed).
+func (s *Service) SendTestAlert(ctx context.Context, tenantID, automationID string) (*dautomation.AlertHistory, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	channels := def.Policy.AlertChannels
+	if len(channels) == 0 {
+		return nil, apperrors.Validation("automation has no alert channels configured")
+	}
+	now := time.Now().UTC()
+	muted := false
+	if state, err := s.repo.GetAlertState(ctx, tenantID, automationID); err == nil && state != nil {
+		muted = state.Muted(now)
+	}
+	entry := &dautomation.AlertHistory{
+		ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
+		Kind: "test", Channels: channels, Recipients: alertRecipients(def),
+		Suppressed: muted, Detail: "labelled test alert", CreatedAt: now,
+	}
+	if !muted && s.alerts != nil {
+		_ = s.alerts.DispatchAutomationAlert(ctx, dautomation.Alert{
+			TenantID: tenantID, AutomationID: automationID, AutomationKey: def.Key,
+			Kind: "test", Title: fmt.Sprintf("Test alert for %s", def.Key),
+			Body: "This is a labelled test alert; no card or run was changed.",
+			Link: automationLink(def, ""), Channels: channels, Recipients: alertRecipients(def),
+		})
+	}
+	if err := s.repo.AddAlertHistory(ctx, entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
 }
 
 func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
