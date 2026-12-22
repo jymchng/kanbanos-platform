@@ -1,0 +1,51 @@
+import { useEffect } from "react";
+
+export interface GlobalShortcutHandlers {
+  onQuickAdd: () => void;
+  onShortcutSheet: () => void;
+  enabled?: boolean;
+}
+
+/** True when a key event would edit text, so single-key shortcuts must stay out. */
+export function isTypingTarget(target: EventTarget | null): boolean {
+  const element = target as HTMLElement | null;
+  if (!element || typeof element.tagName !== "string") return false;
+  const tag = element.tagName.toLowerCase();
+  return (
+    tag === "input" ||
+    tag === "textarea" ||
+    tag === "select" ||
+    element.isContentEditable === true
+  );
+}
+
+/**
+ * Registers the shell-wide single-key shortcuts: `c` for quick-add and `?` for
+ * the cheat sheet. Modified keys, repeats and text fields are left alone so
+ * page-level handlers and typing keep working.
+ */
+export function useGlobalShortcuts({
+  onQuickAdd,
+  onShortcutSheet,
+  enabled = true,
+}: GlobalShortcutHandlers): void {
+  useEffect(() => {
+    if (!enabled) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isTypingTarget(event.target)) return;
+      if (event.key === "?") {
+        event.preventDefault();
+        onShortcutSheet();
+        return;
+      }
+      if (event.key === "c" || event.key === "C") {
+        event.preventDefault();
+        onQuickAdd();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [enabled, onQuickAdd, onShortcutSheet]);
+}
