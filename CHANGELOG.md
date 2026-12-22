@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Board template gallery in the Board Designer: a curated set of exported
+  board configurations with columns, views and filter presets. Previews run
+  the same dry-run import validation as a real import, and one click imports
+  a template through the existing rename/replace/skip conflict flow.
 - Incremental dependency graph exploration: selecting a card can expand its
   upstream or downstream neighbors on demand, with a depth control, cached
   expansions, and a focus mode that hides unrelated cards behind a breadcrumb.

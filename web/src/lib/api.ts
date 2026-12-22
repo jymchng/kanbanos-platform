@@ -1095,6 +1095,74 @@ export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): P
   });
 }
 
+/** Portable board configuration returned by GET /boards/{id}/export. */
+export interface BoardExportDocument {
+  format: string;
+  exported_at?: string;
+  board: {
+    key: string;
+    name: string;
+    description?: string;
+    icon?: string;
+    color?: string;
+    type_key?: string;
+    workflow_key: string;
+    task_types?: string[];
+    owner_node_id?: string | null;
+    columns: Column[];
+    swimlanes?: { mode?: string; field_key?: string; sort_order?: string };
+    filters?: unknown;
+    wip?: { board_level?: number | null; behavior?: string; notify?: boolean };
+    default_view?: string;
+    allowed_views?: string[];
+    card_fields?: string[];
+  };
+  saved_views?: Array<{
+    name: string;
+    view_type?: string;
+    config?: Record<string, unknown>;
+    sharing?: string;
+    shared_with?: string[];
+  }>;
+}
+
+export type BoardImportConflict = "rename" | "replace" | "skip";
+
+export interface BoardImportInput {
+  workspace_id: string;
+  conflict: BoardImportConflict;
+  dry_run?: boolean;
+  document: BoardExportDocument;
+}
+
+export interface BoardImportAction {
+  item: "board" | "saved_view" | string;
+  name: string;
+  target: string;
+  action: "create" | "replace" | "rename" | "skip" | string;
+  conflict: boolean;
+  reason?: string;
+}
+
+export interface BoardImportResult {
+  dry_run: boolean;
+  board_id?: string;
+  actions: BoardImportAction[];
+  created: number;
+  replaced: number;
+  renamed: number;
+  skipped: number;
+}
+
+export async function exportBoardConfig(boardId: string): Promise<BoardExportDocument> {
+  return request<BoardExportDocument>(`/boards/${boardId}/export`);
+}
+
+/** Dry-run (validate + diff) or apply an exported board configuration. */
+export async function importBoardConfig(input: BoardImportInput): Promise<BoardImportResult> {
+  return request<BoardImportResult>("/boards/import", { method: "POST", body: input });
+}
+
 export async function listCycles(boardId: string): Promise<Cycle[]> {
   return request<Cycle[]>(`/boards/${boardId}/cycles`);
 }
