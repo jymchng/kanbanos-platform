@@ -61,6 +61,7 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
 import {
@@ -1844,14 +1845,11 @@ function CreateAutomationDialog(props: {
           <Field label="Fallback recipients (comma-separated ids, optional)">
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
-          <Field label="Alert routing rules (JSON array, ordered, optional)">
-            <Textarea
-              rows={4}
-              className="font-mono"
-              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
+          <Field label="Alert routing rules (ordered, optional)">
+            <RoutingRuleEditor
               value={alertRouting}
-              onChange={(e) => {
-                changeRouting(e.target.value);
+              onChange={(value) => {
+                changeRouting(value);
                 setImportPreview(null);
               }}
             />
