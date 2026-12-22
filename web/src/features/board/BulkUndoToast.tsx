@@ -1,7 +1,8 @@
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
-import type { BulkUndoOutcome } from "./bulkActions";
+import type { BulkRedoOutcome, BulkUndoOutcome, BulkUndoStep } from "./bulkActions";
 import type { BulkUndoOffer } from "./useBulkUndo";
+import type { RedoOffer } from "./useRedoWindow";
 
 export interface BulkUndoToastProps {
   offer: BulkUndoOffer | null;
@@ -9,11 +10,25 @@ export interface BulkUndoToastProps {
   outcomes: BulkUndoOutcome[];
   onUndo: () => void;
   onDismiss: () => void;
+  redoOffer?: RedoOffer<BulkUndoStep[]> | null;
+  redoPending?: boolean;
+  redoOutcomes?: BulkRedoOutcome[];
+  onRedo?: () => void;
 }
 
 /** Bottom-right undo window, then the per-card undo result. */
-export function BulkUndoToast({ offer, pending, outcomes, onUndo, onDismiss }: BulkUndoToastProps) {
-  if (!offer && outcomes.length === 0) return null;
+export function BulkUndoToast({
+  offer,
+  pending,
+  outcomes,
+  onUndo,
+  onDismiss,
+  redoOffer = null,
+  redoPending = false,
+  redoOutcomes = [],
+  onRedo,
+}: BulkUndoToastProps) {
+  if (!offer && outcomes.length === 0 && !redoOffer && redoOutcomes.length === 0) return null;
   const succeeded = outcomes.filter((outcome) => outcome.ok).length;
   const failed = outcomes.length - succeeded;
 
@@ -57,9 +72,34 @@ export function BulkUndoToast({ offer, pending, outcomes, onUndo, onDismiss }: B
               </li>
             ))}
           </ul>
-          <Button size="sm" variant="ghost" className="mt-1" onClick={onDismiss}>
-            Close
-          </Button>
+          {redoOffer ? (
+            <div className="mt-2 flex items-center gap-2">
+              <Button size="sm" variant="primary" onClick={onRedo} disabled={redoPending}>
+                {redoPending ? "Redoing…" : "Redo"}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={onDismiss} disabled={redoPending}>
+                Dismiss
+              </Button>
+            </div>
+          ) : (
+            <Button size="sm" variant="ghost" className="mt-1" onClick={onDismiss}>
+              Close
+            </Button>
+          )}
+          {redoOutcomes.length > 0 ? (
+            <ul aria-label="Redo results" className="mt-1 max-h-24 overflow-y-auto">
+              {redoOutcomes.map((outcome) => (
+                <li
+                  key={outcome.cardId}
+                  className={cn("flex items-baseline gap-2 py-0.5 text-[11px]", outcome.ok ? "text-slate-400" : "text-red-300")}
+                >
+                  <span aria-hidden="true">{outcome.ok ? "✓" : "✗"}</span>
+                  <span className="font-mono text-slate-500">#{outcome.number}</span>
+                  <span className="min-w-0 truncate">{outcome.ok ? "reapplied" : outcome.error}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
         </>
       )}
     </div>
