@@ -87,7 +87,7 @@ func (r *AutomationRepo) ListDefinitions(ctx context.Context, tenantID string, p
 	return out, total, rows.Err()
 }
 
-func (r *AutomationRepo) UpdateDefinition(ctx context.Context, a *dautomation.Definition) error {
+func (r *AutomationRepo) updateDefinition(ctx context.Context, a *dautomation.Definition) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `
 		UPDATE automation_definitions SET name=$3, description=$4, enabled=$5, trigger=$6, conditions=$7,
@@ -99,6 +99,71 @@ func (r *AutomationRepo) UpdateDefinition(ctx context.Context, a *dautomation.De
 		return errNotFound("automation")
 	}
 	return wrapQuery(err, "update automation")
+}
+
+func (r *AutomationRepo) UpdateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	return r.updateDefinition(ctx, a)
+}
+
+// UpdateDefinitionWithRoutingAudit saves the policy and its audit row together,
+// so a recorded change always matches the stored routing.
+func (r *AutomationRepo) UpdateDefinitionWithRoutingAudit(ctx context.Context, a *dautomation.Definition, entry *dautomation.RoutingAudit) error {
+	return r.store.InTx(ctx, func(txCtx context.Context) error {
+		if err := r.updateDefinition(txCtx, a); err != nil {
+			return err
+		}
+		before, _ := json.Marshal(entry.Before)
+		after, _ := json.Marshal(entry.After)
+		_, err := r.store.db(txCtx).Exec(txCtx, `
+			INSERT INTO automation_routing_audit
+				(id, tenant_id, automation_id, actor_id, actor_type, before, after, changed_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+			entry.ID, entry.TenantID, entry.AutomationID, entry.ActorID, entry.ActorType, before, after, entry.ChangedAt)
+		return wrapQuery(err, "record routing audit")
+	})
+}
+
+func (r *AutomationRepo) ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
+	where := `tenant_id=$1 AND automation_id=$2`
+	args := []any{tenantID, automationID}
+	if filter.ActorID != "" {
+		args = append(args, filter.ActorID)
+		where += fmt.Sprintf(` AND actor_id=$%d`, len(args))
+	}
+	if filter.From != nil {
+		args = append(args, *filter.From)
+		where += fmt.Sprintf(` AND changed_at >= $%d`, len(args))
+	}
+	if filter.To != nil {
+		args = append(args, *filter.To)
+		where += fmt.Sprintf(` AND changed_at <= $%d`, len(args))
+	}
+	db := r.store.db(ctx)
+	var total int64
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_routing_audit WHERE `+where, args...).Scan(&total); err != nil {
+		return nil, 0, wrapQuery(err, "count routing audit")
+	}
+	args = append(args, page.Limit, page.Offset)
+	rows, err := db.Query(ctx, `
+		SELECT id, tenant_id, automation_id, actor_id, actor_type, before, after, changed_at
+		FROM automation_routing_audit WHERE `+where+`
+		ORDER BY changed_at DESC, id DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "list routing audit")
+	}
+	defer rows.Close()
+	out := []dautomation.RoutingAudit{}
+	for rows.Next() {
+		var entry dautomation.RoutingAudit
+		var before, after []byte
+		if err := rows.Scan(&entry.ID, &entry.TenantID, &entry.AutomationID, &entry.ActorID, &entry.ActorType, &before, &after, &entry.ChangedAt); err != nil {
+			return nil, 0, err
+		}
+		_ = json.Unmarshal(before, &entry.Before)
+		_ = json.Unmarshal(after, &entry.After)
+		out = append(out, entry)
+	}
+	return out, total, rows.Err()
 }
 
 func (r *AutomationRepo) DeleteDefinition(ctx context.Context, tenantID, automationID string) error {
