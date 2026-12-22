@@ -505,6 +505,12 @@ notices into clock windows, `alert_escalation_after` plus
 per unresolved alert period, and `quiet_hours` (`{start,end,timezone}`)
 suppresses sends while history and state continue to update.
 
+`alert_routing` is an ordered array of `{enabled?, priorities?, type_keys?,
+assignee_ids?, board_id?, recipients}` rules. The first enabled rule whose
+fields all match the task wins (values inside a field are ORed); disabled
+rules are skipped. `alert_fallback_recipients` (then the legacy
+`alert_recipients`, then the rule creator) is used when no rule matches.
+
 Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
 test, channels, recipients, suppressed flag, run link, timestamp; paginated).
 `GET /automations/{id}/alert-state` returns the open/resolved state and any

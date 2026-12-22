@@ -129,6 +129,11 @@ type ExecutionPolicy struct {
 	AlertEscalationRecipients []string    `json:"alert_escalation_recipients,omitempty"`
 	AlertEscalationWebhook    bool        `json:"alert_escalation_webhook,omitempty"`
 	QuietHours                *QuietHours `json:"quiet_hours,omitempty"`
+
+	// Ordered routing by task attributes; first enabled match wins. The
+	// fallback list is used when nothing matches, then the legacy recipients.
+	AlertRouting            []AlertRoute `json:"alert_routing,omitempty"`
+	AlertFallbackRecipients []string     `json:"alert_fallback_recipients,omitempty"`
 }
 
 // Definition is an automation rule (PRD 22.1).
