@@ -6,7 +6,6 @@ import {
   getToken,
   getSessionIdentity,
   listBoards,
-  listTasks,
   listWorkspaces,
   searchHierarchy,
   setActiveWorkspace,
@@ -18,6 +17,7 @@ import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import { rememberWorkspaceId } from "@/lib/workspace";
+import { RECENT_TASKS_EVENT, readRecentTasks, type RecentTask } from "@/lib/recentTasks";
 import { requestToggleBoardFilters } from "@/lib/commandEvents";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { ConnectionStatus } from "@/features/realtime/ConnectionStatus";
@@ -119,6 +119,7 @@ export default function AppShell() {
   const [createBoardOpen, setCreateBoardOpen] = useState(false);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
   const togglePalette = useCallback(() => setPaletteOpen((open) => !open), []);
@@ -146,14 +147,18 @@ export default function AppShell() {
     queryFn: () => searchHierarchy(workspaceId as string, "", { limit: 200 }),
     enabled: !!workspaceId,
   });
-  // Recent tasks only load once the palette is opened, so the shell does not
-  // pay for an extra request on every page.
-  const recentTasksQuery = useQuery({
-    queryKey: ["tasks", "recent", workspaceId],
-    queryFn: () => listTasks({ workspace_id: workspaceId as string, limit: 20 }),
-    enabled: paletteOpen && !!workspaceId,
-    staleTime: 30_000,
-  });
+  // Recently opened tasks are persisted by the task drawer, so the palette
+  // shows what this user actually opened instead of the newest updated tasks.
+  useEffect(() => {
+    if (!workspaceId) {
+      setRecentTasks([]);
+      return;
+    }
+    const sync = () => setRecentTasks(readRecentTasks(workspaceId));
+    sync();
+    window.addEventListener(RECENT_TASKS_EVENT, sync);
+    return () => window.removeEventListener(RECENT_TASKS_EVENT, sync);
+  }, [workspaceId]);
 
   useEffect(() => {
     const token = getToken();
@@ -227,14 +232,6 @@ export default function AppShell() {
 
   const { canCreate: canCreateBoard } = useCanCreateBoard(workspaceId);
 
-  const recentTasks = useMemo(
-    () =>
-      [...(recentTasksQuery.data ?? [])]
-        .sort((a, b) => (b.updated_at ?? "").localeCompare(a.updated_at ?? ""))
-        .slice(0, 12),
-    [recentTasksQuery.data],
-  );
-
   const isBoardRoute = /\/boards\/[^/]+/.test(location.pathname);
   // Cmd on Apple platforms, Ctrl elsewhere; the palette accepts both.
   const isApplePlatform =
@@ -280,9 +277,9 @@ export default function AppShell() {
       items.push({
         id: `task:${task.id}`,
         label: `#${task.number} ${task.title}`,
-        group: `Recent ${terms.task}s`,
-        hint: task.state_key,
-        keywords: ["task", task.type_key, task.state_key],
+        group: `Recently opened ${terms.task}s`,
+        hint: task.stateKey,
+        keywords: ["task", task.stateKey],
         run: () => navigate(`/workspaces/${workspaceId}/tasks?task=${task.id}`),
       });
     }
