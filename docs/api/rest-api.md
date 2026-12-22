@@ -451,10 +451,12 @@ GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
 POST|DELETE /automations/{id}/alert-mute   # snooze with expiry / clear
 POST     /automations/{id}/test-alert      # labelled test notice
+POST     /automations/{id}/simulate-routing # hypothetical task -> matched rule/recipients
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
@@ -510,6 +512,18 @@ assignee_ids?, board_id?, recipients}` rules. The first enabled rule whose
 fields all match the task wins (values inside a field are ORed); disabled
 rules are skipped. `alert_fallback_recipients` (then the legacy
 `alert_recipients`, then the rule creator) is used when no rule matches.
+
+`POST /automations/routing-warnings` runs advisory static analysis over a
+policy's rules and returns `{warnings: [{code, rule_index, related_index,
+message}]}` for unreachable rules, exact duplicates, overlapping matches, a
+missing catch-all and a misplaced catch-all. The warnings are explanations
+only: they never block creating or updating a valid rule set. The admin rule
+editor shows them behind “Check conflicts”.
+Routing rules can be exported and imported as JSON in the admin editor. Imports
+are schema-validated (issues carry JSON paths such as `[0].recipients[1]`),
+preview conflicts, and apply in `merge` or `replace` mode; a merge keeps the
+catch-all last, and an import that would violate the catch-all invariant rolls
+back to the previous list.
 
 Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
 test, channels, recipients, suppressed flag, run link, timestamp; paginated).
