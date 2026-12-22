@@ -11,6 +11,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   origin run is compared side by side with its retry/replay per action
   (outcome, error, timing), with a timeline of started/finished events that
   filters by phase, action and status.
+- Dependency graph minimap and presets: the graph has a minimap with a
+  viewport indicator that can be clicked or dragged to navigate, and each
+  board can save focus/expansion presets (selected card, depth and expansion
+  filter) that restore exactly. Covered by Vitest for the minimap math and
+  preset round-trip.
 - Automation run retry and replay: retrying re-executes only the failed
   actions of a run, while replay previews as a dry run and then re-executes
   every action on confirmation. Child runs link to the original, are guarded
