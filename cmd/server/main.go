@@ -10,6 +10,7 @@ import (
 	nethttp "net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -35,19 +36,23 @@ import (
 	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
+	"github.com/kanbanos/platform/internal/transport/pprof"
 	"github.com/kanbanos/platform/internal/transport/websocket"
 )
 
 // config carries runtime configuration (environment variables, PRD 4.1).
 type config struct {
-	HTTPAddr    string
-	DatabaseURL string
-	AuthSecret  string
-	MCPEnabled  bool
-	MCPAddr     string
-	MetricsAddr string
-	LogLevel    string
-	StorageDir  string
+	HTTPAddr                   string
+	DatabaseURL                string
+	AuthSecret                 string
+	MCPEnabled                 bool
+	MCPAddr                    string
+	MetricsAddr                string
+	PProfAddr                  string
+	LogLevel                   string
+	Storage                    storage.Config
+	AttachmentTenantQuotaBytes int64
+	MaxAttachmentsPerTask      int
 }
 
 func loadConfig() config {
@@ -58,8 +63,21 @@ func loadConfig() config {
 		MCPEnabled:  envOr("MCP_HTTP_ENABLED", "false") == "true",
 		MCPAddr:     envOr("MCP_HTTP_ADDR", ":8081"),
 		MetricsAddr: envOr("METRICS_ADDR", ":9090"),
+		PProfAddr:   envOr("PPROF_ADDR", "off"),
 		LogLevel:    envOr("LOG_LEVEL", "info"),
-		StorageDir:  envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
+		Storage: storage.Config{
+			Driver:   envOr("STORAGE_DRIVER", storage.DriverLocal),
+			LocalDir: envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
+			S3: storage.S3Config{
+				Endpoint:  os.Getenv("S3_ENDPOINT"),
+				Bucket:    os.Getenv("S3_BUCKET"),
+				Region:    os.Getenv("S3_REGION"),
+				AccessKey: os.Getenv("S3_ACCESS_KEY"),
+				SecretKey: os.Getenv("S3_SECRET_KEY"),
+			},
+		},
+		AttachmentTenantQuotaBytes: envInt64("STORAGE_TENANT_QUOTA_BYTES", 0),
+		MaxAttachmentsPerTask:      envInt("STORAGE_MAX_ATTACHMENTS_PER_TASK", 50),
 	}
 	if cfg.AuthSecret == "" {
 		fmt.Fprintln(os.Stderr, "AUTH_SECRET must be set (see .env.example)")
@@ -128,7 +146,7 @@ func main() {
 	// Cross-cutting adapters.
 	auditService := appaudit.NewService(auditRepo)
 	events := postgres.NewOutboxPublisher(store)
-	blobStore, err := storage.NewLocal(cfg.StorageDir)
+	blobStore, err := storage.New(cfg.Storage)
 	if err != nil {
 		logger.Error("attachment storage init failed", "error", err)
 		os.Exit(1)
@@ -142,7 +160,13 @@ func main() {
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
-	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithBlobStore(blobStore), apptask.WithAttachmentStore(taskRepo), apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
+	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc,
+		apptask.WithBlobStore(blobStore), apptask.WithAttachmentStore(taskRepo),
+		apptask.WithAttachmentLimits(apptask.AttachmentLimits{
+			TenantQuotaBytes: cfg.AttachmentTenantQuotaBytes,
+			MaxPerTask:       cfg.MaxAttachmentsPerTask,
+		}),
+		apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
@@ -223,6 +247,23 @@ func main() {
 		}()
 	}
 
+	// Profiling on a separate debug listener, never the public API port.
+	// Off by default; every request is authenticated and tenant-admin only.
+	var pprofServer *nethttp.Server
+	if cfg.PProfAddr != "" && cfg.PProfAddr != "off" {
+		pprofServer = &nethttp.Server{Addr: cfg.PProfAddr, Handler: pprof.Handler(pprof.Config{
+			AuthSecret:  cfg.AuthSecret,
+			Enforcer:    policySvc,
+			Credentials: identitySvc,
+		})}
+		go func() {
+			logger.Info("pprof debug listening (tenant-admin only)", "addr", cfg.PProfAddr)
+			if err := pprofServer.ListenAndServe(); err != nil && err != nethttp.ErrServerClosed {
+				logger.Error("pprof debug server failed", "error", err)
+			}
+		}()
+	}
+
 	httpServer := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: mux}
 	go func() {
 		logger.Info("http listening", "addr", cfg.HTTPAddr)
@@ -241,6 +282,9 @@ func main() {
 		logger.Warn("websocket connections did not close in time", "error", err)
 	}
 	_ = httpServer.Shutdown(shutdownCtx)
+	if pprofServer != nil {
+		_ = pprofServer.Shutdown(shutdownCtx)
+	}
 }
 
 func envOr(key, def string) string {
@@ -248,6 +292,32 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// envInt64 reads a non-negative integer setting, falling back to def when it
+// is unset or invalid.
+func envInt64(key string, def int64) int64 {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
+}
+
+func envInt(key string, def int) int {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 0 {
+		return def
+	}
+	return v
 }
 
 func newLogger(level string) *slog.Logger {

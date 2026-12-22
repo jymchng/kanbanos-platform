@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"io"
 	"io/fs"
+	"strings"
 	"testing"
 
 	apptask "github.com/kanbanos/platform/internal/application/task"
@@ -205,5 +206,88 @@ func TestDeleteAttachmentKeepsSharedBlobUntilLastReference(t *testing.T) {
 	}
 	if _, ok := f.blobs.objects[first.StorageKey]; ok {
 		t.Fatalf("blob kept after last reference was deleted")
+	}
+}
+
+func TestUploadAttachmentEnforcesTenantQuota(t *testing.T) {
+	f := newTaskFixture(apptask.WithAttachmentLimits(apptask.AttachmentLimits{
+		TenantQuotaBytes: int64(len(pngBytes)),
+	}))
+	seedTask(f)
+	ctx := identityCtx()
+
+	if _, err := f.svc.UploadAttachment(ctx, "t1", apptask.UploadAttachmentInput{TaskID: "task-1", FileName: "a.png", Data: pngBytes}); err != nil {
+		t.Fatalf("first upload: %v", err)
+	}
+	_, err := f.svc.UploadAttachment(ctx, "t1", apptask.UploadAttachmentInput{TaskID: "task-1", FileName: "b.png", Data: pngBytes})
+	if !apperrors.Is(err, apperrors.CodeQuotaExceeded) {
+		t.Fatalf("second upload err = %v, want quota_exceeded", err)
+	}
+	if len(f.blobs.objects) != 1 {
+		t.Errorf("rejected upload must not store bytes, objects = %d", len(f.blobs.objects))
+	}
+}
+
+func TestUploadAttachmentEnforcesPerTaskCap(t *testing.T) {
+	f := newTaskFixture(apptask.WithAttachmentLimits(apptask.AttachmentLimits{MaxPerTask: 1}))
+	seedTask(f)
+	ctx := identityCtx()
+
+	if _, err := f.svc.UploadAttachment(ctx, "t1", apptask.UploadAttachmentInput{TaskID: "task-1", FileName: "a.png", Data: pngBytes}); err != nil {
+		t.Fatalf("first upload: %v", err)
+	}
+	_, err := f.svc.UploadAttachment(ctx, "t1", apptask.UploadAttachmentInput{TaskID: "task-1", FileName: "b.png", Data: jpegBytes})
+	if !apperrors.Is(err, apperrors.CodeQuotaExceeded) {
+		t.Fatalf("second upload err = %v, want quota_exceeded", err)
+	}
+}
+
+func TestAddAttachmentMetadataOnlyCompletesMetadata(t *testing.T) {
+	f := newTaskFixture()
+	seedTask(f)
+	key := strings.Repeat("a", 64)
+	att, err := f.svc.AddAttachment(identityCtx(), "t1", apptask.AddAttachmentInput{
+		TaskID: "task-1", FileName: "external.png", ContentType: "image/png; charset=binary",
+		StorageKey: key, SizeBytes: 42,
+	})
+	if err != nil {
+		t.Fatalf("AddAttachment: %v", err)
+	}
+	if att.Checksum != key {
+		t.Errorf("checksum = %q, want the sha256-shaped storage key %q", att.Checksum, key)
+	}
+	if att.ContentType != "image/png" {
+		t.Errorf("content type = %q, want normalized image/png", att.ContentType)
+	}
+	if _, err := f.svc.AddAttachment(identityCtx(), "t1", apptask.AddAttachmentInput{
+		TaskID: "task-1", FileName: "bad.png", StorageKey: key, SizeBytes: -1,
+	}); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("negative size err = %v, want validation", err)
+	}
+}
+
+func TestListAttachmentsRequiresViewPermission(t *testing.T) {
+	f := newTaskFixture()
+	seedTask(f)
+	svc := apptask.NewService(f.repo, f.wf, f.types, &denyEnforcer{}, f.events, f.tx, nil,
+		apptask.WithBlobStore(f.blobs), apptask.WithAttachmentStore(f.repo))
+	if _, err := svc.ListAttachments(identityCtx(), "t1", "task-1"); !apperrors.Is(err, apperrors.CodeForbidden) {
+		t.Fatalf("ListAttachments err = %v, want forbidden", err)
+	}
+}
+
+func TestListAttachmentsReturnsMetadata(t *testing.T) {
+	f := newTaskFixture()
+	seedTask(f)
+	att, err := f.svc.UploadAttachment(identityCtx(), "t1", apptask.UploadAttachmentInput{TaskID: "task-1", FileName: "a.png", Data: pngBytes})
+	if err != nil {
+		t.Fatalf("UploadAttachment: %v", err)
+	}
+	list, err := f.svc.ListAttachments(identityCtx(), "t1", "task-1")
+	if err != nil {
+		t.Fatalf("ListAttachments: %v", err)
+	}
+	if len(list) != 1 || list[0].ID != att.ID || list[0].Checksum != att.Checksum {
+		t.Fatalf("list = %+v, want the uploaded attachment", list)
 	}
 }

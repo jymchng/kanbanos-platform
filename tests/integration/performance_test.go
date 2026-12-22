@@ -33,14 +33,14 @@ const (
 	seedHumanID = "a1000000-0000-4000-8000-000000000001"
 )
 
-func requireDatabase(t *testing.T) (context.Context, *postgres.Store) {
+func requireDatabase(t *testing.T, opts ...postgres.Option) (context.Context, *postgres.Store) {
 	t.Helper()
 	if os.Getenv("KANBANOS_INTEGRATION") != "1" {
 		t.Skip("set KANBANOS_INTEGRATION=1 (plus a migrated+seeded Postgres) to run this test")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	store, err := postgres.New(ctx, databaseURL())
+	store, err := postgres.New(ctx, databaseURL(), opts...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

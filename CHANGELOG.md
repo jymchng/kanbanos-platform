@@ -7,6 +7,30 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Attachment storage completion (KOS-IMP-18): `STORAGE_DRIVER` now selects
+  between the existing local content-addressed driver and a new
+  S3-compatible driver (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`,
+  `S3_ACCESS_KEY`, `S3_SECRET_KEY`) implemented with SigV4 over `net/http`
+  (no vendor SDK). Uploads enforce a per-tenant byte quota
+  (`STORAGE_TENANT_QUOTA_BYTES`) and a per-task cap
+  (`STORAGE_MAX_ATTACHMENTS_PER_TASK`), returning HTTP `413`
+  `quota_exceeded`. The worker garbage-collects orphaned blobs (including
+  those left by `ON DELETE CASCADE` when a task is deleted) every
+  `STORAGE_GC_INTERVAL` with a `STORAGE_GC_GRACE` safety window. Attachment
+  listing is now policy-checked, legacy metadata-only registration
+  normalizes its content type and derives a missing checksum, and bad
+  storage configuration fails startup with an error naming the variable.
+  No schema change was needed: migration `000008_screenshot_attachments`
+  already adds `checksum` and the storage-key/tenant indexes.
+- Performance regression guards (KOS-NEXT-10): a query-count budget test
+  built on a pgx query tracer pins a board activity request to one board
+  lookup, one load each of memberships/rules/roles and exactly one COUNT plus
+  one page query, and an authenticated request to its identity and membership
+  reads, so a second policy query or a duplicated activity COUNT fails CI;
+  benchmarks cover the policy check with and without the request memo and the
+  activity feed. An opt-in `PPROF_ADDR` debug listener exposes
+  `net/http/pprof` on its own port, off by default, with bearer
+  authentication and tenant-admin authorization (never on the API mux).
 - Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
   /agent/subscriptions` register identity-scoped event filters (event types
   with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
