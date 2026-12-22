@@ -15,6 +15,9 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listIdentities: vi.fn(),
     listTaskComments: vi.fn(),
     listTaskHistory: vi.fn(),
+    listTaskReviews: vi.fn(),
+    listTaskHandoffs: vi.fn(),
+    createTaskHandoff: vi.fn(),
     updateTask: vi.fn(),
     api: { get: vi.fn() },
   };
@@ -27,7 +30,9 @@ import {
   getTaskTransitions,
   listIdentities,
   listTaskComments,
+  listTaskHandoffs,
   listTaskHistory,
+  listTaskReviews,
   updateTask,
 } from "@/lib/api";
 
@@ -75,6 +80,8 @@ describe("TaskDrawer data loading", () => {
     vi.mocked(getTask).mockResolvedValue(task);
     vi.mocked(getTaskTransitions).mockResolvedValue([]);
     vi.mocked(listIdentities).mockResolvedValue([] as never);
+    vi.mocked(listTaskReviews).mockResolvedValue([]);
+    vi.mocked(listTaskHandoffs).mockResolvedValue([]);
     vi.mocked(api.get).mockRejectedValue(new Error("not found"));
     vi.mocked(listTaskComments).mockResolvedValue({
       items: [comment],
@@ -92,6 +99,10 @@ describe("TaskDrawer data loading", () => {
     await waitFor(() => expect(getTask).toHaveBeenCalledTimes(1));
     expect(listTaskComments).not.toHaveBeenCalled();
     expect(listTaskHistory).not.toHaveBeenCalled();
+    expect(listTaskHandoffs).not.toHaveBeenCalled();
+
+    await user.click(await screen.findByRole("tab", { name: /Handoffs/ }));
+    await waitFor(() => expect(listTaskHandoffs).toHaveBeenCalledTimes(1));
 
     await user.click(await screen.findByRole("tab", { name: "Thread" }));
     await waitFor(() => expect(listTaskComments).toHaveBeenCalledTimes(1));

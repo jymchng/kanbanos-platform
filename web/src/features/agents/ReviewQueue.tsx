@@ -4,10 +4,12 @@ import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { SkeletonList } from "@/components/ui/Skeleton";
 import { cn } from "@/components/ui/cn";
-import { initialsOf } from "@/lib/format";
+import { formatRelative, initialsOf } from "@/lib/format";
 import { moveReviewIndex, ReviewAction, ReviewItem } from "./reviewHelpers";
 import {
   countActiveReviewFilters,
@@ -84,10 +86,13 @@ export function ReviewQueue({
 
   const searchRef = useRef<HTMLInputElement>(null);
   const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const deepLinkHandled = useRef("");
 
   const filtered = useMemo(() => filterReviewItems(items, filters), [items, filters]);
   const focusedItem = filtered[focusedIndex];
+  const allVisibleSelected = filtered.length > 0 && filtered.every((item) => selectedIds.has(item.id));
+  const someVisibleSelected = filtered.some((item) => selectedIds.has(item.id));
 
   const stateOptions = useMemo(() => Array.from(new Set(items.map((item) => item.stateKey))).sort(), [items]);
   const priorityOptions = useMemo(
@@ -142,6 +147,14 @@ export function ReviewQueue({
     setFocusedIndex((current) => Math.min(current, Math.max(0, filtered.length - 1)));
   }, [filtered.length]);
 
+  // A checkbox can only show the "some visible rows selected" state through
+  // the DOM property.
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected && !allVisibleSelected;
+    }
+  }, [someVisibleSelected, allVisibleSelected]);
+
   // Land keyboard focus on the first row so j/k work immediately, without
   // stealing focus when the queue is embedded next to other controls.
   useEffect(() => {
@@ -154,6 +167,18 @@ export function ReviewQueue({
       const next = new Set(current);
       if (next.has(id)) next.delete(id);
       else next.add(id);
+      return next;
+    });
+  };
+
+  const toggleSelectAllVisible = () => {
+    setSelectedIds((current) => {
+      const next = new Set(current);
+      if (allVisibleSelected) {
+        for (const item of filtered) next.delete(item.id);
+      } else {
+        for (const item of filtered) next.add(item.id);
+      }
       return next;
     });
   };
@@ -277,11 +302,25 @@ export function ReviewQueue({
 
   const selectedItems = items.filter((item) => selectedIds.has(item.id));
 
+  if (items.length === 0 && queueLoading) {
+    return <SkeletonList rows={4} />;
+  }
+
+  if (items.length === 0 && queueError) {
+    return (
+      <ErrorState
+        title="Could not load the review queue"
+        description={errorMessage(queueError) ?? "The review queue request failed."}
+        onRetry={onRetryQueue}
+      />
+    );
+  }
+
   if (items.length === 0) {
     return (
       <EmptyState
         title="Review queue is clear"
-        description="Tasks waiting in a review state on this workspace's boards will appear here."
+        description="Tasks waiting in a review state on this workspace's boards, and review requests addressed to you, will appear here."
       />
     );
   }
@@ -412,7 +451,9 @@ export function ReviewQueue({
 
       {selectedIds.size > 0 ? (
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md border border-indigo-700/50 bg-indigo-950/50 px-3 py-2 backdrop-blur">
-          <span className="text-xs font-medium text-indigo-200">{selectedIds.size} selected</span>
+          <span className="text-xs font-medium text-indigo-200" aria-live="polite">
+            {selectedIds.size} selected
+          </span>
           <Button size="sm" variant="primary" onClick={() => setDialog({ kind: "bulk" })}>
             Apply verdict… <Kbd>b</Kbd>
           </Button>
@@ -426,6 +467,19 @@ export function ReviewQueue({
       ) : null}
 
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+        {filtered.length > 0 ? (
+          <label className="flex items-center gap-1.5 text-slate-400">
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleSelectAllVisible}
+              aria-label={`Select all ${filtered.length} visible review items`}
+              className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
+            />
+            Select all visible
+          </label>
+        ) : null}
         {SHORTCUTS.map((shortcut) => (
           <span key={shortcut.keys} className="flex items-center gap-1">
             <Kbd>{shortcut.keys}</Kbd>
@@ -492,9 +546,18 @@ export function ReviewQueue({
                     {item.title}
                   </button>
                   <Badge variant={stateVariant(item.stateKey)}>{item.stateKey}</Badge>
+                  {item.typeKey ? <Badge variant="slate">{item.typeKey}</Badge> : null}
                   {item.priority ? <Badge variant={priorityVariant(item.priority)}>{item.priority}</Badge> : null}
                   {item.requestedFromMe ? <Badge variant="amber">requested from me</Badge> : null}
                   {item.boardName ? <span className="text-[10px] text-slate-500">{item.boardName}</span> : null}
+                  {item.requestedBy ? (
+                    <span className="text-[10px] text-slate-500">by {nameOf(item.requestedBy)}</span>
+                  ) : null}
+                  {item.requestedAt ? (
+                    <span className="text-[10px] text-slate-500" title={item.requestedAt}>
+                      requested {formatRelative(item.requestedAt)}
+                    </span>
+                  ) : null}
                   <div className="ml-auto flex flex-wrap items-center gap-2">
                     {item.assigneeIds.length > 0 ? (
                       <div className="flex -space-x-1.5">
