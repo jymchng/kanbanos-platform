@@ -410,6 +410,12 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 	writeCreated(w, def)
 }
 
+// handleAutomationRoutingSchema publishes the routing JSON schema used by the
+// admin raw editor for hints and path-level validation.
+func (s *Server) handleAutomationRoutingSchema(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.automations.RoutingSchema())
+}
+
 // handleAnalyzeAutomationRouting returns advisory warnings for unsaved rules.
 func (s *Server) handleAnalyzeAutomationRouting(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)

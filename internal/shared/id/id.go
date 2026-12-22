@@ -10,11 +10,18 @@ import (
 	"regexp"
 )
 
-var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
+// UUIDPattern is the canonical UUIDv4 format accepted by IsValid. Exported so
+// JSON schemas and clients validate exactly what the server accepts.
+const UUIDPattern = `^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`
+
+// UUIDShapePattern accepts any canonical UUID version/variant.
+const UUIDShapePattern = `^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`
+
+var uuidPattern = regexp.MustCompile(UUIDPattern)
 
 // uuidShape accepts any canonical UUID, regardless of version or variant, so
 // ids produced by seeds or external systems can be validated too.
-var uuidShape = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+var uuidShape = regexp.MustCompile(UUIDShapePattern)
 
 // NewID returns a new random UUIDv4 string.
 func NewID() string {
