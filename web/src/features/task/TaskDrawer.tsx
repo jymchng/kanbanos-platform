@@ -26,6 +26,7 @@ import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
+import { recordRecentTask } from "@/lib/recentTasks";
 import { TaskThread } from "./TaskThread";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
@@ -70,6 +71,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     queryFn: () => getTask(taskId as string),
     enabled: !!taskId,
   });
+  // Opening a task is what feeds the command palette's recent list.
+  const openedTask = taskQuery.data;
+  useEffect(() => {
+    if (!openedTask) return;
+    recordRecentTask(openedTask.workspace_id, {
+      id: openedTask.id,
+      number: openedTask.number,
+      title: openedTask.title,
+      stateKey: openedTask.state_key,
+    });
+  }, [openedTask]);
   const transitionsQuery = useQuery({
     queryKey: ["task-transitions", taskId],
     queryFn: () => getTaskTransitions(taskId as string),
