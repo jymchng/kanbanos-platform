@@ -135,8 +135,18 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot
+GET /boards/{id}/export              # portable JSON: board + your saved views
+POST /boards/import                 # {workspace_id, conflict, dry_run, document}
 GET|POST /views                     PUT|DELETE /views/{id}
 ```
+
+**Board transfer (card #74).** `GET /boards/{id}/export` returns
+`{format:"kanbanos.board/v1", exported_at, board, saved_views}` with no ids,
+tenant/owner fields, timestamps or credential-looking config values.
+`POST /boards/import` validates the document (format, workflow, columns,
+views, sharing) and returns a dry-run diff or applies it. `conflict` is
+`rename` (default), `replace` or `skip`; each board/saved-view action is
+reported separately. Dry runs never write.
 
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,

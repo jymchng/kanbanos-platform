@@ -55,6 +55,54 @@ func (s *Server) handleCreateBoard(w http.ResponseWriter, r *http.Request) {
 	writeCreated(w, board)
 }
 
+// Board configuration transfer (card #74): portable JSON without ids,
+// ownership, timestamps or secret-looking config values.
+func (s *Server) handleExportBoard(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	document, err := s.boards.Export(r.Context(), tenantID, idn.ID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, document)
+}
+
+func (s *Server) handleImportBoard(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	idn, ok := identityFrom(r)
+	if !ok {
+		writeError(w, errUnauthorized())
+		return
+	}
+	var in appboard.ImportInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	result, err := s.boards.Import(r.Context(), tenantID, idn.ID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if !result.DryRun && s.audit != nil {
+		_ = s.audit.Record(r.Context(), auditEventFor(tenantID, "import", "board", result.BoardID))
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 func (s *Server) handleGetBoard(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
