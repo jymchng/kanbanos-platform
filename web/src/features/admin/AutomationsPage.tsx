@@ -117,6 +117,8 @@ interface AutomationLocal {
   alert_escalation_after: number | null;
   alert_escalation_recipients: string;
   alert_escalation_webhook: boolean;
+  alert_routing: string; // pretty JSON
+  alert_fallback_recipients: string;
   quiet_start: string;
   quiet_end: string;
   quiet_timezone: string;
@@ -197,6 +199,10 @@ function asAutomation(v: unknown): AutomationLocal | null {
       ? policy.alert_escalation_recipients.filter((id): id is string => typeof id === "string").join(", ")
       : "",
     alert_escalation_webhook: policy.alert_escalation_webhook === true,
+    alert_routing: jsonOrEmpty(policy.alert_routing),
+    alert_fallback_recipients: Array.isArray(policy.alert_fallback_recipients)
+      ? policy.alert_fallback_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
     quiet_start: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.start === "string"
       ? String((policy.quiet_hours as Record<string, unknown>).start) : "",
     quiet_end: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.end === "string"
@@ -228,6 +234,8 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     alert_escalation_after: null,
     alert_escalation_recipients: "",
     alert_escalation_webhook: false,
+    alert_routing: "",
+    alert_fallback_recipients: "",
     quiet_start: "",
     quiet_end: "",
     quiet_timezone: "",
@@ -351,6 +359,17 @@ export default function AutomationsPage() {
         end: a.quiet_end,
         ...(a.quiet_timezone.trim() ? { timezone: a.quiet_timezone.trim() } : {}),
       };
+    }
+    if (a.alert_routing.trim()) {
+      try {
+        executionPolicy.alert_routing = JSON.parse(a.alert_routing);
+      } catch {
+        executionPolicy.alert_routing = a.alert_routing;
+      }
+    }
+    if (a.alert_fallback_recipients.trim()) {
+      executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
+        .split(",").map((id) => id.trim()).filter(Boolean);
     }
     return {
       key: a.key,
@@ -1282,6 +1301,8 @@ function CreateAutomationDialog(props: {
   const [quietStart, setQuietStart] = useState("");
   const [quietEnd, setQuietEnd] = useState("");
   const [quietTimezone, setQuietTimezone] = useState("");
+  const [alertRouting, setAlertRouting] = useState("");
+  const [alertFallback, setAlertFallback] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1352,6 +1373,10 @@ function CreateAutomationDialog(props: {
           ...(escalationWebhook ? { alert_escalation_webhook: true } : {}),
           ...(quietStart && quietEnd
             ? { quiet_hours: { start: quietStart, end: quietEnd, ...(quietTimezone.trim() ? { timezone: quietTimezone.trim() } : {}) } }
+            : {}),
+          ...(alertRouting.trim() ? { alert_routing: (() => { try { return JSON.parse(alertRouting); } catch { return alertRouting; } })() } : {}),
+          ...(alertFallback.trim()
+            ? { alert_fallback_recipients: alertFallback.split(",").map((id) => id.trim()).filter(Boolean) }
             : {}),
         },
       };
@@ -1450,6 +1475,18 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Quiet hours timezone (optional)">
             <Input placeholder="UTC" value={quietTimezone} onChange={(e) => setQuietTimezone(e.target.value)} />
+          </Field>
+          <Field label="Fallback recipients (comma-separated ids, optional)">
+            <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
+          </Field>
+          <Field label="Alert routing rules (JSON array, ordered, optional)">
+            <Textarea
+              rows={4}
+              className="font-mono"
+              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
+              value={alertRouting}
+              onChange={(e) => setAlertRouting(e.target.value)}
+            />
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">

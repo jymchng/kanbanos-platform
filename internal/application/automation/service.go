@@ -55,6 +55,8 @@ type Repository interface {
 	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time) (int, bool, error)
 	ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error)
 	ListAlerting(ctx context.Context) ([]dautomation.Definition, error)
+	// TaskAlertContext loads the attributes alert routing matches on.
+	TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error)
 }
 
 // ActionExecutor executes one declarative action. Implemented in the
@@ -424,7 +426,8 @@ func (s *Service) sendAlert(
 	count int,
 	failures int,
 ) {
-	alert := alertFor(def, run, kind, channels, failures)
+	recipients := s.recipientsFor(ctx, def, run)
+	alert := alertFor(def, run, kind, channels, failures, recipients)
 	alert.Count = count
 	switch kind {
 	case "digest":
@@ -434,7 +437,7 @@ func (s *Service) sendAlert(
 		alert.Title = fmt.Sprintf("Automation %s still failing", def.Key)
 		alert.Body = fmt.Sprintf("Run %s is still unresolved after repeated failures.", run.ID)
 	}
-	s.recordAlertHistory(ctx, def, run, kind, channels, suppressed)
+	s.recordAlertHistory(ctx, def, run, kind, channels, suppressed, recipients)
 	if suppressed || s.alerts == nil {
 		return
 	}
@@ -465,9 +468,10 @@ func (s *Service) maybeEscalate(
 	if def.Policy.AlertEscalationWebhook {
 		channels = uniqueStrings(append(channels, "webhook"))
 	}
-	alert := alertFor(def, run, "escalated", channels, state.ConsecutiveFailures)
+	alert := alertFor(def, run, "escalated", channels, state.ConsecutiveFailures,
+		s.recipientsFor(ctx, def, run))
 	alert.Recipients = uniqueStrings(append(alert.Recipients, def.Policy.AlertEscalationRecipients...))
-	s.recordAlertHistory(ctx, def, run, "escalated", channels, false)
+	s.recordAlertHistory(ctx, def, run, "escalated", channels, false, alert.Recipients)
 	_ = s.alerts.DispatchAutomationAlert(ctx, alert)
 }
 
@@ -501,6 +505,11 @@ func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) 
 			continue
 		}
 		run := &dautomation.Run{ID: state.LastRunID}
+		if state.LastRunID != "" {
+			if loaded, err := s.repo.GetRun(ctx, def.TenantID, state.LastRunID); err == nil && loaded != nil {
+				run = loaded
+			}
+		}
 		s.sendAlert(ctx, def, run, "digest", def.Policy.AlertChannels, false, count, 0)
 		sent++
 	}
@@ -533,10 +542,11 @@ func (s *Service) recordAlertHistory(
 	kind string,
 	channels []string,
 	suppressed bool,
+	recipients []string,
 ) {
 	detail := fmt.Sprintf("automation %s %s for run %s", def.Key, kind, run.ID)
 	if suppressed {
-		detail += " (suppressed by mute)"
+		detail += " (suppressed by mute or quiet hours)"
 	}
 	_ = s.repo.AddAlertHistory(ctx, &dautomation.AlertHistory{
 		ID:           appid.NewID(),
@@ -545,21 +555,27 @@ func (s *Service) recordAlertHistory(
 		RunID:        run.ID,
 		Kind:         kind,
 		Channels:     channels,
-		Recipients:   alertRecipients(def),
+		Recipients:   recipients,
 		Suppressed:   suppressed,
 		Detail:       detail,
 		CreatedAt:    time.Now().UTC(),
 	})
 }
 
-func alertRecipients(def *dautomation.Definition) []string {
-	if len(def.Policy.AlertRecipients) > 0 {
-		return def.Policy.AlertRecipients
+// recipientsFor resolves the ordered routing rules against the task behind a
+// run, falling back to the configured recipients and then the rule creator.
+func (s *Service) recipientsFor(ctx context.Context, def *dautomation.Definition, run *dautomation.Run) []string {
+	task := dautomation.AlertTaskContext{}
+	if run.TaskID != "" {
+		if loaded, err := s.repo.TaskAlertContext(ctx, def.TenantID, run.TaskID); err == nil && loaded != nil {
+			task = *loaded
+		}
 	}
-	if def.CreatedBy != "" {
+	recipients := dautomation.ResolveAlertRecipients(def.Policy, task)
+	if len(recipients) == 0 && def.CreatedBy != "" {
 		return []string{def.CreatedBy}
 	}
-	return nil
+	return recipients
 }
 
 func alertCooldown(policy dautomation.ExecutionPolicy) time.Duration {
@@ -569,7 +585,14 @@ func alertCooldown(policy dautomation.ExecutionPolicy) time.Duration {
 	return 30 * time.Minute
 }
 
-func alertFor(def *dautomation.Definition, run *dautomation.Run, kind string, channels []string, failures int) dautomation.Alert {
+func alertFor(
+	def *dautomation.Definition,
+	run *dautomation.Run,
+	kind string,
+	channels []string,
+	failures int,
+	recipients []string,
+) dautomation.Alert {
 	link := automationLink(def, run.ID)
 	title := fmt.Sprintf("Automation %s failed", def.Key)
 	body := fmt.Sprintf("Run %s failed after %d consecutive failure(s).", run.ID, failures)
@@ -577,7 +600,6 @@ func alertFor(def *dautomation.Definition, run *dautomation.Run, kind string, ch
 		title = fmt.Sprintf("Automation %s recovered", def.Key)
 		body = fmt.Sprintf("Run %s succeeded; the failure alert is resolved.", run.ID)
 	}
-	recipients := alertRecipients(def)
 	return dautomation.Alert{
 		TenantID: def.TenantID, AutomationID: def.ID, AutomationKey: def.Key,
 		RunID: run.ID, TaskID: run.TaskID, Kind: kind, Title: title, Body: body,
@@ -654,9 +676,13 @@ func (s *Service) SendTestAlert(ctx context.Context, tenantID, automationID stri
 	if state, err := s.repo.GetAlertState(ctx, tenantID, automationID); err == nil && state != nil {
 		muted = state.Muted(now)
 	}
+	recipients := dautomation.ResolveAlertRecipients(def.Policy, dautomation.AlertTaskContext{})
+	if len(recipients) == 0 && def.CreatedBy != "" {
+		recipients = []string{def.CreatedBy}
+	}
 	entry := &dautomation.AlertHistory{
 		ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
-		Kind: "test", Channels: channels, Recipients: alertRecipients(def),
+		Kind: "test", Channels: channels, Recipients: recipients,
 		Suppressed: muted, Detail: "labelled test alert", CreatedAt: now,
 	}
 	if !muted && s.alerts != nil {
@@ -664,7 +690,7 @@ func (s *Service) SendTestAlert(ctx context.Context, tenantID, automationID stri
 			TenantID: tenantID, AutomationID: automationID, AutomationKey: def.Key,
 			Kind: "test", Title: fmt.Sprintf("Test alert for %s", def.Key),
 			Body: "This is a labelled test alert; no card or run was changed.",
-			Link: automationLink(def, ""), Channels: channels, Recipients: alertRecipients(def),
+			Link: automationLink(def, ""), Channels: channels, Recipients: recipients,
 		})
 	}
 	if err := s.repo.AddAlertHistory(ctx, entry); err != nil {
@@ -712,6 +738,41 @@ func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
 	if policy.QuietHours != nil {
 		if err := policy.QuietHours.Validate(); err != nil {
 			return apperrors.Validation("quiet_hours: %v", err)
+		}
+	}
+	lastEnabled := -1
+	for i, route := range policy.AlertRouting {
+		if route.IsEnabled() {
+			lastEnabled = i
+		}
+		for _, recipient := range route.Recipients {
+			if !appid.IsValid(recipient) {
+				return apperrors.Validation("routing rule %d recipient %q is not a UUID", i, recipient)
+			}
+		}
+		for _, assignee := range route.AssigneeIDs {
+			if !appid.IsValid(assignee) {
+				return apperrors.Validation("routing rule %d assignee %q is not a UUID", i, assignee)
+			}
+		}
+		if route.BoardID != "" && !appid.IsValid(route.BoardID) {
+			return apperrors.Validation("routing rule %d board_id %q is not a UUID", i, route.BoardID)
+		}
+	}
+	for i, route := range policy.AlertRouting {
+		if !route.IsEnabled() {
+			continue
+		}
+		if len(route.Recipients) == 0 {
+			return apperrors.Validation("routing rule %d has no recipients", i)
+		}
+		if !route.HasCriteria() && i != lastEnabled {
+			return apperrors.Validation("the catch-all routing rule must be the last enabled rule")
+		}
+	}
+	for _, recipient := range policy.AlertFallbackRecipients {
+		if !appid.IsValid(recipient) {
+			return apperrors.Validation("fallback recipient %q is not a UUID", recipient)
 		}
 	}
 	return nil
