@@ -39,6 +39,16 @@ import {
   type GraphFilters,
 } from "./dependencyGraphFilters";
 import {
+  graphSnapshotUrl,
+  readGraphSnapshot,
+} from "./dependencySnapshot";
+import {
+  buildGraphSVG,
+  downloadBlob,
+  exportDimensions,
+  svgToPngBlob,
+} from "./dependencyExport";
+import {
   loadGraphPresets,
   makeGraphPreset,
   persistGraphPresets,
@@ -100,10 +110,12 @@ export function DependencyGraphView({
   const setFilters = (next: GraphFilters) => {
     setSearchParams(writeGraphFilters(searchParams, next), { replace: true });
   };
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [focusRootId, setFocusRootId] = useState<string | null>(null);
-  const [expansions, setExpansions] = useState<ExpansionMap>({});
-  const [depth, setDepth] = useState(2);
+  // A shared snapshot link restores these on mount; later edits stay local.
+  const [initialSnapshot] = useState(() => readGraphSnapshot(searchParams));
+  const [selectedId, setSelectedId] = useState<string | null>(initialSnapshot.selectedId);
+  const [focusRootId, setFocusRootId] = useState<string | null>(initialSnapshot.focusRootId);
+  const [expansions, setExpansions] = useState<ExpansionMap>(initialSnapshot.expansions);
+  const [depth, setDepth] = useState(initialSnapshot.depth);
   const [presets, setPresets] = useState<GraphPreset[]>(() => loadGraphPresets(boardId));
   const [presetName, setPresetName] = useState("");
   const [activePresetId, setActivePresetId] = useState("");
@@ -143,7 +155,7 @@ export function DependencyGraphView({
     [graph, focusRootId, selectedId, visible.nodeIds],
   );
   const selectedNode = selectedId ? graph.nodes.find((node) => node.id === selectedId) : undefined;
-  const [view, setView] = useState<ViewTransform>({ x: 32, y: 32, scale: 1 });
+  const [view, setView] = useState<ViewTransform>(initialSnapshot.view);
   const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 420 });
@@ -212,6 +224,42 @@ export function DependencyGraphView({
     setActivePresetId("");
   };
 
+  const [snapshotUrl, setSnapshotUrl] = useState("");
+  const [copyNote, setCopyNote] = useState("");
+  const focusLabel = focusRootId
+    ? `#${graph.nodes.find((node) => node.id === focusRootId)?.number ?? focusRootId.slice(0, 8)}`
+    : "";
+  const exportSVG = () =>
+    buildGraphSVG({ layout, cycles, chain, selectedId, filterResult, filters, focusLabel });
+  const downloadSVG = () => {
+    downloadBlob(
+      new Blob([exportSVG()], { type: "image/svg+xml;charset=utf-8" }),
+      `dependency-graph-${boardId || "board"}.svg`,
+    );
+  };
+  const downloadPNG = async () => {
+    const svg = exportSVG();
+    const { width, height } = exportDimensions(layout);
+    try {
+      const png = await svgToPngBlob(svg, width, height);
+      downloadBlob(png, `dependency-graph-${boardId || "board"}.png`);
+    } catch (error) {
+      setCopyNote(error instanceof Error ? error.message : "Could not export the PNG");
+    }
+  };
+  const copySnapshot = async () => {
+    const url = graphSnapshotUrl(window.location.href, {
+      selectedId, depth, focusRootId, expansions, filters, view,
+    });
+    setSnapshotUrl(url);
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyNote("Snapshot link copied");
+    } catch {
+      setCopyNote("Copy the snapshot link below");
+    }
+  };
+
   const zoom = (factor: number) => {
     setView((current) => ({ ...current, scale: clampScale(current.scale * factor) }));
   };
@@ -263,8 +311,30 @@ export function DependencyGraphView({
           <Button size="sm" variant="ghost" onClick={() => setView({ x: 32, y: 32, scale: 1 })}>
             Reset
           </Button>
+          <Button size="sm" variant="outline" onClick={downloadSVG}>
+            SVG
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void downloadPNG()}>
+            PNG
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void copySnapshot()}>
+            Share
+          </Button>
         </div>
       </div>
+
+      {snapshotUrl ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            readOnly
+            value={snapshotUrl}
+            aria-label="Snapshot link"
+            className="min-w-0 flex-1 font-mono text-[11px]"
+            onFocus={(event) => event.currentTarget.select()}
+          />
+          {copyNote ? <span className="text-[11px] text-slate-400">{copyNote}</span> : null}
+        </div>
+      ) : null}
 
       {focusRootId ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-900/60 bg-indigo-950/20 px-2 py-1.5">
