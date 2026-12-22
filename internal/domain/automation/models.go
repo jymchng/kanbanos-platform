@@ -134,15 +134,38 @@ type Definition struct {
 
 // Run is one execution of an automation (auditable, PRD 22.5).
 type Run struct {
-	ID           string     `json:"id"`
-	TenantID     string     `json:"tenant_id"`
-	AutomationID string     `json:"automation_id"`
-	TriggerEvent string     `json:"trigger_event"`
-	Status       string     `json:"status"` // running | completed | failed | skipped
-	ActionsRun   int        `json:"actions_run"`
-	Error        string     `json:"error,omitempty"`
-	StartedAt    time.Time  `json:"started_at"`
-	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	ID            string         `json:"id"`
+	TenantID      string         `json:"tenant_id"`
+	AutomationID  string         `json:"automation_id"`
+	TriggerEvent  string         `json:"trigger_event"`
+	TriggerType   string         `json:"trigger_type,omitempty"`
+	TaskID        string         `json:"task_id,omitempty"`
+	Status        string         `json:"status"` // running | completed | failed | skipped | dry_run
+	ActionsRun    int            `json:"actions_run"`
+	Error         string         `json:"error,omitempty"`
+	DryRun        bool           `json:"dry_run"`
+	ActionResults []ActionResult `json:"action_results"`
+	StartedAt     time.Time      `json:"started_at"`
+	FinishedAt    *time.Time     `json:"finished_at,omitempty"`
+}
+
+// ActionResult is the audited outcome of one action inside a run.
+type ActionResult struct {
+	ActionType ActionType `json:"action_type"`
+	Status     string     `json:"status"` // completed | failed | skipped
+	Error      string     `json:"error,omitempty"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+}
+
+// RunFilter narrows a tenant-scoped run history listing.
+type RunFilter struct {
+	Status  string
+	Trigger string
+	TaskID  string
+	DryRun  *bool
+	From    *time.Time
+	To      *time.Time
 }
 
 // StaleTriggerConfig configures a task_stale trigger: how long a card must

@@ -35,7 +35,7 @@ type Repository interface {
 	CreateRun(ctx context.Context, r *dautomation.Run) error
 	FinishRun(ctx context.Context, r *dautomation.Run) error
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
-	ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.Run, int64, error)
+	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
 	HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error)
 	// ListStaleTasks returns non-archived tasks whose current workflow state
 	// began at or before cutoff, optionally scoped to a board and state keys.
@@ -213,41 +213,60 @@ func (s *Service) executeActions(
 	triggerEvent string,
 	dryRun bool,
 ) ([]dautomation.ActionType, error) {
-	executed := make([]dautomation.ActionType, 0, len(def.Actions))
-	if dryRun {
-		for _, action := range def.Actions {
-			executed = append(executed, action.Type)
-		}
-		return executed, nil
-	}
 	run := &dautomation.Run{
 		ID:           appid.NewID(),
 		TenantID:     evt.TenantID,
 		AutomationID: def.ID,
 		TriggerEvent: triggerEvent,
+		TriggerType:  string(def.Trigger.Type),
 		Status:       "running",
+		DryRun:       dryRun,
 		StartedAt:    time.Now().UTC(),
+	}
+	if evt.AggregateType == "task" {
+		run.TaskID = evt.AggregateID
 	}
 	if err := s.repo.CreateRun(ctx, run); err != nil {
 		return nil, err
 	}
+	executed := make([]dautomation.ActionType, 0, len(def.Actions))
 	failed := ""
 	for _, action := range def.Actions {
-		if err := s.executor.Execute(ctx, def, action, evt); err != nil {
+		result := dautomation.ActionResult{ActionType: action.Type, StartedAt: time.Now().UTC()}
+		if dryRun {
+			result.Status = "skipped"
+			finished := time.Now().UTC()
+			result.FinishedAt = &finished
+			run.ActionResults = append(run.ActionResults, result)
+			executed = append(executed, action.Type)
+			continue
+		}
+		err := s.executor.Execute(ctx, def, action, evt)
+		finished := time.Now().UTC()
+		result.FinishedAt = &finished
+		if err != nil {
+			result.Status = "failed"
+			result.Error = err.Error()
 			failed = err.Error()
+			run.ActionResults = append(run.ActionResults, result)
 			if def.Policy.StopOnActionError {
 				break
 			}
 			continue
 		}
+		result.Status = "completed"
+		run.ActionResults = append(run.ActionResults, result)
 		run.ActionsRun++
 		executed = append(executed, action.Type)
 	}
 	now := time.Now().UTC()
-	if failed != "" {
+	switch {
+	case dryRun:
+		run.Status = "dry_run"
+	case failed != "":
 		run.Status = "failed"
 		run.Error = failed
-	} else {
+	default:
 		run.Status = "completed"
 	}
 	run.FinishedAt = &now
@@ -632,8 +651,8 @@ func (s *Service) Delete(ctx context.Context, tenantID, automationID string) err
 	return s.repo.DeleteDefinition(ctx, tenantID, automationID)
 }
 
-func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) (pagination.Page[dautomation.Run], error) {
-	items, total, err := s.repo.ListRuns(ctx, tenantID, automationID, page.Normalize())
+func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) (pagination.Page[dautomation.Run], error) {
+	items, total, err := s.repo.ListRuns(ctx, tenantID, automationID, filter, page.Normalize())
 	if err != nil {
 		return pagination.Page[dautomation.Run]{}, err
 	}

@@ -24,6 +24,8 @@ type fakeAutoRepo struct {
 	runs       map[string]*dautomation.Run
 	runOrder   []string
 	runsSince  int
+	lastFilter dautomation.RunFilter
+	lastPage   pagination.PageRequest
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -61,7 +63,7 @@ func (f *fakeAutoRepo) ListEnabledByTrigger(_ context.Context, trigger string) (
 }
 func (f *fakeAutoRepo) HasRunForTrigger(_ context.Context, automationID, triggerEvent string) (bool, error) {
 	for _, runID := range f.runOrder {
-		if run := f.runs[runID]; run != nil && run.AutomationID == automationID && run.TriggerEvent == triggerEvent {
+		if run := f.runs[runID]; run != nil && !run.DryRun && run.AutomationID == automationID && run.TriggerEvent == triggerEvent {
 			return true, nil
 		}
 	}
@@ -110,7 +112,9 @@ func (f *fakeAutoRepo) FinishRun(_ context.Context, r *dautomation.Run) error {
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil
 }
-func (f *fakeAutoRepo) ListRuns(context.Context, string, string, pagination.PageRequest) ([]dautomation.Run, int64, error) {
+func (f *fakeAutoRepo) ListRuns(_ context.Context, _ string, _ string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
+	f.lastFilter = filter
+	f.lastPage = page
 	return []dautomation.Run{}, 0, nil
 }
 

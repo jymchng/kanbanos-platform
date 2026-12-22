@@ -476,6 +476,11 @@ recording runs or executing actions. A `change_status` action config is
 `{"transition_key":"..."}`, for example the transition that moves a card to
 triage.
 
+`GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
+`dry_run`, `from`, `to`, `limit` and `offset`; each run carries
+`trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,
+error and timestamps) and the run's started/finished times.
+
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
 narrows any filter). `GET /inbox/counts` returns
