@@ -24,7 +24,7 @@ func TestTaskTitleSearchUsesTrigramIndex(t *testing.T) {
 
 	// A dedicated connection: enable_seqscan is a session setting, and the
 	// store's Query/Exec helpers use the pool, not a pinned connection.
-	conn, err := pgx.Connect(ctx, databaseURL())
+	conn, err := pgx.Connect(ctx, databaseURL(t))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}

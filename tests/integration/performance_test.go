@@ -40,7 +40,7 @@ func requireDatabase(t *testing.T, opts ...postgres.Option) (context.Context, *p
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	t.Cleanup(cancel)
-	store, err := postgres.New(ctx, databaseURL(), opts...)
+	store, err := postgres.New(ctx, databaseURL(t), opts...)
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
@@ -87,7 +87,7 @@ func TestWorkerIsIdleWithoutEventsAndWakesOnPublish(t *testing.T) {
 		t.Helper()
 		var log strings.Builder
 		cmd := exec.CommandContext(ctx, bin)
-		cmd.Env = append(os.Environ(), "DATABASE_URL="+databaseURL(),
+		cmd.Env = append(os.Environ(), "DATABASE_URL="+databaseURL(t),
 			"WORKER_POLL_INTERVAL="+poll, "METRICS_ADDR=127.0.0.1:0")
 		cmd.Stdout, cmd.Stderr = &log, &log
 		if err := cmd.Start(); err != nil {

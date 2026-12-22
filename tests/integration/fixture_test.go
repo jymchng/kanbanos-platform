@@ -70,6 +70,32 @@ func fixtureBoard(tb testing.TB, ctx context.Context, store *postgres.Store, n i
 	return boardID, taskIDs
 }
 
+// cleanupTask registers a t.Cleanup that removes every row a fixture task can
+// leave behind. FK children (comments, attachments, relationships, reviews,
+// handoffs, filed cards) cascade with the task; workflow, event, audit and
+// notification rows keep a plain task/resource id and must be deleted first.
+func cleanupTask(tb testing.TB, ctx context.Context, store *postgres.Store, taskID string) {
+	tb.Helper()
+	tb.Cleanup(func() {
+		clean := context.Background()
+		for _, q := range []struct {
+			sql  string
+			args []any
+		}{
+			{`DELETE FROM workflow_instances WHERE task_id=$1::uuid`, []any{taskID}},
+			{`DELETE FROM workflow_transition_history WHERE task_id=$1::uuid`, []any{taskID}},
+			{`DELETE FROM domain_events WHERE aggregate_id=$1`, []any{taskID}},
+			{`DELETE FROM audit_events WHERE resource_type='task' AND resource_id=$1`, []any{taskID}},
+			{`DELETE FROM notifications WHERE resource_type='task' AND resource_id=$1`, []any{taskID}},
+			{`DELETE FROM tasks WHERE id=$1::uuid`, []any{taskID}},
+		} {
+			if _, err := store.Exec(clean, q.sql, q.args...); err != nil {
+				tb.Errorf("clean up task %s: %v", taskID, err)
+			}
+		}
+	})
+}
+
 // TestFixtureBoardCleanup checks the fixture metadata and that its t.Cleanup
 // removes the board, its tasks and task-linked rows that do not cascade.
 func TestFixtureBoardCleanup(t *testing.T) {
