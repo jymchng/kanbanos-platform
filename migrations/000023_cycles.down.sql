@@ -1,0 +1,3 @@
+DROP INDEX IF EXISTS tasks_cycle_idx;
+ALTER TABLE tasks DROP COLUMN IF EXISTS cycle_id;
+DROP TABLE IF EXISTS cycles;
