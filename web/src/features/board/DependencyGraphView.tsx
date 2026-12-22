@@ -3,6 +3,7 @@ import type { Card, TaskDependency } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Select } from "@/components/ui/Select";
 import {
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
@@ -13,6 +14,14 @@ import {
   layoutDependencyGraph,
   shortGraphTitle,
 } from "./dependencyGraph";
+import {
+  breadcrumbPath,
+  isExpanded,
+  subgraphOf,
+  toggleExpansion,
+  visibleClosure,
+  type ExpansionMap,
+} from "./dependencyExploration";
 
 export interface DependencyGraphViewProps {
   /** Cards after the board filters have been applied. */
@@ -49,10 +58,28 @@ export function DependencyGraphView({
   onClearFilters,
 }: DependencyGraphViewProps) {
   const graph = useMemo(() => buildDependencyGraph(cards, dependencies), [cards, dependencies]);
-  const layout = useMemo(() => layoutDependencyGraph(graph), [graph]);
-  const cycles = useMemo(() => findCycleHighlight(graph), [graph]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const chain = useMemo(() => blockedChainHighlight(graph, selectedId), [graph, selectedId]);
+  const [focusRootId, setFocusRootId] = useState<string | null>(null);
+  const [expansions, setExpansions] = useState<ExpansionMap>({});
+  const [depth, setDepth] = useState(2);
+  const visible = useMemo(() => {
+    if (focusRootId) return visibleClosure(graph, focusRootId, expansions, depth);
+    return {
+      nodeIds: new Set(graph.nodes.map((node) => node.id)),
+      edgeIds: new Set(graph.edges.map((edge) => edge.id)),
+      capped: graph.capped,
+      hidden: 0,
+    };
+  }, [graph, focusRootId, expansions, depth]);
+  const shownGraph = useMemo(() => subgraphOf(graph, visible), [graph, visible]);
+  const layout = useMemo(() => layoutDependencyGraph(shownGraph), [shownGraph]);
+  const cycles = useMemo(() => findCycleHighlight(shownGraph), [shownGraph]);
+  const chain = useMemo(() => blockedChainHighlight(shownGraph, selectedId), [shownGraph, selectedId]);
+  const breadcrumb = useMemo(
+    () => breadcrumbPath(graph, focusRootId, selectedId, visible.nodeIds),
+    [graph, focusRootId, selectedId, visible.nodeIds],
+  );
+  const selectedNode = selectedId ? graph.nodes.find((node) => node.id === selectedId) : undefined;
   const [view, setView] = useState<ViewTransform>({ x: 32, y: 32, scale: 1 });
   const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
 
@@ -87,12 +114,13 @@ export function DependencyGraphView({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="indigo">{graph.nodes.length} cards</Badge>
-        <Badge variant="slate">{graph.edges.length} dependency links</Badge>
+        <Badge variant="indigo">{shownGraph.nodes.length} cards</Badge>
+        <Badge variant="slate">{shownGraph.edges.length} dependency links</Badge>
         {cycles.nodeIds.size > 0 ? <Badge variant="red">{cycles.nodeIds.size} in cycles</Badge> : null}
         {selectedId && chain.nodeIds.size > 1 ? (
           <Badge variant="amber">{chain.nodeIds.size - 1} upstream blockers</Badge>
         ) : null}
+        {focusRootId ? <Badge variant="purple">{visible.hidden} hidden by focus</Badge> : null}
         <div className="ml-auto flex items-center gap-1">
           <Button size="sm" variant="outline" aria-label="Zoom out" onClick={() => zoom(0.8)}>
             −
@@ -109,13 +137,89 @@ export function DependencyGraphView({
         </div>
       </div>
 
-      {graph.capped ? (
+      {focusRootId ? (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-indigo-900/60 bg-indigo-950/20 px-2 py-1.5">
+          <nav aria-label="Dependency focus breadcrumb" className="flex min-w-0 flex-wrap items-center gap-1 text-xs">
+            <button
+              type="button"
+              className="rounded px-1 text-slate-400 hover:bg-slate-800 hover:text-slate-200"
+              onClick={() => setFocusRootId(null)}
+            >
+              Board
+            </button>
+            {breadcrumb.map((node) => (
+              <span key={node.id} className="flex items-center gap-1">
+                <span className="text-slate-600">/</span>
+                <button
+                  type="button"
+                  className="max-w-40 truncate rounded px-1 text-slate-300 hover:bg-slate-800 hover:text-slate-100"
+                  title={node.title}
+                  onClick={() => {
+                    setFocusRootId(node.id);
+                    setSelectedId(node.id);
+                  }}
+                >
+                  #{node.number}
+                </button>
+              </span>
+            ))}
+          </nav>
+          {selectedId ? (
+            <div className="ml-auto flex flex-wrap items-center gap-1">
+              <Button
+                size="sm"
+                variant={isExpanded(expansions, selectedId, "upstream") ? "primary" : "outline"}
+                onClick={() => setExpansions((current) => toggleExpansion(current, selectedId, "upstream"))}
+              >
+                {isExpanded(expansions, selectedId, "upstream") ? "Collapse" : "Expand"} upstream
+              </Button>
+              <Button
+                size="sm"
+                variant={isExpanded(expansions, selectedId, "downstream") ? "primary" : "outline"}
+                onClick={() => setExpansions((current) => toggleExpansion(current, selectedId, "downstream"))}
+              >
+                {isExpanded(expansions, selectedId, "downstream") ? "Collapse" : "Expand"} downstream
+              </Button>
+              <Select
+                aria-label="Expansion depth"
+                value={String(depth)}
+                onChange={(event) => setDepth(Number(event.target.value))}
+                className="w-28"
+              >
+                {[1, 2, 3, 4, 5].map((value) => (
+                  <option key={value} value={value}>
+                    {value} hop{value === 1 ? "" : "s"}
+                  </option>
+                ))}
+                <option value={99}>All hops</option>
+              </Select>
+              <Button size="sm" variant="ghost" onClick={() => setFocusRootId(null)}>
+                Exit focus
+              </Button>
+            </div>
+          ) : (
+            <span className="ml-auto text-[11px] text-slate-500">Select a card to expand it.</span>
+          )}
+        </div>
+      ) : selectedNode ? (
+        <div className="flex items-center gap-2 text-xs text-slate-400">
+          <span className="min-w-0 truncate">
+            Selected <span className="text-slate-200">#{selectedNode.number} {selectedNode.title}</span>
+          </span>
+          <Button size="sm" variant="outline" onClick={() => setFocusRootId(selectedId)}>
+            Focus
+          </Button>
+        </div>
+      ) : null}
+
+      {visible.capped ? (
         <p className="rounded border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
-          Showing the first {graph.nodes.length} of {graph.totalNodes} cards. Use the board filters to narrow the graph.
+          Showing {shownGraph.nodes.length} of {graph.totalNodes} cards (the graph is capped). Use the board filters or
+          collapse expansions to narrow it.
         </p>
       ) : null}
 
-      {graph.edges.length === 0 ? (
+      {shownGraph.edges.length === 0 ? (
         <div className="flex flex-1 items-center justify-center">
           <EmptyState
             title="No dependencies yet"

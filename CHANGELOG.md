@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Incremental dependency graph exploration: selecting a card can expand its
+  upstream or downstream neighbors on demand, with a depth control, cached
+  expansions, and a focus mode that hides unrelated cards behind a breadcrumb.
+  The node cap is enforced across expansions and covered by Vitest.
 - Board dependency graph: a read-only Dependencies view draws cards as nodes
   and `blocks`/`depends_on` relationships as directed edges. It supports
   pan/zoom, highlights cycles and the upstream chain of a selected blocked
