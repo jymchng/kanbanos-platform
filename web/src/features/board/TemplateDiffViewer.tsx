@@ -262,6 +262,8 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
   const [copied, setCopied] = useState<{ kind: "path" | "link"; path: string } | null>(null);
   const pendingFocus = useRef<string | null>(null);
   const handledHash = useRef("");
+  const containerRef = useRef<HTMLElement | null>(null);
+  const [hash, setHash] = useState(() => window.location.hash);
 
   const diff = useMemo(() => diffTemplateDocument(document), [document]);
   const current = useMemo(() => upgradeTemplateDocument(document), [document]);
@@ -283,26 +285,39 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
     );
   }, [items, activePath]);
 
+  // Follow deep links while mounted (browser back/forward, pasted fragments).
+  useEffect(() => {
+    const onHashChange = () => setHash(window.location.hash);
+    window.addEventListener("hashchange", onHashChange);
+    return () => window.removeEventListener("hashchange", onHashChange);
+  }, []);
+
   // A URL fragment selects a path, opens its unchanged group, and asks the
   // focus effect below to move to the row once VirtualList has mounted it.
   useEffect(() => {
-    const hash = window.location.hash;
-    if (!hash || handledHash.current === hash) return;
+    if (!hash) {
+      pendingFocus.current = null;
+      return;
+    }
+    if (handledHash.current === hash) return;
     const path = parseDiffFragment(hash);
     if (!path) return;
     handledHash.current = hash;
-    pendingFocus.current = path;
+    // A path that is filtered out or absent must not focus something later.
+    const present = visibleRows.some((row) => row.path === path);
+    pendingFocus.current = present ? path : null;
+    if (!present) return;
     setActivePath(path);
     const group = items.find((item) => item.kind === "group" && item.rows.some((row) => row.path === path));
     if (group && group.kind === "group" && group.collapsed) {
       setExpanded((currentExpanded) => new Set(currentExpanded).add(group.key));
     }
-  }, [items]);
+  }, [hash, items, visibleRows]);
 
   useEffect(() => {
     const path = pendingFocus.current;
     if (!path || activeIndex === undefined || activeIndex < 0) return;
-    const row = Array.from(globalThis.document.querySelectorAll<HTMLElement>("[data-path]")).find(
+    const row = Array.from(containerRef.current?.querySelectorAll<HTMLElement>("[data-path]") ?? []).find(
       (element) => element.dataset.path === path,
     );
     if (!row) return;
@@ -412,7 +427,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
   };
 
   return (
-    <section aria-label="Template JSON diff" className={cn("space-y-2", className)}>
+    <section ref={containerRef} aria-label="Template JSON diff" className={cn("space-y-2", className)}>
       <div className="flex flex-wrap items-center gap-2">
         <Input
           value={search}
