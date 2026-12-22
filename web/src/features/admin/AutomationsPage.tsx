@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
@@ -1508,6 +1509,9 @@ function CreateAutomationDialog(props: {
               value={alertRouting}
               onChange={(e) => setAlertRouting(e.target.value)}
             />
+            <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+            </div>
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">
