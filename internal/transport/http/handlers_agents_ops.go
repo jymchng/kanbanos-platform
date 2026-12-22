@@ -410,6 +410,26 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 	writeCreated(w, def)
 }
 
+// handleAnalyzeAutomationRouting returns advisory warnings for unsaved rules.
+func (s *Server) handleAnalyzeAutomationRouting(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var policy dautomation.ExecutionPolicy
+	if err := decodeJSON(r, &policy); err != nil {
+		writeError(w, err)
+		return
+	}
+	warnings, err := s.automations.AnalyzeRouting(r.Context(), tenantID, policy)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"warnings": warnings})
+}
+
 func (s *Server) handleGetAutomation(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -595,6 +615,26 @@ func (s *Server) handleTestAutomationAlert(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	writeJSON(w, http.StatusOK, entry)
+}
+
+// handleSimulateAutomationRouting previews routing for a hypothetical task.
+func (s *Server) handleSimulateAutomationRouting(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var task dautomation.AlertTaskContext
+	if err := decodeJSON(r, &task); err != nil {
+		writeError(w, err)
+		return
+	}
+	simulation, err := s.automations.SimulateRouting(r.Context(), tenantID, pathValue(r, "id"), task)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, simulation)
 }
 
 func (s *Server) handleListAutomationRuns(w http.ResponseWriter, r *http.Request) {

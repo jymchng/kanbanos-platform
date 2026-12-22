@@ -1613,6 +1613,26 @@ export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
 }
 
+export interface RoutingWarning {
+  code: string;
+  rule_index: number;
+  related_index: number;
+  message: string;
+}
+
+/** Advisory static analysis for unsaved ordered routing rules. */
+export async function analyzeAutomationRouting(policy: {
+  alert_routing?: unknown;
+  alert_fallback_recipients?: string[];
+  alert_recipients?: string[];
+}): Promise<RoutingWarning[]> {
+  const result = await request<{ warnings: RoutingWarning[] }>("/automations/routing-warnings", {
+    method: "POST",
+    body: policy,
+  });
+  return result.warnings;
+}
+
 export async function listTags(q?: string): Promise<Page<Tag>> {
   return list<Tag>("/tags", { query: { q } });
 }
@@ -2324,6 +2344,37 @@ export async function unmuteAutomationAlerts(automationId: string): Promise<Auto
 
 export async function sendTestAutomationAlert(automationId: string): Promise<AutomationAlertHistory> {
   return request<AutomationAlertHistory>(`/automations/${automationId}/test-alert`, { method: "POST" });
+}
+
+export interface RoutingCandidate {
+  source: string;
+  recipients: string[];
+  used: boolean;
+  reason: string;
+}
+
+export interface RoutingSimulation {
+  task: {
+    task_id?: string;
+    board_id?: string;
+    priority?: string;
+    type_key?: string;
+    assignee_ids?: string[];
+  };
+  matched_rule: number;
+  recipients: string[];
+  channels: string[];
+  fallback_chain: RoutingCandidate[];
+}
+
+export async function simulateAutomationRouting(
+  automationId: string,
+  task: { priority?: string; type_key?: string; assignee_ids?: string[]; board_id?: string },
+): Promise<RoutingSimulation> {
+  return request<RoutingSimulation>(`/automations/${automationId}/simulate-routing`, {
+    method: "POST",
+    body: task,
+  });
 }
 
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */
