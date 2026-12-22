@@ -239,6 +239,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   drag-and-drop and render performance (not yet run by CI).
 - MCP `resolve_task_comment` tool (the catalogue is now 35 tools).
 
+### Removed
+
+- The demo placeholder cards from `000002_seed_demo` (acme #1-8 and helix
+  #1-4) are removed by `000018_remove_placeholder_tasks`, together with their
+  workflow instances, history and comments. The demo tenants, boards,
+  workflows, identities and configuration stay, and a workspace with no
+  tasks left restarts numbering at 1.
+
 ### Changed
 
 - Task title search (`/tasks?q=`) keeps its `pg_trgm` GIN index on every
