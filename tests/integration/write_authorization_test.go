@@ -110,8 +110,22 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 	if _, err := tags.UpsertTag(as(seedHumanID), apptag.UpsertTagInput{Key: tagKey, Name: "T"}); err != nil {
 		t.Fatalf("tenant admin creates a tag: %v", err)
 	}
-	task := scalar[string](ctx, t, store, `SELECT id::text FROM tasks WHERE tenant_id=$1 AND board_id IS NOT NULL
-		AND node_id='d0000000-0000-4000-8000-000000000006' LIMIT 1`, seedTenantID)
+	// The demo seed no longer ships placeholder cards, so make the task this
+	// test tags instead of relying on seeded data.
+	task := id.NewID()
+	mustExec(ctx, t, store, `INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title,
+			workflow_key, workflow_version, state_key, creator_id, board_id, node_id)
+		VALUES ($1, $2, $3,
+			(SELECT coalesce(max(number), 0) + 1 FROM tasks WHERE workspace_id = $3),
+			'task', 'Tag target', 'software_dev', 1, 'backlog', $4,
+			'e0000000-0000-4000-8000-000000000001', 'd0000000-0000-4000-8000-000000000006')`,
+		task, seedTenantID, workspace, seedHumanID)
+	t.Cleanup(func() {
+		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, _ = store.Exec(c, `DELETE FROM tag_bindings WHERE target_type='task' AND target_id=$1`, task)
+		_, _ = store.Exec(c, `DELETE FROM tasks WHERE id=$1`, task)
+	})
 	res, err := tagRepo.TargetResource(ctx, seedTenantID, string(dtag.TargetTask), task)
 	if err != nil || res.BoardID == nil || res.Attributes["creator_id"] == "" {
 		t.Fatalf("TargetResource(task) = %+v, %v", res, err)
