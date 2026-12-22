@@ -14,12 +14,14 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   analyzeAutomationRouting,
   api,
   getAutomationAlertState,
+  getSessionIdentity,
   getAutomationRun,
   listAutomationAlerts,
   listAutomationRuns,
@@ -1853,6 +1855,12 @@ function CreateAutomationDialog(props: {
             />
             <div className="mt-2">
               <RoutingRulesPanel value={alertRouting} onChange={changeRouting} />
+              <RoutingVersionsPanel
+                value={alertRouting}
+                onChange={changeRouting}
+                tenantId={getSessionIdentity()?.tenant_id ?? "local"}
+                rulesetKey={key.trim() || "new-automation"}
+              />
             </div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <Button
