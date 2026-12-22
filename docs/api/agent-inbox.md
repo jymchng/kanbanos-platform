@@ -99,8 +99,30 @@ A missing row means the default: deliver. An explicit `enabled: false` row
 suppresses that type on that channel when the notification is created; the
 dispatch path (worker and server automation actions) checks it in addition to
 the older `notification-rules` filters. `DELETE` removes one row, restoring the
-default. Channels are `in_app`, `email`, `webhook` and `websocket`; only
-`in_app` delivery exists today, the rest are stored for future channels.
+default. Channels are `in_app`, `email`, `webhook` and `websocket`. In-app
+delivery always runs through the inbox; email is dispatched when the worker
+has SMTP configured (see [configuration](../deployment/configuration.md)) and
+the recipient opted in -- either a notification rule listing the `email`
+channel or an explicit `enabled: true` preference for the type.
+
+## Email delivery
+
+When SMTP is configured and a recipient's rules target `email`, every routed
+notification is also queued as an email delivery with a rendered subject,
+plain-text body and HTML body. The worker sends it, retries transient failures
+(connection errors, timeouts, SMTP 4xx) with exponential backoff, and
+dead-letters after the attempt budget or immediately on a permanent failure
+(SMTP 5xx, authentication). Deliveries are kept as an audit record:
+
+```
+GET /api/v1/email/deliveries
+GET /api/v1/email/deliveries/{id}
+```
+
+Both are recipient-scoped: an identity sees only its own deliveries, and a
+delivery that belongs to someone else answers 404. Records include status
+(`pending`, `delivering`, `delivered`, `retrying`, `dead_letter`, `cancelled`),
+attempts, the next attempt time, the last error and the delivery timestamp.
 
 ## Mutes and snoozes
 

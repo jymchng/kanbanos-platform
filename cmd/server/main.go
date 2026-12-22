@@ -35,6 +35,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/agentsocket"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
@@ -55,6 +56,7 @@ type config struct {
 	Storage                    storage.Config
 	AttachmentTenantQuotaBytes int64
 	MaxAttachmentsPerTask      int
+	Email                      appnotification.EmailConfig
 }
 
 func loadConfig() config {
@@ -85,6 +87,12 @@ func loadConfig() config {
 		fmt.Fprintln(os.Stderr, "AUTH_SECRET must be set (see .env.example)")
 		os.Exit(1)
 	}
+	emailCfg, err := appnotification.EmailConfigFromEnv(os.Getenv)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "invalid email configuration: "+err.Error())
+		os.Exit(1)
+	}
+	cfg.Email = emailCfg
 	return cfg
 }
 
@@ -158,6 +166,18 @@ func main() {
 	policySvc := apppolicy.NewService(policyRepo)
 	tenantSvc := apptenant.NewService(tenantRepo, policySvc)
 	identitySvc := appidentity.NewService(identityRepo, policySvc)
+	// Email routing needs a recipient address; identities without one are
+	// simply skipped. This lookup is internal, not an API permission check.
+	emailResolver := func(ctx context.Context, tenantID, identityID string) (string, error) {
+		idn, err := identitySvc.GetIdentity(ctx, tenantID, identityID)
+		if err != nil {
+			if apperrors.Is(err, apperrors.CodeNotFound) {
+				return "", nil
+			}
+			return "", err
+		}
+		return idn.Email, nil
+	}
 	configSvc := appconfig.NewService(configRepo)
 	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
 	workflowSvc := appworkflow.NewService(workflowRepo)
@@ -186,7 +206,9 @@ func main() {
 	}
 	activitySvc := appactivity.NewService(activityRepo)
 	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
-	notificationSvc := appnotification.NewService(notificationRepo)
+	notificationSvc := appnotification.NewService(notificationRepo,
+		appnotification.WithEmailConfig(cfg.Email),
+		appnotification.WithEmailResolver(emailResolver))
 	searchSvc := appsearch.NewService(searchAdapters{
 		tasks:    taskSvc,
 		entities: entitySvc,

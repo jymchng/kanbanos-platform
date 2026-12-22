@@ -413,6 +413,8 @@ GET|POST /webhooks               GET|PATCH|DELETE /webhooks/{id}
 POST     /webhooks/{id}/test
 GET      /webhooks/deliveries?endpoint_id=&limit=&offset=
 GET      /webhooks/deliveries/{id}
+GET      /email/deliveries?limit=&offset=
+GET      /email/deliveries/{id}
 GET      /inbox/groups           POST /inbox/groups/{resourceType}/{resourceId}/read
 GET      /inbox/stream?since=     (server-sent events)
 GET|PUT  /notification-preferences
@@ -446,6 +448,13 @@ subscribed to it, retries with exponential backoff, and dead-letters after
 the attempt budget. Requests carry `X-KanbanOS-Signature`
 (`sha256=HMAC(secret, "<timestamp>.<body>")`), `X-KanbanOS-Timestamp`,
 `X-KanbanOS-Delivery` and `X-KanbanOS-Event`.
+
+**Email deliveries.** When SMTP is configured, routed notifications whose
+recipient opted in to the `email` channel are queued and sent by the worker
+with retries and backoff. `GET /email/deliveries` lists the caller's own
+records and `GET /email/deliveries/{id}` returns one; both are
+recipient-scoped because the records carry personal addresses. Each record
+has the status, attempts, next attempt time, last error and delivered time.
 
 `/activity` is the audit trail. `/boards/{id}/activity` is the board feed:
 one chronological (newest first), paginated stream merging task domain
