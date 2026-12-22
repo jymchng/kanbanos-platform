@@ -429,6 +429,8 @@ events, comment creation and resolution, workflow transitions and agent
 presence heartbeats that referenced a task on the board. Entries are
 `{id, kind: task_event|comment|transition|presence, action, task_id,
 task_title, actor_id, actor_type, actor_name, summary, payload, occurred_at}`.
+It requires `view` through a tenant membership, or one on the board or its
+owner node; other callers get 403 and an unknown board 404.
 
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,

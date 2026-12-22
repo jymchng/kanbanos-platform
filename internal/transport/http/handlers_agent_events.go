@@ -8,6 +8,7 @@ import (
 	"time"
 
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -224,7 +225,9 @@ func (s *Server) handleAgentEventStream(w http.ResponseWriter, r *http.Request) 
 		case <-r.Context().Done():
 			return
 		case <-ticker.C:
-			page, pollErr := s.agentEvents.Events(r.Context(), tenantID, subscriptionID, cursor, appagentevents.MaxPollLimit)
+			// A stream outlives many permission changes: authorize each
+			// round afresh so a revocation ends it.
+			page, pollErr := s.agentEvents.Events(apppolicy.WithRequestMemo(r.Context()), tenantID, subscriptionID, cursor, appagentevents.MaxPollLimit)
 			if pollErr != nil {
 				fmt.Fprintf(w, "event: error\ndata: {\"message\":%q}\n\n", pollErr.Error())
 				flusher.Flush()

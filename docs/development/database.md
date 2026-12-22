@@ -61,6 +61,7 @@ Representative indexes from `000001_init.up.sql`:
 - **Materialized path**: `hierarchy_nodes(tenant_id, path
   text_pattern_ops)` makes `path LIKE '/prefix/%'` subtree queries
   index-range scans (see [hierarchy engine](../architecture/hierarchy-engine.md)).
+- **Board activity**: `domain_events(tenant_id, aggregate_id, occurred_at DESC)`
 - **Outbox**: partial index `domain_events(seq) WHERE published_at IS NULL`
   keeps the consumer's fetch cheap as the table grows.
 - **Uniqueness**: `identities(tenant_id, username)` / `(tenant_id, email)`

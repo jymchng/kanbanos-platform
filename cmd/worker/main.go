@@ -27,10 +27,13 @@ import (
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
+// outboxBatchSize is the most events handled in one outbox transaction.
+const outboxBatchSize = 50
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	databaseURL := envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable")
-	pollInterval := 2 * time.Second
+	pollInterval := pollIntervalFromEnv(logger)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -77,12 +80,21 @@ func main() {
 	webhookTicker := time.NewTicker(pollInterval)
 	defer webhookTicker.Stop()
 
-	for {
-		select {
-		case <-ctx.Done():
-			logger.Info("worker stopping")
-			return
-		case <-dueTicker.C:
+	// Publishers notify EventsChannel on commit; subscribing before the first
+	// fetch means no event can slip between a fetch and the wait after it.
+	listener := store.NewListener(logger, postgres.EventsChannel)
+	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
+	defer outboxEvents.Close()
+	go listener.Run(ctx)
+
+	(&loop{
+		batchSize:    outboxBatchSize,
+		pollInterval: pollInterval,
+		wake:         outboxEvents.C(),
+		webhookTick:  webhookTicker.C,
+		webhooks:     func(ctx context.Context) { drainWebhooks(ctx, notificationSvc, logger) },
+		dueTick:      dueTicker.C,
+		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
 			runDueDateScan(scanCtx, store, notificationSvc, logger)
 			scanSpan.End()
@@ -90,11 +102,12 @@ func main() {
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
-		case <-webhookTicker.C:
-			drainWebhooks(ctx, notificationSvc, logger)
-		default:
+		},
+		consume: func(ctx context.Context) (int, error) {
+			consumed := 0
 			consumeStart := time.Now()
-			err := store.ConsumeBatch(ctx, 50, func(events []devent.Event) error {
+			err := store.ConsumeBatch(ctx, outboxBatchSize, func(events []devent.Event) error {
+				consumed = len(events)
 				batchStart := time.Now()
 				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
 					observability.Int("outbox.batch_size", int64(len(events))))
@@ -141,10 +154,23 @@ func main() {
 			if err != nil && ctx.Err() == nil {
 				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
 				logger.Error("consume batch failed", "error", err)
-				time.Sleep(pollInterval)
 			}
-		}
+			return consumed, err
+		},
+	}).run(ctx)
+	logger.Info("worker stopping")
+}
+
+// pollIntervalFromEnv reads WORKER_POLL_INTERVAL: how often the worker checks
+// for due webhook deliveries, and for events when no notification arrives.
+func pollIntervalFromEnv(logger *slog.Logger) time.Duration {
+	raw := envOr("WORKER_POLL_INTERVAL", "2s")
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		logger.Warn("invalid WORKER_POLL_INTERVAL, using the default", "value", raw, "default", "2s")
+		return 2 * time.Second
 	}
+	return d
 }
 
 // drainWebhooks claims and sends due webhook deliveries outside any

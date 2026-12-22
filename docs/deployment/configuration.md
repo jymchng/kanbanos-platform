@@ -33,7 +33,7 @@ Worker-adjacent:
 
 | Variable | Default | Consumers | Description |
 |----------|---------|-----------|-------------|
-| `WORKER_POLL_INTERVAL` | `2s` (hardcoded in `cmd/worker`) | worker | Documented knob; the current implementation polls the outbox continuously with a fixed 2s backoff and a 1-minute due-date ticker. Treat as informational until wired. |
+| `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook deliveries, and for events when no notification arrives. Events normally wake it at once. |
 
 stdio token (not an env of the platform services, but of the MCP client
 session):

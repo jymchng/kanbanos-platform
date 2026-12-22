@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -343,7 +344,9 @@ func (s *Server) handleJSONRPC(ctx context.Context, raw []byte) (*rpcResponse, s
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		return errorResponse(req.ID, codeInvalidRequest, "invalid request", nil), ""
 	}
-	resp, sessionID := s.dispatch(ctx, req)
+	// Each message is its own request for authorization purposes, on stdio
+	// and inside a batch too.
+	resp, sessionID := s.dispatch(apppolicy.WithRequestMemo(ctx), req)
 	if sess := sessionFrom(ctx); sess != nil {
 		sess.mu.Lock()
 		sess.lastSeen = time.Now().UTC()

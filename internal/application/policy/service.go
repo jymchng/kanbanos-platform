@@ -43,7 +43,7 @@ type Service struct {
 }
 
 func NewService(repo Repository) *Service {
-	return &Service{repo: repo}
+	return &Service{repo: memoRepository{repo}}
 }
 
 var _ Enforcer = (*Service)(nil)
