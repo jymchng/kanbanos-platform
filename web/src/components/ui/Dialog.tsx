@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "./cn";
+import { useFocusTrap } from "./useFocusTrap";
 
 export interface DialogProps {
   open: boolean;
@@ -13,7 +14,7 @@ export interface DialogProps {
 export function Dialog({ open, onClose, title, children, widthClassName = "max-w-md" }: DialogProps) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const previouslyFocused = useRef<HTMLElement | null>(null);
+  useFocusTrap(open, panelRef);
 
   useEffect(() => {
     if (!open) return;
@@ -32,22 +33,6 @@ export function Dialog({ open, onClose, title, children, widthClassName = "max-w
     };
   }, [open]);
 
-  // Move focus into the dialog and give it back to the opener on close.
-  useEffect(() => {
-    if (!open) return;
-    previouslyFocused.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const node = panelRef.current;
-    const target =
-      node?.querySelector<HTMLElement>("[data-autofocus]") ??
-      node?.querySelector<HTMLElement>(
-        "input, select, textarea, button:not([data-dialog-close]), [href], [tabindex]:not([tabindex='-1'])",
-      );
-    target?.focus();
-    return () => {
-      previouslyFocused.current?.focus();
-    };
-  }, [open]);
-
   if (!open) return null;
 
   return createPortal(
@@ -57,6 +42,7 @@ export function Dialog({ open, onClose, title, children, widthClassName = "max-w
         ref={panelRef}
         role="dialog"
         aria-modal="true"
+        tabIndex={-1}
         aria-labelledby={title ? titleId : undefined}
         aria-label={title ? undefined : "Dialog"}
         className={cn(

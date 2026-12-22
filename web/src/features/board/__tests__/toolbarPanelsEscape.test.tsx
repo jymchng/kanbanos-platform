@@ -1,0 +1,76 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { ColumnPreferencesMenu } from "../ColumnPreferencesMenu";
+import { SavedViewsMenu } from "../SavedViewsMenu";
+import { emptyFilters } from "../boardFilters";
+import type { ColumnPreferencesController } from "../useColumnPreferences";
+import type { SavedViewsController } from "../useBoardSavedViews";
+
+const columnsController = (): ColumnPreferencesController => ({
+  preferences: { version: 1, order: ["todo"], hidden: [] },
+  toggle: vi.fn(),
+  move: vi.fn(),
+  reset: vi.fn(),
+});
+
+const viewsController = (): SavedViewsController => ({
+  views: [],
+  source: "local",
+  isLoading: false,
+  isError: false,
+  error: null,
+  refetch: vi.fn(),
+  saving: false,
+  renaming: false,
+  removing: false,
+  updating: false,
+  busy: false,
+  save: vi.fn(),
+  rename: vi.fn(),
+  remove: vi.fn(),
+  setSharing: vi.fn(),
+});
+
+describe("board toolbar popovers close on Escape from anywhere", () => {
+  it("closes the columns panel and returns focus to its trigger", () => {
+    render(
+      <ColumnPreferencesMenu
+        columns={[{ key: "todo", label: "To do" }]}
+        controller={columnsController()}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /Columns/ });
+    fireEvent.click(trigger);
+    expect(document.getElementById("column-preferences-panel")).toBeTruthy();
+
+    // Focus is not inside the panel; Escape must still close it.
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(document.getElementById("column-preferences-panel")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("closes the saved views panel and returns focus to its trigger", () => {
+    render(
+      <SavedViewsMenu
+        controller={viewsController()}
+        filters={emptyFilters()}
+        activeViewId={null}
+        defaultViewId={null}
+        onApply={vi.fn()}
+        onSetDefault={vi.fn()}
+        onSave={vi.fn(async () => true)}
+        onRename={vi.fn(async () => true)}
+        onDelete={vi.fn(async () => true)}
+        onSetSharing={vi.fn(async () => true)}
+        onCopyLink={vi.fn(async () => true)}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: /Views/ });
+    fireEvent.click(trigger);
+    expect(document.getElementById("saved-views-panel")).toBeTruthy();
+
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(document.getElementById("saved-views-panel")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+});
