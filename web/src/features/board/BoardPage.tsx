@@ -1030,6 +1030,7 @@ export default function BoardPage() {
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
           filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
+          boardId={boardId}
         />
       ) : activeView === "calendar" ? (
         <CalendarView
