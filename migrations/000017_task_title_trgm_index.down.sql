@@ -1,0 +1,5 @@
+-- Intentionally a no-op. pg_trgm and tasks_title_trgm belong to the init
+-- schema (000001), and this migration only re-asserts them for databases that
+-- predate the index; dropping them here would break those databases and remove
+-- an index this migration may not have created. Reverting the recorded version
+-- is enough: a later up re-applies the idempotent statements.
