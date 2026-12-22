@@ -5,12 +5,15 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { ErrorBoundary } from "./components/feedback/ErrorBoundary";
 import { ToastProvider } from "./components/feedback/Toast";
+import { isAbortError } from "./lib/api";
 import "./index.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: 1,
+      // A cancelled request (route change, unmounted board or drawer) is not
+      // a failure: never retry it or surface it as an error.
+      retry: (failureCount, error) => !isAbortError(error) && failureCount < 1,
       refetchOnWindowFocus: false,
       staleTime: 15_000,
     },

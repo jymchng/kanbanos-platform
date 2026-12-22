@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, updateTask } from "./api";
+import { api, getTask, updateTask } from "./api";
 import { RATE_LIMIT_EVENT, type RateLimitNotice } from "./rateLimit";
 
 function respondWith(body: unknown) {
@@ -27,6 +27,30 @@ describe("API errors", () => {
   it("falls back to a generic error without an error body", async () => {
     respondWith(null);
     await expect(updateTask("t1", { title: "x" }, 1)).rejects.toMatchObject({ code: "internal_error", status: 409 });
+  });
+
+  it("passes the abort signal to fetch and rejects with AbortError", async () => {
+    const controller = new AbortController();
+    let seen: AbortSignal | undefined;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((_url: string, init: RequestInit) => {
+        seen = init.signal ?? undefined;
+        return new Promise<Response>((_resolve, reject) => {
+          init.signal?.addEventListener(
+            "abort",
+            () => reject(new DOMException("Aborted", "AbortError")),
+            { once: true },
+          );
+        });
+      }),
+    );
+
+    const pending = getTask("t1", controller.signal);
+    controller.abort();
+
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    expect(seen).toBe(controller.signal);
   });
 });
 

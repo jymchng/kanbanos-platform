@@ -54,26 +54,30 @@ export default function DashboardPage() {
 
   const workspaceQuery = useQuery({
     queryKey: ["workspace", workspaceId],
-    queryFn: () => getWorkspace(workspaceId),
+    queryFn: ({ signal }) => getWorkspace(workspaceId, signal),
     enabled: workspaceId !== "",
   });
   const boardsQuery = useQuery({
     queryKey: ["boards", workspaceId],
-    queryFn: () => listBoards(workspaceId),
+    queryFn: ({ signal }) => listBoards(workspaceId, signal),
     enabled: workspaceId !== "",
   });
   const activityQuery = useQuery({
     queryKey: ["activity", workspaceId],
-    queryFn: () => listActivity({ workspace_id: workspaceId, limit: 8 }),
+    queryFn: ({ signal }) => listActivity({ workspace_id: workspaceId, limit: 8 }, signal),
     enabled: workspaceId !== "",
   });
   const identitiesQuery = useQuery({
     queryKey: ["identities"],
-    queryFn: () => listIdentities({ limit: 500 }),
+    queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
   });
   const myTasksQuery = useQuery({
     queryKey: ["tasks", "mine", workspaceId, identity?.id ?? ""],
-    queryFn: () => listTasks({ workspace_id: workspaceId, assignee: identity ? [identity.id] : undefined, limit: 1 }),
+    queryFn: ({ signal }) =>
+      listTasks(
+        { workspace_id: workspaceId, assignee: identity ? [identity.id] : undefined, limit: 1 },
+        signal,
+      ),
     enabled: workspaceId !== "" && !!identity,
   });
 
@@ -82,7 +86,7 @@ export default function DashboardPage() {
   const snapshots = useQueries({
     queries: boards.slice(0, 12).map((board) => ({
       queryKey: ["board-snapshot", board.id],
-      queryFn: () => getBoardSnapshot(board.id),
+      queryFn: ({ signal }) => getBoardSnapshot(board.id, signal),
     })),
   });
 

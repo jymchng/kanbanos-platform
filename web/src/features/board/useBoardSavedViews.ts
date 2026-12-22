@@ -62,7 +62,7 @@ export function useBoardSavedViews(boardId: string): SavedViewsController {
 
   const apiQuery = useQuery({
     queryKey: viewsKey(boardId),
-    queryFn: () => listViews(boardId),
+    queryFn: ({ signal }) => listViews(boardId, signal),
     enabled: boardId !== "",
     retry: false,
   });

@@ -5,6 +5,7 @@ import {
   attachmentContentUrl,
   deleteTaskAttachment,
   fetchAttachmentBlob,
+  isAbortError,
   listTaskAttachments,
   uploadTaskAttachment,
   type TaskAttachment,
@@ -121,19 +122,21 @@ function useAttachmentObjectUrl(attachmentId: string): { url: string | null; fai
   useEffect(() => {
     let cancelled = false;
     let created: string | null = null;
+    const controller = new AbortController();
     setUrl(null);
     setFailed(false);
-    fetchAttachmentBlob(attachmentId)
+    fetchAttachmentBlob(attachmentId, controller.signal)
       .then((blob) => {
         if (cancelled) return;
         created = URL.createObjectURL(blob);
         setUrl(created);
       })
-      .catch(() => {
-        if (!cancelled) setFailed(true);
+      .catch((error: unknown) => {
+        if (!cancelled && !isAbortError(error)) setFailed(true);
       });
     return () => {
       cancelled = true;
+      controller.abort();
       if (created) URL.revokeObjectURL(created);
     };
   }, [attachmentId]);
@@ -224,7 +227,7 @@ export function AttachmentPanel({ taskId, uploads }: AttachmentPanelProps) {
 
   const attachmentsQuery = useQuery({
     queryKey: ["task-attachments", taskId],
-    queryFn: () => listTaskAttachments(taskId),
+    queryFn: ({ signal }) => listTaskAttachments(taskId, signal),
     enabled: !!taskId,
   });
 
