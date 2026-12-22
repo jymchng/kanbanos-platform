@@ -2,7 +2,10 @@ package automation_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"testing"
+	"time"
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
@@ -75,5 +78,58 @@ func TestListRoutingAuditPassesFilterAndPage(t *testing.T) {
 	}
 	if repo.lastAuditFilter.ActorID != "admin-1" || repo.lastAuditPage.Offset != 5 {
 		t.Errorf("repo got filter %+v page %+v", repo.lastAuditFilter, repo.lastAuditPage)
+	}
+}
+
+func TestRoutingAuditCSV(t *testing.T) {
+	csv := string(appautomation.RoutingAuditCSV([]dautomation.RoutingAudit{{
+		ID: "audit-1", TenantID: "t1", AutomationID: "a1", ActorID: "admin-1", ActorType: "human",
+		Before: dautomation.RoutingSnapshot{Routing: []dautomation.AlertRoute{}, FallbackRecipients: []string{}},
+		After: dautomation.RoutingSnapshot{
+			Routing:            []dautomation.AlertRoute{{Priorities: []string{"critical"}, Recipients: []string{"r1"}}},
+			FallbackRecipients: []string{"f1"},
+		},
+		ChangedAt: time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC),
+	}}))
+	for _, want := range []string{
+		"id,tenant_id,automation_id,actor_id,actor_type,changed_at,before,after",
+		"audit-1,t1,a1,admin-1,human,2026-03-04T05:06:07Z",
+		`"critical"`,
+		"f1",
+	} {
+		if !strings.Contains(csv, want) {
+			t.Errorf("csv missing %q:\n%s", want, csv)
+		}
+	}
+}
+
+func TestExportRoutingAuditWalksPages(t *testing.T) {
+	repo := &fakeAutoRepo{}
+	for i := 0; i < 205; i++ {
+		repo.routingAudits = append(repo.routingAudits, dautomation.RoutingAudit{ID: fmt.Sprintf("audit-%d", i)})
+	}
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, &fakeExecutor{})
+	ctx := appctx.WithIdentity(context.Background(), appctx.IdentityContext{
+		ID: "admin-1", TenantID: "t1", Type: appctx.ActorHuman,
+	})
+
+	entries, err := svc.ExportRoutingAudit(ctx, "t1", "a1", dautomation.RoutingAuditFilter{}, 0)
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if len(entries) != 205 {
+		t.Fatalf("exported %d entries, want all 205", len(entries))
+	}
+	if repo.auditListCalls != 2 {
+		t.Errorf("audit list calls = %d, want 2 pages of 200", repo.auditListCalls)
+	}
+
+	repo.auditListCalls = 0
+	capped, err := svc.ExportRoutingAudit(ctx, "t1", "a1", dautomation.RoutingAuditFilter{}, 3)
+	if err != nil {
+		t.Fatalf("capped export: %v", err)
+	}
+	if len(capped) != 3 {
+		t.Errorf("capped export = %d entries, want 3", len(capped))
 	}
 }

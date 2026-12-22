@@ -42,6 +42,7 @@ type fakeAutoRepo struct {
 	routingAudits   []dautomation.RoutingAudit
 	lastAuditFilter dautomation.RoutingAuditFilter
 	lastAuditPage   pagination.PageRequest
+	auditListCalls  int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -69,7 +70,16 @@ func (f *fakeAutoRepo) UpdateDefinitionWithRoutingAudit(_ context.Context, _ *da
 func (f *fakeAutoRepo) ListRoutingAudit(_ context.Context, _, _ string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
 	f.lastAuditFilter = filter
 	f.lastAuditPage = page
-	return f.routingAudits, int64(len(f.routingAudits)), nil
+	f.auditListCalls++
+	start := page.Offset
+	if start > len(f.routingAudits) {
+		start = len(f.routingAudits)
+	}
+	end := start + page.Limit
+	if end > len(f.routingAudits) {
+		end = len(f.routingAudits)
+	}
+	return f.routingAudits[start:end], int64(len(f.routingAudits)), nil
 }
 func (f *fakeAutoRepo) DeleteDefinition(context.Context, string, string) error {
 	return nil

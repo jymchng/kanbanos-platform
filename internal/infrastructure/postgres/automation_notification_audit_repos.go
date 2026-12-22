@@ -123,6 +123,32 @@ func (r *AutomationRepo) UpdateDefinitionWithRoutingAudit(ctx context.Context, a
 	})
 }
 
+// PruneRoutingAudit deletes entries older than `before`, bounded by limit,
+// while always keeping the newest entry of each automation (even when that
+// newest entry is itself older than the cutoff).
+func (r *AutomationRepo) PruneRoutingAudit(ctx context.Context, before time.Time, limit int) (int64, error) {
+	if limit <= 0 {
+		limit = 1000
+	}
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		DELETE FROM automation_routing_audit
+		WHERE id IN (
+			SELECT id FROM (
+				SELECT id, changed_at, row_number() OVER (
+					PARTITION BY tenant_id, automation_id
+					ORDER BY changed_at DESC, id DESC
+				) AS rn
+				FROM automation_routing_audit
+			) ranked
+			WHERE rn > 1 AND changed_at < $1
+			LIMIT $2
+		)`, before, limit)
+	if err != nil {
+		return 0, wrapQuery(err, "prune routing audit")
+	}
+	return ct.RowsAffected(), nil
+}
+
 func (r *AutomationRepo) ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
 	where := `tenant_id=$1 AND automation_id=$2`
 	args := []any{tenantID, automationID}
