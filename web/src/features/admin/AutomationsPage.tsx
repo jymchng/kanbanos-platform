@@ -1795,7 +1795,6 @@ function CreateAutomationDialog(props: {
           <Field label="Fallback recipients (comma-separated ids, optional)">
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
-<<<<<<< HEAD
           <Field label="Alert routing rules (ordered, optional)">
             <RoutingRuleEditor
               value={alertRouting}
