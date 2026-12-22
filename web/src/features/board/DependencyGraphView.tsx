@@ -1,8 +1,9 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import type { Card, TaskDependency } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import {
   GRAPH_NODE_HEIGHT,
@@ -22,6 +23,21 @@ import {
   visibleClosure,
   type ExpansionMap,
 } from "./dependencyExploration";
+import {
+  contentToMinimap,
+  minimapBox,
+  viewForMinimapPoint,
+  viewportRect,
+} from "./dependencyMinimap";
+import {
+  loadGraphPresets,
+  makeGraphPreset,
+  persistGraphPresets,
+  presetState,
+  removeGraphPreset,
+  upsertGraphPreset,
+  type GraphPreset,
+} from "./dependencyPresets";
 
 export interface DependencyGraphViewProps {
   /** Cards after the board filters have been applied. */
@@ -30,6 +46,8 @@ export interface DependencyGraphViewProps {
   onOpenCard?: (cardId: string) => void;
   filtersActive?: boolean;
   onClearFilters?: () => void;
+  /** Board id scopes the saved focus/expansion presets. */
+  boardId?: string;
 }
 
 interface ViewTransform {
@@ -56,12 +74,20 @@ export function DependencyGraphView({
   onOpenCard,
   filtersActive,
   onClearFilters,
+  boardId = "",
 }: DependencyGraphViewProps) {
   const graph = useMemo(() => buildDependencyGraph(cards, dependencies), [cards, dependencies]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [focusRootId, setFocusRootId] = useState<string | null>(null);
   const [expansions, setExpansions] = useState<ExpansionMap>({});
   const [depth, setDepth] = useState(2);
+  const [presets, setPresets] = useState<GraphPreset[]>(() => loadGraphPresets(boardId));
+  const [presetName, setPresetName] = useState("");
+  const [activePresetId, setActivePresetId] = useState("");
+  useEffect(() => {
+    setPresets(loadGraphPresets(boardId));
+    setActivePresetId("");
+  }, [boardId]);
   const visible = useMemo(() => {
     if (focusRootId) return visibleClosure(graph, focusRootId, expansions, depth);
     return {
@@ -82,6 +108,71 @@ export function DependencyGraphView({
   const selectedNode = selectedId ? graph.nodes.find((node) => node.id === selectedId) : undefined;
   const [view, setView] = useState<ViewTransform>({ x: 32, y: 32, scale: 1 });
   const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const [viewportSize, setViewportSize] = useState({ width: 800, height: 420 });
+  const minimapDrag = useRef(false);
+  useEffect(() => {
+    const element = viewportRef.current;
+    if (!element) return;
+    const update = () => setViewportSize({ width: element.clientWidth || 800, height: element.clientHeight || 420 });
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const minimapWidth = 180;
+  const minimapHeight = 110;
+  const minimap = useMemo(
+    () => minimapBox(Math.max(1, layout.width), Math.max(1, layout.height), minimapWidth, minimapHeight),
+    [layout.width, layout.height],
+  );
+  const minimapViewport = useMemo(
+    () => viewportRect(view, viewportSize.width, viewportSize.height, minimap),
+    [view, viewportSize, minimap],
+  );
+  const navigateMinimap = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const next = viewForMinimapPoint(
+      event.clientX - rect.left,
+      event.clientY - rect.top,
+      view.scale,
+      viewportSize.width,
+      viewportSize.height,
+      minimap,
+    );
+    setView((current) => ({ ...current, ...next }));
+  };
+  const savePreset = () => {
+    const name = presetName.trim();
+    if (!name) return;
+    const id = `preset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const preset = makeGraphPreset(id, name, { selectedId, depth, focusRootId, expansions });
+    const next = upsertGraphPreset(presets, preset);
+    setPresets(next);
+    persistGraphPresets(boardId, next);
+    setPresetName("");
+    setActivePresetId(id);
+  };
+  const applyPreset = (id: string) => {
+    const preset = presets.find((entry) => entry.id === id);
+    if (!preset) {
+      setActivePresetId("");
+      return;
+    }
+    const state = presetState(preset);
+    setSelectedId(state.selectedId);
+    setDepth(state.depth);
+    setFocusRootId(state.focusRootId);
+    setExpansions(state.expansions);
+    setActivePresetId(id);
+  };
+  const deletePreset = () => {
+    const next = removeGraphPreset(presets, activePresetId);
+    setPresets(next);
+    persistGraphPresets(boardId, next);
+    setActivePresetId("");
+  };
 
   const zoom = (factor: number) => {
     setView((current) => ({ ...current, scale: clampScale(current.scale * factor) }));
@@ -212,6 +303,40 @@ export function DependencyGraphView({
         </div>
       ) : null}
 
+      {boardId ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={presetName}
+            onChange={(event) => setPresetName(event.target.value)}
+            placeholder="Focus preset name…"
+            aria-label="Focus preset name"
+            className="w-48"
+          />
+          <Button size="sm" variant="outline" disabled={!presetName.trim()} onClick={savePreset}>
+            Save preset
+          </Button>
+          <Select
+            aria-label="Saved focus presets"
+            value={activePresetId}
+            onChange={(event) => applyPreset(event.target.value)}
+            className="w-48"
+          >
+            <option value="">Saved presets…</option>
+            {presets.map((preset) => (
+              <option key={preset.id} value={preset.id}>
+                {preset.name}
+              </option>
+            ))}
+          </Select>
+          {activePresetId ? (
+            <Button size="sm" variant="ghost" onClick={deletePreset}>
+              Delete preset
+            </Button>
+          ) : null}
+          <span className="text-[11px] text-slate-500">Restores the selected card, depth and expansions.</span>
+        </div>
+      ) : null}
+
       {visible.capped ? (
         <p className="rounded border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
           Showing {shownGraph.nodes.length} of {graph.totalNodes} cards (the graph is capped). Use the board filters or
@@ -228,6 +353,7 @@ export function DependencyGraphView({
         </div>
       ) : (
         <div
+          ref={viewportRef}
           className="relative min-h-[420px] flex-1 cursor-grab overflow-hidden rounded-md border border-slate-800 bg-slate-950 active:cursor-grabbing"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
@@ -335,6 +461,56 @@ export function DependencyGraphView({
                 );
               })}
             </g>
+          </svg>
+          <svg
+            width={minimapWidth}
+            height={minimapHeight}
+            role="img"
+            aria-label="Dependency graph minimap"
+            className="absolute bottom-2 right-2 cursor-pointer rounded border border-slate-700 bg-slate-900/90 shadow-lg"
+            onPointerDown={(event) => {
+              event.stopPropagation();
+              minimapDrag.current = true;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              navigateMinimap(event);
+            }}
+            onPointerMove={(event) => {
+              if (!minimapDrag.current) return;
+              event.stopPropagation();
+              navigateMinimap(event);
+            }}
+            onPointerUp={(event) => {
+              minimapDrag.current = false;
+              event.stopPropagation();
+            }}
+            onPointerCancel={() => {
+              minimapDrag.current = false;
+            }}
+          >
+            <rect width={minimapWidth} height={minimapHeight} fill="transparent" />
+            {layout.nodes.map((node) => {
+              const point = contentToMinimap(node.x, node.y, minimap);
+              return (
+                <rect
+                  key={node.id}
+                  x={point.x}
+                  y={point.y}
+                  width={Math.max(1, GRAPH_NODE_WIDTH * minimap.scale)}
+                  height={Math.max(1, GRAPH_NODE_HEIGHT * minimap.scale)}
+                  rx={1}
+                  fill={node.id === selectedId ? "#818cf8" : node.blocked ? "#d97706" : "#475569"}
+                />
+              );
+            })}
+            <rect
+              x={minimapViewport.x}
+              y={minimapViewport.y}
+              width={minimapViewport.width}
+              height={minimapViewport.height}
+              fill="rgba(129,140,248,0.18)"
+              stroke="#818cf8"
+              strokeWidth={1}
+            />
           </svg>
         </div>
       )}

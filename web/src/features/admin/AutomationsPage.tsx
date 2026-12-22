@@ -15,12 +15,14 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, listAutomationRuns, listAutomations } from "@/lib/api";
+import { api, listAutomationRuns, listAutomations, replayAutomationRun, retryAutomationRun } from "@/lib/api";
 import type { AutomationDef, AutomationRun } from "@/lib/api";
 import {
   AutomationRunFilters,
   EMPTY_RUN_FILTERS,
   automationRunQuery,
+  canReplay,
+  canRetry,
   runLabel,
 } from "./automationRuns";
 import {
@@ -485,6 +487,59 @@ function RunsCard(props: { automationId: string; name: string }) {
     void load();
   }, [load]);
 
+  const [busyRunId, setBusyRunId] = useState<string | null>(null);
+  const [replayPreview, setReplayPreview] = useState<{ runId: string; actions: number } | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // The busy guard is the double-click protection; the server also rejects a
+  // second in-flight child run with a 409.
+  const retryRun = async (run: AutomationRun) => {
+    if (busyRunId) return;
+    setBusyRunId(run.id);
+    setNotice(null);
+    try {
+      await retryAutomationRun(props.automationId, run.id);
+      setNotice("Retried the failed actions.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusyRunId(null);
+    }
+  };
+
+  const previewReplay = async (run: AutomationRun) => {
+    if (busyRunId) return;
+    setBusyRunId(run.id);
+    setNotice(null);
+    try {
+      const preview = await replayAutomationRun(props.automationId, run.id, true);
+      setReplayPreview({ runId: run.id, actions: preview.action_results?.length ?? 0 });
+      setNotice("Replay preview recorded. Confirm to execute it.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusyRunId(null);
+    }
+  };
+
+  const confirmReplay = async () => {
+    if (busyRunId || !replayPreview) return;
+    setBusyRunId(replayPreview.runId);
+    setNotice(null);
+    try {
+      await replayAutomationRun(props.automationId, replayPreview.runId, false);
+      setReplayPreview(null);
+      setNotice("Replay executed.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusyRunId(null);
+    }
+  };
+
   const statusColor = (s: string): string => {
     switch (s) {
       case "completed": return "border-emerald-700 text-emerald-300";
@@ -570,6 +625,7 @@ function RunsCard(props: { automationId: string; name: string }) {
       </form>
 
       {error ? <Banner kind="error" text={error} /> : null}
+      {notice ? <Banner kind="notice" text={notice} /> : null}
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
           <Spinner /> Loading runs...
@@ -584,7 +640,8 @@ function RunsCard(props: { automationId: string; name: string }) {
               <th className="py-1 pr-3 font-medium">Trigger</th>
               <th className="py-1 pr-3 font-medium">Task</th>
               <th className="py-1 pr-3 font-medium">Status</th>
-              <th className="py-1 pr-3 font-medium">Actions</th>
+              <th className="py-1 pr-3 font-medium">Outcomes</th>
+              <th className="py-1 pr-3 font-medium">Retry / replay</th>
               <th className="py-1 font-medium">Finished / error</th>
             </tr>
           </thead>
@@ -615,7 +672,13 @@ function RunsCard(props: { automationId: string; name: string }) {
                   </td>
                   <td className="py-1.5 pr-3">
                     <Badge className={statusColor(r.dry_run ? "dry_run" : r.status)}>{runLabel(r)}</Badge>
+                    {r.kind && r.kind !== "run" ? <Badge className="ml-1 border-slate-700 text-slate-400">{r.kind}</Badge> : null}
                     {r.dry_run ? <span className="ml-1 text-[10px] uppercase text-amber-400/80">no actions sent</span> : null}
+                    {r.origin_run_id ? (
+                      <div className="text-[10px] text-slate-600" title={r.origin_run_id}>
+                        from {r.origin_run_id.slice(0, 8)}
+                      </div>
+                    ) : null}
                   </td>
                   <td className="py-1.5 pr-3 text-slate-300">
                     {(r.actions_run ?? 0)}/{attempted}
@@ -636,6 +699,40 @@ function RunsCard(props: { automationId: string; name: string }) {
                         </ul>
                       </details>
                     ) : null}
+                  </td>
+                  <td className="py-1.5 pr-3">
+                    <div className="flex flex-col items-start gap-1">
+                      {canRetry(r) ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={busyRunId !== null}
+                          onClick={() => void retryRun(r)}
+                        >
+                          Retry failed
+                        </Button>
+                      ) : null}
+                      {canReplay(r) ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={busyRunId !== null}
+                          onClick={() => void previewReplay(r)}
+                        >
+                          Replay preview
+                        </Button>
+                      ) : null}
+                      {replayPreview?.runId === r.id ? (
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={busyRunId !== null}
+                          onClick={() => void confirmReplay()}
+                        >
+                          Confirm replay ({replayPreview.actions})
+                        </Button>
+                      ) : null}
+                    </div>
                   </td>
                   <td className="py-1.5 text-xs text-slate-500">
                     <div>{shortTime(r.finished_at)}</div>
