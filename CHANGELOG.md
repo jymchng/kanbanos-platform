@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph note search: notes can be filtered by text, author, date
+  and whether they target a node or an edge, and the results list jumps
+  straight to (and focuses) the annotated node or edge. Notes now record their
+  author, and Vitest covers empty and no-match filter states.
 - Dependency graph annotations: short notes can be pinned to a graph node or
   edge, edited and deleted, and are persisted per board in the browser. They
   render in the graph, can be hidden with a toggle, and are included in SVG/PNG
