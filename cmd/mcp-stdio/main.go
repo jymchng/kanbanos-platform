@@ -90,7 +90,8 @@ func main() {
 	events := postgres.NewOutboxPublisher(store)
 	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(postgres.NewBoardRepo(store), taskSvc, workflowSvc, policySvc)
-	agentSvc := appagent.NewService(postgres.NewAgentRepo(store), taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
+	agentSvc := appagent.NewService(postgres.NewAgentRepo(store), taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
+		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
 	// No notification listener here: a waiting receive polls instead, which
 	// saves a database connection per agent.
 	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, *secret,

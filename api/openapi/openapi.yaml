@@ -726,6 +726,42 @@ paths:
 
   /api/v1/agent/tasks:
     get: {tags: [agents], summary: Discover available work, description: Capability-matched discovery per the DiscoveryQuery shape; unassigned tasks the agent could claim by default, optionally including already-assigned work., parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Scope discovery to a workspace."}, {name: include_assigned, in: query, schema: {type: boolean}, description: "Include tasks already assigned to this agent."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Discoverable tasks.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    post:
+      tags: [agents]
+      summary: File a card for outstanding work
+      description: Creates a card as the calling agent (reporter and creator come from the bearer token). Tenant comes from the token; workspace is derived from parent_id, board_id or the selected workspace, never from the body. kind classifies the follow-up. Requires create on tasks and view on the board.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title, type_key, kind]
+              properties:
+                title: {type: string, description: "2-300 characters."}
+                description: {type: string}
+                type_key: {type: string, description: "Configured task type."}
+                priority: {type: string, enum: [critical, high, medium, low]}
+                board_id: {type: string, format: uuid, description: "Board the card appears on; must be visible to the caller."}
+                parent_id: {type: string, format: uuid, description: "Origin task being worked. The card becomes its child and gets a references relationship to it."}
+                tags: {type: array, items: {type: string}}
+                kind: {type: string, enum: [follow_up, blocker, cleanup, investigation]}
+                blocked_reason: {type: string, maxLength: 2000}
+      responses:
+        '201':
+          description: Card created with its filed provenance.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data: {$ref: '#/components/schemas/FiledCard'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/agent/tasks/filed:
+    get: {tags: [agents], summary: List cards the caller filed, description: Newest first; scoped to the caller identity and tenant., parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated filed cards with their tasks.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/FiledCard'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
 
   /api/v1/agent/tasks/{taskId}/claim:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -1583,6 +1619,12 @@ components:
       description: Attachment metadata for content-addressed stored bytes; the checksum doubles as an ETag.
       required: [id, tenant_id, task_id, file_name, content_type, size_bytes, checksum]
       properties: {id: {type: string, format: uuid, description: "Attachment identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, task_id: {type: string, format: uuid, description: "Task the attachment belongs to."}, file_name: {type: string, description: "Sanitized original file name."}, content_type: {type: string, enum: [image/png, image/jpeg, image/webp, image/gif], description: "MIME type derived from magic bytes."}, size_bytes: {type: integer, format: int64, description: "Object size in bytes (max 10 MiB)."}, checksum: {type: string, description: "Lowercase sha256 hex digest of the bytes."}, uploaded_by: {type: string, format: uuid, nullable: true, description: "Uploading identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}}
+
+    FiledCard:
+      type: object
+      description: Provenance of a card an agent filed, together with the created task.
+      required: [id, tenant_id, agent_id, task_id, kind, created_at]
+      properties: {id: {type: string, format: uuid, description: "Filed-card record id."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, agent_id: {type: string, format: uuid, description: "Agent identity that filed the card."}, task_id: {type: string, format: uuid, description: "Created task."}, origin_task_id: {type: string, format: uuid, nullable: true, description: "Task the card was filed from."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the card was filed on."}, kind: {type: string, enum: [follow_up, blocker, cleanup, investigation], description: "Why the card was filed."}, blocked_reason: {type: string, description: "What is blocking the agent, when kind is blocker."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, task: {$ref: '#/components/schemas/Task'}}
 
     AgentProfile:
       type: object

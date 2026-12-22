@@ -244,6 +244,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /agent/capabilities", s.handleAgentCapabilities)
 	api.HandleFunc("GET /agent/me", s.handleAgentMe)
 	api.HandleFunc("GET /agent/tasks", s.handleAgentDiscoverTasks)
+	api.HandleFunc("POST /agent/tasks", s.handleAgentFileTask)
+	api.HandleFunc("GET /agent/tasks/filed", s.handleAgentListFiledTasks)
 	api.HandleFunc("POST /agent/tasks/{id}/claim", s.handleAgentClaimTask)
 	api.HandleFunc("POST /agent/tasks/{id}/release", s.handleAgentReleaseTask)
 	api.HandleFunc("POST /agent/tasks/{id}/complete", s.handleAgentCompleteTask)

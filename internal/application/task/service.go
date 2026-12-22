@@ -1658,6 +1658,42 @@ func (s *Service) ListRelationships(ctx context.Context, tenantID, taskID string
 	return s.repo.ListRelationships(ctx, tenantID, taskID)
 }
 
+// LinkAsOrigin records a typed relationship from a newly filed card to the
+// task it came from. It is the internal link used by agent card filing: the
+// caller has already created fromTaskID, and both tasks are checked to belong
+// to the tenant. It runs inside the caller's transaction.
+func (s *Service) LinkAsOrigin(ctx context.Context, tenantID, fromTaskID, originTaskID, typeKey string) (*dtask.TaskRelationship, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if fromTaskID == originTaskID {
+		return nil, apperrors.Validation("a task cannot relate to itself")
+	}
+	if !knownRelTypes[typeKey] {
+		return nil, apperrors.Validation("unknown relationship type %q", typeKey)
+	}
+	if _, err := s.repo.Get(ctx, tenantID, fromTaskID); err != nil {
+		return nil, err
+	}
+	if _, err := s.repo.Get(ctx, tenantID, originTaskID); err != nil {
+		return nil, err
+	}
+	rel := &dtask.TaskRelationship{
+		ID:         id.NewID(),
+		TenantID:   tenantID,
+		FromTaskID: fromTaskID,
+		ToTaskID:   originTaskID,
+		TypeKey:    typeKey,
+		CreatedBy:  idn.ID,
+		CreatedAt:  clock.Now(),
+	}
+	if err := s.repo.CreateRelationship(ctx, rel); err != nil {
+		return nil, err
+	}
+	return rel, nil
+}
+
 // DeleteRelationship removes a relationship; like creating one, it requires
 // edit on the source task.
 func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string) error {

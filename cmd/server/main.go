@@ -172,7 +172,8 @@ func main() {
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
-	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store)
+	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
+		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
 	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
 	listener := store.NewListener(logger, listenChannels...)
 	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, cfg.AuthSecret, appagentmsg.Options{
