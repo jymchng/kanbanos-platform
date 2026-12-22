@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   rejected, and blocked cards cannot move into an active workflow state until
   the blocker is finished or the dependency is cleared. The drawer has a
   dependency editor with add, remove and clear actions.
+- Inline quick edit on board cards: double-click a card (or press Enter) to
+  edit its title, priority and due date. Saves are optimistic with rollback on
+  failure, Escape cancels, and leaving the editor saves.
 - Task list sorting: `GET /tasks` accepts `sort=number|created_at|priority`
   and `order=asc|desc` (default number descending). Keyset cursors are bound to
   the sort/order that produced them and pages break ties on id in the same

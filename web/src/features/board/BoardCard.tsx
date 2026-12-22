@@ -1,15 +1,45 @@
-import { DragEvent, KeyboardEvent, memo, useMemo, useState } from "react";
+import {
+  DragEvent,
+  FocusEvent,
+  FormEvent,
+  KeyboardEvent,
+  MouseEvent as ReactMouseEvent,
+  memo,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Card } from "@/lib/api";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
+import type { QuickEditPatch } from "./useQuickEditCard";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
+
+const PRIORITIES = ["critical", "high", "medium", "low"];
 
 function formatDate(iso?: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+}
+
+/** yyyy-mm-dd for <input type="date">, using the same local date the card shows. */
+function formatDateInput(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
+
+/** Local midnight of the picked day, so the card still shows that day. */
+function dateInputToISO(value: string): string {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day).toISOString();
 }
 
 function isOverdue(iso?: string | null): boolean {
@@ -39,6 +69,7 @@ export interface BoardCardProps {
   onDragEnd: () => void;
   onKeyboardMove: (card: Card, direction: KeyboardMoveDirection) => void;
   onCancel: (card: Card) => void;
+  onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
 }
 
 function BoardCardComponent({
@@ -50,20 +81,131 @@ function BoardCardComponent({
   onDragEnd,
   onKeyboardMove,
   onCancel,
+  onQuickEdit,
 }: BoardCardProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [draft, setDraft] = useState<{ title: string; priority: string; dueDate: string } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
+  const titleRef = useRef<HTMLInputElement | null>(null);
+  const priorityRef = useRef<HTMLSelectElement | null>(null);
+  const dueRef = useRef<HTMLInputElement | null>(null);
+  const clickTimer = useRef<number | null>(null);
+  const escapeRef = useRef(false);
+  const editing = draft !== null;
   const isCancelled = Boolean(card.cancelled_at);
   const assigneeNames = useMemo(
     () => (card.assignee_ids ?? []).map((id) => nameById.get(id) ?? id),
     [card.assignee_ids, nameById],
   );
 
+  useEffect(
+    () => () => {
+      if (clickTimer.current !== null) window.clearTimeout(clickTimer.current);
+    },
+    [],
+  );
+
   if (import.meta.env.DEV) recordCardRender(card.id);
 
+  const startEdit = (field: "title" | "priority" | "due" = "title") => {
+    if (clickTimer.current !== null) {
+      window.clearTimeout(clickTimer.current);
+      clickTimer.current = null;
+    }
+    escapeRef.current = false;
+    setEditError(null);
+    setDraft({
+      title: card.title,
+      priority: card.priority ?? "",
+      dueDate: formatDateInput(card.due_date),
+    });
+    // The form mounts on the next render; focus the field the gesture named.
+    window.setTimeout(() => {
+      if (field === "title") titleRef.current?.focus();
+      else if (field === "priority") priorityRef.current?.focus();
+      else dueRef.current?.focus();
+    }, 0);
+  };
+
+  const cancelEdit = () => {
+    escapeRef.current = true;
+    setDraft(null);
+    setEditError(null);
+  };
+
+  const saveEdit = () => {
+    if (!draft) return;
+    const title = draft.title.trim();
+    if (!title) {
+      setEditError("Title is required");
+      titleRef.current?.focus();
+      return;
+    }
+    const patch: QuickEditPatch = {};
+    if (title !== card.title) patch.title = title;
+    if (draft.priority !== (card.priority ?? "") && draft.priority) patch.priority = draft.priority;
+    const currentDue = formatDateInput(card.due_date);
+    if (draft.dueDate !== currentDue) {
+      if (draft.dueDate) patch.due_date = dateInputToISO(draft.dueDate);
+      else patch.clearDueDate = true;
+    }
+    if (Object.keys(patch).length === 0) {
+      cancelEdit();
+      return;
+    }
+    onQuickEdit(card, patch);
+    setDraft(null);
+    setEditError(null);
+  };
+
+  const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    saveEdit();
+  };
+
+  const handleFormBlur = (event: FocusEvent<HTMLFormElement>) => {
+    if (escapeRef.current) {
+      escapeRef.current = false;
+      return;
+    }
+    const next = event.relatedTarget as Node | null;
+    if (next && event.currentTarget.contains(next)) return;
+    saveEdit();
+  };
+
+  const handleFormKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (event.key !== "Escape") return;
+    event.preventDefault();
+    event.stopPropagation();
+    cancelEdit();
+  };
+
+  const handleClick = () => {
+    if (editing) return;
+    if (clickTimer.current !== null) window.clearTimeout(clickTimer.current);
+    // A double click starts the inline editor; delaying the open lets the
+    // second click cancel this timer instead of opening the drawer first.
+    clickTimer.current = window.setTimeout(() => {
+      clickTimer.current = null;
+      onOpen(card.id);
+    }, 220);
+  };
+
+  const handleDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if ((event.target as HTMLElement).closest("button, input, select, a")) return;
+    event.preventDefault();
+    startEdit("title");
+  };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
+    if (event.target !== event.currentTarget || editing) return;
     switch (event.key) {
       case "Enter":
+        event.preventDefault();
+        startEdit("title");
+        break;
+      case "o":
+      case "O":
         event.preventDefault();
         onOpen(card.id);
         break;
@@ -94,12 +236,13 @@ function BoardCardComponent({
       aria-roledescription="draggable card"
       aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
       aria-describedby="board-card-help"
-      aria-keyshortcuts="Enter M ArrowLeft ArrowRight"
-      title="Drag to move, or focus and press M"
+      aria-keyshortcuts="Enter O M ArrowLeft ArrowRight"
+      title="Drag to move, Enter to quick-edit, O to open, M for the move menu"
       onKeyDown={handleKeyDown}
       onDragStart={(event) => onDragStart(event, card.id)}
       onDragEnd={onDragEnd}
-      onClick={() => onOpen(card.id)}
+      onClick={handleClick}
+      onDoubleClick={handleDoubleClick}
       className={cn(
         "cursor-grab rounded border p-3 shadow-sm transition-colors hover:border-slate-600 active:cursor-grabbing",
         isCancelled ? "border-red-900/70 bg-red-950/20" : "border-slate-800 bg-slate-900",
@@ -111,7 +254,17 @@ function BoardCardComponent({
         <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
         <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
-          {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
+          {card.priority ? (
+            <span
+              title="Double-click to edit priority"
+              onDoubleClick={(event) => {
+                event.stopPropagation();
+                startEdit("priority");
+              }}
+            >
+              <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge>
+            </span>
+          ) : null}
           {isCancelled ? (
             <Badge variant="red" title={card.cancel_reason}>
               cancelled
@@ -174,7 +327,79 @@ function BoardCardComponent({
           </div>
         </div>
       </div>
-      <p className="mt-2 line-clamp-3 break-words text-[13px] font-medium leading-5 text-slate-100">{card.title}</p>
+      {editing ? (
+        <form
+          onSubmit={handleFormSubmit}
+          onBlur={handleFormBlur}
+          onKeyDown={handleFormKeyDown}
+          onClick={(event) => event.stopPropagation()}
+          className="mt-2 space-y-1.5"
+        >
+          <input
+            ref={titleRef}
+            aria-label="Card title"
+            value={draft.title}
+            onChange={(event) => setDraft({ ...draft, title: event.target.value })}
+            className="w-full rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-slate-100 focus:border-indigo-500 focus:outline-none"
+          />
+          <div className="flex gap-1.5">
+            <select
+              ref={priorityRef}
+              aria-label="Card priority"
+              value={draft.priority}
+              onChange={(event) => setDraft({ ...draft, priority: event.target.value })}
+              className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+            >
+              {draft.priority === "" ? <option value="">No priority</option> : null}
+              {PRIORITIES.map((priority) => (
+                <option key={priority} value={priority}>
+                  {priority}
+                </option>
+              ))}
+            </select>
+            <input
+              ref={dueRef}
+              type="date"
+              aria-label="Card due date"
+              value={draft.dueDate}
+              onChange={(event) => setDraft({ ...draft, dueDate: event.target.value })}
+              className="min-w-0 flex-1 rounded border border-slate-700 bg-slate-950 px-1.5 py-1 text-xs text-slate-200 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
+          {editError ? (
+            <p role="alert" className="text-[10px] text-red-400">
+              {editError}
+            </p>
+          ) : null}
+          <div className="flex items-center gap-1.5">
+            <button
+              type="submit"
+              className="rounded border border-indigo-700 bg-indigo-950 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-indigo-200 hover:bg-indigo-900"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              onClick={cancelEdit}
+              className="rounded border border-slate-700 px-2 py-0.5 text-[10px] uppercase tracking-wide text-slate-400 hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <span className="text-[10px] text-slate-600">Enter saves · Esc cancels</span>
+          </div>
+        </form>
+      ) : (
+        <>
+          <p
+            className="mt-2 line-clamp-3 break-words text-[13px] font-medium leading-5 text-slate-100"
+            title="Double-click to quick-edit"
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              startEdit("title");
+            }}
+          >
+            {card.title}
+          </p>
       {isCancelled && card.cancel_reason ? (
         <p className="mt-1.5 line-clamp-2 break-words text-[11px] italic text-red-300/80">{card.cancel_reason}</p>
       ) : null}
@@ -208,11 +433,31 @@ function BoardCardComponent({
           ) : null}
         </div>
         {card.due_date ? (
-          <span className={cn("text-xs", isOverdue(card.due_date) ? "text-red-400" : "text-slate-500")}>
+          <span
+            className={cn("text-xs", isOverdue(card.due_date) ? "text-red-400" : "text-slate-500")}
+            title="Double-click to edit due date"
+            onDoubleClick={(event) => {
+              event.stopPropagation();
+              startEdit("due");
+            }}
+          >
             {formatDate(card.due_date)}
           </span>
-        ) : null}
+        ) : (
+          <button
+            type="button"
+            className="text-[10px] uppercase tracking-wide text-slate-600 hover:text-slate-400"
+            onClick={(event) => {
+              event.stopPropagation();
+              startEdit("due");
+            }}
+          >
+            Set due date
+          </button>
+        )}
       </div>
+        </>
+      )}
     </div>
   );
 }
