@@ -126,7 +126,8 @@ export default function BoardPage() {
   const queryClient = useQueryClient();
   const terms = useTerminology();
   const [searchParams, setSearchParams] = useSearchParams();
-  const identityId = getSessionIdentity()?.id ?? "";
+  const sessionIdentity = getSessionIdentity();
+  const identityId = sessionIdentity?.id ?? "";
 
   const [filters, setFilters] = useState<BoardFilters>(() => filtersFromSearchParams(searchParams));
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
@@ -1100,6 +1101,8 @@ export default function BoardPage() {
           onClearFilters={() => changeFilters(emptyFilters())}
           boardId={boardId}
           assigneeName={(id) => nameById.get(id) ?? id}
+          authorId={identityId}
+          authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
         />
       ) : activeView === "calendar" ? (
         <CalendarView

@@ -43,7 +43,7 @@ describe("dependencyExport", () => {
   it("includes visible notes and omits them when hidden", () => {
     const note: GraphAnnotation = {
       id: "n1", boardId: "b1", targetType: "node", targetId: "t1",
-      text: "needs the API first", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+      text: "needs the API first", authorId: "u1", authorName: "Ada", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
     };
     const base = {
       layout,

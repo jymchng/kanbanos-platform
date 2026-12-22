@@ -43,12 +43,16 @@ import {
   readGraphSnapshot,
 } from "./dependencySnapshot";
 import {
+  annotationAuthors,
   annotationsFor,
   createGraphAnnotation,
+  emptyAnnotationFilters,
+  filterAnnotations,
   deleteGraphAnnotation,
   loadGraphAnnotations,
   persistGraphAnnotations,
   updateGraphAnnotation,
+  type AnnotationFilters,
   type GraphAnnotation,
 } from "./dependencyAnnotations";
 import {
@@ -78,6 +82,9 @@ export interface DependencyGraphViewProps {
   boardId?: string;
   /** Display name for an assignee id in the graph filter. */
   assigneeName?: (id: string) => string;
+  /** Author recorded on new graph notes. */
+  authorId?: string;
+  authorName?: string;
 }
 
 interface ViewTransform {
@@ -112,6 +119,8 @@ export function DependencyGraphView({
   onClearFilters,
   boardId = "",
   assigneeName = (id) => id,
+  authorId = "",
+  authorName = "",
 }: DependencyGraphViewProps) {
   const graph = useMemo(() => buildDependencyGraph(cards, dependencies), [cards, dependencies]);
   const [searchParams, setSearchParams] = useSearchParams();
@@ -133,6 +142,7 @@ export function DependencyGraphView({
   const [noteDraft, setNoteDraft] = useState("");
   const [editingNoteId, setEditingNoteId] = useState<string | null>(null);
   const [editingNoteText, setEditingNoteText] = useState("");
+  const [noteFilters, setNoteFilters] = useState<AnnotationFilters>(emptyAnnotationFilters());
   useEffect(() => {
     setAnnotations(loadGraphAnnotations(boardId));
     setSelectedEdgeId(null);
@@ -143,7 +153,10 @@ export function DependencyGraphView({
   };
   const addNote = (targetType: "node" | "edge", targetId: string) => {
     if (!noteDraft.trim()) return;
-    changeAnnotations([...annotations, createGraphAnnotation(boardId, targetType, targetId, noteDraft)]);
+    changeAnnotations([
+      ...annotations,
+      createGraphAnnotation(boardId, targetType, targetId, noteDraft, undefined, undefined, authorId, authorName),
+    ]);
     setNoteDraft("");
   };
   const saveNote = () => {
@@ -200,6 +213,38 @@ export function DependencyGraphView({
   const targetAnnotations = annotationTarget
     ? annotationsFor(annotations, annotationTarget.type, annotationTarget.id)
     : [];
+  const filteredNotes = useMemo(() => filterAnnotations(annotations, noteFilters), [annotations, noteFilters]);
+  const noteAuthors = useMemo(() => annotationAuthors(annotations), [annotations]);
+  const noteTargetLabel = (note: GraphAnnotation): string => {
+    if (note.targetType === "node") {
+      const node = graph.nodes.find((entry) => entry.id === note.targetId);
+      return node ? `#${node.number}` : note.targetId.slice(0, 8);
+    }
+    const edge = graph.edges.find((entry) => entry.id === note.targetId);
+    const from = edge ? graph.nodes.find((node) => node.id === edge.from) : undefined;
+    const to = edge ? graph.nodes.find((node) => node.id === edge.to) : undefined;
+    return from && to ? `#${from.number} → #${to.number}` : note.targetId;
+  };
+  const jumpToNote = (note: GraphAnnotation) => {
+    if (note.targetType === "node") {
+      setSelectedEdgeId(null);
+      setSelectedId(note.targetId);
+      if (!shownGraph.nodes.some((node) => node.id === note.targetId)) {
+        setFocusRootId(note.targetId);
+        setFilters(emptyGraphFilters());
+      }
+      setTimeout(() => document.querySelector<SVGGElement>(`[data-node-id="${note.targetId}"]`)?.focus(), 0);
+      return;
+    }
+    const edge = graph.edges.find((entry) => entry.id === note.targetId);
+    setSelectedEdgeId(note.targetId);
+    if (edge) setSelectedId(edge.from);
+    if (!shownGraph.edges.some((entry) => entry.id === note.targetId)) {
+      setFocusRootId(edge?.from ?? null);
+      setFilters(emptyGraphFilters());
+    }
+    setTimeout(() => document.querySelector<SVGPathElement>(`[data-edge-id="${note.targetId}"]`)?.focus(), 0);
+  };
   const targetLabel = selectedEdge
     ? `#${graph.nodes.find((node) => node.id === selectedEdge.from)?.number ?? "?"} → #${graph.nodes.find((node) => node.id === selectedEdge.to)?.number ?? "?"}`
     : selectedNode
@@ -666,6 +711,78 @@ export function DependencyGraphView({
         </ul>
       ) : null}
 
+      <div className="space-y-2 rounded-md border border-slate-800 px-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            value={noteFilters.search}
+            onChange={(event) => setNoteFilters({ ...noteFilters, search: event.target.value })}
+            placeholder="Search notes…"
+            aria-label="Search graph notes"
+            className="w-48"
+          />
+          <Select
+            aria-label="Filter notes by author"
+            value={noteFilters.authorId}
+            onChange={(event) => setNoteFilters({ ...noteFilters, authorId: event.target.value })}
+            className="w-40"
+          >
+            <option value="">All authors</option>
+            {noteAuthors.map((author) => (
+              <option key={author.id} value={author.id}>
+                {author.name}
+              </option>
+            ))}
+          </Select>
+          <Input
+            type="date"
+            value={noteFilters.since}
+            onChange={(event) => setNoteFilters({ ...noteFilters, since: event.target.value })}
+            aria-label="Notes created since"
+            className="w-40"
+          />
+          <Select
+            aria-label="Filter notes by target type"
+            value={noteFilters.targetType}
+            onChange={(event) =>
+              setNoteFilters({ ...noteFilters, targetType: event.target.value as AnnotationFilters["targetType"] })
+            }
+            className="w-36"
+          >
+            <option value="">Nodes and edges</option>
+            <option value="node">Nodes only</option>
+            <option value="edge">Edges only</option>
+          </Select>
+          <Button size="sm" variant="ghost" onClick={() => setNoteFilters(emptyAnnotationFilters())}>
+            Clear
+          </Button>
+          <span className="ml-auto text-[11px] text-slate-500">
+            {filteredNotes.length} of {annotations.length}
+          </span>
+        </div>
+        {annotations.length === 0 ? (
+          <p className="text-xs text-slate-500">No notes yet.</p>
+        ) : filteredNotes.length === 0 ? (
+          <p className="text-xs text-slate-500">No notes match these filters.</p>
+        ) : (
+          <ul className="max-h-40 space-y-1 overflow-y-auto">
+            {filteredNotes.map((note) => (
+              <li key={note.id} className="flex flex-wrap items-center gap-2 rounded border border-slate-800 px-2 py-1 text-xs">
+                <span className="min-w-0 flex-1 truncate text-slate-300" title={note.text}>
+                  {note.text}
+                </span>
+                <Badge variant="slate">{noteTargetLabel(note)}</Badge>
+                <span className="text-[10px] text-slate-500">
+                  {note.authorName || note.authorId || "unknown"} · {note.createdAt.slice(0, 10)}
+                </span>
+                <Button size="sm" variant="outline" onClick={() => jumpToNote(note)}>
+                  Jump
+                </Button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
       {visible.capped ? (
         <p className="rounded border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
           Showing {shownGraph.nodes.length} of {graph.totalNodes} cards (the graph is capped). Use the board filters or
@@ -761,6 +878,8 @@ export function DependencyGraphView({
                     strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
                     opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
                     markerEnd={`url(#dep-arrow-${arrow})`}
+                    data-edge-id={edge.id}
+                    tabIndex={0}
                     className="cursor-pointer"
                     onClick={(event) => {
                       event.stopPropagation();
@@ -778,6 +897,7 @@ export function DependencyGraphView({
                 return (
                   <g
                     key={node.id}
+                    data-node-id={node.id}
                     transform={`translate(${node.x} ${node.y})`}
                     role="button"
                     tabIndex={0}
