@@ -17,13 +17,23 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
+  getAutomationAlertState,
   getAutomationRun,
+  listAutomationAlerts,
   listAutomationRuns,
   listAutomations,
+  muteAutomationAlerts,
   replayAutomationRun,
   retryAutomationRun,
+  sendTestAutomationAlert,
+  unmuteAutomationAlerts,
 } from "@/lib/api";
-import type { AutomationDef, AutomationRun } from "@/lib/api";
+import type {
+  AutomationAlertHistory,
+  AutomationAlertState,
+  AutomationDef,
+  AutomationRun,
+} from "@/lib/api";
 import {
   AutomationRunFilters,
   EMPTY_RUN_FILTERS,
@@ -233,6 +243,7 @@ export default function AutomationsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [runsFor, setRunsFor] = useState<string | null>(null);
+  const [alertsFor, setAlertsFor] = useState<string | null>(null);
 
   const selected = automations.find((a) => a.id === selectedId) ?? null;
 
@@ -398,6 +409,9 @@ export default function AutomationsPage() {
                   <Button size="sm" variant="secondary" onClick={() => setRunsFor(runsFor === selected.id ? null : selected.id)}>
                     {runsFor === selected.id ? "Hide runs" : "View runs"}
                   </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setAlertsFor(alertsFor === selected.id ? null : selected.id)}>
+                    {alertsFor === selected.id ? "Hide alerts" : "View alerts"}
+                  </Button>
                 </span>
               </div>
               {selected.description ? (
@@ -485,6 +499,14 @@ export default function AutomationsPage() {
           )}
 
           {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
+          {alertsFor && selected ? (
+            <AlertsCard
+              key={alertsFor}
+              automationId={alertsFor}
+              name={selected.name}
+              channels={selected.alert_channels}
+            />
+          ) : null}
         </div>
       </div>
 
@@ -852,6 +874,213 @@ function RunsCard(props: { automationId: string; name: string }) {
         >
           Next
         </Button>
+      </div>
+    </Card>
+  );
+}
+
+// ---------------------------------------------------------------- alerts
+
+function AlertsCard(props: { automationId: string; name: string; channels: string[] }) {
+  const { workspaceId = "" } = useParams();
+  const [state, setState] = useState<AutomationAlertState | null>(null);
+  const [history, setHistory] = useState<AutomationAlertHistory[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [minutes, setMinutes] = useState("60");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const pageSize = 10;
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [historyPage, alertState] = await Promise.all([
+        listAutomationAlerts(props.automationId, { limit: pageSize, offset: page * pageSize }),
+        getAutomationAlertState(props.automationId).catch(() => null),
+      ]);
+      setHistory(historyPage.items);
+      setTotal(historyPage.total);
+      setState(alertState);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [props.automationId, page]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const muted = Boolean(state?.muted_until && new Date(state.muted_until).getTime() > Date.now());
+
+  const mute = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await muteAutomationAlerts(props.automationId, {
+        minutes: Number(minutes) || undefined,
+        reason: reason.trim() || undefined,
+      });
+      setState(next);
+      setNotice(`Alerts muted until ${next.muted_until ?? "the snooze ends"}.`);
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const unmute = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setState(await unmuteAutomationAlerts(props.automationId));
+      setNotice("Alerts unmuted.");
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const testAlert = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await sendTestAutomationAlert(props.automationId);
+      setNotice("Test alert sent and recorded.");
+      await load();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card className="p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-slate-100">Alerts: {props.name}</h2>
+        <Button
+          size="sm"
+          variant="outline"
+          className="ml-auto"
+          disabled={busy || props.channels.length === 0}
+          title={props.channels.length === 0 ? "Configure alert channels first" : "Send a labelled test alert"}
+          onClick={() => void testAlert()}
+        >
+          Send test alert
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void load()}>Refresh</Button>
+      </div>
+
+      {error ? <Banner kind="error" text={error} /> : null}
+      {notice ? <Banner kind="notice" text={notice} /> : null}
+
+      <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <span>Status: <span className="text-slate-200">{state?.status ?? "no alerts yet"}</span></span>
+        <span>· Consecutive failures: {state?.consecutive_failures ?? 0}</span>
+        {state?.last_run_id ? <span>· Last run <code>{state.last_run_id.slice(0, 8)}</code></span> : null}
+        {muted ? (
+          <Badge className="border-amber-700 text-amber-300">
+            muted until {String(state?.muted_until).slice(0, 19).replace("T", " ")}
+          </Badge>
+        ) : null}
+      </div>
+
+      <div className="mb-3 flex flex-wrap items-end gap-2">
+        <Field label="Snooze minutes">
+          <Input
+            aria-label="Snooze minutes"
+            type="number"
+            min={1}
+            className="w-28"
+            value={minutes}
+            onChange={(event) => setMinutes(event.target.value)}
+          />
+        </Field>
+        <Field label="Reason (optional)">
+          <Input
+            aria-label="Snooze reason"
+            className="w-56"
+            value={reason}
+            onChange={(event) => setReason(event.target.value)}
+          />
+        </Field>
+        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void mute()}>Mute alerts</Button>
+        <Button size="sm" variant="ghost" disabled={busy || !state?.muted_until} onClick={() => void unmute()}>
+          Unmute
+        </Button>
+      </div>
+
+      {loading ? (
+        <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner /> Loading alerts...</div>
+      ) : history.length === 0 ? (
+        <p className="text-sm text-slate-500">No alert history yet.</p>
+      ) : (
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+              <th className="py-1 pr-3 font-medium">When</th>
+              <th className="py-1 pr-3 font-medium">Kind</th>
+              <th className="py-1 pr-3 font-medium">Channels</th>
+              <th className="py-1 pr-3 font-medium">Recipients</th>
+              <th className="py-1 pr-3 font-medium">Run</th>
+              <th className="py-1 font-medium">Detail</th>
+            </tr>
+          </thead>
+          <tbody>
+            {history.map((entry) => (
+              <tr key={entry.id} className="border-b border-slate-900 align-top">
+                <td className="py-1.5 pr-3 text-xs text-slate-500">
+                  {String(entry.created_at).slice(0, 19).replace("T", " ")}
+                </td>
+                <td className="py-1.5 pr-3">
+                  <Badge className={entry.kind === "resolved" ? "border-emerald-700 text-emerald-300" : entry.kind === "test" ? "border-indigo-700 text-indigo-300" : "border-red-800 text-red-300"}>
+                    {entry.kind}
+                  </Badge>
+                  {entry.suppressed ? <Badge className="ml-1 border-amber-700 text-amber-300">suppressed</Badge> : null}
+                </td>
+                <td className="py-1.5 pr-3 font-mono text-[11px] text-slate-400">
+                  {entry.channels.length > 0 ? entry.channels.join(", ") : "-"}
+                </td>
+                <td className="py-1.5 pr-3 text-xs text-slate-400" title={entry.recipients.join(", ")}>
+                  {entry.recipients.length}
+                </td>
+                <td className="py-1.5 pr-3 text-xs">
+                  {entry.run_id ? (
+                    <Link
+                      className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
+                      to={`/workspaces/${workspaceId}/automations?run=${entry.run_id}`}
+                      title={entry.run_id}
+                    >
+                      Open run
+                    </Link>
+                  ) : (
+                    <span className="text-slate-600">-</span>
+                  )}
+                </td>
+                <td className="py-1.5 text-xs text-slate-500">{entry.detail || "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
+      <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+        <span>{total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}</span>
+        <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
+        <Button size="sm" variant="ghost" disabled={(page + 1) * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</Button>
       </div>
     </Card>
   );

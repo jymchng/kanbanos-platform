@@ -2231,6 +2231,62 @@ export async function getAutomationRun(automationId: string, runId: string): Pro
   return request<AutomationRun>(`/automations/${automationId}/runs/${runId}`);
 }
 
+export interface AutomationAlertState {
+  automation_id: string;
+  tenant_id: string;
+  status: string;
+  consecutive_failures: number;
+  last_run_id?: string;
+  opened_at?: string | null;
+  last_notified_at?: string | null;
+  resolved_at?: string | null;
+  muted_until?: string | null;
+  mute_reason?: string;
+  updated_at?: string;
+}
+
+export interface AutomationAlertHistory {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  run_id?: string;
+  kind: string;
+  channels: string[];
+  recipients: string[];
+  suppressed: boolean;
+  detail?: string;
+  created_at: string;
+}
+
+export async function getAutomationAlertState(automationId: string): Promise<AutomationAlertState> {
+  return request<AutomationAlertState>(`/automations/${automationId}/alert-state`);
+}
+
+export async function listAutomationAlerts(
+  automationId: string,
+  params: { limit?: number; offset?: number } = {},
+): Promise<Page<AutomationAlertHistory>> {
+  return list<AutomationAlertHistory>(`/automations/${automationId}/alerts`, { query: params });
+}
+
+export async function muteAutomationAlerts(
+  automationId: string,
+  input: { minutes?: number; until?: string; reason?: string },
+): Promise<AutomationAlertState> {
+  return request<AutomationAlertState>(`/automations/${automationId}/alert-mute`, {
+    method: "POST",
+    body: input,
+  });
+}
+
+export async function unmuteAutomationAlerts(automationId: string): Promise<AutomationAlertState> {
+  return request<AutomationAlertState>(`/automations/${automationId}/alert-mute`, { method: "DELETE" });
+}
+
+export async function sendTestAutomationAlert(automationId: string): Promise<AutomationAlertHistory> {
+  return request<AutomationAlertHistory>(`/automations/${automationId}/test-alert`, { method: "POST" });
+}
+
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */
 export async function replayAutomationRun(
   automationId: string,

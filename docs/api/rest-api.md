@@ -451,6 +451,10 @@ GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+GET      /automations/{id}/alert-state
+GET      /automations/{id}/alerts
+POST|DELETE /automations/{id}/alert-mute   # snooze with expiry / clear
+POST     /automations/{id}/test-alert      # labelled test notice
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
@@ -496,6 +500,14 @@ An automation's `execution_policy` may set `alert_channels`
 `30m`) and `alert_recipients`. Failure notices are deduped by consecutive
 failures plus the cooldown, carry the failing run's link, and a single recovery
 notice is sent when a later run succeeds.
+
+Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
+test, channels, recipients, suppressed flag, run link, timestamp; paginated).
+`GET /automations/{id}/alert-state` returns the open/resolved state and any
+snooze. `POST /automations/{id}/alert-mute` takes `{minutes, reason}` (or
+`until`) to snooze sends, `DELETE` clears it, and `POST /automations/{id}/
+test-alert` sends a labelled test. Muting suppresses delivery but failures and
+recoveries still update state and appear in history as suppressed entries.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`

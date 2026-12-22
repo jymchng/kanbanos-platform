@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WorkflowTransition } from "@/lib/api";
-import { BulkActionDeps, BulkCard, runBulkAction, runBulkUndo } from "../bulkActions";
+import { BulkActionDeps, BulkCard, BulkUndoStep, runBulkAction, runBulkRedo, runBulkUndo } from "../bulkActions";
 
 const card = (id: string, overrides: Partial<BulkCard> = {}): BulkCard => ({
   id,
@@ -142,8 +142,8 @@ describe("bulk undo", () => {
     });
     const undoOutcomes = await runBulkUndo(
       [
-        { kind: "assign", cardId: "1", number: 1, title: "Card 1", previousAssigneeIds: ["old"], version: 5 },
-        { kind: "assign", cardId: "2", number: 2, title: "Card 2", previousAssigneeIds: ["old"], version: 3 },
+        { kind: "assign", cardId: "1", number: 1, title: "Card 1", previousAssigneeIds: ["old"], nextAssigneeIds: ["new"], version: 5 },
+        { kind: "assign", cardId: "2", number: 2, title: "Card 2", previousAssigneeIds: ["old"], nextAssigneeIds: ["new"], version: 3 },
       ],
       {
         transitions: vi.fn().mockResolvedValue([]),
@@ -159,5 +159,55 @@ describe("bulk undo", () => {
     expect(undoOutcomes[1].error).toBe("concurrency_conflict");
     expect(update).toHaveBeenNthCalledWith(1, "1", { assignee_ids: ["old"] }, 5);
     expect(update).toHaveBeenNthCalledWith(2, "2", { assignee_ids: ["old"] }, 3);
+  });
+});
+
+describe("bulk redo", () => {
+  const assignStep = (id: string): BulkUndoStep => ({
+    kind: "assign", cardId: id, number: Number(id), title: `Card ${id}`,
+    previousAssigneeIds: ["old"], nextAssigneeIds: ["new"], version: 4,
+  });
+
+  function redoDeps(overrides = {}) {
+    return {
+      getTask: vi.fn(async (id: string) => card(id, { assignee_ids: ["old"], version: 10 })),
+      transitions: vi.fn().mockResolvedValue([]),
+      transition: vi.fn().mockResolvedValue({}),
+      update: vi.fn().mockResolvedValue({}),
+      archive: vi.fn().mockResolvedValue({}),
+      cancel: vi.fn().mockResolvedValue({}),
+      ...overrides,
+    };
+  }
+
+  it("reapplies the whole set with fresh versions", async () => {
+    const d = redoDeps();
+    const outcomes = await runBulkRedo([assignStep("1"), assignStep("2")], d);
+    expect(outcomes.every((outcome) => outcome.ok)).toBe(true);
+    expect(d.getTask).toHaveBeenCalledTimes(2);
+    expect(d.update).toHaveBeenNthCalledWith(1, "1", { assignee_ids: ["new"] }, 10);
+    expect(d.update).toHaveBeenNthCalledWith(2, "2", { assignee_ids: ["new"] }, 10);
+  });
+
+  it("skips cards changed since the undo and reports why", async () => {
+    const d = redoDeps({
+      getTask: vi.fn(async (id: string) =>
+        card(id, { assignee_ids: id === "2" ? ["someone-else"] : ["old"], version: 10 }),
+      ),
+    });
+    const outcomes = await runBulkRedo([assignStep("1"), assignStep("2")], d);
+    expect(outcomes.map((outcome) => [outcome.cardId, outcome.ok])).toEqual([
+      ["1", true],
+      ["2", false],
+    ]);
+    expect(outcomes[1].error).toBe("assignees changed since the undo");
+    expect(d.update).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a conflict when the server rejects the redo", async () => {
+    const d = redoDeps({ update: vi.fn().mockRejectedValue(new Error("concurrency_conflict")) });
+    const outcomes = await runBulkRedo([assignStep("1")], d);
+    expect(outcomes[0].ok).toBe(false);
+    expect(outcomes[0].error).toBe("concurrency_conflict");
   });
 });

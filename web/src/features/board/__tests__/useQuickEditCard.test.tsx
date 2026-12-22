@@ -6,10 +6,10 @@ import type { BoardSnapshot, Card, Task } from "@/lib/api";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
-  return { ...actual, updateTask: vi.fn() };
+  return { ...actual, updateTask: vi.fn(), getTask: vi.fn() };
 });
 
-import { ApiError, updateTask } from "@/lib/api";
+import { ApiError, getTask, updateTask } from "@/lib/api";
 import { patchCardInSnapshot, snapshotKey } from "../useRescheduleCard";
 import { useQuickEditCard } from "../useQuickEditCard";
 
@@ -152,5 +152,69 @@ describe("inline edit undo", () => {
     act(() => result.current.undo());
     expect(vi.mocked(updateTask)).toHaveBeenCalledTimes(1);
     now.mockRestore();
+  });
+});
+
+describe("inline edit redo", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  async function editAndUndo(result: ReturnType<typeof setup>["result"]) {
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title", priority: "medium" } }));
+    await waitFor(() => expect(result.current.undoOffer).not.toBeNull());
+    act(() => result.current.undo());
+    await waitFor(() => expect(result.current.redoOffer).not.toBeNull());
+  }
+
+  it("reapplies the edit with the version read after the undo", async () => {
+    vi.mocked(updateTask)
+      .mockResolvedValueOnce({ id: card.id, version: 4 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 5 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 6 } as Task);
+    vi.mocked(getTask).mockResolvedValue({ ...card, title: "Old title", priority: "high", version: 5 } as Task);
+    const { result, cached } = setup();
+    await editAndUndo(result);
+
+    act(() => result.current.redo());
+    await waitFor(() => expect(vi.mocked(updateTask)).toHaveBeenCalledTimes(3));
+    expect(vi.mocked(updateTask)).toHaveBeenNthCalledWith(
+      3,
+      card.id,
+      { title: "New title", priority: "medium" },
+      5,
+    );
+    await waitFor(() => expect(cached().title).toBe("New title"));
+    expect(result.current.redoOutcome).toMatchObject({ ok: true, reversed: ["title", "priority"] });
+  });
+
+  it("skips a field changed since the undo but reapplies the rest", async () => {
+    vi.mocked(updateTask)
+      .mockResolvedValueOnce({ id: card.id, version: 4 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 5 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 6 } as Task);
+    vi.mocked(getTask).mockResolvedValue({ ...card, title: "Someone else", priority: "high", version: 5 } as Task);
+    const { result } = setup();
+    await editAndUndo(result);
+
+    act(() => result.current.redo());
+    await waitFor(() => expect(result.current.redoOutcome).not.toBeNull());
+    expect(result.current.redoOutcome?.conflicts).toEqual([{ field: "title", reason: "changed since the undo" }]);
+    expect(result.current.redoOutcome?.reversed).toEqual(["priority"]);
+    expect(vi.mocked(updateTask)).toHaveBeenNthCalledWith(3, card.id, { priority: "medium" }, 5);
+  });
+
+  it("reports a server conflict during redo", async () => {
+    vi.mocked(updateTask)
+      .mockResolvedValueOnce({ id: card.id, version: 4 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 5 } as Task)
+      .mockRejectedValueOnce(new ApiError("stale", "concurrency_conflict", 409));
+    vi.mocked(getTask).mockResolvedValue({ ...card, title: "Old title", priority: "high", version: 5 } as Task);
+    const { result } = setup();
+    await editAndUndo(result);
+
+    act(() => result.current.redo());
+    await waitFor(() => expect(result.current.redoOutcome).not.toBeNull());
+    expect(result.current.redoOutcome?.ok).toBe(false);
+    expect(result.current.redoOutcome?.conflicts.map((conflict) => conflict.field)).toEqual(["title", "priority"]);
+    expect(result.current.redoOutcome?.conflicts[0].reason).toContain("version conflict");
   });
 });
