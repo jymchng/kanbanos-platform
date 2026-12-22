@@ -27,10 +27,15 @@ export function RoutingJSONEditor({ value, onChange, schema }: RoutingJSONEditor
 
   let parsed: unknown;
   let parseError: string | null = null;
-  try {
-    parsed = JSON.parse(value);
-  } catch {
-    parseError = "must be valid JSON";
+  if (value.trim() === "") {
+    // Routing rules are optional; an empty editor means no rules.
+    parsed = [];
+  } else {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      parseError = "must be valid JSON";
+    }
   }
   const issues: SchemaIssue[] = parseError
     ? [{ path: "$", message: parseError }]

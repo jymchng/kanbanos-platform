@@ -26,6 +26,12 @@ describe("RoutingJSONEditor", () => {
     expect(screen.getByText(/Identities that receive the alert/)).toBeTruthy();
   });
 
+  it("treats an empty optional value as an empty rule list", () => {
+    render(<RoutingJSONEditor value="" onChange={() => {}} schema={schema} />);
+    expect(screen.queryByText(/must be valid JSON/)).toBeNull();
+    expect(screen.queryByText("$")).toBeNull();
+  });
+
   it("reports invalid JSON at the root", () => {
     render(<RoutingJSONEditor value="{" onChange={() => {}} schema={schema} />);
     expect(screen.getByText("$")).toBeTruthy();
