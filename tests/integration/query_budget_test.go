@@ -109,33 +109,39 @@ func TestBoardActivityQueryBudget(t *testing.T) {
 			VALUES ($1,$2,'task.updated','task',$3,now(),now())`, id.NewID(), seedTenantID, taskID)
 	}
 
-	counter.reset()
-	rec := get(t, h, fmt.Sprintf("/api/v1/boards/%s/activity?limit=20", boardID), seededToken(t))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("activity status = %d: %s", rec.Code, rec.Body)
-	}
-	statements := counter.snapshot()
-
-	const budget = 6 // board definition + memberships + rules + roles + activity COUNT + activity page
-	if len(statements) > budget {
-		t.Errorf("%d statements for one activity request, budget %d:\n%s",
-			len(statements), budget, strings.Join(statements, "\n---\n"))
-	}
-	for _, want := range []struct {
-		name   string
-		marker string
-		count  int
-	}{
-		{"policy memberships", "FROM memberships", 1},
-		{"policy rules", "FROM policy_rules", 1},
-		{"policy roles", "FROM roles", 1},
-		{"activity COUNT", "COALESCE(sum(e.n + c.n + h.n)", 1},
-		{"activity page", "WITH feed AS", 1},
-	} {
-		if got := countStatements(statements, want.marker); got != want.count {
-			t.Errorf("%s statements = %d, want %d", want.name, got, want.count)
+	run := func(path string, budget, wantCount int) {
+		t.Helper()
+		counter.reset()
+		rec := get(t, h, path, seededToken(t))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("activity status = %d: %s", rec.Code, rec.Body)
+		}
+		statements := counter.snapshot()
+		if len(statements) > budget {
+			t.Errorf("%d statements for one activity request, budget %d:\n%s",
+				len(statements), budget, strings.Join(statements, "\n---\n"))
+		}
+		for _, want := range []struct {
+			name   string
+			marker string
+			count  int
+		}{
+			{"policy memberships", "FROM memberships", 1},
+			{"policy rules", "FROM policy_rules", 1},
+			{"policy roles", "FROM roles", 1},
+			{"activity COUNT", "COALESCE(sum(e.n + c.n + h.n)", wantCount},
+			{"activity page", "WITH feed AS", 1},
+		} {
+			if got := countStatements(statements, want.marker); got != want.count {
+				t.Errorf("%s statements = %d, want %d", want.name, got, want.count)
+			}
 		}
 	}
+
+	// Default: no COUNT over the merged feed (board definition + policy memo + page).
+	run(fmt.Sprintf("/api/v1/boards/%s/activity?limit=20", boardID), 5, 0)
+	// count=exact keeps the precise total, one COUNT plus one page.
+	run(fmt.Sprintf("/api/v1/boards/%s/activity?limit=20&count=exact", boardID), 6, 1)
 }
 
 // BenchmarkBoardActivityFeed measures the repository hot path against a
@@ -162,7 +168,7 @@ func BenchmarkBoardActivityFeed(b *testing.B) {
 	page := pagination.PageRequest{Limit: 20}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, page); err != nil {
+		if _, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, page, true); err != nil {
 			b.Fatal(err)
 		}
 	}
