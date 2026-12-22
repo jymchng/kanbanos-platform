@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DependencyGraph, DependencyGraphLayout } from "../dependencyGraph";
 import type { GraphFilterResult } from "../dependencyGraphFilters";
 import { buildGraphSVG, exportDimensions } from "../dependencyExport";
+import type { GraphAnnotation } from "../dependencyAnnotations";
 
 const graph: DependencyGraph = {
   nodes: [
@@ -37,6 +38,27 @@ describe("dependencyExport", () => {
   it("sizes the export for the graph plus padding and legend", () => {
     expect(exportDimensions(layout)).toEqual({ width: 464, height: 340 });
     expect(exportDimensions({ ...layout, width: 100, height: 50 })).toEqual({ width: 320, height: 220 });
+  });
+
+  it("includes visible notes and omits them when hidden", () => {
+    const note: GraphAnnotation = {
+      id: "n1", boardId: "b1", targetType: "node", targetId: "t1",
+      text: "needs the API first", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z",
+    };
+    const base = {
+      layout,
+      cycles: { nodeIds: new Set<string>(), edgeIds: new Set<string>() },
+      chain: { nodeIds: new Set<string>(), edgeIds: new Set<string>() },
+      selectedId: "t1",
+      filterResult,
+      filters: { stateKey: "", assigneeId: "", priority: "", edgeType: "", mode: "dim" as const },
+      annotations: [note],
+    };
+    const shown = buildGraphSVG({ ...base, showAnnotations: true });
+    expect(shown).toContain("needs the API first");
+    expect(shown).toContain("1 notes");
+    const hidden = buildGraphSVG({ ...base, showAnnotations: false });
+    expect(hidden).not.toContain("needs the API first");
   });
 
   it("renders the current view and a matching legend", () => {
