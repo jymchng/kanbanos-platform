@@ -106,7 +106,7 @@ func (f *pushFixture) startWorker() (stop func(sig syscall.Signal)) {
 	name := "push-worker-" + id.NewID()
 	var log strings.Builder
 	cmd := exec.CommandContext(f.ctx, f.bin)
-	cmd.Env = append(os.Environ(), "DATABASE_URL="+databaseURL(), "METRICS_ADDR=127.0.0.1:0",
+	cmd.Env = append(os.Environ(), "DATABASE_URL="+databaseURL(f.t), "METRICS_ADDR=127.0.0.1:0",
 		"PGAPPNAME="+name, "AUTH_SECRET="+authSecret, agentsocket.EnvDirs+"="+f.dir)
 	cmd.Stdout, cmd.Stderr = &log, &log
 	if err := cmd.Start(); err != nil {

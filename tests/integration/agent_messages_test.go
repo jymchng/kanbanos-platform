@@ -719,7 +719,7 @@ func TestAgentMessageStream(t *testing.T) {
 // again afterwards. It runs in a transaction that is rolled back.
 func TestAgentMessagingMigrationIsReversible(t *testing.T) {
 	ctx, _ := requireDatabase(t)
-	conn, err := pgx.Connect(ctx, databaseURL())
+	conn, err := pgx.Connect(ctx, databaseURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
