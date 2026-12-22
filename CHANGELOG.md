@@ -7,6 +7,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Collaboration APIs over MCP (KOS-IMP-31): 21 new tools reuse the same
+  application services as REST, so authorization, validation and identity
+  scoping are identical. Inbox: `list_inbox`, `get_inbox_counts`,
+  `mark_inbox_read`, `mark_all_inbox_read`. Reviews and handoffs:
+  `request_review`, `record_review_verdict`, `list_reviews`,
+  `get_review_queue`, `create_handoff`, `list_handoffs`. Presence and agent
+  events: `heartbeat_agent_presence`, `list_agent_presence`,
+  `create_agent_subscription`, `list_agent_subscriptions`,
+  `get_agent_subscription`, `update_agent_subscription`,
+  `delete_agent_subscription`, `list_agent_events`, `ack_agent_event`.
+  Filing: `file_card`, `list_filed_cards`. `ToolDeps` now carries the
+  notification and agent-event services; the stdio binary composes them too.
+  Catalogue updated in `docs/mcp/tools.md`.
 - Email notification delivery (KOS-IMP-35): the `email` channel is now
   dispatched, not just stored. SMTP is configured with `SMTP_HOST`,
   `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS_MODE`
@@ -19,7 +32,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   permanent ones (SMTP 5xx, auth) and keeps every delivery as an audit record
   read by `GET /email/deliveries` and `GET /email/deliveries/{id}`. Migration
   `000016_email_deliveries`; see `docs/api/agent-inbox.md`.
-
 - Agent-filed follow-up cards (KOS-IMP-30): `POST /agent/tasks` lets an agent
   file a card for work it cannot finish now. The agent identity from the token
   is the reporter and creator; tenant comes from the token and workspace from
@@ -28,8 +40,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `blocked_reason`, and are linked to their origin with `parent_id` plus a
   `references` relationship. Creation goes through the normal task engine, so
   the `task.created` event is emitted, and the board must be visible to the
-  agent. `GET /agent/tasks/filed` lists the caller's own filed cards. No new
-  MCP tool: `create_task` already covers creation for agents. Migration
+  agent. `GET /agent/tasks/filed` lists the caller's own filed cards. MCP
+  exposes the same surface as `file_card` and `list_filed_cards`. Migration
   `000015_agent_filed_cards`.
 - Agent endpoints and messaging (KOS-IMP-36): agents on different machines can
   find and talk to each other. `PUT/GET/DELETE /agent/endpoints` is a registry
