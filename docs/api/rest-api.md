@@ -195,10 +195,16 @@ Workflow definition document shape: see
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&include_cancelled_archived=&
-         due_before=&due_after=&count=exact&sort=&order=&cursor=
+         triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
+         # board_id listings default to accepted+assigned triage states.
          # sort=number|created_at|priority, order=asc|desc (default number desc).
+GET  /triage                  # pending cards, newest first
+POST /triage/actions          {action: accept|assign|duplicate|decline,
+                               task_ids[], assignee_ids[], duplicate_of_task_id,
+                               note, expected_version?}
+                              # per-card results; one failure does not roll back the rest
 POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
@@ -220,6 +226,13 @@ GET|POST /tasks/{id}/handoffs
 Board task listings (`board_id=...`) may report a planner-estimated
 `meta.total`; pass `count=exact` to force an exact `COUNT(*)`. A short page
 or any narrowing filter still reports an exact total.
+
+**Triage inbox (card #47).** New cards start with `triage_state=pending`
+and are listed by `GET /triage`; board listings exclude them until
+`POST /triage/actions` accepts or assigns them. A card can also be marked
+`duplicate` (with `duplicate_of_task_id`) or `declined` (with a note).
+`accept`, `assign`, `duplicate` and `decline` all work on a `task_ids`
+selection; the response reports each card's outcome separately.
 
 Attachment uploads are limited to PNG/JPEG/WebP/GIF, 10 MiB, validated by
 magic bytes and stored content-addressed. See

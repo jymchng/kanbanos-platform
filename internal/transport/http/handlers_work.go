@@ -320,6 +320,58 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	writeTaskPage(w, result, next)
 }
 
+// Triage inbox (card #47): pending cards plus one bulk decision endpoint.
+func (s *Server) handleListTriage(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	f := dtask.Filter{
+		WorkspaceID:  q.Get("workspace_id"),
+		Search:       q.Get("q"),
+		TypeKeys:     q["type"],
+		Priorities:   q["priority"],
+		TriageStates: []string{string(dtask.TriagePending)},
+	}
+	if v := q.Get("board_id"); v != "" {
+		f.BoardID = &v
+	}
+	result, err := s.tasks.List(r.Context(), tenantID, f, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, result)
+}
+
+func (s *Server) handleTriageActions(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.TriageInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	batch, err := s.tasks.Triage(r.Context(), tenantID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if s.audit != nil {
+		for _, result := range batch.Results {
+			if result.Task != nil {
+				_ = s.audit.Record(r.Context(), auditEventFor(tenantID, "triage", "task", result.TaskID))
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, batch)
+}
+
 func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	q := r.URL.Query()
 	f := dtask.Filter{
@@ -331,6 +383,7 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	f.Priorities = q["priority"]
 	f.AssigneeIDs = q["assignee"]
 	f.Tags = q["tag"]
+	f.TriageStates = q["triage_state"]
 	if v := q.Get("board_id"); v != "" {
 		f.BoardID = &v
 	}
@@ -373,6 +426,11 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	}
 	if !f.Sort.Order.Valid() {
 		return f, apperrors.Validation("order must be asc or desc")
+	}
+	// A board listing is board work: cards still in triage are excluded
+	// unless the caller explicitly asks for a triage state.
+	if f.BoardID != nil && len(f.TriageStates) == 0 {
+		f.TriageStates = dtask.BoardTriageStates()
 	}
 	// Board listings may report a planner-estimated total: the page is what
 	// the board renders, and an exact COUNT(*) over a large board doubles the

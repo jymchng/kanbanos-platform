@@ -338,6 +338,12 @@ export interface Task {
   cancelled_by?: string;
   cancel_reason?: string;
   cancelled_from_state?: string;
+  /** Intake decision: pending cards live in the triage inbox, not on boards. */
+  triage_state?: string;
+  triaged_at?: string | null;
+  triaged_by?: string;
+  triage_note?: string;
+  duplicate_of_task_id?: string | null;
   /** Aggregate review counts, present on the single-task payload. */
   reviews?: ReviewSummary;
   /** Handoff notes, present on the single-task payload. */
@@ -1005,6 +1011,7 @@ export type TaskListParams = {
   unassigned?: boolean;
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
+  triage_state?: string[];
   due_before?: string;
   due_after?: string;
   limit?: number;
@@ -1055,6 +1062,49 @@ export async function updateTask(taskId: string, input: UpdateTaskInput, expecte
     method: "PUT",
     body: { ...input, expected_version: expectedVersion },
   });
+}
+
+export type TriageAction = "accept" | "assign" | "duplicate" | "decline";
+
+export type TriageTaskParams = {
+  workspace_id?: string;
+  q?: string;
+  type?: string[];
+  priority?: string[];
+  limit?: number;
+  offset?: number;
+};
+
+/** Cards waiting in the triage inbox (triage_state=pending). */
+export async function listTriage(params: TriageTaskParams = {}): Promise<Page<Task>> {
+  return list<Task>("/triage", { query: params });
+}
+
+export interface TriageTasksInput {
+  action: TriageAction;
+  task_ids: string[];
+  assignee_ids?: string[];
+  duplicate_of_task_id?: string;
+  note?: string;
+  expected_version?: number;
+}
+
+export interface TriageItemResult {
+  task_id: string;
+  task?: Task;
+  code?: string;
+  error?: string;
+}
+
+export interface TriageBatch {
+  results: TriageItemResult[];
+  succeeded: number;
+  failed: number;
+}
+
+/** Applies one decision to one card or a bulk selection. */
+export async function triageTasks(input: TriageTasksInput): Promise<TriageBatch> {
+  return request<TriageBatch>("/triage/actions", { method: "POST", body: input });
 }
 
 export async function transitionTask(taskId: string, transitionKey: string, note?: string): Promise<Task> {
