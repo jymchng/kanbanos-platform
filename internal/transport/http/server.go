@@ -16,6 +16,7 @@ import (
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
 	appcycle "github.com/kanbanos/platform/internal/application/cycle"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
+	appfeatureflag "github.com/kanbanos/platform/internal/application/featureflag"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
@@ -56,6 +57,7 @@ type Server struct {
 	cycles        *appcycle.Service
 	tags          *apptag.Service
 	entities      *appentity.Service
+	featureFlags  *appfeatureflag.Service
 	agents        *appagent.Service
 	agentEvents   *appagentevents.Service
 	agentMessages *appagentmsg.Service
@@ -84,6 +86,7 @@ type ServerDeps struct {
 	Cycles        *appcycle.Service
 	Tags          *apptag.Service
 	Entities      *appentity.Service
+	FeatureFlags  *appfeatureflag.Service
 	Agents        *appagent.Service
 	AgentEvents   *appagentevents.Service
 	AgentMessages *appagentmsg.Service
@@ -104,7 +107,8 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		tenants: deps.Tenants, identities: deps.Identities, configs: deps.Configs,
 		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
 		tasks: deps.Tasks, boards: deps.Boards, cycles: deps.Cycles, tags: deps.Tags, entities: deps.Entities,
-		agents: deps.Agents, agentEvents: deps.AgentEvents, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
+		featureFlags: deps.FeatureFlags,
+		agents:       deps.Agents, agentEvents: deps.AgentEvents, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
 		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
 	}
@@ -132,6 +136,12 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /workspaces", s.handleListWorkspaces)
 	api.HandleFunc("POST /workspaces", s.handleCreateWorkspace)
 	api.HandleFunc("GET /workspaces/{id}", s.handleGetWorkspace)
+
+	// Tenant feature flags.
+	api.HandleFunc("GET /feature-flags", s.handleListFeatureFlags)
+	api.HandleFunc("GET /feature-flags/{key}", s.handleGetFeatureFlag)
+	api.HandleFunc("PUT /feature-flags/{key}", s.handleSetFeatureFlag)
+	api.HandleFunc("DELETE /feature-flags/{key}", s.handleDeleteFeatureFlag)
 
 	// Me.
 	api.HandleFunc("GET /me", s.handleMe)
@@ -321,6 +331,7 @@ func (s *Server) Handler() http.Handler {
 	// Automations.
 	api.HandleFunc("GET /automations", s.handleListAutomations)
 	api.HandleFunc("POST /automations", s.handleCreateAutomation)
+	api.HandleFunc("POST /automations/routing-warnings", s.handleAnalyzeAutomationRouting)
 	api.HandleFunc("GET /automations/{id}", s.handleGetAutomation)
 	api.HandleFunc("PUT /automations/{id}", s.handleUpdateAutomation)
 	api.HandleFunc("DELETE /automations/{id}", s.handleDeleteAutomation)

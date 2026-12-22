@@ -25,6 +25,7 @@ import (
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
 	appcycle "github.com/kanbanos/platform/internal/application/cycle"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
+	appfeatureflag "github.com/kanbanos/platform/internal/application/featureflag"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
@@ -197,6 +198,7 @@ func main() {
 	cycleSvc := appcycle.NewService(cycleRepo, boardSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo, policySvc)
 	entitySvc := appentity.NewService(entityRepo, policySvc)
+	featureFlagSvc := appfeatureflag.NewService(postgres.NewFeatureFlagRepo(store), policySvc)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
 		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
 	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
@@ -241,7 +243,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
+		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, FeatureFlags: featureFlagSvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})
