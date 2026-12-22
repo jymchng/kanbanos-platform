@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   analyzeAutomationRouting,
@@ -1524,6 +1525,9 @@ function CreateAutomationDialog(props: {
                 setRoutingChecked(false);
               }}
             />
+            <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+            </div>
             <div className="mt-1 flex flex-wrap items-center gap-2">
               <Button size="sm" variant="ghost" type="button" onClick={() => void checkRouting()}>
                 Check conflicts
