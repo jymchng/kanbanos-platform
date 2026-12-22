@@ -1313,6 +1313,11 @@ export async function cancelTask(taskId: string, reason: string): Promise<Task> 
   });
 }
 
+/** Archive a card (DELETE /tasks/{id}); it leaves the board but is restorable. */
+export async function archiveTask(taskId: string): Promise<unknown> {
+  return request<unknown>(`/tasks/${taskId}`, { method: "DELETE" });
+}
+
 /** Undo a cancellation (or unarchive a plainly archived card). */
 export async function restoreTask(taskId: string): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/restore`, {
