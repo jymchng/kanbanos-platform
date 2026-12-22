@@ -2258,6 +2258,45 @@ export interface AutomationAlertHistory {
   created_at: string;
 }
 
+export interface AutomationRoutingSnapshot {
+  alert_routing: Array<Record<string, unknown>>;
+  alert_fallback_recipients: string[];
+}
+
+export interface AutomationRoutingAudit {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  actor_id: string;
+  actor_type?: string;
+  before: AutomationRoutingSnapshot;
+  after: AutomationRoutingSnapshot;
+  changed_at: string;
+}
+
+export interface RoutingAuditParams {
+  actor?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export async function listRoutingAudit(
+  automationId: string,
+  params: RoutingAuditParams = {},
+): Promise<Page<AutomationRoutingAudit>> {
+  return list<AutomationRoutingAudit>(`/automations/${automationId}/routing-audit`, {
+    query: {
+      actor: params.actor,
+      from: params.from,
+      to: params.to,
+      limit: params.limit,
+      offset: params.offset,
+    },
+  });
+}
+
 export async function getAutomationAlertState(automationId: string): Promise<AutomationAlertState> {
   return request<AutomationAlertState>(`/automations/${automationId}/alert-state`);
 }
