@@ -32,6 +32,7 @@ import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
 import { BulkUndoToast } from "./BulkUndoToast";
+import { InlineUndoToast } from "./InlineUndoToast";
 import { BulkAction, BulkOutcome, BulkUndoStep, runBulkAction, runBulkUndo } from "./bulkActions";
 import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
 import { useBulkUndo } from "./useBulkUndo";
@@ -402,13 +403,13 @@ export default function BoardPage() {
     onMoved: announce,
     onFailed: (message) => showToast("error", message),
   });
-  const quickEditMutation = useQuickEditCard({
+  const quickEdit = useQuickEditCard({
     boardId,
     onSaved: announce,
     onFailed: (message) => showToast("error", message),
   });
   const handleQuickEdit = useEvent((card: CardData, patch: QuickEditPatch) =>
-    quickEditMutation.mutate({ card, patch }),
+    quickEdit.edit.mutate({ card, patch }),
   );
   const typeOptions = useMemo(() => {
     const allowed = snapshotQuery.data?.definition.task_types;
@@ -1130,6 +1131,13 @@ export default function BoardPage() {
         outcomes={undoOutcomes}
         onUndo={requestUndo}
         onDismiss={dismissUndo}
+      />
+      <InlineUndoToast
+        offer={quickEdit.undoOffer}
+        pending={quickEdit.undoPending}
+        outcome={quickEdit.undoOutcome}
+        onUndo={quickEdit.undo}
+        onDismiss={quickEdit.dismissUndo}
       />
       {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>
