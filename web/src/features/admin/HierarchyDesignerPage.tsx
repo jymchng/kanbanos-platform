@@ -14,7 +14,7 @@
  * go through a local rawCall() mirroring the client conventions (bearer
  * token from storage, /api/v1 base, {data} envelope unwrapping).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { getConfigEffective, getToken, listConfigs, listWorkspaces, publishConfig } from "@/lib/api";
 import type { ConfigDefinition, ConfigVersion, Workspace } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -691,6 +691,7 @@ function CreateSchemaDialog(props: {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [key, setKey] = useState("");
+  const errorId = useId();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -745,12 +746,12 @@ function CreateSchemaDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New hierarchy schema">
       <div className="space-y-3">
-        {error ? <Banner id="new-schema-error" kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-schema-error" : undefined} value={key} onChange={(e) => setKey(e.target.value)} placeholder="engineering_org" />
+          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="engineering_org" />
         </Field>
         <Field label="Name">
-          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-schema-error" : undefined} value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Organization" />
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Organization" />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />

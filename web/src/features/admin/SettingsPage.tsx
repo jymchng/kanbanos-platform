@@ -15,7 +15,7 @@
  * getMe, listIdentities({type}), listMemberships and revokeMembership use
  * typed helpers.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { api, getMe, listIdentities, listMemberships, revokeMembership } from "@/lib/api";
 import { requestTour } from "@/features/shell/useTour";
 import type { Identity, Membership } from "@/lib/api";
@@ -671,6 +671,7 @@ function CreateUserDialog(props: {
   onCreated: (msg: string) => void | Promise<void>;
 }) {
   const [username, setUsername] = useState("");
+  const errorId = useId();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -707,20 +708,20 @@ function CreateUserDialog(props: {
       title="Create user"
     >
       <div className="space-y-3">
-        {error ? <Banner id="create-user-error" kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
-            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "create-user-error" : undefined} value={username} onChange={(e) => setUsername(e.target.value)} />
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} />
           </Field>
           <Field label="Display name">
-            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "create-user-error" : undefined} value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+            <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
           </Field>
         </div>
         <Field label="Email (optional)">
           <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         </Field>
         <Field label="Password" hint="At least 8 characters; stored as PBKDF2 hash.">
-          <Input type="password" aria-invalid={error ? true : undefined} aria-describedby={error ? "create-user-error" : undefined} value={password} onChange={(e) => setPassword(e.target.value)} />
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <div className="flex justify-end gap-2 pt-2">
           <Button variant="secondary" onClick={props.onClose}>Cancel</Button>

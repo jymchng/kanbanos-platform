@@ -56,7 +56,10 @@ describe("create dialogs announce validation errors", () => {
     renderWithClient(<CreateBoardDialog workspaceId="w1" onClose={() => {}} onCreated={() => {}} />);
     await waitFor(() => expect(mocks.listWorkflows).toHaveBeenCalled());
 
-    fireEvent.click(screen.getByRole("button", { name: "Create board" }));
+    const submit = screen.getByRole("button", { name: "Create board" });
+    submit.focus();
+    expect(document.activeElement).toBe(submit);
+    fireEvent.click(submit);
 
     const alerts = await screen.findAllByRole("alert");
     const nameAlert = alerts.find((node) => node.textContent?.includes("Name is required"));

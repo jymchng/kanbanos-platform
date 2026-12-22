@@ -13,7 +13,7 @@
  * client is used and responses pass through `unwrap()`. listAutomations and
  * listAutomationRuns use typed helpers.
  */
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
@@ -1593,6 +1593,7 @@ function CreateAutomationDialog(props: {
   const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
   const [routingChecked, setRoutingChecked] = useState(false);
   const [routingError, setRoutingError] = useState<string | null>(null);
+  const errorId = useId();
   const [routingBusy, setRoutingBusy] = useState(false);
 
   // Every routing edit (textarea or structured panel) goes through here so
@@ -1774,12 +1775,10 @@ function CreateAutomationDialog(props: {
       title="New automation rule"
     >
       <div className="space-y-3">
-        {error ? <Banner id="new-automation-error" kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Key (stable identifier)">
             <Input
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "new-automation-error" : undefined}
               value={key}
               onChange={(e) => setKey(e.target.value)}
               placeholder="stale_bug_escalation"
@@ -1787,8 +1786,6 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Name">
             <Input
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? "new-automation-error" : undefined}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
