@@ -1,0 +1,66 @@
+// Reversible board actions shown in the small history panel. Entries are
+// capped, expire after a while and are dropped when the board changes.
+
+export const ACTION_HISTORY_LIMIT = 20;
+export const ACTION_HISTORY_TTL_MS = 5 * 60_000;
+
+export interface ActionHistoryEntry {
+  id: string;
+  kind: "bulk" | "inline";
+  label: string;
+  at: number;
+  expiresAt: number;
+  conflicts: number;
+}
+
+let nextHistoryId = 0;
+
+export function makeHistoryEntry(
+  kind: ActionHistoryEntry["kind"],
+  label: string,
+  now: number = Date.now(),
+): ActionHistoryEntry {
+  nextHistoryId += 1;
+  return {
+    id: `${kind}-${now}-${nextHistoryId}`,
+    kind,
+    label,
+    at: now,
+    expiresAt: now + ACTION_HISTORY_TTL_MS,
+    conflicts: 0,
+  };
+}
+
+/** Adds an entry at the front, deduping by id, then keeps the newest `limit`. */
+export function pushActionHistory(
+  entries: ActionHistoryEntry[],
+  entry: ActionHistoryEntry,
+  limit: number = ACTION_HISTORY_LIMIT,
+): ActionHistoryEntry[] {
+  return [entry, ...entries.filter((item) => item.id !== entry.id)].slice(0, limit);
+}
+
+/** Drops entries whose window has passed. */
+export function pruneActionHistory(
+  entries: ActionHistoryEntry[],
+  now: number = Date.now(),
+): ActionHistoryEntry[] {
+  return entries.filter((entry) => entry.expiresAt > now);
+}
+
+/** Earliest expiry still pending, for scheduling one timer. */
+export function nextHistoryExpiry(entries: ActionHistoryEntry[]): number | null {
+  if (entries.length === 0) return null;
+  return Math.min(...entries.map((entry) => entry.expiresAt));
+}
+
+/** Records conflicts on the newest entry of a kind after an undo/redo. */
+export function recordHistoryConflicts(
+  entries: ActionHistoryEntry[],
+  kind: ActionHistoryEntry["kind"],
+  conflicts: number,
+): ActionHistoryEntry[] {
+  const index = entries.findIndex((entry) => entry.kind === kind);
+  if (index === -1) return entries;
+  return entries.map((entry, position) => (position === index ? { ...entry, conflicts } : entry));
+}
