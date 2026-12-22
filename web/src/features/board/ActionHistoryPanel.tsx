@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { KeyboardEvent as ReactKeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -14,14 +14,67 @@ import {
 export interface ActionHistoryPanelProps {
   entries: ActionHistoryEntry[];
   onClear: () => void;
+  onRemove: (entryId: string) => void;
   /** Opens the affected card; the id comes from history, not the rendered board. */
   onOpenCard: (cardId: string) => void;
 }
 
 /** Compact, filterable list of the board's recent reversible actions. */
-export function ActionHistoryPanel({ entries, onClear, onOpenCard }: ActionHistoryPanelProps) {
+export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: ActionHistoryPanelProps) {
   const [filters, setFilters] = useState(emptyHistoryFilters);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [confirmClear, setConfirmClear] = useState(false);
+  const rowRefs = useRef<Array<HTMLLIElement | null>>([]);
   const filtered = useMemo(() => filterActionHistory(entries, filters), [entries, filters]);
+
+  useEffect(() => {
+    setActiveIndex((current) => (filtered.length === 0 ? 0 : Math.min(current, filtered.length - 1)));
+  }, [filtered.length]);
+
+  const focusRow = (index: number) => {
+    if (filtered.length === 0) return;
+    const next = Math.max(0, Math.min(index, filtered.length - 1));
+    setActiveIndex(next);
+    rowRefs.current[next]?.focus();
+  };
+
+  const onRowKeyDown = (
+    event: ReactKeyboardEvent<HTMLLIElement>,
+    index: number,
+    entry: ActionHistoryEntry,
+  ) => {
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusRow(index + 1);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        focusRow(index - 1);
+        break;
+      case "Home":
+        event.preventDefault();
+        focusRow(0);
+        break;
+      case "End":
+        event.preventDefault();
+        focusRow(filtered.length - 1);
+        break;
+      case "Enter":
+        if (entry.cards[0]) {
+          event.preventDefault();
+          onOpenCard(entry.cards[0].id);
+        }
+        break;
+      case "Delete":
+        event.preventDefault();
+        onRemove(entry.id);
+        break;
+      default:
+        break;
+    }
+  };
+
   if (entries.length === 0) return null;
 
   return (
@@ -82,8 +135,17 @@ export function ActionHistoryPanel({ entries, onClear, onOpenCard }: ActionHisto
         <p className="mt-2 text-[11px] text-slate-500">No history entries match these filters.</p>
       ) : (
         <ul aria-label="Action history" className="mt-2 max-h-40 overflow-y-auto">
-          {filtered.map((entry) => (
-            <li key={entry.id} className="flex flex-wrap items-baseline gap-2 py-0.5 text-[11px]">
+          {filtered.map((entry, index) => (
+            <li
+              key={entry.id}
+              ref={(node) => {
+                rowRefs.current[index] = node;
+              }}
+              tabIndex={index === activeIndex ? 0 : -1}
+              onFocus={() => setActiveIndex(index)}
+              onKeyDown={(event) => onRowKeyDown(event, index, entry)}
+              className="flex flex-wrap items-baseline gap-2 rounded px-1 py-0.5 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
               <time className="font-mono text-slate-500" dateTime={new Date(entry.at).toISOString()}>
                 {new Date(entry.at).toLocaleTimeString()}
               </time>
@@ -109,10 +171,29 @@ export function ActionHistoryPanel({ entries, onClear, onOpenCard }: ActionHisto
           ))}
         </ul>
       )}
-      <div className="mt-1 flex justify-end">
-        <Button size="sm" variant="ghost" onClick={onClear}>
-          Clear history
-        </Button>
+      <div className="mt-1 flex items-center justify-end gap-2">
+        {confirmClear ? (
+          <>
+            <span className="text-[10px] text-slate-400">Clear all history?</span>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                setConfirmClear(false);
+                onClear();
+              }}
+            >
+              Confirm
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setConfirmClear(false)}>
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <Button size="sm" variant="ghost" onClick={() => setConfirmClear(true)}>
+            Clear all
+          </Button>
+        )}
       </div>
     </details>
   );
