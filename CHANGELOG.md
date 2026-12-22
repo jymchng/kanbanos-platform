@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Alert routing conflict detection: the admin rule editor can statically
+  analyze ordered routing rules for unreachable rules, exact duplicates,
+  overlapping matches, a missing catch-all and a misplaced catch-all, with a
+  readable explanation per warning. Warnings are advisory and never block
+  saving, and a deterministic test matrix covers every conflict class.
 - Routing rule import/export: rules can be exported as JSON and imported in
   merge or replace mode after schema validation (errors carry JSON paths), a
   conflict preview, and catch-all invariant checks. A rejected import rolls
@@ -17,6 +22,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   fallback chain with why each candidate was used or skipped. A matrix view
   runs priority × type combinations, and the test-alert action requires an
   explicit second confirmation before sending.
+- Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
+  with deterministic tenant bucketing, a process cache invalidated on every
+  admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
+  hook that hides disabled features cleanly. Board swimlanes respect the
+  `board_swimlanes` flag.
 - Template diff report export: the JSON diff viewer can copy or download the
   current filtered view as Markdown or JSON, including the format version,
   warnings, per-path values, states and suggested fixes. Collapsed unchanged
