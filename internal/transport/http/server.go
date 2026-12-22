@@ -331,9 +331,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /automations/{id}/dry-run", s.handleDryRunAutomation)
 	api.HandleFunc("GET /automations/{id}/alert-state", s.handleGetAutomationAlertState)
 	api.HandleFunc("GET /automations/{id}/alerts", s.handleListAutomationAlerts)
+	api.HandleFunc("GET /automations/{id}/routing-audit", s.handleListRoutingAudit)
 	api.HandleFunc("POST /automations/{id}/alert-mute", s.handleMuteAutomationAlerts)
 	api.HandleFunc("DELETE /automations/{id}/alert-mute", s.handleUnmuteAutomationAlerts)
 	api.HandleFunc("POST /automations/{id}/test-alert", s.handleTestAutomationAlert)
+	api.HandleFunc("POST /automations/{id}/simulate-routing", s.handleSimulateAutomationRouting)
 
 	// Notifications.
 	api.HandleFunc("GET /notifications", s.handleListNotifications)
