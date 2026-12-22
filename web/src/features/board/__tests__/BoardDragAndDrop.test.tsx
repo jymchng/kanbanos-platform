@@ -62,7 +62,7 @@ function DragHarness({ onDrop }: { onDrop: (cardId: string, columnKey: string) =
         }}
         onDragEnd={() => setDraggingCardId(null)}
         onKeyboardMove={noop}
-        onCancel={noop}
+        onCancel={noop} onQuickEdit={noop}
       />
     </BoardColumn>
   );
