@@ -185,6 +185,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /boards/{id}", s.handleUpdateBoard)
 	api.HandleFunc("DELETE /boards/{id}", s.handleArchiveBoard)
 	api.HandleFunc("GET /boards/{id}/snapshot", s.handleBoardSnapshot)
+	api.HandleFunc("GET /boards/{id}/export", s.handleExportBoard)
+	api.HandleFunc("POST /boards/import", s.handleImportBoard)
 	// Cycles (sprints) over a board.
 	api.HandleFunc("GET /boards/{id}/cycles", s.handleListCycles)
 	api.HandleFunc("POST /boards/{id}/cycles", s.handleCreateCycle)
