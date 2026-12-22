@@ -496,7 +496,11 @@ An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
 `30m`) and `alert_recipients`. Failure notices are deduped by consecutive
 failures plus the cooldown, carry the failing run's link, and a single recovery
-notice is sent when a later run succeeds.
+notice is sent when a later run succeeds. `alert_digest` (hourly/daily) batches
+notices into clock windows, `alert_escalation_after` plus
+`alert_escalation_recipients`/`alert_escalation_webhook` sends one escalation
+per unresolved alert period, and `quiet_hours` (`{start,end,timezone}`)
+suppresses sends while history and state continue to update.
 
 Alert sends are audited in `GET /automations/{id}/alerts` (kind failed/resolved/
 test, channels, recipients, suppressed flag, run link, timestamp; paginated).

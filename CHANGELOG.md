@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation alert digest and escalation: alerts can batch into hourly or
+  daily digests, escalate once per unresolved alert period to extra recipients
+  or webhooks, and respect quiet hours (sends suppressed, history and state
+  kept). Digest windows, quiet-hour boundaries and once-per-state escalation
+  are covered by tests.
 - Automation alert history and mute controls: alert sends (failed, resolved
   and labelled test) are recorded with channels, recipients, suppression and
   a run link, and are paginated in the automations admin. Per-automation
