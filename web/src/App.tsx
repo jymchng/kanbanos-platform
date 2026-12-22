@@ -2,7 +2,6 @@ import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import AppShell from "@/features/shell/AppShell";
-
 import { getToken, listWorkspaces } from "@/lib/api";
 import { FeatureGate } from "@/lib/featureFlags";
 import { EmptyState } from "@/components/ui/EmptyState";

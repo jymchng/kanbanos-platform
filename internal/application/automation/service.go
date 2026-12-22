@@ -1284,6 +1284,11 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, f
 	return pagination.NewPage(items, total, page), nil
 }
 
+// RoutingSchema returns the published JSON schema for routing rules.
+func (s *Service) RoutingSchema() map[string]any {
+	return RoutingRuleSchema()
+}
+
 // AnalyzeRouting returns non-blocking warnings for an ordered rule list.
 // It is authorized like the other automation administration endpoints.
 func (s *Service) AnalyzeRouting(ctx context.Context, tenantID string, policy dautomation.ExecutionPolicy) ([]dautomation.RoutingWarning, error) {

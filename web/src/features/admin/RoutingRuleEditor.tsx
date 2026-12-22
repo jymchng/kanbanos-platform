@@ -1,5 +1,5 @@
 import { DragEvent, useMemo, useState } from "react";
-import { Button, Input, Textarea } from "@/components/ui";
+import { Button, Input } from "@/components/ui";
 import {
   emptyRoutingRule,
   isCatchAllRule,
@@ -10,11 +10,15 @@ import {
   serializeRoutingRules,
   validateRoutingRules,
 } from "./routingRules";
+import { RoutingJSONEditor } from "./RoutingJSONEditor";
+import type { JSONSchema } from "./routingSchema";
 
 export interface RoutingRuleEditorProps {
   /** Raw JSON shared with the rest of the form (the JSON tab edits it). */
   value: string;
   onChange: (value: string) => void;
+  /** Published schema for the JSON tab's hints and path-level validation. */
+  schema?: JSONSchema | null;
 }
 
 /**
@@ -22,7 +26,7 @@ export interface RoutingRuleEditorProps {
  * structured list and the raw JSON tab are two views of the same `value`;
  * every structural edit serializes back to JSON immediately.
  */
-export function RoutingRuleEditor({ value, onChange }: RoutingRuleEditorProps) {
+export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRuleEditorProps) {
   const [mode, setMode] = useState<"rules" | "json">("rules");
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [moveError, setMoveError] = useState<string | null>(null);
@@ -93,13 +97,7 @@ export function RoutingRuleEditor({ value, onChange }: RoutingRuleEditorProps) {
       </div>
 
       {mode === "json" ? (
-        <Textarea
-          aria-label="Routing rules JSON"
-          rows={8}
-          className="font-mono"
-          value={value}
-          onChange={(event) => onChange(event.target.value)}
-        />
+        <RoutingJSONEditor value={value} onChange={onChange} schema={schema} />
       ) : parsed.error ? (
         <p role="alert" className="text-[11px] text-red-300">{parsed.error} Fix it in the JSON tab.</p>
       ) : (
