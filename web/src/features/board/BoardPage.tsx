@@ -51,6 +51,7 @@ import {
 } from "./boardFilters";
 import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
+import { FilterPresets } from "./FilterPresets";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
 import { CalendarView } from "@/features/calendar/CalendarView";
 
@@ -703,6 +704,14 @@ export default function BoardPage() {
             onDelete={handleDeleteView}
             onSetSharing={handleSetSharing}
             onCopyLink={handleCopyLink}
+          />
+        }
+        presetsBar={
+          <FilterPresets
+            views={savedViews.views}
+            activeViewId={activeViewId}
+            onApply={handleApplyView}
+            onRemove={(view) => void handleDeleteView(view.id)}
           />
         }
         views={views}
