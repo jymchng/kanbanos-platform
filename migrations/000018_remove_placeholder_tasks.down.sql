@@ -1,0 +1,3 @@
+-- The placeholder cards were demo seed data from 000002_seed_demo; they are
+-- intentionally not restored on rollback. Re-running 000002_seed_demo.up.sql
+-- would recreate them (its inserts are ON CONFLICT DO NOTHING).
