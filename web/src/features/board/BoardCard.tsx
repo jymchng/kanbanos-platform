@@ -76,7 +76,9 @@ export interface BoardCardProps {
   /** Stable id → display name map; kept as a map so card props stay referentially stable. */
   nameById: ReadonlyMap<string, string>;
   dragging: boolean;
-  onOpen: (cardId: string) => void;
+  selected?: boolean;
+  /** The event is passed so the board can treat shift/ctrl/meta clicks as selection. */
+  onOpen: (cardId: string, event?: ReactMouseEvent<HTMLDivElement>) => void;
   onDragStart: (event: DragEvent<HTMLDivElement>, cardId: string) => void;
   onDragEnd: () => void;
   onKeyboardMove: (card: Card, direction: KeyboardMoveDirection) => void;
@@ -89,6 +91,7 @@ function BoardCardComponent({
   card,
   nameById,
   dragging,
+  selected = false,
   onOpen,
   onDragStart,
   onDragEnd,
@@ -198,8 +201,17 @@ function BoardCardComponent({
     cancelEdit();
   };
 
-  const handleClick = () => {
+  const handleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (editing) return;
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      // Selection is immediate; it must not wait for the double-click timer.
+      if (clickTimer.current !== null) {
+        window.clearTimeout(clickTimer.current);
+        clickTimer.current = null;
+      }
+      onOpen(card.id, event);
+      return;
+    }
     if (clickTimer.current !== null) window.clearTimeout(clickTimer.current);
     // A double click starts the inline editor; delaying the open lets the
     // second click cancel this timer instead of opening the drawer first.
@@ -261,10 +273,12 @@ function BoardCardComponent({
       onDragEnd={onDragEnd}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
+      aria-pressed={selected}
       className={cn(
         "cursor-grab rounded border p-3 shadow-sm transition-colors hover:border-slate-600 active:cursor-grabbing",
         isCancelled ? "border-red-900/70 bg-red-950/20" : "border-slate-800 bg-slate-900",
         "focus:outline-none focus-visible:border-indigo-500 focus-visible:ring-2 focus-visible:ring-indigo-500/60",
+        selected && "border-indigo-500 bg-indigo-950/40 ring-1 ring-indigo-500/60",
         dragging && "opacity-40",
       )}
     >
