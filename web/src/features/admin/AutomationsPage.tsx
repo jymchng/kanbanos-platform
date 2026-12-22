@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
@@ -57,7 +58,6 @@ import {
   type ApplyResult,
   exportRoutingRules,
   type ImportMode,
-  hasImportErrors,
   parseRoutingImport,
   type ValidationIssue,
 } from "./routingImportExport";
@@ -1322,24 +1322,18 @@ function CreateAutomationDialog(props: {
 
   const previewImport = () => {
     const imported = parseRoutingImport(importText);
-    if (hasImportErrors(imported.issues)) {
+    if (imported.issues.length > 0) {
       setImportIssues(imported.issues);
       setImportPreview(null);
       return;
     }
     const current = parseRoutingImport(alertRouting);
-    if (hasImportErrors(current.issues)) {
-      setImportIssues([
-        ...imported.issues,
-        ...current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })),
-      ]);
+    if (current.issues.length > 0) {
+      setImportIssues(current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })));
       setImportPreview(null);
       return;
     }
-    setImportIssues([
-      ...imported.issues,
-      ...current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })),
-    ]);
+    setImportIssues([]);
     setImportNotice(null);
     setImportPreview(applyRoutingImport(current.rules, imported.rules, importMode));
   };
@@ -1354,7 +1348,7 @@ function CreateAutomationDialog(props: {
 
   const exportRouting = async () => {
     try {
-      await navigator.clipboard?.writeText(exportRoutingRules(parseRoutingImport(alertRouting).rules));
+      await navigator.clipboard?.writeText(alertRouting || "[]");
       setImportNotice("Routing JSON copied to the clipboard.");
     } catch {
       setImportNotice("Clipboard unavailable; use the JSON field directly.");
@@ -1545,6 +1539,9 @@ function CreateAutomationDialog(props: {
                 setImportPreview(null);
               }}
             />
+            <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
+            </div>
             <div className="mt-2 space-y-1.5 rounded border border-slate-800 bg-slate-950/40 p-2">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
@@ -1563,7 +1560,7 @@ function CreateAutomationDialog(props: {
                   <option value="replace">Replace</option>
                 </Select>
                 <Button size="sm" type="button" variant="ghost" onClick={() => void exportRouting()}>
-                  Copy routing JSON
+                  Export (copy)
                 </Button>
               </div>
               <Textarea
@@ -1598,10 +1595,7 @@ function CreateAutomationDialog(props: {
               {importIssues.length > 0 ? (
                 <ul aria-label="Import issues" className="space-y-0.5">
                   {importIssues.map((issue, index) => (
-                    <li
-                      key={`${issue.path}-${index}`}
-                      className={issue.severity === "warning" ? "text-[11px] text-amber-300" : "text-[11px] text-red-300"}
-                    >
+                    <li key={`${issue.path}-${index}`} className="text-[11px] text-red-300">
                       <code>{issue.path}</code>: {issue.message}
                     </li>
                   ))}

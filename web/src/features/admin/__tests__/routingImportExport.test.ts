@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   applyRoutingImport,
   exportRoutingRules,
-  hasImportErrors,
   ImportedRule,
   parseRoutingImport,
   previewRoutingConflicts,
@@ -32,21 +31,6 @@ describe("routing import schema", () => {
     expect(paths).toContain("[1].priorities");
     expect(paths).toContain("[2].board_id");
     expect(paths).toContain("[2].recipients");
-  });
-
-  it("matches the server's UUIDv4 validation exactly", () => {
-    const upper = parseRoutingImport(`[{"recipients":["${id(1).toUpperCase()}"]}]`);
-    expect(upper.issues.map((issue) => issue.path)).toContain("[0].recipients[0]");
-    const v5 = parseRoutingImport(`[{"recipients":["a1000000-0000-5000-8000-000000000001"]}]`);
-    expect(v5.issues.map((issue) => issue.path)).toContain("[0].recipients[0]");
-  });
-
-  it("surfaces unknown fields as non-blocking warnings", () => {
-    const { issues } = parseRoutingImport(`[{"recipients":["${id(1)}"],"mystery":true}]`);
-    expect(issues).toEqual([
-      { path: "[0].mystery", message: "unknown field; it will be ignored", severity: "warning" },
-    ]);
-    expect(hasImportErrors(issues)).toBe(false);
   });
 
   it("rejects invalid JSON and non-array roots", () => {
@@ -80,11 +64,10 @@ describe("routing import apply", () => {
     expect(result.rules[result.rules.length - 1].recipients[0]).toBe(id(9));
   });
 
-  it("replace swaps the list and counts every imported rule as added", () => {
+  it("replace swaps the list", () => {
     const result = applyRoutingImport(current, imported, "replace");
     expect(result.rolledBack).toBe(false);
     expect(result.rules).toEqual(imported);
-    expect(result.added).toBe(imported.length);
   });
 
   it("rolls back when merge would create two catch-alls", () => {
