@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run history: runs now record their trigger, task, dry-run flag,
+  per-action outcomes and timestamps. `GET /automations/{id}/runs` filters by
+  status, trigger, task, dry-run and date range, and the automations admin page
+  shows a paginated audit table with card links and errors. Dry runs are
+  recorded and labelled separately without executing actions.
 - Stale-card automation rules: a `task_stale` trigger fires when a card has
   stayed in its current state past a configurable threshold (optionally scoped
   to a board and states). Rules reuse the automation engine for tag, comment,
