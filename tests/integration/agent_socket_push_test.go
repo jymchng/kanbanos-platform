@@ -133,6 +133,15 @@ func (f *pushFixture) startWorker() (stop func(sig syscall.Signal)) {
 	return stop
 }
 
+// allAcked waits until every stored delivery is acknowledged; an event whose
+// acknowledgement was still under way is rightly sent again.
+func (f *pushFixture) allAcked(subID string) {
+	f.t.Helper()
+	waitFor(f.t, 5*time.Second, "acks", func() bool {
+		return scalar[int64](f.ctx, f.t, f.store, `SELECT count(*) FROM agent_event_deliveries WHERE subscription_id=$1 AND acked_at IS NULL`, subID) == 0
+	})
+}
+
 func (f *pushFixture) subscribe(path string) *devent.Subscription {
 	f.t.Helper()
 	sub, err := f.svc.Create(f.as(), seedTenantID, appagentevents.CreateInput{
@@ -310,9 +319,7 @@ func TestAgentSocketPush(t *testing.T) {
 			got, err := f.repo.GetSubscription(f.ctx, seedTenantID, sub.ID)
 			return err == nil && got.Cursor == last.EventSeq
 		})
-		if n := scalar[int64](f.ctx, t, f.store, `SELECT count(*) FROM agent_event_deliveries WHERE subscription_id=$1 AND acked_at IS NULL`, sub.ID); n != 0 {
-			t.Errorf("%d deliveries are not acknowledged", n)
-		}
+		f.allAcked(sub.ID)
 		for name, other := range subs {
 			waitFor(t, 15*time.Second, name+" state", func() bool {
 				d := f.delivery(other.ID)
@@ -356,9 +363,7 @@ func TestAgentSocketPush(t *testing.T) {
 		third := listenForPush(t, path("replay"), true)
 		third.serve(sub.Delivery.Secret)
 		third.want(ids...)
-		waitFor(t, 5*time.Second, "acks", func() bool {
-			return scalar[int64](f.ctx, t, f.store, `SELECT count(*) FROM agent_event_deliveries WHERE subscription_id=$1 AND acked_at IS NULL`, sub.ID) == 0
-		})
+		f.allAcked(sub.ID)
 		third.wantNone(300 * time.Millisecond)
 	})
 
@@ -389,6 +394,7 @@ func TestAgentSocketPush(t *testing.T) {
 		sub := f.subscribe(path("stop"))
 		l.serve(sub.Delivery.Secret)
 		l.want(f.publish(f.tasks[0]))
+		f.allAcked(sub.ID)
 
 		update := func(in appagentevents.UpdateInput) *devent.Subscription {
 			t.Helper()
@@ -416,18 +422,21 @@ func TestAgentSocketPush(t *testing.T) {
 		waitFor(t, 5*time.Second, "stopped state", func() bool { return f.delivery(sub.ID).State == devent.DeliveryStopped })
 		update(appagentevents.UpdateInput{Status: &active})
 		l.want(pending)
+		f.allAcked(sub.ID)
 
 		mustExec(f.ctx, t, f.store, `UPDATE agent_event_subscriptions SET expires_at=now()-interval '1 second' WHERE id=$1`, sub.ID)
 		pending = insert()
 		l.wantNone(500 * time.Millisecond)
 		mustExec(f.ctx, t, f.store, `UPDATE agent_event_subscriptions SET expires_at=now()+interval '1 day' WHERE id=$1`, sub.ID)
 		l.want(pending)
+		f.allAcked(sub.ID)
 
 		mustExec(f.ctx, t, f.store, `UPDATE identities SET status='suspended' WHERE id=$1`, f.agent)
 		pending = insert()
 		l.wantNone(500 * time.Millisecond)
 		mustExec(f.ctx, t, f.store, `UPDATE identities SET status='active' WHERE id=$1`, f.agent)
 		l.want(pending)
+		f.allAcked(sub.ID)
 
 		// Same path, new secret: the old listener cannot authenticate.
 		again := update(appagentevents.UpdateInput{Delivery: appagentevents.DeliveryPatch{Set: true,

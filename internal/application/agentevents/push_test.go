@@ -515,8 +515,9 @@ func TestPushStopsWithTheSubscription(t *testing.T) {
 	l := startListener(t, path, secretOf("s1", 1), true)
 	store.add("s1", path)
 	startPusher(t, store, allowAll(), PusherOptions{})
-	store.publish("s1", "a")
+	first := store.publish("s1", "a")
 	l.next(t)
+	eventually(t, "the ack", func() bool { return store.isAcked(first) })
 
 	store.edit("s1", func(t *fakeTarget) { t.stopped = true })
 	paused := store.publish("s1", "a")
@@ -526,6 +527,7 @@ func TestPushStopsWithTheSubscription(t *testing.T) {
 	if got := l.next(t); got != paused {
 		t.Errorf("after resuming: got %s, want %s", got, paused)
 	}
+	eventually(t, "the ack", func() bool { return store.isAcked(paused) })
 
 	// A new target means a new secret: the old listener gets nothing more.
 	store.edit("s1", func(t *fakeTarget) { t.Generation = 2 })
