@@ -15,6 +15,12 @@ export interface ImportedRule {
 export interface ValidationIssue {
   path: string;
   message: string;
+  severity?: "error" | "warning";
+}
+
+/** True when at least one issue blocks an import (warnings do not). */
+export function hasImportErrors(issues: ValidationIssue[]): boolean {
+  return issues.some((issue) => (issue.severity ?? "error") === "error");
 }
 
 export interface ParseResult {
@@ -41,7 +47,11 @@ export interface ApplyResult {
   rolledBack: boolean;
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+// Mirrors internal/shared/id.UUIDPattern: canonical lowercase UUIDv4, which is
+// exactly what validateAlertPolicy accepts. Do not loosen this without
+// loosening the server.
+export const ROUTING_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function isCatchAllRule(rule: ImportedRule): boolean {
   return (
@@ -72,7 +82,7 @@ function stringArray(value: unknown, path: string, issues: ValidationIssue[]): s
 function uuidArray(value: unknown, path: string, issues: ValidationIssue[]): string[] {
   const out = stringArray(value, path, issues);
   out.forEach((item, index) => {
-    if (!UUID.test(item)) issues.push({ path: `${path}[${index}]`, message: `"${item}" is not a UUID` });
+    if (!ROUTING_UUID_PATTERN.test(item)) issues.push({ path: `${path}[${index}]`, message: `"${item}" is not a UUID` });
   });
   return out;
 }
@@ -103,10 +113,16 @@ export function parseRoutingImport(raw: string): ParseResult {
     }
     let boardId = "";
     if (rule.board_id !== undefined) {
-      if (typeof rule.board_id !== "string" || !UUID.test(rule.board_id)) {
+      if (typeof rule.board_id !== "string" || !ROUTING_UUID_PATTERN.test(rule.board_id)) {
         issues.push({ path: `${path}.board_id`, message: "must be a UUID string" });
       } else {
         boardId = rule.board_id;
+      }
+    }
+    const known = new Set(["enabled", "priorities", "type_keys", "assignee_ids", "board_id", "recipients"]);
+    for (const key of Object.keys(rule)) {
+      if (!known.has(key)) {
+        issues.push({ path: `${path}.${key}`, message: "unknown field; it will be ignored", severity: "warning" });
       }
     }
     const recipients = uuidArray(rule.recipients, `${path}.recipients`, issues);
@@ -281,7 +297,7 @@ export function applyRoutingImport(
   return {
     rules: next,
     conflicts: previewRoutingConflicts(next),
-    added: mode === "merge" ? imported.length : imported.length - current.length,
+    added: imported.length,
     mode,
     rolledBack: false,
   };
