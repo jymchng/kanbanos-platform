@@ -62,7 +62,11 @@ Tenant feature flags have `mode` `default|off|on|rollout` and a rollout
 `percentage`. Rollout uses a deterministic FNV bucket of tenant + flag, so the
 same tenant always gets the same decision and N% enables exactly buckets
 0..N-1. `default` inherits the platform catalogue default; a missing override
-is `default`. Resolution is cached per process and invalidated on every write.
+is `default`. `GET /feature-flags` is readable by any authenticated identity in
+the tenant because the web feature gates resolve from it; `PUT`/`DELETE`
+require `configure`. Resolution is cached per process for a short TTL (30s by
+default) and invalidated immediately on every local write, so another
+instance's change becomes visible without a restart.
 
 Callers only see their own tenant (any other id is `404`), and `POST /tenants`
 is reserved for the platform operator. Required permissions for this section

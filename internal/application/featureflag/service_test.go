@@ -106,6 +106,9 @@ func TestListMergesCatalogueAndOverrides(t *testing.T) {
 	if !byKey["board_swimlanes"].Default || !byKey["board_swimlanes"].Enabled {
 		t.Errorf("board_swimlanes = %+v, want default true", byKey["board_swimlanes"])
 	}
+	if byKey["board_swimlanes"].Configured {
+		t.Errorf("board_swimlanes = %+v, want Configured false without an override", byKey["board_swimlanes"])
+	}
 	custom := byKey["custom.flag"]
 	if custom.Mode != "rollout" || custom.Percentage != 50 || custom.Configured != true {
 		t.Errorf("custom.flag = %+v", custom)
@@ -119,5 +122,41 @@ func TestSetValidatesModeAndPercentage(t *testing.T) {
 	}
 	if _, err := svc.Set(identityCtx(), "t1", "board_swimlanes", appfeatureflag.Input{Mode: dff.ModeRollout, Percentage: 101}); err == nil {
 		t.Error("percentage over 100 must fail")
+	}
+}
+
+func TestNegativeCacheExpires(t *testing.T) {
+	repo := newFakeRepo()
+	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	svc := appfeatureflag.NewService(repo, policytest.AllowAll{},
+		appfeatureflag.WithCacheTTL(time.Minute),
+		appfeatureflag.WithClock(func() time.Time { return now }),
+	)
+	ctx := context.Background()
+	if _, err := svc.IsEnabled(ctx, "t1", "missing.flag"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.IsEnabled(ctx, "t1", "missing.flag"); err != nil {
+		t.Fatal(err)
+	}
+	if repo.gets != 1 {
+		t.Fatalf("repository reads = %d, want the miss cached", repo.gets)
+	}
+	now = now.Add(2 * time.Minute)
+	if _, err := svc.IsEnabled(ctx, "t1", "missing.flag"); err != nil {
+		t.Fatal(err)
+	}
+	if repo.gets != 2 {
+		t.Fatalf("repository reads = %d, want the expired miss re-read", repo.gets)
+	}
+}
+
+func TestWriteRequiresOwnTenant(t *testing.T) {
+	svc := appfeatureflag.NewService(newFakeRepo(), policytest.AllowAll{})
+	if _, err := svc.Set(identityCtx(), "t2", "board_swimlanes", appfeatureflag.Input{Mode: dff.ModeOn}); err == nil {
+		t.Error("Set for another tenant must fail")
+	}
+	if err := svc.Delete(identityCtx(), "t2", "board_swimlanes"); err == nil {
+		t.Error("Delete for another tenant must fail")
 	}
 }

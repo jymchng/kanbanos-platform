@@ -70,9 +70,22 @@ type Input struct {
 	Description string   `json:"description"`
 }
 
+const defaultCacheTTL = 30 * time.Second
+
+// Option tunes cache behavior, mainly for tests.
+type Option func(*Service)
+
+// WithCacheTTL bounds how long a resolved flag (including a missing override)
+// is trusted in this process.
+func WithCacheTTL(ttl time.Duration) Option { return func(s *Service) { s.ttl = ttl } }
+
+// WithClock overrides time.Now.
+func WithClock(now func() time.Time) Option { return func(s *Service) { s.now = now } }
+
 type cacheEntry struct {
-	flag  dff.Flag
-	found bool
+	flag    dff.Flag
+	found   bool
+	expires time.Time
 }
 
 // Service caches resolved flags per tenant/key until an admin write invalidates
@@ -80,13 +93,22 @@ type cacheEntry struct {
 type Service struct {
 	repo     Repository
 	enforcer apppolicy.Enforcer
+	ttl      time.Duration
+	now      func() time.Time
 
 	mu    sync.RWMutex
 	cache map[string]cacheEntry
 }
 
-func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
-	return &Service{repo: repo, enforcer: enforcer, cache: map[string]cacheEntry{}}
+func NewService(repo Repository, enforcer apppolicy.Enforcer, opts ...Option) *Service {
+	s := &Service{
+		repo: repo, enforcer: enforcer,
+		ttl: defaultCacheTTL, now: time.Now, cache: map[string]cacheEntry{},
+	}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 func cacheKey(tenantID, key string) string { return tenantID + "\x00" + key }
@@ -104,6 +126,14 @@ func (s *Service) IsEnabled(ctx context.Context, tenantID, key string) (bool, er
 	s.mu.RLock()
 	entry, ok := s.cache[ck]
 	s.mu.RUnlock()
+	if ok && !s.now().Before(entry.expires) {
+		// A missing override is cached too; expire it so another instance's
+		// write becomes visible without a restart.
+		s.mu.Lock()
+		delete(s.cache, ck)
+		s.mu.Unlock()
+		ok = false
+	}
 	if !ok {
 		flag, err := s.repo.Get(ctx, tenantID, key)
 		if err != nil {
@@ -115,6 +145,7 @@ func (s *Service) IsEnabled(ctx context.Context, tenantID, key string) (bool, er
 		} else {
 			entry = cacheEntry{flag: *flag, found: true}
 		}
+		entry.expires = s.now().Add(s.ttl)
 		s.mu.Lock()
 		s.cache[ck] = entry
 		s.mu.Unlock()
@@ -134,7 +165,8 @@ func (s *Service) List(ctx context.Context, tenantID string) ([]View, error) {
 	}
 	views := []View{}
 	for _, entry := range Catalog {
-		views = append(views, viewOf(entry.Key, entry.Description, byKey[entry.Key], true, tenantID))
+		// configured reflects a real tenant override, not catalogue presence.
+		views = append(views, viewOf(entry.Key, entry.Description, byKey[entry.Key], false, tenantID))
 		delete(byKey, entry.Key)
 	}
 	for key, flag := range byKey {
@@ -175,6 +207,9 @@ func (s *Service) Set(ctx context.Context, tenantID, key string, in Input) (*Vie
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
+	if tenantID != idn.TenantID {
+		return nil, apperrors.TenantMismatch("tenant %q does not match the authenticated tenant", tenantID)
+	}
 	if err := s.requireConfigure(ctx, idn.TenantID); err != nil {
 		return nil, err
 	}
@@ -207,6 +242,9 @@ func (s *Service) Delete(ctx context.Context, tenantID, key string) error {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return apperrors.Unauthorized("authentication required")
+	}
+	if tenantID != idn.TenantID {
+		return apperrors.TenantMismatch("tenant %q does not match the authenticated tenant", tenantID)
 	}
 	if err := s.requireConfigure(ctx, idn.TenantID); err != nil {
 		return err
