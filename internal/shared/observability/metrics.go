@@ -10,6 +10,7 @@
 package observability
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -326,8 +327,8 @@ func isOpaqueSegment(s string) bool {
 }
 
 // responseRecorder captures the response status and keeps the wrapped
-// writer reachable through Unwrap, so http.ResponseController (websocket
-// upgrades, flushing) still works through the middleware chain.
+// writer reachable, so flushing and WebSocket upgrades still work through the
+// middleware chain.
 type responseRecorder struct {
 	http.ResponseWriter
 	status      int
@@ -351,6 +352,25 @@ func (r *responseRecorder) Write(p []byte) (int, error) {
 }
 
 func (r *responseRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+// Flush forwards flushes for handlers that assert http.Flusher.
+func (r *responseRecorder) Flush() {
+	if !r.wroteHeader {
+		r.WriteHeader(http.StatusOK)
+	}
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
+}
+
+// Hijack hands over the connection for WebSocket upgrades: gorilla/websocket
+// asserts http.Hijacker and does not use Unwrap.
+func (r *responseRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	conn, rw, err := http.NewResponseController(r.ResponseWriter).Hijack()
+	if err == nil {
+		r.status = http.StatusSwitchingProtocols
+		r.wroteHeader = true
+	}
+	return conn, rw, err
+}
 
 // --- metric primitives ---------------------------------------------------
 

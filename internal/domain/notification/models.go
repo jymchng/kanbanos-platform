@@ -29,6 +29,12 @@ type Notification struct {
 	CreatedAt    time.Time  `json:"created_at"`
 }
 
+// Recipient addresses one identity's inbox.
+type Recipient struct {
+	TenantID   string
+	IdentityID string
+}
+
 // EventType vocabulary for notification triggers (PRD 23).
 const (
 	EventAssigned          = "task.assigned"

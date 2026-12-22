@@ -192,9 +192,13 @@ func NewNotificationRepo(store *Store) *NotificationRepo { return &NotificationR
 
 func (r *NotificationRepo) CreateNotification(ctx context.Context, n *dnotification.Notification) error {
 	db := r.store.db(ctx)
+	// pg_notify wakes the server's WebSocket hub if and when the row commits.
 	_, err := db.Exec(ctx, `
-		INSERT INTO notifications (id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, created_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+		WITH inserted AS (
+			INSERT INTO notifications (id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, created_at)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			RETURNING id)
+		SELECT pg_notify('`+NotificationsChannel+`', '') FROM inserted`,
 		n.ID, n.TenantID, n.RecipientID, n.Channel, n.Type, n.Title, n.Body, n.ResourceType, n.ResourceID, n.Read, n.CreatedAt)
 	return wrapQuery(err, "create notification")
 }
