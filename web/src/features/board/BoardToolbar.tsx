@@ -22,6 +22,8 @@ export interface BoardToolbarProps {
   onTogglePanel: () => void;
   /** Saved-view switcher; owned by the board page so it can sync URL state. */
   viewsMenu: ReactNode;
+  /** Quick apply/remove strip for the same presets. */
+  presetsBar?: ReactNode;
   views: BoardViewMode[];
   activeView: BoardViewMode;
   onChangeView: (view: BoardViewMode) => void;
@@ -115,6 +117,7 @@ export function BoardToolbar({
   panelOpen,
   onTogglePanel,
   viewsMenu,
+  presetsBar,
   views,
   activeView,
   onChangeView,
@@ -188,6 +191,8 @@ export function BoardToolbar({
           <Button onClick={onCreateTask}>{createLabel}</Button>
         </div>
       </div>
+
+      {presetsBar}
 
       {panelOpen ? (
         <div id="board-filter-panel" className="space-y-3 border-b border-slate-800 bg-slate-900/50 px-4 py-3">
