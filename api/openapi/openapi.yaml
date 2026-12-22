@@ -368,8 +368,8 @@ paths:
     get:
       tags: [boards]
       summary: Board activity feed
-      description: "One chronological, newest-first, paginated stream merging task events, comments (created and resolved), workflow transitions and agent presence heartbeats. Presence entries are scoped to agents whose heartbeat referenced a task on this board."
-      parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}]
+      description: "One chronological, newest-first, paginated stream merging task events, comments (created and resolved), workflow transitions and agent presence heartbeats. Presence entries are scoped to agents whose heartbeat referenced a task on this board. meta.total is a lower bound unless count=exact."
+      parameters: [{name: count, in: query, schema: {type: string, enum: [exact]}, description: "Set to exact to run the precise COUNT(*). By default the feed skips it and reports a lower-bound total; a short page is exact."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}]
       responses:
         '200':
           description: Merged activity entries.

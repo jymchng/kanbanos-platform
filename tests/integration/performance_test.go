@@ -327,10 +327,13 @@ func TestBoardActivityFeed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	get := func(limit, offset int) (entries []feedEntry, total int) {
+	get := func(limit, offset int, exact bool) (entries []feedEntry, total int) {
 		t.Helper()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
-			fmt.Sprintf("%s/api/v1/boards/%s/activity?limit=%d&offset=%d", srv.URL, board, limit, offset), nil)
+		path := fmt.Sprintf("%s/api/v1/boards/%s/activity?limit=%d&offset=%d", srv.URL, board, limit, offset)
+		if exact {
+			path += "&count=exact"
+		}
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, path, nil)
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -354,7 +357,7 @@ func TestBoardActivityFeed(t *testing.T) {
 	}
 
 	const want = 11
-	all, total := get(50, 0)
+	all, total := get(50, 0, true)
 	if total != want || len(all) != want {
 		t.Fatalf("feed has %d entries and total %d, want %d: %+v", len(all), total, want, all)
 	}
@@ -385,7 +388,7 @@ func TestBoardActivityFeed(t *testing.T) {
 	// skip entries.
 	var paged []feedEntry
 	for offset := 0; offset < want+4; offset += 4 {
-		page, total := get(4, offset)
+		page, total := get(4, offset, true)
 		if total != want {
 			t.Errorf("total at offset %d = %d, want %d", offset, total, want)
 		}
@@ -396,5 +399,15 @@ func TestBoardActivityFeed(t *testing.T) {
 	}
 	if !slices.Equal(paged, all) {
 		t.Errorf("concatenated pages differ from the full feed:\n got %+v\nwant %+v", paged, all)
+	}
+
+	// Without count=exact the total is a lower bound: a full page reports one
+	// more than it returned so offset pagination can continue, while a short
+	// page proves the end and is exact.
+	if _, total := get(4, 0, false); total != 5 {
+		t.Errorf("default total for a full page = %d, want 5", total)
+	}
+	if _, total := get(50, 0, false); total != want {
+		t.Errorf("default total for a short page = %d, want %d", total, want)
 	}
 }
