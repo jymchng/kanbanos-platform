@@ -21,6 +21,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   and whether they target a node or an edge, and the results list jumps
   straight to (and focuses) the annotated node or edge. Notes now record their
   author, and Vitest covers empty and no-match filter states.
+- Board template upgrade assistant: the gallery diffs an incoming template
+  against the current format and lists renamed, dropped and missing fields
+  with suggested fixes before import. Legacy v1/v2 documents show their
+  upgrade diff; unsupported future versions stay blocked.
 - Dependency graph annotations: short notes can be pinned to a graph node or
   edge, edited and deleted, and are persisted per board in the browser. They
   render in the graph, can be hidden with a toggle, and are included in SVG/PNG
