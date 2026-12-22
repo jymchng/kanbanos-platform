@@ -17,11 +17,12 @@ import (
 // for; the embedded interface satisfies the rest of the repository.
 type listTaskRepo struct {
 	apptask.Repository
-	items     []dtask.Task
-	total     int64
-	gotPage   pagination.PageRequest
-	gotCursor pagination.NumberCursorRequest
-	listCalls int
+	items       []dtask.Task
+	total       int64
+	gotPage     pagination.PageRequest
+	gotCursor   pagination.NumberCursorRequest
+	listCalls   int
+	cursorCalls int
 }
 
 func (r *listTaskRepo) List(_ context.Context, _ string, _ dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
@@ -31,8 +32,9 @@ func (r *listTaskRepo) List(_ context.Context, _ string, _ dtask.Filter, page pa
 }
 
 func (r *listTaskRepo) ListCursor(_ context.Context, _ string, _ dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+	r.cursorCalls++
 	r.gotCursor = req
-	next := &pagination.NumberCursor{Number: 7, ID: "task-7"}
+	next := &pagination.NumberCursor{Number: 7, ID: "9f8e7d6c-0000-4000-8000-000000000007"}
 	return pagination.NewNumberCursorPage(r.items, true, next, req.Limit), r.total, nil
 }
 
@@ -57,8 +59,8 @@ func serveTaskList(t *testing.T, h http.Handler, url string) *httptest.ResponseR
 func TestTaskListOffsetPageAdvertisesCursor(t *testing.T) {
 	repo := &listTaskRepo{
 		items: []dtask.Task{
-			{ID: "task-9", Number: 9, Title: "newest"},
-			{ID: "task-8", Number: 8, Title: "older"},
+			{ID: "9f8e7d6c-0000-4000-8000-000000000009", Number: 9, Title: "newest"},
+			{ID: "9f8e7d6c-0000-4000-8000-000000000008", Number: 8, Title: "older"},
 		},
 		total: 42,
 	}
@@ -72,7 +74,7 @@ func TestTaskListOffsetPageAdvertisesCursor(t *testing.T) {
 	}
 	cursor, _ := meta["next_cursor"].(string)
 	decoded, err := pagination.DecodeNumberCursor(cursor)
-	if err != nil || decoded == nil || decoded.Number != 8 || decoded.ID != "task-8" {
+	if err != nil || decoded == nil || decoded.Number != 8 || decoded.ID != "9f8e7d6c-0000-4000-8000-000000000008" {
 		t.Errorf("next_cursor = %q (%+v, %v), want the last row of the page", cursor, decoded, err)
 	}
 	if repo.gotPage != (pagination.PageRequest{Limit: 2, Offset: 4}) {
@@ -81,8 +83,8 @@ func TestTaskListOffsetPageAdvertisesCursor(t *testing.T) {
 }
 
 func TestTaskListCursorPageUsesKeyset(t *testing.T) {
-	repo := &listTaskRepo{items: []dtask.Task{{ID: "task-7", Number: 7}}, total: 42}
-	token := pagination.NumberCursor{Number: 8, ID: "task-8"}.Encode()
+	repo := &listTaskRepo{items: []dtask.Task{{ID: "9f8e7d6c-0000-4000-8000-000000000007", Number: 7}}, total: 42}
+	token := pagination.NumberCursor{Number: 8, ID: "9f8e7d6c-0000-4000-8000-000000000008"}.Encode()
 	rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?limit=1&offset=99&cursor="+token)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
@@ -96,7 +98,7 @@ func TestTaskListCursorPageUsesKeyset(t *testing.T) {
 	if meta["total"] != float64(42) || meta["limit"] != float64(1) {
 		t.Errorf("meta = %v, want total 42 limit 1", meta)
 	}
-	if meta["has_more"] != true || meta["next_cursor"] != (pagination.NumberCursor{Number: 7, ID: "task-7"}).Encode() {
+	if meta["has_more"] != true || meta["next_cursor"] != (pagination.NumberCursor{Number: 7, ID: "9f8e7d6c-0000-4000-8000-000000000007"}).Encode() {
 		t.Errorf("meta = %v, want has_more true and the next cursor", meta)
 	}
 	if _, ok := meta["offset"]; ok {
@@ -106,8 +108,8 @@ func TestTaskListCursorPageUsesKeyset(t *testing.T) {
 		t.Errorf("offset path called %d times, want only the keyset path", repo.listCalls)
 	}
 	if repo.gotCursor.Limit != 1 || repo.gotCursor.Cursor == nil ||
-		repo.gotCursor.Cursor.Number != 8 || repo.gotCursor.Cursor.ID != "task-8" {
-		t.Errorf("cursor request = %+v, want limit 1 at (8, task-8)", repo.gotCursor)
+		repo.gotCursor.Cursor.Number != 8 || repo.gotCursor.Cursor.ID != "9f8e7d6c-0000-4000-8000-000000000008" {
+		t.Errorf("cursor request = %+v, want limit 1 at (8, 9f8e7d6c-0000-4000-8000-000000000008)", repo.gotCursor)
 	}
 }
 
@@ -140,5 +142,19 @@ func TestTaskListRejectsMalformedCursor(t *testing.T) {
 	}
 	if repo.listCalls != 0 {
 		t.Errorf("a malformed cursor must not reach the repository")
+	}
+}
+
+// A cursor that decodes but carries a non-UUID id is rejected while decoding,
+// before the repository runs its count query.
+func TestTaskListRejectsNonUUIDCursorBeforeQuerying(t *testing.T) {
+	repo := &listTaskRepo{}
+	token := pagination.NumberCursor{Number: 42, ID: "not-a-uuid"}.Encode()
+	rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?cursor="+token)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400: %s", rec.Code, rec.Body)
+	}
+	if repo.listCalls != 0 || repo.cursorCalls != 0 {
+		t.Errorf("repository called (list=%d, cursor=%d) for a non-UUID cursor", repo.listCalls, repo.cursorCalls)
 	}
 }

@@ -22,9 +22,9 @@ func TestNumberCursorRoundTrip(t *testing.T) {
 }
 
 func TestNumberCursorZeroNumberRoundTrips(t *testing.T) {
-	in := pagination.NumberCursor{Number: 0, ID: "a"}
+	in := pagination.NumberCursor{Number: 0, ID: "9f8e7d6c-0000-4000-8000-000000000001"}
 	out, err := pagination.DecodeNumberCursor(in.Encode())
-	if err != nil || out == nil || out.Number != 0 || out.ID != "a" {
+	if err != nil || out == nil || out.Number != 0 || out.ID != in.ID {
 		t.Fatalf("round trip = %+v, %v; want %+v", out, err, in)
 	}
 }
@@ -42,10 +42,11 @@ func TestDecodeNumberCursorEmptyMeansFirstPage(t *testing.T) {
 func TestDecodeNumberCursorRejectsMalformedTokens(t *testing.T) {
 	for _, token := range []string{
 		"not-base64!!",
-		"aGVsbG8",    // valid base64, no separator
-		"InwxMjM",    // empty number
-		"YWJjfDEyMw", // number is not numeric
-		"MTIzfA",     // empty id
+		"aGVsbG8",            // valid base64, no separator
+		"InwxMjM",            // empty number
+		"YWJjfDEyMw",         // number is not numeric
+		"MTIzfA",             // empty id
+		"NDJ8bm90LWEtdXVpZA", // id is not a UUID
 	} {
 		if _, err := pagination.DecodeNumberCursor(token); err == nil {
 			t.Errorf("DecodeNumberCursor(%q) = nil error, want validation error", token)
@@ -74,7 +75,7 @@ func TestNumberCursorRequestNormalize(t *testing.T) {
 }
 
 func TestNewNumberCursorPage(t *testing.T) {
-	next := &pagination.NumberCursor{Number: 9, ID: "b"}
+	next := &pagination.NumberCursor{Number: 9, ID: "9f8e7d6c-0000-4000-8000-000000000009"}
 	page := pagination.NewNumberCursorPage([]string{"a"}, true, next, 1)
 	if !page.HasMore || page.NextCursor != next.Encode() || page.Limit != 1 {
 		t.Fatalf("unexpected page: %+v", page)

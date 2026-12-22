@@ -38,7 +38,7 @@ func DecodeNumberCursor(token string) (*NumberCursor, error) {
 		return nil, apperrors.Validation("invalid cursor")
 	}
 	num, id, ok := strings.Cut(string(raw), "|")
-	if !ok || id == "" {
+	if !ok || !isUUID(id) {
 		return nil, apperrors.Validation("invalid cursor")
 	}
 	number, err := strconv.ParseInt(num, 10, 64)
@@ -46,6 +46,29 @@ func DecodeNumberCursor(token string) (*NumberCursor, error) {
 		return nil, apperrors.Validation("invalid cursor")
 	}
 	return &NumberCursor{Number: number, ID: id}, nil
+}
+
+// isUUID reports whether s is a canonical 8-4-4-4-12 hexadecimal UUID. Task ids
+// are UUIDs, so a cursor carrying anything else can never match a row; reject
+// it here so the request fails before any query (or count) runs.
+func isUUID(s string) bool {
+	if len(s) != 36 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch i {
+		case 8, 13, 18, 23:
+			if c != '-' {
+				return false
+			}
+		default:
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // NumberCursorRequest describes a single keyset-paginated request over a
