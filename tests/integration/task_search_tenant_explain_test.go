@@ -58,8 +58,8 @@ func seedTitleSearchTasks(tb testing.TB, ctx context.Context, store *postgres.St
 // TestTenantScopedTitleSearchUsesTrigramIndex covers the real /tasks?q= shape:
 // the tenant predicate is present as well as the leading-wildcard title match.
 //
-// On a small fixture the tenant btree legitimately wins: scanning 2000 rows of
-// one tenant is cheap, while a GIN scan pays a high startup cost. Raising
+// On a small fixture the tenant btree legitimately wins: scanning 5,000 rows
+// of one tenant is cheap, while a GIN scan pays a high startup cost. Raising
 // cpu_index_tuple_cost prices that tenant walk at what it becomes as a tenant
 // grows, so the planner has to weigh the few trigram matches instead. The
 // query stays the production one; only the cost model is made less optimistic
