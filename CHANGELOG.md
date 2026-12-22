@@ -7,6 +7,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Dependency graph filters: filter the graph by workflow state, assignee,
+  priority and edge type, with the filter state kept in the URL. A legend
+  matches the node/edge colors, and unrelated nodes are dimmed or hidden
+  without clearing the current focus or saved presets. Presets now capture
+  the graph filters too, and Vitest covers filter combinations and empty
+  results.
+- Automation run diff and outcome timeline in the automations admin: an
+  origin run is compared side by side with its retry/replay per action
+  (outcome, error, timing), with a timeline of started/finished events that
+  filters by phase, action and status.
 - Dependency graph minimap and presets: the graph has a minimap with a
   viewport indicator that can be clicked or dragged to navigate, and each
   board can save focus/expansion presets (selected card, depth and expansion

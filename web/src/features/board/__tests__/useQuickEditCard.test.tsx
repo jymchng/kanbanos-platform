@@ -10,7 +10,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 });
 
 import { ApiError, updateTask } from "@/lib/api";
-import { snapshotKey } from "../useRescheduleCard";
+import { patchCardInSnapshot, snapshotKey } from "../useRescheduleCard";
 import { useQuickEditCard } from "../useQuickEditCard";
 
 const card: Card = {
@@ -49,7 +49,7 @@ describe("useQuickEditCard", () => {
     );
     const { result, cached, onSaved } = setup();
 
-    act(() => result.current.mutate({ card, patch: { title: "New title", priority: "medium" } }));
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title", priority: "medium" } }));
     await waitFor(() => expect(cached().title).toBe("New title"));
     expect(cached().priority).toBe("medium");
     expect(vi.mocked(updateTask).mock.calls[0][2]).toBe(3);
@@ -63,7 +63,7 @@ describe("useQuickEditCard", () => {
     vi.mocked(updateTask).mockRejectedValue(new ApiError("stale", "concurrency_conflict", 409));
     const { client, result, cached, onFailed } = setup();
 
-    act(() => result.current.mutate({ card, patch: { title: "New title", due_date: "2026-12-31T00:00:00Z" } }));
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title", due_date: "2026-12-31T00:00:00Z" } }));
     await waitFor(() => expect(onFailed).toHaveBeenCalledTimes(1));
 
     expect(onFailed.mock.calls[0][0]).toMatch(/#7 reverted: someone else changed this card/);
@@ -74,5 +74,83 @@ describe("useQuickEditCard", () => {
       version: card.version,
     });
     await waitFor(() => expect(client.getQueryState(snapshotKey("b1"))?.isInvalidated).toBe(true));
+  });
+});
+
+describe("inline edit undo", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("restores the previous fields with the version the edit returned", async () => {
+    vi.mocked(updateTask)
+      .mockResolvedValueOnce({ id: card.id, version: 4 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 5 } as Task);
+    const { result, cached } = setup();
+
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title", priority: "medium" } }));
+    await waitFor(() => expect(result.current.undoOffer).not.toBeNull());
+
+    act(() => result.current.undo());
+    await waitFor(() => expect(vi.mocked(updateTask)).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateTask)).toHaveBeenNthCalledWith(
+      2,
+      card.id,
+      { title: "Old title", priority: "high" },
+      4,
+    );
+    await waitFor(() => expect(cached().title).toBe("Old title"));
+    expect(cached().version).toBe(5);
+    expect(result.current.undoOutcome).toMatchObject({ ok: true, reversed: ["title", "priority"] });
+  });
+
+  it("reports a field that changed again and still restores the others", async () => {
+    vi.mocked(updateTask)
+      .mockResolvedValueOnce({ id: card.id, version: 4 } as Task)
+      .mockResolvedValueOnce({ id: card.id, version: 5 } as Task);
+    const { client, result } = setup();
+
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title", priority: "medium" } }));
+    await waitFor(() => expect(result.current.undoOffer).not.toBeNull());
+    client.setQueryData<BoardSnapshot>(snapshotKey("b1"), (snapshot) =>
+      snapshot ? patchCardInSnapshot(snapshot, card.id, { title: "Someone else" }) : snapshot,
+    );
+
+    act(() => result.current.undo());
+    await waitFor(() => expect(result.current.undoOutcome).not.toBeNull());
+    expect(result.current.undoOutcome?.conflicts).toEqual([
+      { field: "title", reason: "changed since the edit" },
+    ]);
+    expect(result.current.undoOutcome?.reversed).toEqual(["priority"]);
+    expect(vi.mocked(updateTask)).toHaveBeenNthCalledWith(2, card.id, { priority: "high" }, 4);
+  });
+
+  it("cannot undo twice", async () => {
+    vi.mocked(updateTask)
+      .mockResolvedValueOnce({ id: card.id, version: 4 } as Task)
+      .mockResolvedValue({ id: card.id, version: 5 } as Task);
+    const { result } = setup();
+
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title" } }));
+    await waitFor(() => expect(result.current.undoOffer).not.toBeNull());
+
+    act(() => {
+      result.current.undo();
+      result.current.undo();
+    });
+    await waitFor(() => expect(result.current.undoOutcome).not.toBeNull());
+    expect(vi.mocked(updateTask)).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses an expired offer", async () => {
+    vi.mocked(updateTask).mockResolvedValueOnce({ id: card.id, version: 4 } as Task);
+    const now = vi.spyOn(Date, "now");
+    const { result } = setup();
+
+    act(() => result.current.edit.mutate({ card, patch: { title: "New title" } }));
+    await waitFor(() => expect(result.current.undoOffer).not.toBeNull());
+    now.mockReturnValue((result.current.undoOffer?.expiresAt ?? 0) + 1);
+
+    act(() => result.current.undo());
+    expect(vi.mocked(updateTask)).toHaveBeenCalledTimes(1);
+    now.mockRestore();
   });
 });

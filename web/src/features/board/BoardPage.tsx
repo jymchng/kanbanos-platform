@@ -32,6 +32,7 @@ import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
 import { BulkUndoToast } from "./BulkUndoToast";
+import { InlineUndoToast } from "./InlineUndoToast";
 import { BulkAction, BulkOutcome, BulkUndoStep, runBulkAction, runBulkUndo } from "./bulkActions";
 import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
 import { useBulkUndo } from "./useBulkUndo";
@@ -39,6 +40,7 @@ import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
 import { DependencyGraphView } from "./DependencyGraphView";
+import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
 import { CyclePanel } from "./CyclePanel";
@@ -268,6 +270,12 @@ export default function BoardPage() {
       const value = searchParams.get(key);
       if (value) base.set(key, value);
     }
+    // The dependency graph owns its filter keys; a board-filter rewrite must
+    // not drop them.
+    for (const key of GRAPH_FILTER_PARAM_KEYS) {
+      const value = searchParams.get(key);
+      if (value) base.set(key, value);
+    }
     return base;
   };
 
@@ -402,13 +410,13 @@ export default function BoardPage() {
     onMoved: announce,
     onFailed: (message) => showToast("error", message),
   });
-  const quickEditMutation = useQuickEditCard({
+  const quickEdit = useQuickEditCard({
     boardId,
     onSaved: announce,
     onFailed: (message) => showToast("error", message),
   });
   const handleQuickEdit = useEvent((card: CardData, patch: QuickEditPatch) =>
-    quickEditMutation.mutate({ card, patch }),
+    quickEdit.edit.mutate({ card, patch }),
   );
   const typeOptions = useMemo(() => {
     const allowed = snapshotQuery.data?.definition.task_types;
@@ -1031,6 +1039,7 @@ export default function BoardPage() {
           filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
           boardId={boardId}
+          assigneeName={(id) => nameById.get(id) ?? id}
         />
       ) : activeView === "calendar" ? (
         <CalendarView
@@ -1130,6 +1139,13 @@ export default function BoardPage() {
         outcomes={undoOutcomes}
         onUndo={requestUndo}
         onDismiss={dismissUndo}
+      />
+      <InlineUndoToast
+        offer={quickEdit.undoOffer}
+        pending={quickEdit.undoPending}
+        outcome={quickEdit.undoOutcome}
+        onUndo={quickEdit.undo}
+        onDismiss={quickEdit.dismissUndo}
       />
       {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>
