@@ -38,10 +38,14 @@ import {
 import { diffTemplateDocument } from "./templateUpgrade";
 import { TemplateDiffViewer } from "./TemplateDiffViewer";
 import {
+  clearSelectedHistory,
   clearTemplateDiffHistory,
+  filterTemplateDiffHistory,
+  pruneHistorySelection,
   readTemplateDiffHistory,
   recordTemplateDiff,
   reopenTemplateDiff,
+  toggleHistorySelection,
   toggleTemplateDiffPin,
   writeTemplateDiffHistory,
   type TemplateDiffHistoryEntry,
@@ -111,6 +115,10 @@ export function BoardTemplateGallery({
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [conflict, setConflict] = useState<BoardImportConflict>("rename");
   const [diffOpen, setDiffOpen] = useState(false);
+  const [historySearch, setHistorySearch] = useState("");
+  const [historyPinnedOnly, setHistoryPinnedOnly] = useState(false);
+  const [selectedHistory, setSelectedHistory] = useState<string[]>([]);
+  const [historyClearConfirm, setHistoryClearConfirm] = useState<string[] | null>(null);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
@@ -154,6 +162,16 @@ export function BoardTemplateGallery({
     });
   }, [open, selected, historyStorage, userId]);
 
+  const visibleHistory = useMemo(
+    () => filterTemplateDiffHistory(diffHistory, { query: historySearch, pinnedOnly: historyPinnedOnly }),
+    [diffHistory, historySearch, historyPinnedOnly],
+  );
+
+  // A selection is a set of ids: reordering keeps it, eviction prunes it.
+  useEffect(() => {
+    setSelectedHistory((current) => pruneHistorySelection(current, diffHistory));
+  }, [diffHistory]);
+
   const updatePreferences = (change: (current: typeof preferences) => typeof preferences) => {
     setPreferences((current) => {
       const next = change(current);
@@ -177,6 +195,31 @@ export function BoardTemplateGallery({
     writeTemplateDiffHistory(historyStorage, userId, result.history);
     setSelectedId(templateId);
     setDiffOpen(true);
+  };
+
+  const toggleAllVisibleHistory = () => {
+    const allSelected =
+      visibleHistory.length > 0 && visibleHistory.every((entry) => selectedHistory.includes(entry.templateId));
+    setSelectedHistory((current) => {
+      let next = current;
+      for (const entry of visibleHistory) {
+        const selected = next.includes(entry.templateId);
+        if ((allSelected && selected) || (!allSelected && !selected)) {
+          next = toggleHistorySelection(next, entry.templateId);
+        }
+      }
+      return next;
+    });
+  };
+
+  const confirmClearHistory = () => {
+    const ids = historyClearConfirm ?? [];
+    const next = clearSelectedHistory(diffHistory, ids);
+    setDiffHistory(next);
+    if (next.length === 0) clearTemplateDiffHistory(historyStorage, userId);
+    else writeTemplateDiffHistory(historyStorage, userId, next);
+    setSelectedHistory((current) => current.filter((id) => !ids.includes(id)));
+    setHistoryClearConfirm(null);
   };
 
   const preview = useQuery({
@@ -280,53 +323,137 @@ export function BoardTemplateGallery({
           </div>
 
           {diffHistory.length > 0 ? (
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
-              <span className="font-semibold uppercase tracking-wide">Recent diffs</span>
-              {diffHistory.map((entry) => (
-                <span
-                  key={entry.templateId}
-                  className="inline-flex items-center overflow-hidden rounded-full border border-slate-700 bg-slate-900"
+            <div className="space-y-1.5 rounded border border-slate-800 bg-slate-950/40 px-2 py-1.5 text-[11px] text-slate-500">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-semibold uppercase tracking-wide">Recent diffs</span>
+                <Input
+                  value={historySearch}
+                  onChange={(event) => setHistorySearch(event.target.value)}
+                  placeholder="Search template or version…"
+                  aria-label="Search diff history"
+                  className="h-7 w-48 text-[11px]"
+                />
+                <Button
+                  size="sm"
+                  variant={historyPinnedOnly ? "secondary" : "ghost"}
+                  aria-pressed={historyPinnedOnly}
+                  onClick={() => setHistoryPinnedOnly((value) => !value)}
                 >
-                  <button
-                    type="button"
-                    onClick={() => reopenHistory(entry.templateId)}
-                    title={`${entry.templateName} v${entry.version} · ${new Date(entry.timestamp).toLocaleString()}`}
-                    className="px-2 py-0.5 text-slate-300 hover:text-slate-100"
-                  >
-                    {entry.templateName}
-                    <span className="ml-1 text-slate-500">v{entry.version}</span>
-                    <time dateTime={entry.timestamp} className="ml-1 text-slate-600">
-                      {new Date(entry.timestamp).toLocaleString([], {
-                        month: "short",
-                        day: "numeric",
-                        hour: "2-digit",
-                        minute: "2-digit",
-                      })}
-                    </time>
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`${entry.pinned ? "Unpin" : "Pin"} ${entry.templateName} diff`}
-                    aria-pressed={entry.pinned}
-                    onClick={() =>
-                      updateHistory((current) => toggleTemplateDiffPin(current, entry.templateId))
+                  ★ Pinned
+                </Button>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all visible history entries"
+                    checked={
+                      visibleHistory.length > 0 &&
+                      visibleHistory.every((entry) => selectedHistory.includes(entry.templateId))
                     }
-                    className="border-l border-slate-700/70 px-1.5 py-0.5 text-slate-500 hover:bg-slate-800 hover:text-amber-300"
+                    onChange={toggleAllVisibleHistory}
+                  />
+                  All
+                </label>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={selectedHistory.length === 0}
+                  onClick={() => setHistoryClearConfirm(selectedHistory)}
+                >
+                  Clear selected ({selectedHistory.length})
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setHistoryClearConfirm(diffHistory.map((entry) => entry.templateId))}
+                >
+                  Clear all ({diffHistory.length})
+                </Button>
+              </div>
+
+              {visibleHistory.length === 0 ? (
+                <p role="status" className="px-1 text-slate-500">
+                  No history entries match this filter.{" "}
+                  <button
+                    type="button"
+                    className="underline underline-offset-2 hover:text-slate-300"
+                    onClick={() => {
+                      setHistorySearch("");
+                      setHistoryPinnedOnly(false);
+                    }}
                   >
-                    {entry.pinned ? "★" : "☆"}
+                    Clear filters
                   </button>
-                </span>
-              ))}
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  clearTemplateDiffHistory(historyStorage, userId);
-                  setDiffHistory([]);
-                }}
-              >
-                Clear
-              </Button>
+                </p>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {visibleHistory.map((entry) => (
+                    <span
+                      key={entry.templateId}
+                      className="inline-flex items-center overflow-hidden rounded-full border border-slate-700 bg-slate-900"
+                    >
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${entry.templateName} diff`}
+                        checked={selectedHistory.includes(entry.templateId)}
+                        onChange={() =>
+                          setSelectedHistory((current) =>
+                            toggleHistorySelection(current, entry.templateId),
+                          )
+                        }
+                        className="ml-1.5"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => reopenHistory(entry.templateId)}
+                        title={`${entry.templateName} v${entry.version} · ${new Date(entry.timestamp).toLocaleString()}`}
+                        className="px-2 py-0.5 text-slate-300 hover:text-slate-100"
+                      >
+                        {entry.templateName}
+                        <span className="ml-1 text-slate-500">v{entry.version}</span>
+                        <time dateTime={entry.timestamp} className="ml-1 text-slate-600">
+                          {new Date(entry.timestamp).toLocaleString([], {
+                            month: "short",
+                            day: "numeric",
+                            hour: "2-digit",
+                            minute: "2-digit",
+                          })}
+                        </time>
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`${entry.pinned ? "Unpin" : "Pin"} ${entry.templateName} diff`}
+                        aria-pressed={entry.pinned}
+                        onClick={() =>
+                          updateHistory((current) => toggleTemplateDiffPin(current, entry.templateId))
+                        }
+                        className="border-l border-slate-700/70 px-1.5 py-0.5 text-slate-500 hover:bg-slate-800 hover:text-amber-300"
+                      >
+                        {entry.pinned ? "★" : "☆"}
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {historyClearConfirm ? (
+                <div
+                  role="alertdialog"
+                  aria-label="Confirm clearing diff history"
+                  className="flex flex-wrap items-center gap-2 rounded border border-red-900/60 bg-red-950/30 px-2 py-1.5 text-red-200"
+                >
+                  <span>
+                    Remove {historyClearConfirm.length}{" "}
+                    {historyClearConfirm.length === 1 ? "entry" : "entries"}? Pinned entries in the
+                    selection are removed too.
+                  </span>
+                  <Button size="sm" variant="destructive" onClick={confirmClearHistory}>
+                    Confirm clear
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setHistoryClearConfirm(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 

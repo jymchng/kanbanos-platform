@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  clearSelectedHistory,
   clearTemplateDiffHistory,
+  filterTemplateDiffHistory,
   emptyTemplateDiffHistory,
   normalizeTemplateDiffHistory,
+  pruneHistorySelection,
   readTemplateDiffHistory,
   recordTemplateDiff,
   reopenTemplateDiff,
   templateDiffHistoryKey,
+  toggleHistorySelection,
   toggleTemplateDiffPin,
   writeTemplateDiffHistory,
   type TemplateDiffHistoryEntry,
@@ -93,6 +97,37 @@ describe("template diff history", () => {
 
     clearTemplateDiffHistory(storage, "user-1");
     expect(readTemplateDiffHistory(storage, "user-1").entries).toEqual([]);
+  });
+
+  it("filters by template name, version and pin state", () => {
+    const history = [
+      { ...entry("delivery", at(3)), version: 1 },
+      { ...entry("bug", at(2), true), version: 2 },
+      { ...entry("support", at(1)), version: 3 },
+    ];
+    expect(filterTemplateDiffHistory(history, { query: "BUG", pinnedOnly: false }).map((item) => item.templateId)).toEqual(["bug"]);
+    expect(filterTemplateDiffHistory(history, { query: "v2", pinnedOnly: false }).map((item) => item.templateId)).toEqual(["bug"]);
+    expect(filterTemplateDiffHistory(history, { query: "2", pinnedOnly: false }).map((item) => item.templateId)).toEqual(["bug"]);
+    expect(filterTemplateDiffHistory(history, { query: "", pinnedOnly: true }).map((item) => item.templateId)).toEqual(["bug"]);
+    expect(filterTemplateDiffHistory(history, { query: "delivery", pinnedOnly: true })).toEqual([]);
+    expect(filterTemplateDiffHistory(history, { query: "missing", pinnedOnly: false })).toEqual([]);
+  });
+
+  it("keeps a partial selection across reordering and clears only it", () => {
+    let selected: string[] = [];
+    selected = toggleHistorySelection(selected, "a");
+    selected = toggleHistorySelection(selected, "b");
+    selected = toggleHistorySelection(selected, "a");
+    expect(selected).toEqual(["b"]);
+
+    // Reordering/reopening changes history order, not the selected ids.
+    const reordered = [entry("c", at(3)), entry("b", at(2)), entry("a", at(1))];
+    expect(pruneHistorySelection(selected, reordered)).toEqual(["b"]);
+    // An evicted id is pruned, the rest survives.
+    expect(pruneHistorySelection(["b", "gone"], reordered)).toEqual(["b"]);
+
+    const remaining = clearSelectedHistory(reordered, ["b"]);
+    expect(remaining.map((item) => item.templateId)).toEqual(["c", "a"]);
   });
 
   it("falls back on corrupt or unexpected storage", () => {

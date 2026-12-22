@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Diff history filtering and bulk clear: search history by template name or
+  version, show pinned entries only, multi-select (including all visible) and
+  clear the selection or everything after an inline confirmation with counts.
+  Selection is id-based, so it survives reordering, and filtered-empty states
+  offer a clear-filters action.
 - Recent template diff history: the gallery keeps the last viewed template
   diffs per user (capped), with format version, timestamp, reopen, pin/unpin
   and clear actions. Pinned entries survive the cap, the history is stored in

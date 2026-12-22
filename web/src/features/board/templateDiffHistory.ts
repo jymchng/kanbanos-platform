@@ -131,6 +131,54 @@ export function reopenTemplateDiff(
   };
 }
 
+export interface TemplateDiffHistoryFilter {
+  query: string;
+  pinnedOnly: boolean;
+}
+
+/** Filters by template name or version ("2" or "v2") and pin state. */
+export function filterTemplateDiffHistory(
+  entries: TemplateDiffHistoryEntry[],
+  filter: TemplateDiffHistoryFilter,
+): TemplateDiffHistoryEntry[] {
+  const needle = filter.query.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (filter.pinnedOnly && !entry.pinned) return false;
+    if (!needle) return true;
+    return (
+      entry.templateName.toLowerCase().includes(needle) ||
+      String(entry.version) === needle.replace(/^v/, "") ||
+      `v${entry.version}`.includes(needle)
+    );
+  });
+}
+
+/** Adds/removes one id; selection is by id so reordering never loses it. */
+export function toggleHistorySelection(selected: string[], templateId: string): string[] {
+  return selected.includes(templateId)
+    ? selected.filter((id) => id !== templateId)
+    : [...selected, templateId];
+}
+
+/** Drops selected ids that no longer exist in the history. */
+export function pruneHistorySelection(
+  selected: string[],
+  entries: TemplateDiffHistoryEntry[],
+): string[] {
+  const existing = new Set(entries.map((entry) => entry.templateId));
+  const next = selected.filter((id) => existing.has(id));
+  return next.length === selected.length ? selected : next;
+}
+
+/** Removes every selected entry (including pinned ones, after confirmation). */
+export function clearSelectedHistory(
+  entries: TemplateDiffHistoryEntry[],
+  selected: string[],
+): TemplateDiffHistoryEntry[] {
+  const remove = new Set(selected);
+  return entries.filter((entry) => !remove.has(entry.templateId));
+}
+
 export function readTemplateDiffHistory(
   storage: TemplateDiffHistoryStorage | null,
   identityId: string,
