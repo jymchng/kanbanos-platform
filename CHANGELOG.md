@@ -22,6 +22,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   fallback chain with why each candidate was used or skipped. A matrix view
   runs priority × type combinations, and the test-alert action requires an
   explicit second confirmation before sending.
+- Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
+  with deterministic tenant bucketing, a process cache invalidated on every
+  admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
+  hook that hides disabled features cleanly. Board swimlanes respect the
+  `board_swimlanes` flag.
 - Recent template diff history: the gallery keeps the last viewed template
   diffs per user (capped), with format version, timestamp, reopen, pin/unpin
   and clear actions. Pinned entries survive the cap, the history is stored in
