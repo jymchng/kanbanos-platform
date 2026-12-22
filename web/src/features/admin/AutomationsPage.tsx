@@ -14,8 +14,15 @@
  * listAutomationRuns use typed helpers.
  */
 import { useCallback, useEffect, useState } from "react";
+import { Link, useParams } from "react-router-dom";
 import { api, listAutomationRuns, listAutomations } from "@/lib/api";
-import type { AutomationDef } from "@/lib/api";
+import type { AutomationDef, AutomationRun } from "@/lib/api";
+import {
+  AutomationRunFilters,
+  EMPTY_RUN_FILTERS,
+  automationRunQuery,
+  runLabel,
+} from "./automationRuns";
 import {
   Badge,
   Button,
@@ -74,16 +81,6 @@ interface AutomationLocal {
   actions: ActionRow[];
   max_runs_per_hour: number | null;
   created_at?: string;
-}
-
-interface AutomationRun {
-  id: string;
-  trigger_event: string;
-  status: string;
-  actions_run: number;
-  error?: string;
-  started_at: string;
-  finished_at?: string | null;
 }
 
 /** Normalize a raw client response (payload or {data, meta} envelope). */
@@ -439,7 +436,7 @@ export default function AutomationsPage() {
             </Card>
           )}
 
-          {runsFor && selected ? <RunsCard automationId={runsFor} name={selected.name} /> : null}
+          {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
         </div>
       </div>
 
@@ -460,22 +457,29 @@ export default function AutomationsPage() {
 // ---------------------------------------------------------------- runs
 
 function RunsCard(props: { automationId: string; name: string }) {
+  const { workspaceId = "" } = useParams();
   const [runs, setRuns] = useState<AutomationRun[]>([]);
+  const [total, setTotal] = useState(0);
+  const [page, setPage] = useState(0);
+  const [draft, setDraft] = useState<AutomationRunFilters>(EMPTY_RUN_FILTERS);
+  const [filters, setFilters] = useState<AutomationRunFilters>(EMPTY_RUN_FILTERS);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const pageSize = 10;
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const list = unwrap<AutomationRun[]>((await listAutomationRuns(props.automationId)) as unknown) ?? [];
-      setRuns(list);
+      const result = await listAutomationRuns(props.automationId, automationRunQuery(filters, page, pageSize));
+      setRuns(result.items);
+      setTotal(result.total);
     } catch (e) {
       setError(errText(e));
     } finally {
       setLoading(false);
     }
-  }, [props.automationId]);
+  }, [props.automationId, filters, page]);
 
   useEffect(() => {
     void load();
@@ -486,54 +490,184 @@ function RunsCard(props: { automationId: string; name: string }) {
       case "completed": return "border-emerald-700 text-emerald-300";
       case "failed": return "border-red-800 text-red-300";
       case "running": return "border-indigo-700 text-indigo-300";
+      case "dry_run": return "border-amber-700 text-amber-300";
       default: return "";
     }
   };
 
+  const shortTime = (value?: string | null) =>
+    value ? String(value).slice(0, 19).replace("T", " ") : "-";
+
   return (
     <Card className="p-4">
       <div className="mb-2 flex items-center gap-2">
-        <h2 className="text-sm font-semibold text-slate-100">Runs: {props.name}</h2>
+        <h2 className="text-sm font-semibold text-slate-100">Run history: {props.name}</h2>
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void load()}>Refresh</Button>
       </div>
+
+      <form
+        className="mb-3 flex flex-wrap items-end gap-2"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setPage(0);
+          setFilters(draft);
+        }}
+      >
+        <Field label="Status">
+          <Select
+            aria-label="Filter runs by status"
+            value={draft.status}
+            onChange={(event) => setDraft({ ...draft, status: event.target.value })}
+          >
+            <option value="">Any status</option>
+            <option value="completed">Completed</option>
+            <option value="failed">Failed</option>
+            <option value="dry_run">Dry run</option>
+            <option value="running">Running</option>
+            <option value="skipped">Skipped</option>
+          </Select>
+        </Field>
+        <Field label="Trigger">
+          <Input
+            aria-label="Filter runs by trigger"
+            placeholder="task_stale, task.assigned..."
+            value={draft.trigger}
+            onChange={(event) => setDraft({ ...draft, trigger: event.target.value })}
+          />
+        </Field>
+        <Field label="Task id">
+          <Input
+            aria-label="Filter runs by task id"
+            placeholder="UUID"
+            value={draft.taskId}
+            onChange={(event) => setDraft({ ...draft, taskId: event.target.value })}
+          />
+        </Field>
+        <Field label="Kind">
+          <Select
+            aria-label="Filter dry runs"
+            value={draft.dryRun}
+            onChange={(event) => setDraft({ ...draft, dryRun: event.target.value })}
+          >
+            <option value="">Runs and dry runs</option>
+            <option value="false">Runs only</option>
+            <option value="true">Dry runs only</option>
+          </Select>
+        </Field>
+        <Button size="sm" type="submit">Apply</Button>
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setDraft(EMPTY_RUN_FILTERS);
+            setFilters(EMPTY_RUN_FILTERS);
+            setPage(0);
+          }}
+        >
+          Clear
+        </Button>
+      </form>
+
       {error ? <Banner kind="error" text={error} /> : null}
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
           <Spinner /> Loading runs...
         </div>
       ) : runs.length === 0 ? (
-        <p className="text-sm text-slate-500">This rule has not run yet.</p>
+        <p className="text-sm text-slate-500">No runs match these filters.</p>
       ) : (
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="py-1 pr-3 font-medium">Trigger event</th>
-              <th className="py-1 pr-3 font-medium">Status</th>
-              <th className="py-1 pr-3 font-medium">Actions run</th>
               <th className="py-1 pr-3 font-medium">Started</th>
-              <th className="py-1 font-medium">Finished</th>
+              <th className="py-1 pr-3 font-medium">Trigger</th>
+              <th className="py-1 pr-3 font-medium">Task</th>
+              <th className="py-1 pr-3 font-medium">Status</th>
+              <th className="py-1 pr-3 font-medium">Actions</th>
+              <th className="py-1 font-medium">Finished / error</th>
             </tr>
           </thead>
           <tbody>
-            {runs.map((r) => (
-              <tr key={r.id} className="border-b border-slate-900">
-                <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">{r.trigger_event}</td>
-                <td className="py-1.5 pr-3">
-                  <Badge className={statusColor(r.status)}>{r.status}</Badge>
-                  {r.error ? <span className="ml-2 text-xs text-red-300">{r.error}</span> : null}
-                </td>
-                <td className="py-1.5 pr-3 text-slate-300">{r.actions_run}</td>
-                <td className="py-1.5 pr-3 text-xs text-slate-500">
-                  {r.started_at ? String(r.started_at).slice(0, 19).replace("T", " ") : "-"}
-                </td>
-                <td className="py-1.5 text-xs text-slate-500">
-                  {r.finished_at ? String(r.finished_at).slice(0, 19).replace("T", " ") : "-"}
-                </td>
-              </tr>
-            ))}
+            {runs.map((r) => {
+              const attempted = r.action_results?.length ?? r.actions_run ?? 0;
+              return (
+                <tr key={r.id} className="border-b border-slate-900 align-top">
+                  <td className="py-1.5 pr-3 text-xs text-slate-500">{shortTime(r.started_at)}</td>
+                  <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
+                    <div>{r.trigger_type || r.trigger_event || "-"}</div>
+                    {r.trigger_type && r.trigger_event ? (
+                      <div className="text-[10px] text-slate-600">{r.trigger_event}</div>
+                    ) : null}
+                  </td>
+                  <td className="py-1.5 pr-3 text-xs">
+                    {r.task_id ? (
+                      <Link
+                        className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
+                        to={`/workspaces/${workspaceId}/tasks?task=${r.task_id}`}
+                        title={r.task_id}
+                      >
+                        Open card
+                      </Link>
+                    ) : (
+                      <span className="text-slate-600">-</span>
+                    )}
+                  </td>
+                  <td className="py-1.5 pr-3">
+                    <Badge className={statusColor(r.dry_run ? "dry_run" : r.status)}>{runLabel(r)}</Badge>
+                    {r.dry_run ? <span className="ml-1 text-[10px] uppercase text-amber-400/80">no actions sent</span> : null}
+                  </td>
+                  <td className="py-1.5 pr-3 text-slate-300">
+                    {(r.actions_run ?? 0)}/{attempted}
+                    {r.action_results && r.action_results.length > 0 ? (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-[10px] uppercase tracking-wide text-slate-500">
+                          outcomes
+                        </summary>
+                        <ul className="mt-1 space-y-0.5">
+                          {r.action_results.map((a, index) => (
+                            <li key={`${r.id}-${index}`} className="font-mono text-[10px]">
+                              <span className={a.status === "failed" ? "text-red-300" : a.status === "skipped" ? "text-amber-300" : "text-emerald-300"}>
+                                {a.action_type}: {a.status}
+                              </span>
+                              {a.error ? <span className="ml-1 text-red-400">{a.error}</span> : null}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    ) : null}
+                  </td>
+                  <td className="py-1.5 text-xs text-slate-500">
+                    <div>{shortTime(r.finished_at)}</div>
+                    {r.error ? (
+                      <div className="max-w-xs truncate text-red-300" title={r.error}>
+                        {r.error}
+                      </div>
+                    ) : null}
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       )}
+
+      <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
+        <span>
+          {total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}
+        </span>
+        <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
+          Previous
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={(page + 1) * pageSize >= total}
+          onClick={() => setPage((p) => p + 1)}
+        >
+          Next
+        </Button>
+      </div>
     </Card>
   );
 }
