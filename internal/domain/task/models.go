@@ -279,6 +279,27 @@ type Filter struct {
 	IncludeCancelledArchived bool `json:"include_cancelled_archived,omitempty"`
 }
 
+// FieldConflict is the submitted value and the currently stored value of one
+// field that differed when an update lost an optimistic-concurrency check.
+type FieldConflict struct {
+	Submitted any `json:"submitted"`
+	Current   any `json:"current"`
+}
+
+// VersionEntry is one row of a task's version timeline, projected from the
+// transactional domain events. Version is 0 when the event payload does not
+// carry one (for example a comment event projected onto the task aggregate).
+type VersionEntry struct {
+	Version       int             `json:"version"`
+	EventID       string          `json:"event_id"`
+	EventType     string          `json:"event_type"`
+	ActorID       string          `json:"actor_id,omitempty"`
+	ActorType     string          `json:"actor_type,omitempty"`
+	ChangedFields []string        `json:"changed_fields"`
+	OccurredAt    time.Time       `json:"occurred_at"`
+	Payload       json.RawMessage `json:"payload,omitempty"`
+}
+
 // UpdateInput is an optimistic-concurrency task update.
 type UpdateInput struct {
 	Title           *string         `json:"title,omitempty"`

@@ -695,6 +695,45 @@ export interface TaskHistoryEntry {
   at: string;
 }
 
+/** One row of the task version timeline (GET /tasks/{id}/versions). */
+export interface TaskVersionEntry {
+  version: number;
+  event_id: string;
+  event_type: string;
+  actor_id?: string;
+  actor_type?: string;
+  changed_fields: string[];
+  occurred_at: string;
+  payload?: Record<string, unknown>;
+}
+
+/** One field that differed when an update lost an optimistic-concurrency check. */
+export interface FieldConflict {
+  submitted: unknown;
+  current: unknown;
+}
+
+/** Structured details carried by a 409 concurrency_conflict response. */
+export interface VersionConflictDetails {
+  expected_version?: number;
+  current_version?: number;
+  timestamp?: string;
+  actor?: { id?: string; type?: string };
+  field_diff?: Record<string, FieldConflict>;
+  winning_event?: string;
+  winning_fields?: string[];
+}
+
+/**
+ * Extracts the structured conflict details from an API error, or null when the
+ * error is not a version conflict or the server sent none.
+ */
+export function versionConflictDetails(error: unknown): VersionConflictDetails | null {
+  if (!(error instanceof ApiError) || error.code !== "concurrency_conflict") return null;
+  if (!error.details || typeof error.details !== "object") return null;
+  return error.details as VersionConflictDetails;
+}
+
 /**
  * Review verdicts and handoff notes are rendered from optional payload fields:
  * the drawer hides a section when its endpoint is unavailable, and newer
@@ -1094,6 +1133,16 @@ export async function listTaskHistory(
 ): Promise<CursorPage<TaskHistoryEntry>> {
   return cursorList<TaskHistoryEntry>(`/tasks/${taskId}/history`, {
     query: { limit: params.limit, cursor: params.cursor ?? undefined },
+  });
+}
+
+/** Version timeline projected from the task's transactional events, newest first. */
+export async function listTaskVersions(
+  taskId: string,
+  params: { limit?: number; offset?: number } = {},
+): Promise<Page<TaskVersionEntry>> {
+  return list<TaskVersionEntry>(`/tasks/${taskId}/versions`, {
+    query: { limit: params.limit, offset: params.offset },
   });
 }
 

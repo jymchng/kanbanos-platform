@@ -120,6 +120,13 @@ type AttachmentStore interface {
 	StorageKeyReferenced(ctx context.Context, storageKey string) (bool, error)
 }
 
+// VersionStore reads a task's version timeline from the transactional domain
+// events (implemented by infrastructure/postgres.TaskVersionRepo).
+type VersionStore interface {
+	LatestVersion(ctx context.Context, tenantID, taskID string) (*dtask.VersionEntry, error)
+	ListVersions(ctx context.Context, tenantID, taskID string, page pagination.PageRequest) ([]dtask.VersionEntry, int64, error)
+}
+
 // Option customizes a Service at construction time without widening every
 // existing call site.
 type Option func(*Service)
@@ -134,6 +141,12 @@ func WithAttachmentStore(store AttachmentStore) Option {
 	return func(s *Service) { s.attachments = store }
 }
 
+// WithVersionStore supplies the version timeline used by conflict responses
+// and the versions endpoint.
+func WithVersionStore(store VersionStore) Option {
+	return func(s *Service) { s.versions = store }
+}
+
 // Service implements task use cases.
 type Service struct {
 	repo        Repository
@@ -145,6 +158,7 @@ type Service struct {
 	mentions    MentionResolver
 	blobs       BlobStore
 	attachments AttachmentStore
+	versions    VersionStore
 }
 
 func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner, mentions MentionResolver, opts ...Option) *Service {
@@ -301,6 +315,31 @@ func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task
 	return t, nil
 }
 
+// ListVersions returns one page of a task's version timeline. It is
+// authorized like a read of the task itself and uses the transactional event
+// log as the source of truth, so every entry carries the actor and the fields
+// that changed.
+func (s *Service) ListVersions(ctx context.Context, tenantID, taskID string, page pagination.PageRequest) (pagination.Page[dtask.VersionEntry], error) {
+	if _, ok := appctx.IdentityFrom(ctx); !ok {
+		return pagination.Page[dtask.VersionEntry]{}, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return pagination.Page[dtask.VersionEntry]{}, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return pagination.Page[dtask.VersionEntry]{}, err
+	}
+	if s.versions == nil {
+		return pagination.Page[dtask.VersionEntry]{}, apperrors.Internal("version history is not configured")
+	}
+	items, total, err := s.versions.ListVersions(ctx, tenantID, taskID, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtask.VersionEntry]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
+}
+
 // List returns a filtered page of tasks.
 func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error) {
 	items, total, err := s.repo.List(ctx, tenantID, f, page.Normalize())
@@ -328,8 +367,9 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	// The fields below are merged into the row just read, so that row must be
 	// the one the caller saw; the repository repeats the check atomically.
 	if t.Version != in.ExpectedVersion {
-		return nil, staleVersion(in.ExpectedVersion)
+		return nil, s.versionConflict(ctx, t, in)
 	}
+	before := *t
 	tt, err := s.types.Get(ctx, tenantID, t.TypeKey)
 	if err != nil {
 		return nil, err
@@ -398,7 +438,7 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
 			return err
 		}
-		if err := s.publishUpdated(tx, idn, t); err != nil {
+		if err := s.publishUpdated(tx, idn, t, changedFields(&before, t)); err != nil {
 			return err
 		}
 		if assigneesChanged && len(t.AssigneeIDs) > 0 {
@@ -408,18 +448,154 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 		return nil
 	})
 	if err != nil {
+		// The row can also move between our read and the conditional write.
+		// Re-read it so the caller still gets a diff instead of a bare 409.
+		if apperrors.Is(err, apperrors.CodeConcurrencyConflict) {
+			if current, getErr := s.repo.Get(ctx, tenantID, taskID); getErr == nil {
+				return nil, s.versionConflict(ctx, current, in)
+			}
+		}
 		return nil, err
 	}
 	return t, nil
 }
 
-func staleVersion(expected int) error {
-	return apperrors.ConcurrencyConflict("task was modified concurrently (expected version %d)", expected)
+// versionConflict builds the structured 409 body: the version the caller sent,
+// the version now stored, who wrote it and when, and a per-field diff of the
+// caller's submitted values against the stored row.
+func (s *Service) versionConflict(ctx context.Context, current *dtask.Task, in dtask.UpdateInput) error {
+	details := map[string]any{
+		"expected_version": in.ExpectedVersion,
+		"current_version":  current.Version,
+		"timestamp":        current.UpdatedAt,
+		"field_diff":       fieldDiff(current, in),
+	}
+	if s.versions != nil {
+		if entry, err := s.versions.LatestVersion(ctx, current.TenantID, current.ID); err == nil && entry != nil {
+			if entry.ActorID != "" || entry.ActorType != "" {
+				details["actor"] = map[string]any{"id": entry.ActorID, "type": entry.ActorType}
+			}
+			if !entry.OccurredAt.IsZero() {
+				details["timestamp"] = entry.OccurredAt
+			}
+			details["winning_event"] = entry.EventType
+			if len(entry.ChangedFields) > 0 {
+				details["winning_fields"] = entry.ChangedFields
+			}
+		}
+	}
+	return apperrors.ConcurrencyConflict(
+		"task was modified concurrently (expected version %d, current version %d)",
+		in.ExpectedVersion, current.Version,
+	).WithDetails(details)
 }
 
-func (s *Service) publishUpdated(ctx context.Context, idn appctx.IdentityContext, t *dtask.Task) error {
+func (s *Service) publishUpdated(ctx context.Context, idn appctx.IdentityContext, t *dtask.Task, fields []string) error {
 	return s.events.Publish(ctx, devent.New(t.TenantID, devent.TypeTaskUpdated, "task", t.ID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"version": t.Version})))
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"version": t.Version, "changed_fields": fields})))
+}
+
+// fieldDiff reports the submitted fields whose value differs from the stored
+// row, so a conflicted client can show exactly what would have been
+// overwritten instead of just "someone else changed this".
+func fieldDiff(current *dtask.Task, in dtask.UpdateInput) map[string]dtask.FieldConflict {
+	diff := map[string]dtask.FieldConflict{}
+	add := func(name string, submitted, stored any) {
+		if !sameValue(submitted, stored) {
+			diff[name] = dtask.FieldConflict{Submitted: submitted, Current: stored}
+		}
+	}
+	if in.Title != nil {
+		add("title", *in.Title, current.Title)
+	}
+	if in.Description != nil {
+		add("description", *in.Description, current.Description)
+	}
+	if in.Priority != nil {
+		add("priority", string(*in.Priority), string(current.Priority))
+	}
+	if in.AssigneeIDs != nil {
+		add("assignee_ids", *in.AssigneeIDs, current.AssigneeIDs)
+	}
+	if in.ClearDueDate {
+		add("due_date", nil, current.DueDate)
+	} else if in.DueDate != nil {
+		add("due_date", *in.DueDate, current.DueDate)
+	}
+	if in.ClearStartDate {
+		add("start_date", nil, current.StartDate)
+	} else if in.StartDate != nil {
+		add("start_date", *in.StartDate, current.StartDate)
+	}
+	if in.EstimateMinutes != nil {
+		add("estimate_minutes", *in.EstimateMinutes, current.EstimateMinutes)
+	}
+	if in.ActualMinutes != nil {
+		add("actual_minutes", *in.ActualMinutes, current.ActualMinutes)
+	}
+	if in.Attributes != nil {
+		add("attributes", jsonValue(in.Attributes), jsonValue(current.Attributes))
+	}
+	if in.BoardID != nil {
+		add("board_id", *in.BoardID, current.BoardID)
+	}
+	if in.ParentID != nil {
+		add("parent_id", *in.ParentID, current.ParentID)
+	}
+	if in.Tags != nil {
+		add("tags", *in.Tags, current.Tags)
+	}
+	return diff
+}
+
+// changedFields names the fields an update actually changed, for the version
+// timeline. It compares JSON representations so slices, pointers and raw JSON
+// all compare by value.
+func changedFields(before, after *dtask.Task) []string {
+	fields := []string{}
+	for _, f := range []struct {
+		name          string
+		before, after any
+	}{
+		{"title", before.Title, after.Title},
+		{"description", before.Description, after.Description},
+		{"priority", string(before.Priority), string(after.Priority)},
+		{"assignee_ids", before.AssigneeIDs, after.AssigneeIDs},
+		{"board_id", before.BoardID, after.BoardID},
+		{"parent_id", before.ParentID, after.ParentID},
+		{"start_date", before.StartDate, after.StartDate},
+		{"due_date", before.DueDate, after.DueDate},
+		{"estimate_minutes", before.EstimateMinutes, after.EstimateMinutes},
+		{"actual_minutes", before.ActualMinutes, after.ActualMinutes},
+		{"attributes", jsonValue(before.Attributes), jsonValue(after.Attributes)},
+		{"tags", before.Tags, after.Tags},
+		{"state_key", before.StateKey, after.StateKey},
+	} {
+		if !sameValue(f.before, f.after) {
+			fields = append(fields, f.name)
+		}
+	}
+	return fields
+}
+
+func jsonValue(raw json.RawMessage) any {
+	if len(raw) == 0 {
+		return nil
+	}
+	var v any
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return string(raw)
+	}
+	return v
+}
+
+func sameValue(a, b any) bool {
+	ja, ea := json.Marshal(a)
+	jb, eb := json.Marshal(b)
+	if ea != nil || eb != nil {
+		return false
+	}
+	return string(ja) == string(jb)
 }
 
 // setParent points t at a new parent, or clears it when parentID is empty.
@@ -665,7 +841,13 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 		return t, nil
 	}
 	if t.Version != expectedVersion {
-		return nil, staleVersion(expectedVersion)
+		return nil, apperrors.ConcurrencyConflict(
+			"task was modified concurrently (expected version %d, current version %d)", expectedVersion, t.Version,
+		).WithDetails(map[string]any{
+			"expected_version": expectedVersion,
+			"current_version":  t.Version,
+			"timestamp":        t.UpdatedAt,
+		})
 	}
 	t.AssigneeIDs = remaining
 	t.Version++
@@ -1439,7 +1621,7 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 		if err := s.repo.CreateRelationship(tx, rel); err != nil {
 			return err
 		}
-		return s.publishUpdated(tx, idn, from)
+		return s.publishUpdated(tx, idn, from, []string{"parent_id"})
 	})
 	if err != nil {
 		return nil, err
