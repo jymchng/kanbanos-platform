@@ -144,9 +144,17 @@ describe("TaskDrawer data loading", () => {
     expect(vi.mocked(updateTask).mock.calls.map((call) => call[2])).toEqual([1, 2]);
   });
 
-  it("reloads the task and keeps the draft on a version conflict", async () => {
+  it("offers reload and re-apply on a version conflict without overwriting", async () => {
     const user = userEvent.setup();
-    vi.mocked(updateTask).mockRejectedValueOnce(new ApiError("stale", "concurrency_conflict", 409));
+    vi.mocked(updateTask).mockRejectedValueOnce(
+      new ApiError("stale", "concurrency_conflict", 409, {
+        expected_version: 1,
+        current_version: 6,
+        actor: { id: "u2", type: "human" },
+        timestamp: "2026-01-01T00:00:00Z",
+        field_diff: { title: { submitted: "Drawer performance draft", current: "Drawer performance" } },
+      }),
+    );
     renderDrawer();
 
     await user.click(await screen.findByRole("button", { name: "Drawer performance" }));
@@ -154,12 +162,40 @@ describe("TaskDrawer data loading", () => {
     vi.mocked(getTask).mockResolvedValue({ ...task, version: 6 });
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("This card changed while you were editing")).toBeTruthy();
+    expect(await screen.findByRole("dialog", { name: /This card changed while you were editing/i })).toBeTruthy();
+    // The diff is shown and the draft is kept.
+    expect(screen.getByText("title")).toBeTruthy();
     expect(screen.getByDisplayValue("Drawer performance draft")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: "Reload latest" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: /This card changed while you were editing/i })).toBeNull(),
+    );
 
     vi.mocked(updateTask).mockResolvedValue({ ...task, title: "Drawer performance draft", version: 7 });
     await user.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateTask).mock.calls[1][2]).toBe(6);
+  });
+
+  it("re-applies the draft on top of the latest version", async () => {
+    const user = userEvent.setup();
+    vi.mocked(updateTask).mockRejectedValueOnce(new ApiError("stale", "concurrency_conflict", 409, {
+      expected_version: 1,
+      current_version: 6,
+    }));
+    renderDrawer();
+
+    await user.click(await screen.findByRole("button", { name: "Drawer performance" }));
+    await user.type(screen.getByDisplayValue("Drawer performance"), " draft");
+    vi.mocked(getTask).mockResolvedValue({ ...task, version: 6 });
+    vi.mocked(updateTask).mockResolvedValueOnce({ ...task, title: "Drawer performance draft", version: 7 });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await user.click(await screen.findByRole("button", { name: "Re-apply my edit" }));
+
+    await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateTask).mock.calls[1][1]).toMatchObject({ title: "Drawer performance draft" });
     expect(vi.mocked(updateTask).mock.calls[1][2]).toBe(6);
   });
 });

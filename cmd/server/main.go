@@ -165,7 +165,8 @@ func main() {
 		apptask.WithAttachmentLimits(apptask.AttachmentLimits{
 			TenantQuotaBytes: cfg.AttachmentTenantQuotaBytes,
 			MaxPerTask:       cfg.MaxAttachmentsPerTask,
-		}))
+		}),
+		apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo)
 	entitySvc := appentity.NewService(entityRepo)
