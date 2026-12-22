@@ -13,7 +13,6 @@ import {
   listIdentities,
   listTaskTypes,
   transitionTask,
-  updateTask,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -32,6 +31,7 @@ import { BoardListView } from "./BoardListView";
 import { BoardToolbar } from "./BoardToolbar";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
+import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
 import { useToastQueue } from "./useToastQueue";
 import {
   BoardFilters,
@@ -51,8 +51,6 @@ import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
 import { CalendarView } from "@/features/calendar/CalendarView";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
-
-const snapshotKey = (boardId: string) => ["board-snapshot", boardId];
 
 /**
  * Moves a card to `toState` in a snapshot copy, keeping WIP counters coherent.
@@ -76,25 +74,6 @@ function moveCardInSnapshot(snapshot: BoardSnapshot, cardId: string, toState: st
       column.wip_limit !== null && column.wip_limit !== undefined && column.cards.length > column.wip_limit;
   }
   return { ...snapshot, columns };
-}
-
-/**
- * Applies a due-date change to a snapshot copy for the optimistic update.
- * The task update endpoint stays the source of truth; the previous snapshot
- * is restored if it rejects.
- */
-function rescheduleCardInSnapshot(
-  snapshot: BoardSnapshot,
-  cardId: string,
-  dueDate: string | null,
-): BoardSnapshot {
-  return {
-    ...snapshot,
-    columns: snapshot.columns.map((column) => ({
-      ...column,
-      cards: column.cards.map((card) => (card.id === cardId ? { ...card, due_date: dueDate } : card)),
-    })),
-  };
 }
 
 interface MoveMenuState {
@@ -134,11 +113,6 @@ async function copyText(text: string): Promise<boolean> {
   } catch {
     return false;
   }
-}
-
-interface RescheduleInput {
-  card: CardData;
-  dueDate: string | null;
 }
 
 /** The drawer, and the lazily imported timeline inside it, mount only on demand. */
@@ -298,7 +272,12 @@ export default function BoardPage() {
       }
       return { previous };
     },
-    onSuccess: (_task, input) => {
+    onSuccess: (task, input) => {
+      // Keep the version current until the refetch below lands.
+      queryClient.setQueryData<BoardSnapshot>(
+        snapshotKey(boardId),
+        (snapshot) => snapshot && patchCardInSnapshot(snapshot, task.id, { version: task.version }),
+      );
       setMoveMenu(null);
       announce(`Moved #${input.cardNumber} to ${input.targetLabel}.`);
       focusCard(input.taskId);
@@ -365,38 +344,10 @@ export default function BoardPage() {
         ? "Could not cancel the card"
         : null;
 
-  const rescheduleMutation = useMutation({
-    mutationFn: (input: RescheduleInput) =>
-      updateTask(
-        input.card.id,
-        input.dueDate ? { due_date: input.dueDate } : { clear_due_date: true },
-        input.card.version,
-      ),
-    onMutate: async (input) => {
-      await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
-      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
-      if (previous) {
-        queryClient.setQueryData(
-          snapshotKey(boardId),
-          rescheduleCardInSnapshot(previous, input.card.id, input.dueDate),
-        );
-      }
-      return { previous };
-    },
-    onSuccess: (_task, input) => {
-      const label = input.dueDate ? new Date(input.dueDate).toLocaleDateString() : "unscheduled";
-      announce(`#${input.card.number} moved to ${label}.`);
-    },
-    onError: (error, input, context) => {
-      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
-      const reason = error instanceof ApiError ? error.message : "Could not change the due date";
-      showToast("error", `Reschedule of #${input.card.number} reverted: ${reason}`);
-    },
-    onSettled: (_task, _error, input) => {
-      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
-      void queryClient.invalidateQueries({ queryKey: ["task", input.card.id] });
-      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    },
+  const rescheduleMutation = useRescheduleCard({
+    boardId,
+    onMoved: announce,
+    onFailed: (message) => showToast("error", message),
   });
   const nameById = useMemo(() => {
     const map = new Map<string, string>();

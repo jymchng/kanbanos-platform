@@ -225,7 +225,8 @@ Cancelled cards additionally carry `cancelled_at`, `cancelled_by`,
 [cancellation](cancellation.md).
 
 **Optimistic concurrency**: every `PUT` must pass the `version` you read as
-`expected_version`; stale writes fail:
+`expected_version`. Each successful `PUT` increments `version` and returns it;
+use that value for the next write. Stale writes fail:
 
 ```json
 {"data": {"error": {"code": "concurrency_conflict",
