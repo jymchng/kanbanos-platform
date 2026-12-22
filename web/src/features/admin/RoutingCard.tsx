@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AutomationRoutingAudit, listRoutingAudit } from "@/lib/api";
+import { AutomationRoutingAudit, exportRoutingAudit, listRoutingAudit } from "@/lib/api";
 import { Badge, Button, Card, Input, Spinner } from "@/components/ui";
 import { parseRouting, reorderRouting, routeLabel, routingDiff } from "./routingAudit";
 
@@ -77,6 +77,28 @@ export function RoutingCard({
   useEffect(() => {
     void loadAudit();
   }, [loadAudit]);
+
+  const exportAudit = async (format: "csv" | "json") => {
+    setError(null);
+    try {
+      const blob = await exportRoutingAudit(automationId, {
+        actor: actor.trim() || undefined,
+        from: from || undefined,
+        to: to || undefined,
+        format,
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `routing-audit-${automationId}.${format}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not export the routing audit");
+    }
+  };
 
   const save = async () => {
     if (busy) return;
@@ -205,6 +227,12 @@ export function RoutingCard({
               }}
             />
           </label>
+          <Button size="sm" variant="outline" onClick={() => void exportAudit("csv")}>
+            Export CSV
+          </Button>
+          <Button size="sm" variant="outline" onClick={() => void exportAudit("json")}>
+            Export JSON
+          </Button>
         </div>
 
         {loading ? (
