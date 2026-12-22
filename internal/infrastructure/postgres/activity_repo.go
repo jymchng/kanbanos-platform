@@ -102,11 +102,17 @@ SELECT id, kind, action, task_id, task_title, actor_id, actor_type, actor_name,
        summary, payload, occurred_at
 FROM feed ORDER BY occurred_at DESC, id DESC LIMIT $4 OFFSET $5`
 
-func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, page pagination.PageRequest) ([]dactivity.Entry, int64, error) {
+// BoardFeed returns one page of the merged feed. skipCount trades the exact
+// COUNT(*) for a lower-bound total: the page itself proves offset+len rows
+// exist, and a full page proves there may be one more, which keeps offset
+// pagination moving. A short page is the end, so its total is exact.
+func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, page pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
 	db := r.store.db(ctx)
 	var total int64
-	if err := db.QueryRow(ctx, boardFeedCount, tenantID, boardID).Scan(&total); err != nil {
-		return nil, 0, wrapQuery(err, "count board activity")
+	if !skipCount {
+		if err := db.QueryRow(ctx, boardFeedCount, tenantID, boardID).Scan(&total); err != nil {
+			return nil, 0, wrapQuery(err, "count board activity")
+		}
 	}
 	rows, err := db.Query(ctx, boardFeedPage,
 		tenantID, boardID, page.Offset+page.Limit, page.Limit, page.Offset)
@@ -125,5 +131,14 @@ func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, 
 		e.Payload = rawOrNull(payload)
 		out = append(out, e)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if skipCount {
+		total = int64(page.Offset + len(out))
+		if len(out) == page.Limit {
+			total++ // a full page cannot prove the feed ends here
+		}
+	}
+	return out, total, nil
 }
