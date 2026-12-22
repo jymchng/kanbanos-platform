@@ -1,11 +1,13 @@
-// Template gallery: curated exported board documents, previewed through the
-// same dry-run import the real import uses (so validation and conflicts are
-// identical), with a one-click import that reuses the conflict flow.
+// Template gallery: curated exported board documents, searched and filtered
+// by category/favorites, previewed through the same dry-run import the real
+// import uses (so validation and conflicts are identical), with a one-click
+// import that reuses the conflict flow.
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
+  getSessionIdentity,
   importBoardConfig,
   type BoardImportConflict,
   type BoardImportResult,
@@ -15,15 +17,31 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
+import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/components/ui/cn";
 import { BUILT_IN_BOARD_TEMPLATES, type BoardTemplate } from "./templates";
+import {
+  filterTemplates,
+  recentTemplates,
+  templateCategories,
+  type TemplateQuery,
+} from "./templateSearch";
+import {
+  readTemplatePreferences,
+  recordTemplateUsed,
+  toggleTemplateFavorite,
+  writeTemplatePreferences,
+  type TemplatePreferenceStorage,
+} from "./templatePreferences";
 
 export interface BoardTemplateGalleryProps {
   open: boolean;
   workspaceId: string;
   templates?: BoardTemplate[];
+  /** Defaults to the signed-in identity; tests pass one explicitly. */
+  identityId?: string;
   onClose: () => void;
   onImported?: (result: BoardImportResult) => void;
 }
@@ -51,26 +69,61 @@ function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Unexpected error";
 }
 
+function browserStorage(): TemplatePreferenceStorage | null {
+  try {
+    return typeof window !== "undefined" ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
 export function BoardTemplateGallery({
   open,
   workspaceId,
   templates = BUILT_IN_BOARD_TEMPLATES,
+  identityId,
   onClose,
   onImported,
 }: BoardTemplateGalleryProps) {
   const queryClient = useQueryClient();
+  const storage = useMemo(browserStorage, []);
+  const userId = identityId ?? getSessionIdentity()?.id ?? "";
+  const [preferences, setPreferences] = useState(() => readTemplatePreferences(storage, userId));
   const [selectedId, setSelectedId] = useState<string | null>(templates[0]?.id ?? null);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("all");
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [conflict, setConflict] = useState<BoardImportConflict>("rename");
+  const itemRefs = useRef(new Map<string, HTMLButtonElement>());
 
   useEffect(() => {
-    if (!open) return;
-    setSelectedId((current) => (current && templates.some((template) => template.id === current) ? current : templates[0]?.id ?? null));
-  }, [open, templates]);
+    if (open) setPreferences(readTemplatePreferences(storage, userId));
+  }, [open, storage, userId]);
 
-  const selected = useMemo(
-    () => templates.find((template) => template.id === selectedId) ?? null,
-    [templates, selectedId],
+  const categories = useMemo(() => templateCategories(templates), [templates]);
+  const query: TemplateQuery = {
+    text: search,
+    category,
+    favoritesOnly,
+    favoriteIds: preferences.favorites,
+  };
+  const filtered = useMemo(() => filterTemplates(templates, query), [templates, search, category, favoritesOnly, preferences.favorites]);
+  const recent = useMemo(
+    () => (search.trim() === "" && category === "all" ? recentTemplates(templates, preferences.recent) : []),
+    [templates, preferences.recent, search, category],
   );
+  const selected = useMemo(
+    () => filtered.find((template) => template.id === selectedId) ?? filtered[0] ?? null,
+    [filtered, selectedId],
+  );
+
+  const updatePreferences = (change: (current: typeof preferences) => typeof preferences) => {
+    setPreferences((current) => {
+      const next = change(current);
+      writeTemplatePreferences(storage, userId, next);
+      return next;
+    });
+  };
 
   const preview = useQuery({
     queryKey: ["board-template-preview", workspaceId, selected?.id, conflict],
@@ -93,183 +146,328 @@ export function BoardTemplateGallery({
         dry_run: false,
         document: template.document,
       }),
-    onSuccess: (result) => {
+    onSuccess: (result, template) => {
+      updatePreferences((current) => recordTemplateUsed(current, template.id));
       void queryClient.invalidateQueries({ queryKey: ["boards", workspaceId] });
       onImported?.(result);
       onClose();
     },
   });
 
+  const clearFilters = () => {
+    setSearch("");
+    setCategory("all");
+    setFavoritesOnly(false);
+  };
+
+  const onListKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>) => {
+    if (filtered.length === 0) return;
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const ids = filtered.map((template) => template.id);
+    const current = Math.max(0, ids.indexOf(selected?.id ?? ids[0]));
+    let next = current;
+    if (event.key === "ArrowDown") next = (current + 1) % ids.length;
+    if (event.key === "ArrowUp") next = (current - 1 + ids.length) % ids.length;
+    if (event.key === "Home") next = 0;
+    if (event.key === "End") next = ids.length - 1;
+    setSelectedId(ids[next]);
+    itemRefs.current.get(ids[next])?.focus();
+  };
+
   const document = selected?.document;
+  const activeId = selected?.id ?? null;
 
   return (
-    <Dialog open={open} onClose={onClose} title="Board templates" widthClassName="max-w-4xl">
+    <Dialog open={open} onClose={onClose} title="Board templates" widthClassName="max-w-5xl">
       {templates.length === 0 ? (
-        <EmptyState
-          title="No templates yet"
-          description="Curated board templates will appear here."
-        />
+        <EmptyState title="No templates yet" description="Curated board templates will appear here." />
       ) : (
-        <div className="grid gap-3 md:grid-cols-[minmax(180px,1fr)_2fr]">
-          <ul aria-label="Board templates" className="space-y-1">
-            {templates.map((template) => {
-              const active = template.id === selectedId;
-              return (
-                <li key={template.id}>
-                  <button
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setSelectedId(template.id)}
-                    className={cn(
-                      "w-full rounded border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
-                      active
-                        ? "border-indigo-700 bg-indigo-950/60"
-                        : "border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900",
-                    )}
-                  >
-                    <span className="block truncate text-sm text-slate-200">{template.name}</span>
-                    <span className="mt-0.5 block line-clamp-2 text-[11px] text-slate-500">{template.description}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search name, description or columns…"
+              aria-label="Search templates"
+              className="w-full sm:w-64"
+            />
+            <Select
+              value={category}
+              onChange={(event) => setCategory(event.target.value)}
+              aria-label="Template category"
+              className="w-40"
+            >
+              <option value="all">All categories</option>
+              {categories.map((entry) => (
+                <option key={entry} value={entry}>
+                  {entry}
+                </option>
+              ))}
+            </Select>
+            <Button
+              variant={favoritesOnly ? "secondary" : "outline"}
+              aria-pressed={favoritesOnly}
+              onClick={() => setFavoritesOnly((value) => !value)}
+            >
+              ★ Favorites
+              {preferences.favorites.length > 0 ? (
+                <span className="rounded-full bg-slate-700 px-1.5 text-[10px] text-slate-200">
+                  {preferences.favorites.length}
+                </span>
+              ) : null}
+            </Button>
+            {search || category !== "all" || favoritesOnly ? (
+              <Button variant="ghost" onClick={clearFilters}>
+                Clear
+              </Button>
+            ) : null}
+          </div>
 
-          <section aria-label="Template preview" className="min-w-0 space-y-3 rounded border border-slate-800 bg-slate-950/40 p-3">
-            {!selected || !document ? (
-              <EmptyState title="Select a template" description="Pick a template to preview its configuration." />
-            ) : (
-              <>
-                <div className="flex flex-wrap items-start gap-2">
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-sm font-semibold text-slate-100">{document.board.name}</h3>
-                    <p className="mt-0.5 text-xs text-slate-500">{document.board.description || selected.description}</p>
-                  </div>
-                  <Badge variant="slate">workflow {document.board.workflow_key}</Badge>
-                </div>
+          {recent.length > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+              <span className="font-semibold uppercase tracking-wide">Recently used</span>
+              {recent.map((template) => (
+                <button
+                  key={template.id}
+                  type="button"
+                  onClick={() => setSelectedId(template.id)}
+                  className="rounded-full border border-slate-700 bg-slate-900 px-2 py-0.5 text-slate-300 hover:border-slate-600 hover:text-slate-100"
+                >
+                  {template.name}
+                </button>
+              ))}
+            </div>
+          ) : null}
 
-                <div className="grid gap-3 sm:grid-cols-3">
-                  <div>
-                    <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Columns</h4>
-                    <ul className="space-y-0.5 text-[11px] text-slate-300">
-                      {document.board.columns.map((column) => (
-                        <li key={column.key} className="truncate">
-                          <span className="font-mono text-slate-500">{column.key}</span> · {column.label}
-                        </li>
-                      ))}
-                    </ul>
+          <div className="grid gap-3 md:grid-cols-[minmax(200px,1fr)_2fr]">
+            <div>
+              {filtered.length === 0 ? (
+                <EmptyState
+                  title="No templates match"
+                  description="Try a different search, category or favorites filter."
+                  action={
+                    <Button size="sm" variant="outline" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  }
+                />
+              ) : (
+                <ul
+                  aria-label="Board templates"
+                  onKeyDown={onListKeyDown}
+                  className="space-y-1"
+                >
+                  {filtered.map((template) => {
+                    const active = template.id === activeId;
+                    const favorite = preferences.favorites.includes(template.id);
+                    return (
+                      <li key={template.id} className="flex items-stretch gap-1">
+                        <button
+                          ref={(node) => {
+                            if (node) itemRefs.current.set(template.id, node);
+                            else itemRefs.current.delete(template.id);
+                          }}
+                          type="button"
+                          aria-label={`Preview ${template.name}`}
+                          aria-pressed={active}
+                          tabIndex={active ? 0 : -1}
+                          onClick={() => setSelectedId(template.id)}
+                          className={cn(
+                            "min-w-0 flex-1 rounded border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                            active
+                              ? "border-indigo-700 bg-indigo-950/60"
+                              : "border-slate-800 bg-slate-900/40 hover:border-slate-700 hover:bg-slate-900",
+                          )}
+                        >
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <span className="truncate text-sm text-slate-200">{template.name}</span>
+                            <Badge variant="slate">{template.category}</Badge>
+                          </span>
+                          <span className="mt-0.5 block line-clamp-2 text-[11px] text-slate-500">
+                            {template.description}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={favorite ? `Unfavorite ${template.name}` : `Favorite ${template.name}`}
+                          aria-pressed={favorite}
+                          title={favorite ? "Remove from favorites" : "Add to favorites"}
+                          onClick={() =>
+                            updatePreferences((current) => toggleTemplateFavorite(current, template.id))
+                          }
+                          className={cn(
+                            "shrink-0 rounded border px-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500",
+                            favorite
+                              ? "border-amber-700/60 bg-amber-500/10 text-amber-300"
+                              : "border-slate-800 text-slate-500 hover:border-slate-700 hover:text-slate-200",
+                          )}
+                        >
+                          {favorite ? "★" : "☆"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+
+            <section
+              aria-label="Template preview"
+              className="min-w-0 space-y-3 rounded border border-slate-800 bg-slate-950/40 p-3"
+            >
+              {!selected || !document ? (
+                <EmptyState
+                  title="Nothing to preview"
+                  description={
+                    templates.length === 0
+                      ? "There are no templates yet."
+                      : "No template matches the current filters."
+                  }
+                />
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-start gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-sm font-semibold text-slate-100">{document.board.name}</h3>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        {document.board.description || selected.description}
+                      </p>
+                    </div>
+                    <Badge variant="slate">{selected.category}</Badge>
+                    <Badge variant="slate">workflow {document.board.workflow_key}</Badge>
                   </div>
-                  <div>
-                    <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Views</h4>
-                    <p className="text-[11px] text-slate-300">
-                      {(document.board.allowed_views ?? ["kanban"]).join(", ")}
-                      <span className="block text-slate-500">default: {document.board.default_view ?? "kanban"}</span>
-                    </p>
-                  </div>
-                  <div>
-                    <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Presets ({document.saved_views?.length ?? 0})
-                    </h4>
-                    {document.saved_views?.length ? (
+
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div>
+                      <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Columns
+                      </h4>
                       <ul className="space-y-0.5 text-[11px] text-slate-300">
-                        {document.saved_views.map((view) => (
-                          <li key={view.name} className="truncate" title={presetSummary(view.config)}>
-                            {view.name} · <span className="text-slate-500">{presetSummary(view.config)}</span>
+                        {document.board.columns.map((column) => (
+                          <li key={column.key} className="truncate">
+                            <span className="font-mono text-slate-500">{column.key}</span> · {column.label}
                           </li>
                         ))}
                       </ul>
+                    </div>
+                    <div>
+                      <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">Views</h4>
+                      <p className="text-[11px] text-slate-300">
+                        {(document.board.allowed_views ?? ["kanban"]).join(", ")}
+                        <span className="block text-slate-500">
+                          default: {document.board.default_view ?? "kanban"}
+                        </span>
+                      </p>
+                    </div>
+                    <div>
+                      <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Presets ({document.saved_views?.length ?? 0})
+                      </h4>
+                      {document.saved_views?.length ? (
+                        <ul className="space-y-0.5 text-[11px] text-slate-300">
+                          {document.saved_views.map((view) => (
+                            <li key={view.name} className="truncate" title={presetSummary(view.config)}>
+                              {view.name} ·{" "}
+                              <span className="text-slate-500">{presetSummary(view.config)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="text-[11px] text-slate-500">No presets</p>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="rounded border border-slate-800 bg-slate-900/50 p-2">
+                    <div className="mb-1 flex items-center gap-2">
+                      <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                        Import preview
+                      </h4>
+                      {preview.isFetching ? <Spinner className="h-3 w-3" /> : null}
+                      {preview.data ? (
+                        <Badge variant={preview.data.skipped > 0 ? "amber" : "green"}>
+                          {preview.data.created} create · {preview.data.replaced} replace ·{" "}
+                          {preview.data.renamed} rename · {preview.data.skipped} skip
+                        </Badge>
+                      ) : null}
+                    </div>
+
+                    {!workspaceId ? (
+                      <p className="text-xs text-amber-300">Choose a workspace before importing a template.</p>
+                    ) : preview.isLoading ? (
+                      <p className="flex items-center gap-2 text-xs text-slate-400">
+                        <Spinner className="h-3 w-3" /> Validating template…
+                      </p>
+                    ) : preview.isError ? (
+                      <ErrorState
+                        title="Template could not be validated"
+                        description={errorText(preview.error)}
+                        onRetry={() => void preview.refetch()}
+                      />
                     ) : (
-                      <p className="text-[11px] text-slate-500">No presets</p>
+                      <ul className="space-y-0.5 text-[11px]">
+                        {(preview.data?.actions ?? []).map((action, index) => (
+                          <li key={`${action.item}-${action.name}-${index}`} className="flex items-center gap-1.5">
+                            <Badge
+                              variant={
+                                action.action === "create"
+                                  ? "green"
+                                  : action.action === "replace"
+                                    ? "amber"
+                                    : action.action === "rename"
+                                      ? "blue"
+                                      : "slate"
+                              }
+                            >
+                              {action.action}
+                            </Badge>
+                            <span className="text-slate-300">{action.item}</span>
+                            <span className="truncate font-mono text-slate-500">{action.name}</span>
+                            {action.target && action.target !== action.name ? (
+                              <span className="truncate text-slate-500">→ {action.target}</span>
+                            ) : null}
+                            {action.reason ? (
+                              <span className="truncate text-slate-600">({action.reason})</span>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </div>
-                </div>
 
-                <div className="rounded border border-slate-800 bg-slate-900/50 p-2">
-                  <div className="mb-1 flex items-center gap-2">
-                    <h4 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                      Import preview
-                    </h4>
-                    {preview.isFetching ? <Spinner className="h-3 w-3" /> : null}
-                    {preview.data ? (
-                      <Badge variant={preview.data.skipped > 0 ? "amber" : "green"}>
-                        {preview.data.created} create · {preview.data.replaced} replace · {preview.data.renamed} rename ·{" "}
-                        {preview.data.skipped} skip
-                      </Badge>
-                    ) : null}
-                  </div>
-
-                  {!workspaceId ? (
-                    <p className="text-xs text-amber-300">Choose a workspace before importing a template.</p>
-                  ) : preview.isLoading ? (
-                    <p className="flex items-center gap-2 text-xs text-slate-400">
-                      <Spinner className="h-3 w-3" /> Validating template…
+                  {apply.isError ? (
+                    <p role="alert" className="text-xs text-red-400">
+                      {errorText(apply.error)}
                     </p>
-                  ) : preview.isError ? (
-                    <ErrorState
-                      title="Template could not be validated"
-                      description={errorText(preview.error)}
-                      onRetry={() => void preview.refetch()}
-                    />
-                  ) : (
-                    <ul className="space-y-0.5 text-[11px]">
-                      {(preview.data?.actions ?? []).map((action, index) => (
-                        <li key={`${action.item}-${action.name}-${index}`} className="flex items-center gap-1.5">
-                          <Badge
-                            variant={
-                              action.action === "create"
-                                ? "green"
-                                : action.action === "replace"
-                                  ? "amber"
-                                  : action.action === "rename"
-                                    ? "blue"
-                                    : "slate"
-                            }
-                          >
-                            {action.action}
-                          </Badge>
-                          <span className="text-slate-300">{action.item}</span>
-                          <span className="truncate font-mono text-slate-500">{action.name}</span>
-                          {action.target && action.target !== action.name ? (
-                            <span className="truncate text-slate-500">→ {action.target}</span>
-                          ) : null}
-                          {action.reason ? <span className="truncate text-slate-600">({action.reason})</span> : null}
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </div>
+                  ) : null}
 
-                {apply.isError ? (
-                  <p role="alert" className="text-xs text-red-400">
-                    {errorText(apply.error)}
-                  </p>
-                ) : null}
-
-                <div className="flex flex-wrap items-end justify-end gap-2 border-t border-slate-800 pt-2">
-                  <label className="text-[11px] text-slate-400">
-                    On conflict
-                    <Select
-                      className="ml-1 inline-block w-28"
-                      value={conflict}
-                      onChange={(event) => setConflict(event.target.value as BoardImportConflict)}
-                      aria-label="Template import conflict strategy"
+                  <div className="flex flex-wrap items-end justify-end gap-2 border-t border-slate-800 pt-2">
+                    <label className="text-[11px] text-slate-400">
+                      On conflict
+                      <Select
+                        className="ml-1 inline-block w-28"
+                        value={conflict}
+                        onChange={(event) => setConflict(event.target.value as BoardImportConflict)}
+                        aria-label="Template import conflict strategy"
+                      >
+                        <option value="rename">Rename</option>
+                        <option value="replace">Replace</option>
+                        <option value="skip">Skip</option>
+                      </Select>
+                    </label>
+                    <Button
+                      variant="primary"
+                      disabled={!workspaceId || preview.isLoading || preview.isError || apply.isPending}
+                      onClick={() => selected && apply.mutate(selected)}
                     >
-                      <option value="rename">Rename</option>
-                      <option value="replace">Replace</option>
-                      <option value="skip">Skip</option>
-                    </Select>
-                  </label>
-                  <Button
-                    variant="primary"
-                    disabled={!workspaceId || preview.isLoading || preview.isError || apply.isPending}
-                    onClick={() => selected && apply.mutate(selected)}
-                  >
-                    {apply.isPending ? "Importing…" : "Use template"}
-                  </Button>
-                </div>
-              </>
-            )}
-          </section>
+                      {apply.isPending ? "Importing…" : "Use template"}
+                    </Button>
+                  </div>
+                </>
+              )}
+            </section>
+          </div>
         </div>
       )}
     </Dialog>
