@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Board template discovery: search templates by name, description, columns,
+  state keys or preset names; filter by category or favorites; and keep
+  per-user favorites and recently used templates. The gallery supports
+  arrow-key navigation between templates, roving focus, and explicit no-match
+  empty states.
 - Dependency graph filters: filter the graph by workflow state, assignee,
   priority and edge type, with the filter state kept in the URL. A legend
   matches the node/edge colors, and unrelated nodes are dimmed or hidden

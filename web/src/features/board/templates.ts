@@ -7,6 +7,8 @@ import type { BoardExportDocument } from "@/lib/api";
 export interface BoardTemplate {
   id: string;
   name: string;
+  /** Free-form group shown as a filter; templates may share a category. */
+  category: string;
   description: string;
   document: BoardExportDocument;
 }
@@ -30,6 +32,7 @@ export const BUILT_IN_BOARD_TEMPLATES: BoardTemplate[] = [
   {
     id: "software-delivery",
     name: "Software delivery",
+    category: "Engineering",
     description: "A full delivery flow from backlog to done, with review and testing columns.",
     document: {
       format: "kanbanos.board/v1",
@@ -62,6 +65,7 @@ export const BUILT_IN_BOARD_TEMPLATES: BoardTemplate[] = [
   {
     id: "bug-triage",
     name: "Bug triage",
+    category: "Quality",
     description: "An intake board for defects: triage, investigate, fix, verify.",
     document: {
       format: "kanbanos.board/v1",
@@ -93,6 +97,7 @@ export const BUILT_IN_BOARD_TEMPLATES: BoardTemplate[] = [
   {
     id: "support-queue",
     name: "Support queue",
+    category: "Support",
     description: "A lightweight queue for incoming requests, with an unassigned preset.",
     document: {
       format: "kanbanos.board/v1",
