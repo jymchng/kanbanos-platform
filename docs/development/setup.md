@@ -134,14 +134,18 @@ compose `migrate` `up`):
   (backlog > ready > implementation > review > testing > completed, with the
   `pr_url` guard on submit_review and a blocked detour); task types
   task/bug/feature/agent_execution; board `eng-kanban` with columns
-  projecting workflow states (WIP limits on In Progress/Review); tasks incl.
-  one in `review` carrying `pr_url`.
+  projecting workflow states (WIP limits on In Progress/Review).
 - **Tenant `helix`** -- workspace; schema `research_org` (Program >
   Laboratory > Experiment > Dataset > Analysis > Workboard); user dana
   (`password123`); agent helix-agent; workflow `research_pipeline`; task
-  types experiment_run/dataset_prep/analysis_task; a workboard and tasks in
-  proposed/approved/running states.
+  types experiment_run/dataset_prep/analysis_task; a workboard.
 - Six agent capabilities catalogue for acme.
+
+No cards are seeded. Migration `000018_remove_placeholder_tasks` deletes the
+demo placeholder tasks from both tenants (with their workflow instances,
+history and comments), so each workspace starts with an empty board and
+per-workspace numbering at 1. The tenants, boards, workflows, identities and
+configuration from `000002_seed_demo` remain.
 
 Re-running the seed is safe (`ON CONFLICT DO NOTHING`); `make migrate-down`
 steps the schema back.

@@ -116,7 +116,7 @@ func (s *Server) handleBoardSnapshot(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, snapshot)
+	writeJSONConditional(w, r, snapshot)
 }
 
 func (s *Server) handleListViews(w http.ResponseWriter, r *http.Request) {

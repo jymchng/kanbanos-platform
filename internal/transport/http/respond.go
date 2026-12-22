@@ -4,6 +4,9 @@
 package http
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -88,6 +91,54 @@ func writeTaskCursorPage[T any](w http.ResponseWriter, page pagination.CursorPag
 
 func writeCreated(w http.ResponseWriter, v any) {
 	writeJSON(w, http.StatusCreated, v)
+}
+
+// writeJSONConditional writes v in the standard envelope with a strong ETag
+// derived from the exact response bytes. When the request's If-None-Match
+// matches, it answers 304 Not Modified with no body, so an unchanged resource
+// costs no payload. Callers that build the same representation from changed
+// data automatically get a different ETag.
+func writeJSONConditional(w http.ResponseWriter, r *http.Request, v any) {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(envelope{Data: v}); err != nil {
+		writeError(w, err)
+		return
+	}
+	sum := sha256.Sum256(buf.Bytes())
+	etag := `"` + hex.EncodeToString(sum[:]) + `"`
+	w.Header().Set("ETag", etag)
+	// The representation may be revalidated but must not be reused without
+	// checking with the server.
+	w.Header().Set("Cache-Control", "no-cache")
+	if etagMatches(r.Header.Get("If-None-Match"), etag) {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+// etagMatches reports whether an If-None-Match header selects etag. It handles
+// the "*" wildcard and weak validators (W/), using the weak comparison that
+// RFC 9110 requires for If-None-Match.
+func etagMatches(header, etag string) bool {
+	if header == "" {
+		return false
+	}
+	want := strings.TrimPrefix(etag, "W/")
+	for _, candidate := range strings.Split(header, ",") {
+		candidate = strings.TrimSpace(candidate)
+		if candidate == "*" {
+			return true
+		}
+		if strings.TrimPrefix(candidate, "W/") == want {
+			return true
+		}
+	}
+	return false
 }
 
 // errorStatus maps application error codes to HTTP statuses.
