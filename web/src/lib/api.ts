@@ -1098,6 +1098,7 @@ export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): P
 /** Portable board configuration returned by GET /boards/{id}/export. */
 export interface BoardExportDocument {
   format: string;
+  format_version?: number;
   exported_at?: string;
   board: {
     key: string;
@@ -1144,8 +1145,20 @@ export interface BoardImportAction {
   reason?: string;
 }
 
+export interface BoardImportVersion {
+  format: string;
+  format_version: number;
+  version: number;
+  current_version: number;
+  status: "current" | "older" | "newer" | "incompatible" | string;
+  compatible: boolean;
+  upgraded?: boolean;
+  warnings?: string[];
+}
+
 export interface BoardImportResult {
   dry_run: boolean;
+  version?: BoardImportVersion;
   board_id?: string;
   actions: BoardImportAction[];
   created: number;

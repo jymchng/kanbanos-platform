@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Board template format versioning: exports now carry `format_version`, the
+  import preview reports the version and warns when a template is older or
+  newer, and older documents are upgraded safely on import. Legacy
+  `kanbanos.board/v1` exports without a version still import with a warning;
+  newer or unknown versions are rejected with a clear message until the
+  server supports them.
 - Dependency graph export and sharing: the current graph view (filters,
   focus and legend) can be downloaded as SVG or PNG, and a copyable snapshot
   link stores the selected card, depth, expansions, filters and pan/zoom so

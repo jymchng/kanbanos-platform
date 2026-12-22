@@ -120,7 +120,8 @@ func testView(id, boardID, owner, name, sharing string, config string) *dboard.S
 
 func testDocument(boardKey string) dboard.TransferDocument {
 	return dboard.TransferDocument{
-		Format: dboard.TransferFormat,
+		Format:        dboard.TransferFormat,
+		FormatVersion: dboard.CurrentTransferVersion,
 		Board: dboard.BoardExport{
 			Key: boardKey, Name: "Imported board", WorkflowKey: "software_dev",
 			Columns:      []dboard.Column{{Key: "todo", Label: "To do", StateKeys: []string{"todo"}}},
@@ -270,6 +271,57 @@ func TestBoardImportReplaceUpdatesBoardAndView(t *testing.T) {
 	}
 	if repo.viewCreates != 0 || repo.viewUpdates != 1 {
 		t.Fatalf("view writes = create %d update %d", repo.viewCreates, repo.viewUpdates)
+	}
+}
+
+func TestBoardImportVersionCases(t *testing.T) {
+	cases := []struct {
+		name       string
+		format     string
+		version    int
+		dryRun     bool
+		wantStatus string
+		wantErr    bool
+		wantWrite  bool
+	}{
+		{"legacy preview", dboard.LegacyTransferFormat, 0, true, dboard.TransferVersionOlder, false, false},
+		{"older preview", dboard.TransferFormat, 1, true, dboard.TransferVersionOlder, false, false},
+		{"older import upgrades", dboard.TransferFormat, 1, false, dboard.TransferVersionOlder, false, true},
+		{"current", dboard.TransferFormat, dboard.CurrentTransferVersion, true, dboard.TransferVersionCurrent, false, false},
+		{"newer preview warns", dboard.TransferFormat, dboard.CurrentTransferVersion + 1, true, dboard.TransferVersionNewer, false, false},
+		{"newer import rejects", dboard.TransferFormat, dboard.CurrentTransferVersion + 1, false, "", true, false},
+		{"incompatible version", dboard.TransferFormat, -1, true, "", true, false},
+		{"unknown format", "other.board/v1", dboard.CurrentTransferVersion, true, "", true, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newTransferRepo()
+			svc := appboard.NewService(repo, nil, fakeWorkflows{}, &fakeEnforcer{allow: true})
+			doc := testDocument("versioned")
+			doc.Format, doc.FormatVersion = tc.format, tc.version
+			result, err := svc.Import(transferIdentityCtx(), "tenant-1", "owner-1", appboard.ImportInput{
+				WorkspaceID: "workspace-1", Conflict: dboard.ConflictRename, DryRun: tc.dryRun, Document: doc,
+			})
+			if tc.wantErr {
+				if err == nil || !apperrors.Is(err, apperrors.CodeValidation) {
+					t.Fatalf("err = %v, want validation", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.wantErr && result.Version.Status != tc.wantStatus {
+				t.Fatalf("version = %+v, want %s", result.Version, tc.wantStatus)
+			}
+			if !tc.wantErr && len(result.Version.Warnings) == 0 && tc.wantStatus != dboard.TransferVersionCurrent {
+				t.Fatalf("version warning missing: %+v", result.Version)
+			}
+			if tc.wantWrite && repo.boardCreates != 1 {
+				t.Fatalf("board creates = %d, want 1", repo.boardCreates)
+			}
+			if !tc.wantWrite && (repo.boardCreates != 0 || repo.viewCreates != 0) {
+				t.Fatal("unexpected write")
+			}
+		})
 	}
 }
 
