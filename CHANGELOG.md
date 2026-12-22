@@ -12,6 +12,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `Vary: Accept-Encoding`; compressed responses carry a weak ETag and drop
   the identity `Content-Length`. Small bodies, non-JSON responses, HEAD/204/304
   and streaming or hijacked connections stay uncompressed.
+- Cycle-time and cumulative-flow analytics: `GET /analytics?from=&to=` replays
+  the persisted task events into per-card lead/cycle time and a daily flow
+  snapshot, tenant-scoped, authorized with `view` on the tenant and cached for
+  30 seconds per tenant and range. The workspace dashboard shows the summary,
+  per-card table and flow grid with a date-range filter.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;
