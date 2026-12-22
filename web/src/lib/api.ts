@@ -499,6 +499,41 @@ export interface AgentProfile {
   active_tasks?: number;
 }
 
+/** Agent presence status as reported by a heartbeat. */
+export type AgentStatus = "available" | "busy" | "disabled" | "offline";
+
+/** Last-seen heartbeat of one agent identity (GET /agent/presence). */
+export interface AgentPresence {
+  agent_id: string;
+  tenant_id: string;
+  agent_name?: string;
+  username?: string;
+  status: AgentStatus | string;
+  active_task_count: number;
+  task_ids: string[];
+  metadata?: unknown;
+  last_seen_at: string;
+  updated_at: string;
+}
+
+/** One source of a merged board activity entry. */
+export type BoardActivityKind = "task_event" | "comment" | "transition" | "presence";
+
+/** One item of the board activity feed (GET /boards/{id}/activity). */
+export interface BoardActivityEntry {
+  id: string;
+  kind: BoardActivityKind | string;
+  action: string;
+  task_id?: string;
+  task_title?: string;
+  actor_id?: string;
+  actor_type?: string;
+  actor_name?: string;
+  summary?: string;
+  payload?: unknown;
+  occurred_at: string;
+}
+
 export interface AgentExecution {
   id: string;
   tenant_id: string;
@@ -1089,6 +1124,44 @@ export async function listNotifications(unreadOnly = false, limit = 50): Promise
 
 export async function listAgents(): Promise<Page<AgentProfile>> {
   return list<AgentProfile>("/agents");
+}
+
+export interface AgentPresenceParams {
+  /** Only agents seen within this many seconds (server default 300). */
+  active_within_seconds?: number;
+  status?: AgentStatus | string;
+  limit?: number;
+  offset?: number;
+}
+
+/** Agents seen recently, most recent first. */
+export async function listAgentPresence(params: AgentPresenceParams = {}): Promise<Page<AgentPresence>> {
+  return list<AgentPresence>("/agent/presence", {
+    query: {
+      active_within_seconds: params.active_within_seconds,
+      status: params.status,
+      limit: params.limit,
+      offset: params.offset,
+    },
+  });
+}
+
+export interface BoardActivityParams {
+  limit?: number;
+  offset?: number;
+}
+
+/**
+ * The board feed: newest first, merging task events, comments, transitions
+ * and agent presence heartbeats that referenced a task on the board.
+ */
+export async function listBoardActivity(
+  boardId: string,
+  params: BoardActivityParams = {},
+): Promise<Page<BoardActivityEntry>> {
+  return list<BoardActivityEntry>(`/boards/${encodeURIComponent(boardId)}/activity`, {
+    query: { limit: params.limit, offset: params.offset },
+  });
 }
 
 export async function listAutomations(): Promise<Page<AutomationDef>> {
