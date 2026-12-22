@@ -29,6 +29,7 @@ import {
   replayAutomationRun,
   retryAutomationRun,
   sendTestAutomationAlert,
+  simulateAutomationRouting,
   unmuteAutomationAlerts,
 } from "@/lib/api";
 import type {
@@ -36,6 +37,7 @@ import type {
   AutomationAlertState,
   AutomationDef,
   AutomationRun,
+  RoutingSimulation,
 } from "@/lib/api";
 import {
   AutomationRunFilters,
@@ -55,7 +57,17 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
+import {
+  applyRoutingImport,
+  type ApplyResult,
+  exportRoutingRules,
+  type ImportMode,
+  hasImportErrors,
+  parseRoutingImport,
+  type ValidationIssue,
+} from "./routingImportExport";
 import {
   Badge,
   Button,
@@ -283,6 +295,7 @@ export default function AutomationsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [alertsFor, setAlertsFor] = useState<string | null>(null);
+  const [simulatorFor, setSimulatorFor] = useState<string | null>(null);
   const [routingFor, setRoutingFor] = useState<string | null>(null);
 
   const selected = automations.find((a) => a.id === selectedId) ?? null;
@@ -477,6 +490,9 @@ export default function AutomationsPage() {
                   <Button size="sm" variant="secondary" onClick={() => setAlertsFor(alertsFor === selected.id ? null : selected.id)}>
                     {alertsFor === selected.id ? "Hide alerts" : "View alerts"}
                   </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setSimulatorFor(simulatorFor === selected.id ? null : selected.id)}>
+                    {simulatorFor === selected.id ? "Hide simulator" : "Routing simulator"}
+                  </Button>
                   <Button size="sm" variant="secondary" onClick={() => setRoutingFor(routingFor === selected.id ? null : selected.id)}>
                     {routingFor === selected.id ? "Hide routing" : "View routing"}
                   </Button>
@@ -578,6 +594,13 @@ export default function AutomationsPage() {
               automationId={alertsFor}
               name={selected.name}
               channels={selected.alert_channels}
+            />
+          ) : null}
+          {simulatorFor && selected && simulatorFor === selected.id ? (
+            <RoutingSimulatorCard
+              key={simulatorFor}
+              automationId={simulatorFor}
+              name={selected.name}
             />
           ) : null}
           {routingFor && selected ? (
@@ -1175,6 +1198,230 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
   );
 }
 
+// ---------------------------------------------------------------- routing simulator
+
+function RoutingSimulatorCard(props: { automationId: string; name: string }) {
+  const [priority, setPriority] = useState("");
+  const [typeKey, setTypeKey] = useState("");
+  const [assignee, setAssignee] = useState("");
+  const [boardId, setBoardId] = useState("");
+  const [simulation, setSimulation] = useState<RoutingSimulation | null>(null);
+  const [matrixPriorities, setMatrixPriorities] = useState("critical,high,medium,low");
+  const [matrixTypes, setMatrixTypes] = useState("bug,task,feature");
+  const [matrix, setMatrix] = useState<Array<{ task: SimulatedTask; sim: RoutingSimulation }>>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [confirmTest, setConfirmTest] = useState(false);
+
+  const taskInput = () => ({
+    priority: priority || undefined,
+    type_key: typeKey.trim() || undefined,
+    assignee_ids: assignee.trim() ? [assignee.trim()] : undefined,
+    board_id: boardId.trim() || undefined,
+  });
+
+  const simulate = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setSimulation(await simulateAutomationRouting(props.automationId, taskInput()));
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const simulateMatrix = async () => {
+    if (busy) return;
+    const priorities = splitList(matrixPriorities);
+    const types = splitList(matrixTypes);
+    if (priorities.length === 0 || types.length === 0) {
+      setError("Enter at least one priority and one type.");
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const tasks = matrixTasks(priorities, types);
+      const results = await Promise.all(
+        tasks.map(async (task) => ({
+          task,
+          sim: await simulateAutomationRouting(props.automationId, {
+            priority: task.priority || undefined,
+            type_key: task.typeKey || undefined,
+          }),
+        })),
+      );
+      setMatrix(results);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendTest = async () => {
+    if (!confirmTest) {
+      setConfirmTest(true);
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await sendTestAutomationAlert(props.automationId);
+      setNotice("Test alert sent and recorded.");
+      setConfirmTest(false);
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const priorities = splitList(matrixPriorities);
+  const types = splitList(matrixTypes);
+  const matrixByKey = new Map(matrix.map((row) => [`${row.task.priority}/${row.task.typeKey}`, row.sim]));
+
+  return (
+    <Card className="p-4">
+      <div className="mb-2 flex flex-wrap items-center gap-2">
+        <h2 className="text-sm font-semibold text-slate-100">Routing simulator: {props.name}</h2>
+        <Button
+          size="sm"
+          variant={confirmTest ? "danger" : "outline"}
+          className="ml-auto"
+          disabled={busy}
+          onClick={() => void sendTest()}
+        >
+          {confirmTest ? "Confirm send test alert" : "Send test alert"}
+        </Button>
+        {confirmTest ? (
+          <Button size="sm" variant="ghost" onClick={() => setConfirmTest(false)}>Cancel</Button>
+        ) : null}
+      </div>
+
+      {error ? <Banner kind="error" text={error} /> : null}
+      {notice ? <Banner kind="notice" text={notice} /> : null}
+
+      <div className="mb-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        <Field label="Priority">
+          <Select aria-label="Simulated priority" value={priority} onChange={(e) => setPriority(e.target.value)}>
+            <option value="">Any priority</option>
+            {["critical", "high", "medium", "low"].map((p) => <option key={p} value={p}>{p}</option>)}
+          </Select>
+        </Field>
+        <Field label="Task type">
+          <Input aria-label="Simulated task type" placeholder="bug" value={typeKey} onChange={(e) => setTypeKey(e.target.value)} />
+        </Field>
+        <Field label="Assignee id">
+          <Input aria-label="Simulated assignee" placeholder="UUID" value={assignee} onChange={(e) => setAssignee(e.target.value)} />
+        </Field>
+        <Field label="Board id">
+          <Input aria-label="Simulated board" placeholder="UUID" value={boardId} onChange={(e) => setBoardId(e.target.value)} />
+        </Field>
+      </div>
+      <Button size="sm" variant="secondary" disabled={busy} onClick={() => void simulate()}>Simulate</Button>
+
+      {simulation ? (
+        <div className="mt-3 space-y-2 rounded border border-slate-800 bg-slate-950/40 p-3">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+            <span>
+              Matched: {simulation.matched_rule < 0 ? "no rule (fallback)" : `rule ${simulation.matched_rule + 1}`}
+            </span>
+            <span>· Recipients: <code className="text-slate-200">{simulation.recipients.join(", ") || "none"}</code></span>
+            <span>· Channels: {simulation.channels.length > 0 ? simulation.channels.join(", ") : "none"}</span>
+          </div>
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="border-b border-slate-800 text-left uppercase tracking-wide text-slate-500">
+                <th className="py-1 pr-3 font-medium">Candidate</th>
+                <th className="py-1 pr-3 font-medium">Recipients</th>
+                <th className="py-1 pr-3 font-medium">Used</th>
+                <th className="py-1 font-medium">Why</th>
+              </tr>
+            </thead>
+            <tbody>
+              {simulation.fallback_chain.map((candidate, index) => (
+                <tr key={`${candidate.source}-${index}`} className="border-b border-slate-900">
+                  <td className="py-1 pr-3 text-slate-300">{candidate.source}</td>
+                  <td className="py-1 pr-3 font-mono text-[11px] text-slate-400" title={candidate.recipients.join(", ")}>
+                    {shortRecipients(candidate.recipients)}
+                  </td>
+                  <td className="py-1 pr-3">{candidate.used ? <Badge className="border-emerald-700 text-emerald-300">used</Badge> : "-"}</td>
+                  <td className="py-1 text-slate-500">{candidate.reason}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+
+      <div className="mt-4 border-t border-slate-800 pt-3">
+        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Matrix view</h3>
+        <div className="mb-2 flex flex-wrap items-end gap-2">
+          <Field label="Priorities">
+            <Input
+              aria-label="Matrix priorities"
+              value={matrixPriorities}
+              onChange={(e) => {
+                setMatrixPriorities(e.target.value);
+                setMatrix([]);
+              }}
+            />
+          </Field>
+          <Field label="Task types">
+            <Input
+              aria-label="Matrix task types"
+              value={matrixTypes}
+              onChange={(e) => {
+                setMatrixTypes(e.target.value);
+                setMatrix([]);
+              }}
+            />
+          </Field>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void simulateMatrix()}>Run matrix</Button>
+        </div>
+        {matrix.length > 0 ? (
+          <div className="overflow-x-auto">
+            <table className="text-xs">
+              <thead>
+                <tr>
+                  <th className="px-2 py-1 text-left text-slate-500">priority \ type</th>
+                  {types.map((type) => <th key={type} className="px-2 py-1 text-left text-slate-400">{type}</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {priorities.map((p) => (
+                  <tr key={p}>
+                    <th className="px-2 py-1 text-left font-medium text-slate-400">{p}</th>
+                    {types.map((type) => {
+                      const sim = matrixByKey.get(`${p}/${type}`);
+                      return (
+                        <td key={type} className="px-2 py-1">
+                          {sim ? (
+                            <span title={sim.recipients.join(", ")}>
+                              {sim.matched_rule < 0 ? "fallback" : `rule ${sim.matched_rule + 1}`}
+                              {" · "}{shortRecipients(sim.recipients)}
+                            </span>
+                          ) : <span className="text-slate-600">-</span>}
+                        </td>
+                      );
+                    })}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : null}
+      </div>
+    </Card>
+  );
+}
+
 // ---------------------------------------------------------------- run diff
 
 function diffStateClass(state: string): string {
@@ -1327,8 +1574,54 @@ function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [importText, setImportText] = useState("");
+  const [importMode, setImportMode] = useState<ImportMode>("merge");
+  const [importPreview, setImportPreview] = useState<ApplyResult | null>(null);
+  const [importIssues, setImportIssues] = useState<ValidationIssue[]>([]);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const previewImport = () => {
+    const imported = parseRoutingImport(importText);
+    if (hasImportErrors(imported.issues)) {
+      setImportIssues(imported.issues);
+      setImportPreview(null);
+      return;
+    }
+    const current = parseRoutingImport(alertRouting);
+    if (hasImportErrors(current.issues)) {
+      setImportIssues([
+        ...imported.issues,
+        ...current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })),
+      ]);
+      setImportPreview(null);
+      return;
+    }
+    setImportIssues([
+      ...imported.issues,
+      ...current.issues.map((issue) => ({ ...issue, path: `current${issue.path}` })),
+    ]);
+    setImportNotice(null);
+    setImportPreview(applyRoutingImport(current.rules, imported.rules, importMode));
+  };
+
+  const applyImport = () => {
+    if (!importPreview || importPreview.rolledBack) return;
+    setAlertRouting(exportRoutingRules(importPreview.rules));
+    setImportPreview(null);
+    setImportText("");
+    setImportNotice(`Applied ${importMode} import (${importPreview.rules.length} rules).`);
+  };
+
+  const exportRouting = async () => {
+    try {
+      await navigator.clipboard?.writeText(exportRoutingRules(parseRoutingImport(alertRouting).rules));
+      setImportNotice("Routing JSON copied to the clipboard.");
+    } catch {
+      setImportNotice("Clipboard unavailable; use the JSON field directly.");
+    }
+  };
 
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
@@ -1509,7 +1802,10 @@ function CreateAutomationDialog(props: {
               className="font-mono"
               placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
               value={alertRouting}
-              onChange={(e) => setAlertRouting(e.target.value)}
+              onChange={(e) => {
+                setAlertRouting(e.target.value);
+                setImportPreview(null);
+              }}
             />
             <div className="mt-2">
               <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
@@ -1519,6 +1815,92 @@ function CreateAutomationDialog(props: {
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
                 rulesetKey={key.trim() || "new-automation"}
               />
+            </div>
+            <div className="mt-2 space-y-1.5 rounded border border-slate-800 bg-slate-950/40 p-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Import / export
+                </span>
+                <Select
+                  aria-label="Import mode"
+                  className="h-7 w-28"
+                  value={importMode}
+                  onChange={(e) => {
+                    setImportMode(e.target.value as ImportMode);
+                    setImportPreview(null);
+                  }}
+                >
+                  <option value="merge">Merge</option>
+                  <option value="replace">Replace</option>
+                </Select>
+                <Button size="sm" type="button" variant="ghost" onClick={() => void exportRouting()}>
+                  Copy routing JSON
+                </Button>
+              </div>
+              <Textarea
+                aria-label="Import routing JSON"
+                rows={3}
+                className="font-mono"
+                placeholder="Paste an exported routing JSON array..."
+                value={importText}
+                onChange={(e) => {
+                  setImportText(e.target.value);
+                  setImportPreview(null);
+                  setImportIssues([]);
+                }}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <Button size="sm" type="button" variant="secondary" onClick={previewImport}>
+                  Preview import
+                </Button>
+                {importPreview ? (
+                  <Button
+                    size="sm"
+                    type="button"
+                    variant={importPreview.rolledBack ? "ghost" : "primary"}
+                    disabled={importPreview.rolledBack}
+                    onClick={applyImport}
+                  >
+                    Apply {importMode}
+                  </Button>
+                ) : null}
+                {importNotice ? <span className="text-[11px] text-emerald-300">{importNotice}</span> : null}
+              </div>
+              {importIssues.length > 0 ? (
+                <ul aria-label="Import issues" className="space-y-0.5">
+                  {importIssues.map((issue, index) => (
+                    <li
+                      key={`${issue.path}-${index}`}
+                      className={issue.severity === "warning" ? "text-[11px] text-amber-300" : "text-[11px] text-red-300"}
+                    >
+                      <code>{issue.path}</code>: {issue.message}
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {importPreview ? (
+                <div className="space-y-1">
+                  {importPreview.rolledBack ? (
+                    <p role="alert" className="text-[11px] text-red-300">
+                      Import rolled back: {importPreview.error}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-400">
+                      {importPreview.rules.length} rules after {importPreview.mode};{" "}
+                      {importPreview.conflicts.length} conflict(s) to review.
+                    </p>
+                  )}
+                  {importPreview.conflicts.length > 0 ? (
+                    <ul aria-label="Import conflicts" className="space-y-0.5">
+                      {importPreview.conflicts.map((conflict, index) => (
+                        <li key={`${conflict.code}-${index}`} className="text-[11px] text-amber-300">
+                          <span className="uppercase">{conflict.code}</span>: {conflict.message}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </Field>
         </div>
