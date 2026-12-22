@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Cycles (sprints) over a board: create time boxes, assign cards, roll
+  incomplete cards into the next cycle, and read per-cycle burndown and board
+  velocity. REST endpoints under `/boards/{id}/cycles` and `/cycles/{id}`
+  (`tasks`, `roll-forward`, `burndown`, plus `/boards/{id}/velocity`), with
+  migration `000022_cycles` adding the `cycles` table and `tasks.cycle_id`.
+  The board UI gets a cycle strip with picker, charts and card assignment.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;

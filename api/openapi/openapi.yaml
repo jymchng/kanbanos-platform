@@ -382,6 +382,154 @@ paths:
                   meta: {$ref: '#/components/schemas/PageMeta'}
         '401': {$ref: '#/components/responses/Unauthorized'}
 
+  # ----------------------------------------------------------------- cycles --
+  /api/v1/boards/{boardId}/cycles:
+    parameters: [{$ref: '#/components/parameters/boardId'}]
+    get:
+      tags: [cycles]
+      summary: List the cycles of a board
+      description: "Cycles (sprints) are time boxes over one board, oldest first. Requires view on the board."
+      responses:
+        '200':
+          description: The board's cycles.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Cycle'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [cycles]
+      summary: Create a cycle on a board
+      description: "Requires configure on the board. Dates default to now and now+14 days; ends_at must be after starts_at."
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CycleInput'}
+      responses:
+        '201':
+          description: Cycle created.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/Cycle'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {description: "A cycle with that name already exists on the board.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}
+
+  /api/v1/boards/{boardId}/velocity:
+    parameters: [{$ref: '#/components/parameters/boardId'}]
+    get:
+      tags: [cycles]
+      summary: Board velocity
+      description: "Completed cards per cycle and their average. Requires view on the board."
+      responses:
+        '200':
+          description: Per-cycle velocity history.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardVelocity'}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/cycles/{cycleId}:
+    parameters: [{$ref: '#/components/parameters/cycleId'}]
+    put:
+      tags: [cycles]
+      summary: Update a cycle
+      description: "Requires configure on the cycle's board."
+      requestBody:
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CycleUpdate'}
+      responses:
+        '200':
+          description: Updated cycle.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/Cycle'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [cycles]
+      summary: Delete a cycle
+      description: "Requires configure on the cycle's board. Assigned cards return to the backlog."
+      responses:
+        '200': {description: Cycle deleted.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/cycles/{cycleId}/tasks:
+    parameters: [{$ref: '#/components/parameters/cycleId'}]
+    get:
+      tags: [cycles]
+      summary: List the cards assigned to a cycle
+      responses:
+        '200':
+          description: Assigned cards.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/CycleTask'}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [cycles]
+      summary: Assign a card to a cycle
+      description: "Requires edit on the cycle's board. The card must be on the same board."
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, required: [task_id], properties: {task_id: {type: string, format: uuid}}}
+      responses:
+        '200': {description: Card assigned.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/cycles/{cycleId}/tasks/{taskId}:
+    parameters: [{$ref: '#/components/parameters/cycleId'}, {$ref: '#/components/parameters/taskId'}]
+    delete:
+      tags: [cycles]
+      summary: Remove a card from a cycle
+      description: "Requires edit on the cycle's board. The card itself is kept."
+      responses:
+        '200': {description: Card removed from the cycle.}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/cycles/{cycleId}/roll-forward:
+    parameters: [{$ref: '#/components/parameters/cycleId'}]
+    post:
+      tags: [cycles]
+      summary: Roll incomplete cards forward
+      description: "Closes the cycle and moves cards that are not done or cancelled to the next cycle (or target_cycle_id). Requires configure on the board."
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, properties: {target_cycle_id: {type: string, format: uuid, description: "Explicit destination; defaults to the next cycle by start date."}}}
+      responses:
+        '200':
+          description: Cards moved.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/RollForwardResult'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/cycles/{cycleId}/burndown:
+    parameters: [{$ref: '#/components/parameters/cycleId'}]
+    get:
+      tags: [cycles]
+      summary: Cycle burndown
+      description: "One point per elapsed day: remaining and completed cards, plus the ideal straight line. Completion time is the card's updated_at."
+      responses:
+        '200':
+          description: Burndown for the cycle.
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/CycleBurndown'}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
   /api/v1/views:
     get: {tags: [boards], summary: List saved views, parameters: [{name: board_id, in: query, schema: {type: string, format: uuid}, description: "Filter by board."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated saved views.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/SavedView'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
     post: {tags: [boards], summary: Save view, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, name], properties: {workspace_id: {type: string, format: uuid}, board_id: {type: string, format: uuid}, name: {type: string}, view_type: {type: string, enum: [board, table, calendar, timeline]}, filters: {type: object, additionalProperties: true}, is_default: {type: boolean}}}}}}, responses: {'201': {description: "View saved.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
@@ -1300,6 +1448,7 @@ components:
     relId: {name: relId, in: path, required: true, schema: {type: string, format: uuid}, description: "Task relationship id."}
     schemaId: {name: schemaId, in: path, required: true, schema: {type: string, format: uuid}, description: "Hierarchy schema configuration id."}
     taskId: {name: taskId, in: path, required: true, schema: {type: string, format: uuid}, description: "Task id."}
+    cycleId: {name: cycleId, in: path, required: true, schema: {type: string, format: uuid}, description: "Cycle (sprint) id."}
     version: {name: version, in: path, required: true, schema: {type: integer}, description: "Configuration version number."}
     viewId: {name: viewId, in: path, required: true, schema: {type: string, format: uuid}, description: "Saved view id."}
 
@@ -1464,6 +1613,47 @@ components:
       description: Full board state combining the definition, per-column card projections and totals.
       required: [definition, columns, total]
       properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board."}}
+
+    Cycle:
+      type: object
+      description: Time box (sprint) grouping the cards of one board.
+      required: [id, tenant_id, board_id, name, starts_at, ends_at, status]
+      properties: {id: {type: string, format: uuid, description: "Cycle identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, board_id: {type: string, format: uuid, description: "Board this cycle belongs to."}, name: {type: string, description: "Display name, unique per board."}, goal: {type: string, nullable: true, description: "Optional goal statement."}, starts_at: {type: string, format: date-time, description: "Start of the time box."}, ends_at: {type: string, format: date-time, description: "End of the time box."}, status: {type: string, enum: [planned, active, completed], description: "Lifecycle status."}, created_by: {type: string, nullable: true, description: "Creator identity."}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}}
+
+    CycleInput:
+      type: object
+      required: [name]
+      properties: {name: {type: string, maxLength: 120}, goal: {type: string, maxLength: 2000}, starts_at: {type: string, format: date-time, description: "Defaults to now."}, ends_at: {type: string, format: date-time, description: "Defaults to now + 14 days; must be after starts_at."}}
+
+    CycleUpdate:
+      type: object
+      properties: {name: {type: string, maxLength: 120}, goal: {type: string, maxLength: 2000}, starts_at: {type: string, format: date-time}, ends_at: {type: string, format: date-time}, status: {type: string, enum: [planned, active, completed]}}
+
+    CycleTask:
+      type: object
+      description: Card projection listed for a cycle.
+      properties: {id: {type: string, format: uuid}, number: {type: integer}, title: {type: string}, state_key: {type: string}, workflow_key: {type: string}, workflow_version: {type: integer}, updated_at: {type: string, format: date-time}}
+
+    BurndownPoint:
+      type: object
+      description: One elapsed day of a cycle burndown.
+      properties: {date: {type: string, format: date}, remaining: {type: integer}, completed: {type: integer}, ideal: {type: number}}
+
+    CycleBurndown:
+      type: object
+      properties: {cycle_id: {type: string, format: uuid}, committed: {type: integer, description: "Cards assigned to the cycle."}, completed: {type: integer, description: "Cards currently done."}, points: {type: array, items: {$ref: '#/components/schemas/BurndownPoint'}}}
+
+    VelocityEntry:
+      type: object
+      properties: {cycle_id: {type: string, format: uuid}, name: {type: string}, committed: {type: integer}, completed: {type: integer}, velocity: {type: number}}
+
+    BoardVelocity:
+      type: object
+      properties: {board_id: {type: string, format: uuid}, average: {type: number, description: "Mean completed cards over cycles that committed work."}, cycles: {type: array, items: {$ref: '#/components/schemas/VelocityEntry'}}}
+
+    RollForwardResult:
+      type: object
+      properties: {from_cycle_id: {type: string, format: uuid}, to_cycle_id: {type: string, format: uuid}, moved: {type: integer}}
 
     WorkflowState:
       type: object

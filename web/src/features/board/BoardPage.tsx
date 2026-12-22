@@ -29,6 +29,7 @@ import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
+import { CyclePanel } from "./CyclePanel";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { patchCardInSnapshot, snapshotKey, useRescheduleCard } from "./useRescheduleCard";
@@ -739,6 +740,14 @@ export default function BoardPage() {
         views={views}
         activeView={activeView}
         onChangeView={changeView}
+      />
+
+      <CyclePanel
+        boardId={boardId}
+        cards={allCards}
+        onChanged={() => {
+          void snapshotQuery.refetch();
+        }}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">

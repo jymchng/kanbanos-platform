@@ -22,6 +22,7 @@ import (
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
+	appcycle "github.com/kanbanos/platform/internal/application/cycle"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
@@ -144,6 +145,7 @@ func main() {
 	taskRepo := postgres.NewTaskRepo(store)
 	taskTypeRepo := postgres.NewTaskTypeRepo(store)
 	boardRepo := postgres.NewBoardRepo(store)
+	cycleRepo := postgres.NewCycleRepo(store)
 	tagRepo := postgres.NewTagRepo(store)
 	entityRepo := postgres.NewEntityRepo(store)
 	agentRepo := postgres.NewAgentRepo(store)
@@ -190,6 +192,7 @@ func main() {
 		}),
 		apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
+	cycleSvc := appcycle.NewService(cycleRepo, boardSvc, workflowSvc, policySvc)
 	tagSvc := apptag.NewService(tagRepo, policySvc)
 	entitySvc := appentity.NewService(entityRepo, policySvc)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
@@ -235,7 +238,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc,
+		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})
