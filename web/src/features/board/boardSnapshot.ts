@@ -36,9 +36,10 @@ async function loadBoardSnapshot(
   client: QueryClient,
   boardId: string,
   epoch: number,
+  signal?: AbortSignal,
 ): Promise<BoardSnapshot> {
   const etag = client.getQueryData<string>(snapshotEtagKey(boardId));
-  const result = await getBoardSnapshotConditional(boardId, etag);
+  const result = await getBoardSnapshotConditional(boardId, etag, signal);
   // A websocket update arrived while this request was in flight: its body (or
   // its 304) may predate the change, so fetch fresh instead of trusting it.
   const stale = epoch !== epochFor(boardId);
@@ -48,10 +49,10 @@ async function loadBoardSnapshot(
       if (cached) return cached;
     }
     // Nothing cached to reuse, or the cache was invalidated mid-flight.
-    return getBoardSnapshot(boardId);
+    return getBoardSnapshot(boardId, signal);
   }
   if (stale) {
-    return getBoardSnapshot(boardId);
+    return getBoardSnapshot(boardId, signal);
   }
   if (result.etag) {
     client.setQueryData(snapshotEtagKey(boardId), result.etag);
@@ -70,9 +71,19 @@ async function loadBoardSnapshot(
  * any optimistic update made since the last fetch is preserved). A changed
  * board returns 200 with a new ETag, which websocket-driven invalidations then
  * pick up like any other refetch.
+ *
+ * A caller-supplied abort signal is never shared: aborting it would cancel the
+ * request for every coalesced caller, so that request bypasses the in-flight
+ * map and stays private to the caller.
  */
-export function fetchBoardSnapshot(client: QueryClient, boardId: string): Promise<BoardSnapshot> {
+export function fetchBoardSnapshot(
+  client: QueryClient,
+  boardId: string,
+  signal?: AbortSignal,
+): Promise<BoardSnapshot> {
   const epoch = epochFor(boardId);
+  if (signal) return loadBoardSnapshot(client, boardId, epoch, signal);
+
   const existing = inflight.get(boardId);
   if (existing && existing.epoch === epoch) return existing.promise;
 

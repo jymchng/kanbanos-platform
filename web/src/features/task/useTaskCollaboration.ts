@@ -15,7 +15,7 @@ import {
 export function useTaskReviews(taskId: string | null, enabled: boolean) {
   return useQuery<ReviewRequestRecord[]>({
     queryKey: ["task-reviews", taskId],
-    queryFn: () => listTaskReviews(taskId as string),
+    queryFn: ({ signal }) => listTaskReviews(taskId as string, signal),
     enabled: !!taskId && enabled,
     retry: false,
     staleTime: 60_000,
@@ -25,7 +25,7 @@ export function useTaskReviews(taskId: string | null, enabled: boolean) {
 export function useTaskHandoffs(taskId: string | null, enabled: boolean) {
   return useQuery<TaskHandoff[]>({
     queryKey: ["task-handoffs", taskId],
-    queryFn: () => listTaskHandoffs(taskId as string),
+    queryFn: ({ signal }) => listTaskHandoffs(taskId as string, signal),
     enabled: !!taskId && enabled,
     retry: false,
     staleTime: 60_000,

@@ -61,8 +61,8 @@ describe("fetchBoardSnapshot", () => {
     ]);
 
     expect(conditional).toHaveBeenCalledTimes(2);
-    expect(conditional).toHaveBeenCalledWith("board-1", undefined);
-    expect(conditional).toHaveBeenCalledWith("board-2", undefined);
+    expect(conditional).toHaveBeenCalledWith("board-1", undefined, undefined);
+    expect(conditional).toHaveBeenCalledWith("board-2", undefined, undefined);
   });
 
   it("stores the ETag and sends it with the next request", async () => {
@@ -74,7 +74,7 @@ describe("fetchBoardSnapshot", () => {
     client.setQueryData(snapshotKey("board-1"), snapshot(1));
     await fetchBoardSnapshot(client, "board-1");
 
-    expect(conditional).toHaveBeenLastCalledWith("board-1", '"v1"');
+    expect(conditional).toHaveBeenLastCalledWith("board-1", '"v1"', undefined);
   });
 
   it("reuses cached data on 304 instead of fetching the body", async () => {
@@ -114,5 +114,21 @@ describe("fetchBoardSnapshot", () => {
 
     // The stale response must not overwrite the ETag for the fresh generation.
     expect(client.getQueryData(snapshotEtagKey("board-1"))).toBe('"v2"');
+  });
+
+  it("does not share a caller-owned abortable request", async () => {
+    conditional.mockResolvedValue({ snapshot: snapshot(1), etag: null, notModified: false });
+    const controller = new AbortController();
+
+    await Promise.all([
+      fetchBoardSnapshot(client, "board-1", controller.signal),
+      fetchBoardSnapshot(client, "board-1"),
+    ]);
+
+    // The abortable call bypasses the in-flight map, so it cannot cancel the
+    // shared request; the plain call still coalesces on its own.
+    expect(conditional).toHaveBeenCalledTimes(2);
+    expect(conditional).toHaveBeenCalledWith("board-1", undefined, controller.signal);
+    expect(conditional).toHaveBeenCalledWith("board-1", undefined, undefined);
   });
 });

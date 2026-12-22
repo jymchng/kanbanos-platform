@@ -199,6 +199,10 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /task-types", s.handleCreateTaskType)
 	api.HandleFunc("GET /tasks", s.handleListTasks)
 	api.HandleFunc("POST /tasks", s.handleCreateTask)
+	// Triage inbox: new cards wait here until accepted, assigned,
+	// duplicated or declined; boards hide them meanwhile.
+	api.HandleFunc("GET /triage", s.handleListTriage)
+	api.HandleFunc("POST /triage/actions", s.handleTriageActions)
 	api.HandleFunc("GET /tasks/{id}", s.handleGetTask)
 	api.HandleFunc("PUT /tasks/{id}", s.handleUpdateTask)
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
@@ -365,9 +369,11 @@ func (s *Server) Handler() http.Handler {
 
 	mux.Handle("/api/v1/", http.StripPrefix("/api/v1", s.requireAuth(api)))
 
-	// Wrap: request id -> recover -> log -> cors -> auth.
-	handler := requestIDMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
-		corsMiddleware(s.authMiddleware(mux)))))
+	// Wrap: request id -> gzip -> recover -> log -> cors -> auth. gzip sits
+	// outside recover so a panic's error response is written through the
+	// compressor rather than after a partially written stream.
+	handler := requestIDMiddleware(gzipMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
+		corsMiddleware(s.authMiddleware(mux))))))
 	// Observability wraps the whole chain: the span covers auth, routing and
 	// the handler; the metrics recorder sits just inside it.
 	if s.config.Metrics != nil {
