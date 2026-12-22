@@ -27,25 +27,27 @@ export interface ColumnPreferencesController {
 }
 
 /**
- * Loads the board's column preferences for one identity and keeps every
- * change in localStorage. A changed board/identity/column set reloads from
- * storage; corrupt entries are normalized to the board defaults.
+ * Loads column preferences for one identity and, when a saved view is
+ * active, that view's override (falling back to the board defaults). Every
+ * change is written back to localStorage. A changed board/identity/view/column
+ * set reloads from storage; corrupt entries normalize to the board defaults.
  */
 export function useColumnPreferences(
   boardId: string,
   identityId: string,
+  viewId: string | null,
   columnKeys: string[],
 ): ColumnPreferencesController {
   const storage = useMemo(browserStorage, []);
-  const signature = `${boardId}\u0000${identityId}\u0000${columnKeys.join("\u0000")}`;
+  const signature = `${boardId}\u0000${identityId}\u0000${viewId ?? ""}\u0000${columnKeys.join("\u0000")}`;
   const loadedRef = useRef("");
   const [stored, setStored] = useState<ColumnPreferenceState | null>(null);
 
   useEffect(() => {
     if (!boardId || columnKeys.length === 0 || loadedRef.current === signature) return;
     loadedRef.current = signature;
-    setStored(readColumnPreferences(storage, boardId, identityId, columnKeys));
-  }, [signature, boardId, identityId, columnKeys, storage]);
+    setStored(readColumnPreferences(storage, boardId, identityId, columnKeys, viewId));
+  }, [signature, boardId, identityId, viewId, columnKeys, storage]);
 
   const preferences = useMemo(
     () => normalizeColumnPreferences(stored, columnKeys),
@@ -56,18 +58,25 @@ export function useColumnPreferences(
     (change: (current: ColumnPreferenceState) => ColumnPreferenceState) => {
       setStored((current) => {
         const next = change(normalizeColumnPreferences(current, columnKeys));
-        writeColumnPreferences(storage, boardId, identityId, next);
+        writeColumnPreferences(storage, boardId, identityId, next, viewId);
         return next;
       });
     },
-    [boardId, columnKeys, identityId, storage],
+    [boardId, columnKeys, identityId, viewId, storage],
   );
 
   const reset = useCallback(() => {
-    clearColumnPreferences(storage, boardId, identityId);
-    setStored(defaultColumnPreferences(columnKeys));
+    if (viewId) {
+      // Drop only this view's override; the board defaults stay intact.
+      clearColumnPreferences(storage, boardId, identityId, viewId);
+      setStored(readColumnPreferences(storage, boardId, identityId, columnKeys, viewId));
+    } else {
+      const defaults = defaultColumnPreferences(columnKeys);
+      writeColumnPreferences(storage, boardId, identityId, defaults, null);
+      setStored(defaults);
+    }
     loadedRef.current = signature;
-  }, [boardId, columnKeys, identityId, signature, storage]);
+  }, [boardId, columnKeys, identityId, signature, storage, viewId]);
 
   return {
     preferences,
