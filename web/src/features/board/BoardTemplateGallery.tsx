@@ -36,7 +36,7 @@ import {
   type TemplatePreferenceStorage,
 } from "./templatePreferences";
 import { diffTemplateDocument } from "./templateUpgrade";
-import { TemplateDiffViewer } from "./TemplateDiffViewer";
+import { parseDiffFragment, TemplateDiffViewer } from "./TemplateDiffViewer";
 
 export interface BoardTemplateGalleryProps {
   open: boolean;
@@ -96,11 +96,31 @@ export function BoardTemplateGallery({
   const [category, setCategory] = useState("all");
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [conflict, setConflict] = useState<BoardImportConflict>("rename");
+  // A deep link must mount the viewer, otherwise its row cannot be focused.
+  const [diffOpen, setDiffOpen] = useState(() => parseDiffFragment(window.location.hash) !== null);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const lastSelected = useRef(selectedId);
 
   useEffect(() => {
     if (open) setPreferences(readTemplatePreferences(storage, userId));
   }, [open, storage, userId]);
+
+  useEffect(() => {
+    const sync = () => setDiffOpen(parseDiffFragment(window.location.hash) !== null);
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  // A fragment belongs to the template it was opened on; changing templates
+  // closes the panel and drops the stale fragment instead of focusing nothing.
+  useEffect(() => {
+    if (lastSelected.current === selectedId) return;
+    lastSelected.current = selectedId;
+    setDiffOpen(false);
+    if (parseDiffFragment(window.location.hash)) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }, [selectedId]);
 
   const categories = useMemo(() => templateCategories(templates), [templates]);
   const query: TemplateQuery = {
@@ -479,14 +499,21 @@ export function BoardTemplateGallery({
                       </div>
                     ) : null}
 
-                    <details className="mb-2 rounded border border-slate-800 bg-slate-950/40">
-                      <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-300">
-                        Side-by-side JSON diff
-                      </summary>
-                      <div className="border-t border-slate-800 p-2">
-                        <TemplateDiffViewer document={document} />
-                      </div>
-                    </details>
+                    <div className="mb-2 rounded border border-slate-800 bg-slate-950/40">
+                      <button
+                        type="button"
+                        aria-expanded={diffOpen}
+                        onClick={() => setDiffOpen((value) => !value)}
+                        className="w-full px-2 py-1 text-left text-[10px] font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-300"
+                      >
+                        {diffOpen ? "▾" : "▸"} Side-by-side JSON diff
+                      </button>
+                      {diffOpen ? (
+                        <div className="border-t border-slate-800 p-2">
+                          <TemplateDiffViewer document={document} />
+                        </div>
+                      ) : null}
+                    </div>
 
                     {!workspaceId ? (
                       <p className="text-xs text-amber-300">Choose a workspace before importing a template.</p>
