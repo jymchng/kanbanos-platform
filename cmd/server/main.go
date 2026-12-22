@@ -228,7 +228,7 @@ func main() {
 
 	// Automation action executor: bridges declarative actions to services.
 	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
-	automationSvc = appautomation.NewService(automationRepo, policySvc, executor)
+	automationSvc = appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	go listener.Run(ctx)
 

@@ -340,6 +340,74 @@ func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string) (*d
 		`SELECT `+runCols+` FROM automation_runs WHERE tenant_id=$1 AND id=$2`, tenantID, runID))
 }
 
+func scanAlertState(row pgxRow) (*dautomation.AlertState, error) {
+	var state dautomation.AlertState
+	var lastRunID *string
+	var openedAt, lastNotifiedAt, resolvedAt *time.Time
+	if err := row.Scan(&state.AutomationID, &state.TenantID, &state.Status, &state.ConsecutiveFailures,
+		&lastRunID, &openedAt, &lastNotifiedAt, &resolvedAt, &state.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "automation alert state")
+	}
+	if lastRunID != nil {
+		state.LastRunID = *lastRunID
+	}
+	state.OpenedAt, state.LastNotifiedAt, state.ResolvedAt = openedAt, lastNotifiedAt, resolvedAt
+	return &state, nil
+}
+
+// RecordAlertFailure atomically increments the consecutive-failure counter and
+// (re)opens the alert. The returned state is the one the caller must threshold.
+func (r *AutomationRepo) RecordAlertFailure(
+	ctx context.Context,
+	tenantID, automationID, runID string,
+	now time.Time,
+) (*dautomation.AlertState, error) {
+	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
+		INSERT INTO automation_alert_state
+			(id, tenant_id, automation_id, status, consecutive_failures, last_run_id, opened_at, updated_at)
+		VALUES (gen_random_uuid(), $1, $2, 'open', 1, $3, $4, $4)
+		ON CONFLICT (automation_id) DO UPDATE SET
+			status = 'open',
+			consecutive_failures = automation_alert_state.consecutive_failures + 1,
+			last_run_id = EXCLUDED.last_run_id,
+			opened_at = COALESCE(automation_alert_state.opened_at, EXCLUDED.opened_at),
+			resolved_at = NULL,
+			updated_at = EXCLUDED.updated_at
+		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
+		          opened_at, last_notified_at, resolved_at, updated_at`,
+		tenantID, automationID, runID, now))
+}
+
+// ClaimAlertNotification takes the one notification slot in the cooldown
+// window. Several workers can race; only one UPDATE matches.
+func (r *AutomationRepo) ClaimAlertNotification(
+	ctx context.Context,
+	automationID string,
+	notBefore, now time.Time,
+) (bool, error) {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_alert_state SET last_notified_at=$3, updated_at=$3
+		WHERE automation_id=$1 AND status='open'
+		  AND (last_notified_at IS NULL OR last_notified_at <= $2)`, automationID, notBefore, now)
+	if err != nil {
+		return false, wrapQuery(err, "claim automation alert")
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
+// ResolveAlert closes an open alert exactly once; true means the caller sends
+// the recovery notice.
+func (r *AutomationRepo) ResolveAlert(ctx context.Context, automationID string, now time.Time) (bool, error) {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_alert_state
+		SET status='resolved', resolved_at=$2, updated_at=$2, consecutive_failures=0
+		WHERE automation_id=$1 AND status='open'`, automationID, now)
+	if err != nil {
+		return false, wrapQuery(err, "resolve automation alert")
+	}
+	return ct.RowsAffected() > 0, nil
+}
+
 // NotificationRepo implements application/notification.Repository.
 type NotificationRepo struct {
 	store *Store

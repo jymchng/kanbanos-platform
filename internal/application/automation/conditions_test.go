@@ -19,13 +19,17 @@ import (
 // ---- fakes ----
 
 type fakeAutoRepo struct {
-	enabled    []dautomation.Definition
-	staleTasks []dautomation.StaleTask
-	runs       map[string]*dautomation.Run
-	runOrder   []string
-	runsSince  int
-	lastFilter dautomation.RunFilter
-	lastPage   pagination.PageRequest
+	enabled      []dautomation.Definition
+	staleTasks   []dautomation.StaleTask
+	runs         map[string]*dautomation.Run
+	runOrder     []string
+	runsSince    int
+	lastFilter   dautomation.RunFilter
+	lastPage     pagination.PageRequest
+	alertState   *dautomation.AlertState
+	claimOK      bool
+	claimCalls   int
+	resolveCalls int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -116,6 +120,37 @@ func (f *fakeAutoRepo) GetRun(_ context.Context, tenantID, runID string) (*dauto
 	}
 	cp := *r
 	return &cp, nil
+}
+func (f *fakeAutoRepo) RecordAlertFailure(_ context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error) {
+	if f.alertState == nil {
+		f.alertState = &dautomation.AlertState{AutomationID: automationID, TenantID: tenantID, OpenedAt: &now}
+	}
+	f.alertState.Status = "open"
+	f.alertState.ConsecutiveFailures++
+	f.alertState.LastRunID = runID
+	f.alertState.UpdatedAt = now
+	cp := *f.alertState
+	return &cp, nil
+}
+func (f *fakeAutoRepo) ClaimAlertNotification(_ context.Context, _ string, _, now time.Time) (bool, error) {
+	f.claimCalls++
+	if !f.claimOK {
+		return false, nil
+	}
+	if f.alertState != nil {
+		f.alertState.LastNotifiedAt = &now
+	}
+	return true, nil
+}
+func (f *fakeAutoRepo) ResolveAlert(_ context.Context, _ string, now time.Time) (bool, error) {
+	f.resolveCalls++
+	if f.alertState == nil || f.alertState.Status != "open" {
+		return false, nil
+	}
+	f.alertState.Status = "resolved"
+	f.alertState.ResolvedAt = &now
+	f.alertState.ConsecutiveFailures = 0
+	return true, nil
 }
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil

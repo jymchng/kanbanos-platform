@@ -112,6 +112,14 @@ type ExecutionPolicy struct {
 	MaxRunsPerHour    int    `json:"max_runs_per_hour,omitempty"`
 	Debounce          string `json:"debounce,omitempty"`
 	StopOnActionError bool   `json:"stop_on_action_error"`
+
+	// Failure alerts. Channels are in_app, email and/or webhook; an empty
+	// list disables alerting. Consecutive failures must reach the threshold,
+	// then one alert per cooldown window is sent.
+	AlertChannels      []string `json:"alert_channels,omitempty"`
+	AlertAfterFailures int      `json:"alert_after_failures,omitempty"`
+	AlertCooldown      string   `json:"alert_cooldown,omitempty"`
+	AlertRecipients    []string `json:"alert_recipients,omitempty"`
 }
 
 // Definition is an automation rule (PRD 22.1).
@@ -173,6 +181,38 @@ type RunFilter struct {
 	DryRun  *bool
 	From    *time.Time
 	To      *time.Time
+}
+
+// AlertState is the durable per-automation alerting state. ConsecutiveFailures
+// drives the threshold, LastNotifiedAt the cooldown, and Status the
+// open -> resolved transition that produces the recovery notice.
+type AlertState struct {
+	AutomationID        string     `json:"automation_id"`
+	TenantID            string     `json:"tenant_id"`
+	Status              string     `json:"status"` // open | resolved
+	ConsecutiveFailures int        `json:"consecutive_failures"`
+	LastRunID           string     `json:"last_run_id,omitempty"`
+	OpenedAt            *time.Time `json:"opened_at,omitempty"`
+	LastNotifiedAt      *time.Time `json:"last_notified_at,omitempty"`
+	ResolvedAt          *time.Time `json:"resolved_at,omitempty"`
+	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// Alert is one automation failure or recovery notice handed to the channel
+// dispatcher (in-app/email/webhook are decided by Channels).
+type Alert struct {
+	TenantID            string   `json:"tenant_id"`
+	AutomationID        string   `json:"automation_id"`
+	AutomationKey       string   `json:"automation_key"`
+	RunID               string   `json:"run_id"`
+	TaskID              string   `json:"task_id,omitempty"`
+	Kind                string   `json:"kind"` // failed | resolved
+	Title               string   `json:"title"`
+	Body                string   `json:"body"`
+	Link                string   `json:"link"`
+	Channels            []string `json:"channels"`
+	Recipients          []string `json:"recipients"`
+	ConsecutiveFailures int      `json:"consecutive_failures"`
 }
 
 // StaleTriggerConfig configures a task_stale trigger: how long a card must

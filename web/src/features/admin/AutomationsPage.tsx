@@ -99,6 +99,10 @@ interface AutomationLocal {
   conditions: ConditionRow[];
   actions: ActionRow[];
   max_runs_per_hour: number | null;
+  alert_channels: string[];
+  alert_after_failures: number | null;
+  alert_cooldown: string;
+  alert_recipients: string;
   created_at?: string;
 }
 
@@ -161,6 +165,14 @@ function asAutomation(v: unknown): AutomationLocal | null {
       return { type: String(c.type ?? ""), config: jsonOrEmpty(c.config) };
     }),
     max_runs_per_hour: typeof policy.max_runs_per_hour === "number" ? policy.max_runs_per_hour : null,
+    alert_channels: Array.isArray(policy.alert_channels)
+      ? policy.alert_channels.filter((channel): channel is string => typeof channel === "string")
+      : [],
+    alert_after_failures: typeof policy.alert_after_failures === "number" ? policy.alert_after_failures : null,
+    alert_cooldown: typeof policy.alert_cooldown === "string" ? policy.alert_cooldown : "",
+    alert_recipients: Array.isArray(policy.alert_recipients)
+      ? policy.alert_recipients.filter((id): id is string => typeof id === "string").join(", ")
+      : "",
     created_at: a.created_at ? String(a.created_at) : undefined,
   };
 }
@@ -178,6 +190,10 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     conditions: [],
     actions: [],
     max_runs_per_hour: null,
+    alert_channels: [],
+    alert_after_failures: null,
+    alert_cooldown: "",
+    alert_recipients: "",
   };
 }
 
@@ -276,6 +292,14 @@ export default function AutomationsPage() {
         triggerConfig = a.trigger_config;
       }
     }
+    const executionPolicy: Record<string, unknown> = {};
+    if (a.max_runs_per_hour) executionPolicy.max_runs_per_hour = a.max_runs_per_hour;
+    if (a.alert_channels.length > 0) executionPolicy.alert_channels = a.alert_channels;
+    if (a.alert_after_failures) executionPolicy.alert_after_failures = a.alert_after_failures;
+    if (a.alert_cooldown.trim()) executionPolicy.alert_cooldown = a.alert_cooldown.trim();
+    if (a.alert_recipients.trim()) {
+      executionPolicy.alert_recipients = a.alert_recipients.split(",").map((id) => id.trim()).filter(Boolean);
+    }
     return {
       key: a.key,
       name: a.name,
@@ -284,7 +308,7 @@ export default function AutomationsPage() {
       trigger: { type: a.trigger_type, ...(triggerConfig !== undefined ? { config: triggerConfig } : {}) },
       conditions,
       actions,
-      execution_policy: a.max_runs_per_hour ? { max_runs_per_hour: a.max_runs_per_hour } : {},
+      execution_policy: executionPolicy,
     };
   };
 
@@ -394,6 +418,11 @@ export default function AutomationsPage() {
                   <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Policy</h3>
                   <p className="text-sm text-slate-300">
                     Max runs per hour: {selected.max_runs_per_hour ?? "unlimited"}
+                  </p>
+                  <p className="text-sm text-slate-300">
+                    Alerts: {selected.alert_channels.length > 0 ? selected.alert_channels.join(", ") : "disabled"}
+                    {selected.alert_after_failures ? ` after ${selected.alert_after_failures} failure(s)` : ""}
+                    {selected.alert_cooldown ? ` · cooldown ${selected.alert_cooldown}` : ""}
                   </p>
                   {selected.created_at ? (
                     <p className="mt-1 text-xs text-slate-500">
@@ -967,6 +996,10 @@ function CreateAutomationDialog(props: {
   ]);
   const [actions, setActions] = useState<ActionRow[]>([{ type: "send_notification", config: "" }]);
   const [maxRuns, setMaxRuns] = useState("");
+  const [alertChannels, setAlertChannels] = useState<string[]>([]);
+  const [alertAfter, setAlertAfter] = useState("");
+  const [alertCooldown, setAlertCooldown] = useState("");
+  const [alertRecipients, setAlertRecipients] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1021,7 +1054,15 @@ function CreateAutomationDialog(props: {
             }
             return entry;
           }),
-        execution_policy: maxRuns ? { max_runs_per_hour: Number(maxRuns) } : {},
+        execution_policy: {
+          ...(maxRuns ? { max_runs_per_hour: Number(maxRuns) } : {}),
+          ...(alertChannels.length > 0 ? { alert_channels: alertChannels } : {}),
+          ...(alertAfter ? { alert_after_failures: Number(alertAfter) } : {}),
+          ...(alertCooldown.trim() ? { alert_cooldown: alertCooldown.trim() } : {}),
+          ...(alertRecipients.trim()
+            ? { alert_recipients: alertRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            : {}),
+        },
       };
       await api.post("/automations", body);
       await props.onCreated(`Automation "${name.trim()}" created and enabled.`);
@@ -1061,6 +1102,35 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Max runs per hour (optional)">
             <Input type="number" min={1} value={maxRuns} onChange={(e) => setMaxRuns(e.target.value)} />
+          </Field>
+          <Field label="Alert channels">
+            <div className="flex flex-wrap items-center gap-3 text-sm text-slate-300">
+              {["in_app", "email", "webhook"].map((channel) => (
+                <label key={channel} className="flex items-center gap-1">
+                  <input
+                    type="checkbox"
+                    checked={alertChannels.includes(channel)}
+                    onChange={() =>
+                      setAlertChannels((current) =>
+                        current.includes(channel)
+                          ? current.filter((item) => item !== channel)
+                          : [...current, channel],
+                      )
+                    }
+                  />
+                  {channel}
+                </label>
+              ))}
+            </div>
+          </Field>
+          <Field label="Alert after failures (optional)">
+            <Input type="number" min={1} value={alertAfter} onChange={(e) => setAlertAfter(e.target.value)} />
+          </Field>
+          <Field label="Alert cooldown (optional, e.g. 30m)">
+            <Input value={alertCooldown} onChange={(e) => setAlertCooldown(e.target.value)} />
+          </Field>
+          <Field label="Alert recipients (comma-separated ids, optional)">
+            <Input value={alertRecipients} onChange={(e) => setAlertRecipients(e.target.value)} />
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">
