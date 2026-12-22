@@ -7,10 +7,11 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// These tests guard migration 000019_board_column_index: board columns read a
-// board's cards for one workflow state, newest first. They need the integration
-// database (KANBANOS_INTEGRATION=1 + a migrated Postgres), like the other tests
-// in this package.
+// These tests guard migration 000019_board_column_index: board reads fetch one
+// board's live cards newest first, and state filters arrive as
+// state_key = ANY($n). They need the integration database
+// (KANBANOS_INTEGRATION=1 + a migrated Postgres), like the other tests in this
+// package.
 
 const (
 	boardIndexBoardID     = "e0000000-0000-4000-8000-000000000001"
@@ -26,7 +27,7 @@ func TestBoardColumnIndexExists(t *testing.T) {
 		SELECT indexdef FROM pg_indexes
 		WHERE schemaname = current_schema() AND indexname = 'tasks_board_column_idx'`)
 	for _, want := range []string{
-		"(tenant_id, board_id, state_key, number DESC)",
+		"(tenant_id, board_id, number DESC)",
 		"WHERE (archived_at IS NULL)",
 	} {
 		if !strings.Contains(definition, want) {
@@ -35,9 +36,11 @@ func TestBoardColumnIndexExists(t *testing.T) {
 	}
 }
 
-// TestBoardColumnQueryUsesIndexWithoutSort runs the board column read
-// (board + state filter, ORDER BY number DESC) under EXPLAIN ANALYZE and
-// asserts the planner walks the composite index in order instead of sorting.
+// TestBoardColumnQueryUsesIndexWithoutSort runs the board read shapes under
+// EXPLAIN ANALYZE and asserts the planner walks the composite index in number
+// order instead of sorting:
+//   - the snapshot page (board + workspace, no state filter), and
+//   - a column page (board + state_key = ANY), the production filter shape.
 func TestBoardColumnQueryUsesIndexWithoutSort(t *testing.T) {
 	ctx, store := requireDatabase(t)
 
@@ -59,25 +62,39 @@ func TestBoardColumnQueryUsesIndexWithoutSort(t *testing.T) {
 	})
 	mustExec(ctx, t, store, `ANALYZE tasks`)
 
-	rows, err := store.Query(ctx, `
-		EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF)
+	explain := func(name, query string, requireIndex bool, args ...any) string {
+		t.Helper()
+		rows, err := store.Query(ctx, `EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF, SUMMARY OFF) `+query, args...)
+		if err != nil {
+			t.Fatalf("%s: explain: %v", name, err)
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatalf("%s: read plan: %v", name, err)
+		}
+		plan := strings.Join(lines, "\n")
+		if requireIndex && !strings.Contains(plan, "Index Scan using tasks_board_column_idx") {
+			t.Errorf("%s does not use tasks_board_column_idx:\n%s", name, plan)
+		}
+		if strings.Contains(plan, "Sort") {
+			t.Errorf("%s still sorts:\n%s", name, plan)
+		}
+		return plan
+	}
+
+	// The workspace unique index can also satisfy this order, so only the
+	// no-sort property is asserted; the ANY shape below has no such alternative.
+	explain("board snapshot page", `
 		SELECT id FROM tasks
 		WHERE tenant_id = $1 AND archived_at IS NULL
-		  AND board_id = $2 AND state_key = $3
-		ORDER BY number DESC LIMIT 10`,
-		seedTenantID, boardIndexBoardID, "card11-index-a")
-	if err != nil {
-		t.Fatalf("explain board column query: %v", err)
-	}
-	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatalf("read plan: %v", err)
-	}
-	plan := strings.Join(lines, "\n")
-	if !strings.Contains(plan, "Index Scan using tasks_board_column_idx") {
-		t.Errorf("board column query does not use tasks_board_column_idx:\n%s", plan)
-	}
-	if strings.Contains(plan, "Sort") {
-		t.Errorf("board column query still sorts:\n%s", plan)
-	}
+		  AND workspace_id = $2 AND board_id = $3
+		ORDER BY number DESC LIMIT 1000`, false,
+		seedTenantID, boardIndexWorkspaceID, boardIndexBoardID)
+
+	explain("board column page (state_key = ANY)", `
+		SELECT id FROM tasks
+		WHERE tenant_id = $1 AND archived_at IS NULL
+		  AND board_id = $2 AND state_key = ANY($3)
+		ORDER BY number DESC LIMIT 10`, true,
+		seedTenantID, boardIndexBoardID, []string{"card11-index-a", "card11-index-b"})
 }

@@ -249,14 +249,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
-- Board column reads keep their newest-first order from a new partial
-  composite index, `tasks_board_column_idx` on
-  `tasks(tenant_id, board_id, state_key, number DESC) WHERE archived_at IS
-  NULL` (migration `000019_board_column_index`). The existing board index
-  cannot order by card number, so a column page sorted every time; on a
-  200k-card board the single-state page drops from a parallel sequential scan
-  plus top-N sort (~44 ms) to an ordered index scan (~0.6 ms), and per-column
-  counts become index-only scans.
+- Board reads keep their newest-first order from a new partial composite
+  index, `tasks_board_column_idx` on `tasks(tenant_id, board_id, number DESC)
+  WHERE archived_at IS NULL` (migration `000019_board_column_index`). The
+  existing board index cannot order by card number, and a `state_key` column
+  before `number` cannot satisfy the production `state_key = ANY($n)` filter
+  without a sort. Integration EXPLAIN tests assert neither page sorts, and
+  that the `ANY` page uses the index.
 - The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
   event issues `pg_notify` in the same statement; the worker blocks on a
   dedicated `LISTEN` connection, drains full batches without pausing and
