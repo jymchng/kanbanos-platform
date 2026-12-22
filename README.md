@@ -252,7 +252,8 @@ kanbanos/
   scripts/          mktoken (mint dev JWTs), genhash (PBKDF2 helper)
   api/openapi/      OpenAPI 3.0 specification (openapi.yaml)
   docs/             this documentation tree
-  tests/            integration/ (repository, IPC, engine, MCP and HTTP suites); e2e/performance planned
+  tests/            integration/ (repository, migrations, agent IPC/messages, live updates,
+                    MCP, analytics, triage, auth, query budgets and performance); e2e planned
   web/              React 18 + TypeScript SPA (Vite, strict TS)
   Makefile, docker-compose.yml, Dockerfile, .env.example
 ```
@@ -267,7 +268,7 @@ make lint          # golangci-lint (if installed)
 ```
 
 Unit and integration tests live beside the code under `internal/...` and in
-`tests/integration/`; the Go suite is 612 top-level test functions across 44
+`tests/integration/`; the Go suite is 618 top-level test functions across 46
 packages. The MCP stdio end-to-end test is skipped unless
 `KANBANOS_INTEGRATION=1` and a seeded PostgreSQL is available (CI sets it up).
 PRD acceptance scenarios A-H remain manual. Strategy and planned scenarios:
