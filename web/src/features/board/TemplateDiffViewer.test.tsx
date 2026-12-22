@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BoardExportDocument } from "@/lib/api";
@@ -72,6 +72,20 @@ describe("template diff fragments and highlighting", () => {
       return element!;
     });
     await waitFor(() => expect(document.activeElement).toBe(row));
+  });
+
+  it("follows a hash change while mounted", async () => {
+    window.location.hash = encodeDiffFragment("board.name");
+    render(<TemplateDiffViewer document={templateDocument} />);
+    await waitFor(() => expect(document.activeElement?.getAttribute("data-path")).toBe("board.name"));
+
+    act(() => {
+      window.location.hash = encodeDiffFragment("board.columns[0].stateKeys");
+      window.dispatchEvent(new Event("hashchange"));
+    });
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-path")).toBe("board.columns[0].stateKeys"),
+    );
   });
 });
 

@@ -99,13 +99,27 @@ export function BoardTemplateGallery({
   // A deep link must mount the viewer, otherwise its row cannot be focused.
   const [diffOpen, setDiffOpen] = useState(() => parseDiffFragment(window.location.hash) !== null);
   const itemRefs = useRef(new Map<string, HTMLButtonElement>());
+  const lastSelected = useRef(selectedId);
 
   useEffect(() => {
     if (open) setPreferences(readTemplatePreferences(storage, userId));
   }, [open, storage, userId]);
 
   useEffect(() => {
-    if (parseDiffFragment(window.location.hash)) setDiffOpen(true);
+    const sync = () => setDiffOpen(parseDiffFragment(window.location.hash) !== null);
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, []);
+
+  // A fragment belongs to the template it was opened on; changing templates
+  // closes the panel and drops the stale fragment instead of focusing nothing.
+  useEffect(() => {
+    if (lastSelected.current === selectedId) return;
+    lastSelected.current = selectedId;
+    setDiffOpen(false);
+    if (parseDiffFragment(window.location.hash)) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
   }, [selectedId]);
 
   const categories = useMemo(() => templateCategories(templates), [templates]);
