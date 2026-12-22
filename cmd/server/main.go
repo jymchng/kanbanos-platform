@@ -36,6 +36,7 @@ import (
 	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
+	"github.com/kanbanos/platform/internal/transport/pprof"
 	"github.com/kanbanos/platform/internal/transport/websocket"
 )
 
@@ -47,6 +48,7 @@ type config struct {
 	MCPEnabled                 bool
 	MCPAddr                    string
 	MetricsAddr                string
+	PProfAddr                  string
 	LogLevel                   string
 	Storage                    storage.Config
 	AttachmentTenantQuotaBytes int64
@@ -61,6 +63,7 @@ func loadConfig() config {
 		MCPEnabled:  envOr("MCP_HTTP_ENABLED", "false") == "true",
 		MCPAddr:     envOr("MCP_HTTP_ADDR", ":8081"),
 		MetricsAddr: envOr("METRICS_ADDR", ":9090"),
+		PProfAddr:   envOr("PPROF_ADDR", "off"),
 		LogLevel:    envOr("LOG_LEVEL", "info"),
 		Storage: storage.Config{
 			Driver:   envOr("STORAGE_DRIVER", storage.DriverLocal),
@@ -243,6 +246,23 @@ func main() {
 		}()
 	}
 
+	// Profiling on a separate debug listener, never the public API port.
+	// Off by default; every request is authenticated and tenant-admin only.
+	var pprofServer *nethttp.Server
+	if cfg.PProfAddr != "" && cfg.PProfAddr != "off" {
+		pprofServer = &nethttp.Server{Addr: cfg.PProfAddr, Handler: pprof.Handler(pprof.Config{
+			AuthSecret:  cfg.AuthSecret,
+			Enforcer:    policySvc,
+			Credentials: identitySvc,
+		})}
+		go func() {
+			logger.Info("pprof debug listening (tenant-admin only)", "addr", cfg.PProfAddr)
+			if err := pprofServer.ListenAndServe(); err != nil && err != nethttp.ErrServerClosed {
+				logger.Error("pprof debug server failed", "error", err)
+			}
+		}()
+	}
+
 	httpServer := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: mux}
 	go func() {
 		logger.Info("http listening", "addr", cfg.HTTPAddr)
@@ -261,6 +281,9 @@ func main() {
 		logger.Warn("websocket connections did not close in time", "error", err)
 	}
 	_ = httpServer.Shutdown(shutdownCtx)
+	if pprofServer != nil {
+		_ = pprofServer.Shutdown(shutdownCtx)
+	}
 }
 
 func envOr(key, def string) string {

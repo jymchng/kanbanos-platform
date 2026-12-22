@@ -27,7 +27,7 @@ gofmt -l .
 
 ## Integration tests (opt-in)
 
-`tests/integration/` contains three files:
+`tests/integration/` contains four files:
 
 - `mcp_protocol_test.go` — pure protocol test. It drives
   `internal/transport/mcp.Server` directly (`HandleJSONRPC`, `AuthContext`)
@@ -42,6 +42,9 @@ gofmt -l .
 - `performance_test.go` — idle worker transaction rate and wake-up latency
   (real worker binary), the `LISTEN` helper and the board activity feed. Same
   requirements as the stdio test; no other worker may use the database.
+- `query_budget_test.go` — statement-count budgets for the board activity
+  feed and the auth middleware path, using a counting `pgx.QueryTracer`, plus
+  the activity-feed benchmark. Same requirements as the stdio test.
 
 ```sh
 export PATH=/home/z/tools/go/bin:$PATH
