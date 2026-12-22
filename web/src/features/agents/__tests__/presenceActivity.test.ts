@@ -26,7 +26,7 @@ function entry(overrides: Partial<BoardActivityEntry>): BoardActivityEntry {
 describe("filterActivity", () => {
   const entries = [
     entry({ id: "a", kind: "transition", actor_name: "Alice", task_title: "Fix login" }),
-    entry({ id: "b", kind: "comment", actor_id: "agent-7", task_title: "Presence page" }),
+    entry({ id: "b", kind: "comment", actor_id: "agent-7", task_title: "Presence page", summary: "Looks good" }),
     entry({ id: "c", kind: "presence", actor_name: "KOS UI Presence" }),
   ];
 
@@ -48,10 +48,24 @@ describe("filterActivity", () => {
     expect(filterActivity(entries, { ...emptyActivityFilters, task: "fix LOGIN" }).map((e) => e.id)).toEqual(["a"]);
   });
 
+  it("searches visible text: summary, action, kind and payload note", () => {
+    const searchable = [
+      entry({ id: "a", kind: "transition", action: "task.transitioned", summary: "todo -> ready" }),
+      entry({ id: "b", kind: "comment", action: "comment.created", summary: "looks good", payload: { note: "claiming" } }),
+    ];
+    expect(filterActivity(searchable, { ...emptyActivityFilters, text: "READY" }).map((e) => e.id)).toEqual(["a"]);
+    expect(filterActivity(searchable, { ...emptyActivityFilters, text: "looks good" }).map((e) => e.id)).toEqual(["b"]);
+    expect(filterActivity(searchable, { ...emptyActivityFilters, text: "comment" }).map((e) => e.id)).toEqual(["b"]);
+    expect(filterActivity(searchable, { ...emptyActivityFilters, text: "claiming" }).map((e) => e.id)).toEqual(["b"]);
+  });
+
   it("combines filters", () => {
-    expect(filterActivity(entries, { kind: "comment", actor: "alice", task: "" })).toEqual([]);
+    expect(filterActivity(entries, { kind: "comment", actor: "alice", task: "", text: "" })).toEqual([]);
     expect(
-      filterActivity(entries, { kind: "comment", actor: "agent", task: "presence" }).map((e) => e.id),
+      filterActivity(entries, { kind: "comment", actor: "agent", task: "presence", text: "fix" }).map((e) => e.id),
+    ).toEqual([]);
+    expect(
+      filterActivity(entries, { kind: "comment", actor: "agent", task: "presence", text: "looks" }).map((e) => e.id),
     ).toEqual(["b"]);
   });
 });
@@ -62,6 +76,8 @@ describe("hasActiveActivityFilters", () => {
     expect(hasActiveActivityFilters({ ...emptyActivityFilters, kind: "presence" })).toBe(true);
     expect(hasActiveActivityFilters({ ...emptyActivityFilters, actor: "  " })).toBe(false);
     expect(hasActiveActivityFilters({ ...emptyActivityFilters, task: "x" })).toBe(true);
+    expect(hasActiveActivityFilters({ ...emptyActivityFilters, text: "  " })).toBe(false);
+    expect(hasActiveActivityFilters({ ...emptyActivityFilters, text: "login" })).toBe(true);
   });
 });
 
