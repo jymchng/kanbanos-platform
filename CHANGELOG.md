@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation run history: runs now record their trigger, task, dry-run flag,
+  per-action outcomes and timestamps. `GET /automations/{id}/runs` filters by
+  status, trigger, task, dry-run and date range, and the automations admin page
+  shows a paginated audit table with card links and errors. Dry runs are
+  recorded and labelled separately without executing actions.
 - Board dependency graph: a read-only Dependencies view draws cards as nodes
   and `blocks`/`depends_on` relationships as directed edges. It supports
   pan/zoom, highlights cycles and the upstream chain of a selected blocked

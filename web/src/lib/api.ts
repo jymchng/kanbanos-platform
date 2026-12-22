@@ -2094,23 +2094,46 @@ export async function createBoard(input: CreateBoardInput): Promise<BoardDefinit
   return request<BoardDefinition>("/boards", { method: "POST", body: input });
 }
 
-export interface AutomationRun {
-  id: string;
-  tenant_id: string;
-  automation_id: string;
-  trigger_event?: string;
+export interface AutomationActionResult {
+  action_type: string;
   status: string;
-  actions_run?: number;
   error?: string;
   started_at?: string;
   finished_at?: string | null;
 }
 
+export interface AutomationRun {
+  id: string;
+  tenant_id: string;
+  automation_id: string;
+  trigger_event?: string;
+  trigger_type?: string;
+  task_id?: string;
+  status: string;
+  actions_run?: number;
+  error?: string;
+  dry_run?: boolean;
+  action_results?: AutomationActionResult[];
+  started_at?: string;
+  finished_at?: string | null;
+}
+
+export interface AutomationRunParams {
+  limit?: number;
+  offset?: number;
+  status?: string;
+  trigger?: string;
+  task_id?: string;
+  dry_run?: boolean;
+  from?: string;
+  to?: string;
+}
+
 export async function listAutomationRuns(
   automationId: string,
-  params: { limit?: number; offset?: number } = {},
+  params: AutomationRunParams = {},
 ): Promise<Page<AutomationRun>> {
-  return list<AutomationRun>(`/automations/${automationId}/runs`, { query: params });
+  return list<AutomationRun>(`/automations/${automationId}/runs`, { query: { ...params } as Record<string, QueryValue> });
 }
 
 export async function revokeMembership(membershipId: string): Promise<void> {
