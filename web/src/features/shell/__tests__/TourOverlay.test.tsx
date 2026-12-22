@@ -50,4 +50,10 @@ describe("TourOverlay", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(onClose).toHaveBeenCalledTimes(1);
   });
+
+  it("closes when no step has an anchor on the page", () => {
+    const onClose = vi.fn();
+    render(<TourOverlay open onClose={onClose} />);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
