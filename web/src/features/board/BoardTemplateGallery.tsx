@@ -36,6 +36,7 @@ import {
   type TemplatePreferenceStorage,
 } from "./templatePreferences";
 import { diffTemplateDocument } from "./templateUpgrade";
+import { TemplateDiffViewer } from "./TemplateDiffViewer";
 
 export interface BoardTemplateGalleryProps {
   open: boolean;
@@ -477,6 +478,15 @@ export function BoardTemplateGallery({
                         )}
                       </div>
                     ) : null}
+
+                    <details className="mb-2 rounded border border-slate-800 bg-slate-950/40">
+                      <summary className="cursor-pointer px-2 py-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500 hover:text-slate-300">
+                        Side-by-side JSON diff
+                      </summary>
+                      <div className="border-t border-slate-800 p-2">
+                        <TemplateDiffViewer document={document} />
+                      </div>
+                    </details>
 
                     {!workspaceId ? (
                       <p className="text-xs text-amber-300">Choose a workspace before importing a template.</p>
