@@ -2352,6 +2352,37 @@ export async function listRoutingAudit(
   });
 }
 
+/** Downloads the filtered audit as a file blob (format csv or json). */
+export async function exportRoutingAudit(
+  automationId: string,
+  params: RoutingAuditParams & { format: "csv" | "json" },
+): Promise<Blob> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (activeWorkspaceId) headers[WORKSPACE_HEADER] = activeWorkspaceId;
+  const response = await fetch(
+    `${API_BASE}/automations/${encodeURIComponent(automationId)}/routing-audit/export` +
+      buildQuery({
+        actor: params.actor,
+        from: params.from,
+        to: params.to,
+        format: params.format,
+      }),
+    { headers },
+  );
+  if (!response.ok) {
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw toApiError(response.status, payload);
+  }
+  return response.blob();
+}
+
 export async function getAutomationAlertState(automationId: string): Promise<AutomationAlertState> {
   return request<AutomationAlertState>(`/automations/${automationId}/alert-state`);
 }
