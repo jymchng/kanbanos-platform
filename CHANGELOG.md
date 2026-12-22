@@ -12,6 +12,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   status, trigger, task, dry-run and date range, and the automations admin page
   shows a paginated audit table with card links and errors. Dry runs are
   recorded and labelled separately without executing actions.
+- Board dependency graph: a read-only Dependencies view draws cards as nodes
+  and `blocks`/`depends_on` relationships as directed edges. It supports
+  pan/zoom, highlights cycles and the upstream chain of a selected blocked
+  card, opens a card on click, and caps very large boards with a visible count.
+  The board snapshot now carries the dependency edges alongside its columns.
 - Stale-card automation rules: a `task_stale` trigger fires when a card has
   stayed in its current state past a configurable threshold (optionally scoped
   to a board and states). Rules reuse the automation engine for tag, comment,
