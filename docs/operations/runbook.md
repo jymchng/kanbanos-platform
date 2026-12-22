@@ -127,7 +127,8 @@ PostgreSQL is the only state. The full strategy is in
   `mcp http listening`, `worker started`, plus automation/notification/consume
   errors.
 - The worker waits for outbox notifications, polls every
-  `WORKER_POLL_INTERVAL` (2s) as a fallback and runs a due-date scan every minute. Restarts are safe; multiple workers are safe.
+  `WORKER_POLL_INTERVAL` (2s) as a fallback and runs a due-date scan every
+  minute. Restarts are safe; multiple workers are safe.
 - A handler error is logged and the batch is still marked published. When
   automations or notifications go missing, read worker logs -- outbox lag
   alone will not reveal it.
