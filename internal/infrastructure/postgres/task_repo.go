@@ -20,10 +20,13 @@ type mustAttributeDef = dentity.AttributeDefinition
 // repository. Task claims use atomic conditional UPDATEs for cross-process
 // correctness (PRD 18.7, 27.7).
 type TaskRepo struct {
-	store *Store
+	store        *Store
+	commentStats *commentStatsCache
 }
 
-func NewTaskRepo(store *Store) *TaskRepo { return &TaskRepo{store: store} }
+func NewTaskRepo(store *Store) *TaskRepo {
+	return &TaskRepo{store: store, commentStats: newCommentStatsCache(commentStatsTTL)}
+}
 
 const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state`
 
@@ -237,7 +240,84 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	// Close before the aggregate below: inside a transaction the rows and the
+	// next query share one connection.
+	rows.Close()
+	if err := r.attachCommentStats(ctx, tenantID, out); err != nil {
+		return nil, 0, err
+	}
+	return out, total, nil
+}
+
+// attachCommentStats fills each task's discussion summary with one grouped
+// query for the whole page, so a list costs O(1) comment queries, not O(n).
+// Cached totals (kept until a comment changes) avoid the query on repeat reads.
+func (r *TaskRepo) attachCommentStats(ctx context.Context, tenantID string, tasks []dtask.Task) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	stats := make(map[string]dtask.CommentStats, len(tasks))
+	missing := make([]string, 0, len(tasks))
+	for i := range tasks {
+		if s, ok := r.commentStats.get(commentStatsKey(tenantID, tasks[i].ID)); ok {
+			stats[tasks[i].ID] = s
+			continue
+		}
+		missing = append(missing, tasks[i].ID)
+	}
+	if len(missing) > 0 {
+		loaded, err := r.countCommentsForTasks(ctx, tenantID, missing)
+		if err != nil {
+			return err
+		}
+		for _, taskID := range missing {
+			s := loaded[taskID] // zero value when the task has no comments
+			r.commentStats.put(commentStatsKey(tenantID, taskID), s)
+			stats[taskID] = s
+		}
+	}
+	for i := range tasks {
+		s := stats[tasks[i].ID]
+		if s.Total == 0 {
+			// Keep the JSON compact: omitempty means no badge for an empty
+			// discussion.
+			continue
+		}
+		statsCopy := s
+		tasks[i].CommentStats = &statsCopy
+	}
+	return nil
+}
+
+// countCommentsForTasks aggregates the discussion totals of a whole page in a
+// single query keyed by task id.
+func (r *TaskRepo) countCommentsForTasks(ctx context.Context, tenantID string, taskIDs []string) (map[string]dtask.CommentStats, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+                SELECT task_id,
+                       count(*),
+                       count(*) FILTER (WHERE resolved_at IS NOT NULL),
+                       count(*) FILTER (WHERE resolved_at IS NULL),
+                       count(*) FILTER (WHERE parent_id IS NOT NULL)
+                FROM task_comments
+                WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])
+                GROUP BY task_id`, tenantID, taskIDs)
+	if err != nil {
+		return nil, wrapQuery(err, "count task comments")
+	}
+	defer rows.Close()
+	out := make(map[string]dtask.CommentStats, len(taskIDs))
+	for rows.Next() {
+		var taskID string
+		var s dtask.CommentStats
+		if err := rows.Scan(&taskID, &s.Total, &s.Resolved, &s.Unresolved, &s.Replies); err != nil {
+			return nil, wrapQuery(err, "task comment stats row")
+		}
+		out[taskID] = s
+	}
+	return out, rows.Err()
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
@@ -371,7 +451,11 @@ func (r *TaskRepo) AddComment(ctx context.Context, c *dtask.Comment) error {
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		c.ID, c.TenantID, c.TaskID, interfaceOrNil(c.ParentID), c.AuthorID, c.AuthorType, c.Body, c.Internal,
 		jsonArray(mustJSON(c.Mentions)), timePtr(c.ResolvedAt), c.ResolvedBy, c.ResolutionNote, c.CreatedAt, c.UpdatedAt)
-	return wrapQuery(err, "add comment")
+	if err != nil {
+		return wrapQuery(err, "add comment")
+	}
+	r.commentStats.invalidate(commentStatsKey(c.TenantID, c.TaskID))
+	return nil
 }
 
 func (r *TaskRepo) GetComment(ctx context.Context, tenantID, taskID, commentID string) (*dtask.Comment, error) {
@@ -499,10 +583,15 @@ func (r *TaskRepo) UpdateCommentResolution(ctx context.Context, c *dtask.Comment
 	if ct.RowsAffected() == 0 {
 		return errNotFound("comment")
 	}
+	r.commentStats.invalidate(commentStatsKey(c.TenantID, c.TaskID))
 	return nil
 }
 
 func (r *TaskRepo) CountComments(ctx context.Context, tenantID, taskID string) (dtask.CommentStats, error) {
+	key := commentStatsKey(tenantID, taskID)
+	if s, ok := r.commentStats.get(key); ok {
+		return s, nil
+	}
 	var s dtask.CommentStats
 	err := r.store.db(ctx).QueryRow(ctx, `
                 SELECT count(*),
@@ -511,7 +600,11 @@ func (r *TaskRepo) CountComments(ctx context.Context, tenantID, taskID string) (
                        count(*) FILTER (WHERE parent_id IS NOT NULL)
                 FROM task_comments WHERE tenant_id=$1 AND task_id=$2`, tenantID, taskID).
 		Scan(&s.Total, &s.Resolved, &s.Unresolved, &s.Replies)
-	return s, wrapQuery(err, "count comments")
+	if err != nil {
+		return s, wrapQuery(err, "count comments")
+	}
+	r.commentStats.put(key, s)
+	return s, nil
 }
 
 func (r *TaskRepo) AddAttachment(ctx context.Context, a *dtask.Attachment) error {
