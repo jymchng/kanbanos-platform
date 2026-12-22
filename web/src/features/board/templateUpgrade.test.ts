@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { BoardExportDocument } from "@/lib/api";
-import { CURRENT_TEMPLATE_VERSION, diffTemplateDocument } from "./templateUpgrade";
+import { CURRENT_TEMPLATE_VERSION, diffTemplateDocument, upgradeTemplateDocument } from "./templateUpgrade";
 
 function baseDocument(): BoardExportDocument {
   return {
@@ -88,7 +88,28 @@ describe("template upgrade diff", () => {
     expect(renamed.find((change) => change.path === "board.swimlanes_mode")?.replacement).toBe(
       "board.swimlanes.mode",
     );
+    expect(renamed.find((change) => change.path === "board.columns[0].stateKeys")?.replacement).toBe(
+      "board.columns[0].state_keys",
+    );
     expect(renamed.every((change) => change.suggestion.includes("Move it to"))).toBe(true);
+  });
+
+  it("upgrades renames and drops without inventing missing values", () => {
+    const document = baseDocument();
+    document.format = "kanbanos.board/v1";
+    delete document.format_version;
+    (document.board as unknown as Record<string, unknown>).swimlanes_mode = "assignee";
+    (document.board.columns[0] as unknown as Record<string, unknown>).stateKeys = ["backlog"];
+    (document.board as unknown as Record<string, unknown>).legacy_board = true;
+
+    const upgraded = upgradeTemplateDocument(document);
+    expect(upgraded.format).toBe("kanbanos.board");
+    expect(upgraded.format_version).toBe(CURRENT_TEMPLATE_VERSION);
+    expect((upgraded.board as unknown as Record<string, unknown>).swimlanes_mode).toBeUndefined();
+    expect(upgraded.board.swimlanes?.mode).toBe("assignee");
+    expect((upgraded.board.columns[0] as unknown as Record<string, unknown>).stateKeys).toBeUndefined();
+    expect(upgraded.board.columns[0].state_keys).toEqual(["backlog"]);
+    expect((upgraded.board as unknown as Record<string, unknown>).legacy_board).toBeUndefined();
   });
 
   it("lists missing required fields with fixes", () => {

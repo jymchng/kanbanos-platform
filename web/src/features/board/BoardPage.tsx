@@ -784,12 +784,18 @@ export default function BoardPage() {
   // Feed the history panel from the reversible offers and their results.
   useEffect(() => {
     if (!undoOffer) return;
-    pushHistory("bulk", `Bulk action · ${undoOffer.steps.length} card${undoOffer.steps.length === 1 ? "" : "s"}`);
+    pushHistory(
+      "bulk",
+      `Bulk action · ${undoOffer.steps.length} card${undoOffer.steps.length === 1 ? "" : "s"}`,
+      undoOffer.steps.map((step) => ({ id: step.cardId, number: step.number, title: step.title })),
+    );
   }, [undoOffer, pushHistory]);
   useEffect(() => {
     const offer = quickEdit.undoOffer;
     if (!offer) return;
-    pushHistory("inline", `Inline edit #${offer.number}: ${offer.fields.join(", ")}`);
+    pushHistory("inline", `Inline edit #${offer.number}: ${offer.fields.join(", ")}`, [
+      { id: offer.cardId, number: offer.number, title: `#${offer.number}` },
+    ]);
   }, [quickEdit.undoOffer, pushHistory]);
   useEffect(() => {
     if (undoOutcomes.length > 0) recordHistoryConflicts("bulk", undoOutcomes.filter((outcome) => !outcome.ok).length);
@@ -1075,7 +1081,11 @@ export default function BoardPage() {
         />
       ) : null}
       {activeView === "kanban" ? (
-        <ActionHistoryPanel entries={historyEntries} onClear={clearHistory} />
+        <ActionHistoryPanel
+          entries={historyEntries}
+          onClear={clearHistory}
+          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+        />
       ) : null}
 
       <CyclePanel

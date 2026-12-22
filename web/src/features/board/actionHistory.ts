@@ -4,6 +4,12 @@
 export const ACTION_HISTORY_LIMIT = 20;
 export const ACTION_HISTORY_TTL_MS = 5 * 60_000;
 
+export interface HistoryCardRef {
+  id: string;
+  number: number;
+  title?: string;
+}
+
 export interface ActionHistoryEntry {
   id: string;
   kind: "bulk" | "inline";
@@ -11,6 +17,8 @@ export interface ActionHistoryEntry {
   at: number;
   expiresAt: number;
   conflicts: number;
+  /** Cards the action touched; opening one does not depend on it being mounted. */
+  cards: HistoryCardRef[];
 }
 
 let nextHistoryId = 0;
@@ -18,6 +26,7 @@ let nextHistoryId = 0;
 export function makeHistoryEntry(
   kind: ActionHistoryEntry["kind"],
   label: string,
+  cards: HistoryCardRef[] = [],
   now: number = Date.now(),
 ): ActionHistoryEntry {
   nextHistoryId += 1;
@@ -28,7 +37,43 @@ export function makeHistoryEntry(
     at: now,
     expiresAt: now + ACTION_HISTORY_TTL_MS,
     conflicts: 0,
+    cards,
   };
+}
+
+export type HistoryKindFilter = "all" | ActionHistoryEntry["kind"];
+export type HistoryConflictFilter = "all" | "with" | "without";
+
+export interface HistoryFilters {
+  kind: HistoryKindFilter;
+  conflicts: HistoryConflictFilter;
+  text: string;
+}
+
+export function emptyHistoryFilters(): HistoryFilters {
+  return { kind: "all", conflicts: "all", text: "" };
+}
+
+/** Combines kind, conflict and free-text filters (AND across the three). */
+export function filterActionHistory(
+  entries: ActionHistoryEntry[],
+  filters: HistoryFilters,
+): ActionHistoryEntry[] {
+  const text = filters.text.trim().toLowerCase();
+  return entries.filter((entry) => {
+    if (filters.kind !== "all" && entry.kind !== filters.kind) return false;
+    if (filters.conflicts === "with" && entry.conflicts === 0) return false;
+    if (filters.conflicts === "without" && entry.conflicts > 0) return false;
+    if (!text) return true;
+    const haystack = [
+      entry.label,
+      entry.kind,
+      ...entry.cards.flatMap((card) => [card.title ?? "", String(card.number), card.id]),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return haystack.includes(text);
+  });
 }
 
 /** Adds an entry at the front, deduping by id, then keeps the newest `limit`. */
