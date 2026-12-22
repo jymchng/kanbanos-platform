@@ -12,6 +12,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   Mentions navigate to that assignee's graph filter and card links focus the
   referenced card. Unknown or deleted targets stay visible as disabled chips,
   and Vitest covers parsing, rendering and navigation.
+- Automation alert digest and escalation: alerts can batch into hourly or
+  daily digests, escalate once per unresolved alert period to extra recipients
+  or webhooks, and respect quiet hours (sends suppressed, history and state
+  kept). Digest windows, quiet-hour boundaries and once-per-state escalation
+  are covered by tests.
 - Dependency graph note search: notes can be filtered by text, author, date
   and whether they target a node or an edge, and the results list jumps
   straight to (and focuses) the annotated node or edge. Notes now record their
