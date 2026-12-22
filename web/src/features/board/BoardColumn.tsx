@@ -2,6 +2,9 @@ import { DragEvent, ReactNode } from "react";
 import { ColumnWithCards } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
 
+/** Shared with the loading skeleton so the board never changes width when data arrives. */
+export const BOARD_COLUMN_WIDTH_CLASS = "w-[min(17rem,85vw)] shrink-0 sm:w-72";
+
 export interface BoardColumnProps {
   column: ColumnWithCards;
   dragOver: boolean;
@@ -22,7 +25,8 @@ export function BoardColumn({ column, dragOver, onDragOver, onDragLeave, onDrop,
         onDrop(column);
       }}
       className={cn(
-        "flex h-full w-[min(17rem,85vw)] shrink-0 flex-col rounded border bg-slate-900/40 transition-colors sm:w-72",
+        "flex h-full flex-col rounded border bg-slate-900/40 transition-colors",
+        BOARD_COLUMN_WIDTH_CLASS,
         dragOver ? "border-indigo-500 bg-indigo-500/5" : "border-slate-800",
       )}
     >
