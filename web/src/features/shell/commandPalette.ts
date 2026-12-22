@@ -7,6 +7,8 @@ export interface CommandItem {
   /** Extra terms the fuzzy search should match in addition to the label. */
   keywords?: string[];
   shortcut?: string;
+  /** Warm the destination's data when the row is hovered or focused. */
+  prefetch?: () => void;
   run: () => void;
 }
 
