@@ -20,6 +20,11 @@ export function usePrefersReducedMotion(): boolean {
       query.addEventListener("change", update);
       return () => query.removeEventListener("change", update);
     }
+    // Safari < 14 and other older engines only expose the legacy API.
+    if (typeof query.addListener === "function") {
+      query.addListener(update);
+      return () => query.removeListener(update);
+    }
     return undefined;
   }, []);
 

@@ -95,7 +95,7 @@ export function TourOverlay({ open, onClose }: TourOverlayProps) {
   if (!open) return null;
 
   const width = 320;
-  const top = rect ? Math.min(window.innerHeight - 200, rect.bottom + 8) : 24;
+  const top = rect ? Math.max(8, Math.min(window.innerHeight - 200, rect.bottom + 8)) : 24;
   const left = rect ? Math.min(window.innerWidth - width - 8, Math.max(8, rect.left)) : 24;
 
   return (
