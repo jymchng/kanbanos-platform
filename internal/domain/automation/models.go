@@ -195,7 +195,15 @@ type AlertState struct {
 	OpenedAt            *time.Time `json:"opened_at,omitempty"`
 	LastNotifiedAt      *time.Time `json:"last_notified_at,omitempty"`
 	ResolvedAt          *time.Time `json:"resolved_at,omitempty"`
+	MutedUntil          *time.Time `json:"muted_until,omitempty"`
+	MuteReason          string     `json:"mute_reason,omitempty"`
 	UpdatedAt           time.Time  `json:"updated_at"`
+}
+
+// Muted reports whether the automation is snoozed at now. An expired snooze
+// is simply not muted; the stored timestamp is kept for the audit view.
+func (s AlertState) Muted(now time.Time) bool {
+	return s.MutedUntil != nil && now.Before(*s.MutedUntil)
 }
 
 // Alert is one automation failure or recovery notice handed to the channel
@@ -213,6 +221,20 @@ type Alert struct {
 	Channels            []string `json:"channels"`
 	Recipients          []string `json:"recipients"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`
+}
+
+// AlertHistory is one audited alert delivery attempt (or suppression).
+type AlertHistory struct {
+	ID           string    `json:"id"`
+	TenantID     string    `json:"tenant_id"`
+	AutomationID string    `json:"automation_id"`
+	RunID        string    `json:"run_id,omitempty"`
+	Kind         string    `json:"kind"` // failed | resolved | test
+	Channels     []string  `json:"channels"`
+	Recipients   []string  `json:"recipients"`
+	Suppressed   bool      `json:"suppressed"`
+	Detail       string    `json:"detail,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
 }
 
 // StaleTriggerConfig configures a task_stale trigger: how long a card must

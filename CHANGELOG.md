@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation alert history and mute controls: alert sends (failed, resolved
+  and labelled test) are recorded with channels, recipients, suppression and
+  a run link, and are paginated in the automations admin. Per-automation
+  snoozes have an expiry and a reason; muting suppresses sends while failures
+  and recoveries still update state and are recorded as suppressed history.
 - Dependency graph export and sharing: the current graph view (filters,
   focus and legend) can be downloaded as SVG or PNG, and a copyable snapshot
   link stores the selected card, depth, expansions, filters and pan/zoom so
