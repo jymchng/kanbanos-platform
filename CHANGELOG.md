@@ -10,6 +10,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Inline quick edit on board cards: double-click a card (or press Enter) to
   edit its title, priority and due date. Saves are optimistic with rollback on
   failure, Escape cancels, and leaving the editor saves.
+- Task list sorting: `GET /tasks` accepts `sort=number|created_at|priority`
+  and `order=asc|desc` (default number descending). Keyset cursors are bound to
+  the sort/order that produced them and pages break ties on id in the same
+  direction, so a page walk cannot duplicate or skip rows.
 - Jira-style swimlanes on the board: group cards by assignee, priority or
   task type, collapse each lane, and keep the workflow columns and drop
   targets inside every lane. The grouping is remembered per board and saved
