@@ -7,6 +7,8 @@ import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue
 import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 import { AssigneePicker } from "./AssigneePicker";
 import { SWIMLANE_OPTIONS, SwimlaneGroup } from "./swimlanes";
+import { AGING_WARN_OPTIONS } from "./aging";
+import { WIP_WARN_OPTIONS } from "./wipWarnings";
 
 export interface BoardToolbarProps {
   title: string;
@@ -22,11 +24,17 @@ export interface BoardToolbarProps {
   onTogglePanel: () => void;
   /** Saved-view switcher; owned by the board page so it can sync URL state. */
   viewsMenu: ReactNode;
+  /** Quick apply/remove strip for the same presets. */
+  presetsBar?: ReactNode;
   views: BoardViewMode[];
   activeView: BoardViewMode;
   onChangeView: (view: BoardViewMode) => void;
   swimlaneBy: SwimlaneGroup;
   onChangeSwimlane: (group: SwimlaneGroup) => void;
+  agingWarnHours: number;
+  onAgingWarnHoursChange: (hours: number) => void;
+  wipWarnRatio: number;
+  onWipWarnRatioChange: (ratio: number) => void;
 }
 
 function FilterChip({
@@ -115,11 +123,16 @@ export function BoardToolbar({
   panelOpen,
   onTogglePanel,
   viewsMenu,
+  presetsBar,
   views,
   activeView,
   onChangeView,
   swimlaneBy,
   onChangeSwimlane,
+  agingWarnHours,
+  onAgingWarnHoursChange,
+  wipWarnRatio,
+  onWipWarnRatioChange,
 }: BoardToolbarProps) {
   const activeCount = countActiveFilters(filters);
 
@@ -189,6 +202,8 @@ export function BoardToolbar({
         </div>
       </div>
 
+      {presetsBar}
+
       {panelOpen ? (
         <div id="board-filter-panel" className="space-y-3 border-b border-slate-800 bg-slate-900/50 px-4 py-3">
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -241,6 +256,39 @@ export function BoardToolbar({
               >
                 Cancelled
               </FilterChip>
+            </FilterGroup>
+
+            <FilterGroup label="Alerts">
+              <label className="flex items-center gap-1 text-[11px] text-slate-400">
+                Aging warns at
+                <Select
+                  aria-label="Aging warning threshold"
+                  value={String(agingWarnHours)}
+                  onChange={(event) => onAgingWarnHoursChange(Number(event.target.value))}
+                  className="h-7 w-20"
+                >
+                  {AGING_WARN_OPTIONS.map((hours) => (
+                    <option key={hours} value={hours}>
+                      {hours}h
+                    </option>
+                  ))}
+                </Select>
+              </label>
+              <label className="flex items-center gap-1 text-[11px] text-slate-400">
+                WIP warns at
+                <Select
+                  aria-label="WIP warning threshold"
+                  value={String(Math.round(wipWarnRatio * 100))}
+                  onChange={(event) => onWipWarnRatioChange(Number(event.target.value) / 100)}
+                  className="h-7 w-20"
+                >
+                  {WIP_WARN_OPTIONS.map((ratio) => (
+                    <option key={ratio} value={Math.round(ratio * 100)}>
+                      {Math.round(ratio * 100)}%
+                    </option>
+                  ))}
+                </Select>
+              </label>
             </FilterGroup>
 
             <FilterGroup label="Assignee">

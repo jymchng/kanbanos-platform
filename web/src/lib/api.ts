@@ -370,6 +370,8 @@ export interface Task {
   triaged_by?: string;
   triage_note?: string;
   duplicate_of_task_id?: string | null;
+  /** An unfinished blocker still points at this task. */
+  blocked?: boolean;
   /** Aggregate review counts, present on the single-task payload. */
   reviews?: ReviewSummary;
   /** Handoff notes, present on the single-task payload. */
@@ -401,8 +403,26 @@ export interface Card {
   fields?: Record<string, unknown>;
   position?: number;
   version: number;
+  state_entered_at?: string | null;
   cancelled_at?: string | null;
   cancel_reason?: string;
+  blocked?: boolean;
+}
+
+/** A directed typed link between two tasks (blocks, depends_on, ...). */
+export interface TaskRelationship {
+  id: string;
+  tenant_id: string;
+  from_task_id: string;
+  to_task_id: string;
+  type_key: string;
+  created_by: string;
+  created_at: string;
+}
+
+export interface CreateTaskRelationshipInput {
+  to_task_id: string;
+  type_key: string;
 }
 
 export interface BoardDefinition {
@@ -1156,6 +1176,7 @@ export type TaskListParams = {
   unassigned?: boolean;
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
+  blocked?: boolean;
   triage_state?: string[];
   due_before?: string;
   due_after?: string;
@@ -1165,6 +1186,24 @@ export type TaskListParams = {
 
 export async function listTasks(params: TaskListParams = {}, signal?: AbortSignal): Promise<Page<Task>> {
   return list<Task>("/tasks", { query: params, signal });
+}
+
+/** Relationships touching a task, in both directions. */
+export async function listTaskRelationships(taskId: string, signal?: AbortSignal): Promise<TaskRelationship[]> {
+  return request<TaskRelationship[]>(`/tasks/${taskId}/relationships`, { signal });
+}
+
+/** Adds a relationship whose source is the task in the path. */
+export async function createTaskRelationship(
+  taskId: string,
+  input: CreateTaskRelationshipInput,
+  signal?: AbortSignal,
+): Promise<TaskRelationship> {
+  return request<TaskRelationship>(`/tasks/${taskId}/relationships`, { method: "POST", body: input, signal });
+}
+
+export async function deleteTaskRelationship(relationshipId: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/task-relationships/${relationshipId}`, { method: "DELETE" });
 }
 
 export interface CreateTaskInput {
@@ -1265,6 +1304,11 @@ export async function cancelTask(taskId: string, reason: string): Promise<Task> 
     method: "POST",
     body: { reason },
   });
+}
+
+/** Archive a card (DELETE /tasks/{id}); it leaves the board but is restorable. */
+export async function archiveTask(taskId: string): Promise<unknown> {
+  return request<unknown>(`/tasks/${taskId}`, { method: "DELETE" });
 }
 
 /** Undo a cancellation (or unarchive a plainly archived card). */

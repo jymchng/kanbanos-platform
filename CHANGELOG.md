@@ -7,6 +7,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card dependencies: tasks can be linked with the existing `blocks` and
+  `depends_on` relationship types. Blocked cards are marked on the board,
+  task list and drawer, the blocked state is filterable, dependency cycles are
+  rejected, and blocked cards cannot move into an active workflow state until
+  the blocker is finished or the dependency is cleared. The drawer has a
+  dependency editor with add, remove and clear actions.
+- Board cards show an aging badge with the time spent in their current
+  workflow state, using configurable warning/stale/critical thresholds stored
+  per board; the tooltip gives the full duration and since timestamp.
+- Board columns and swimlane cells turn amber near a WIP limit and red when it
+  is breached, with configurable warning ratios and the usage in the header.
 - Inline quick edit on board cards: double-click a card (or press Enter) to
   edit its title, priority and due date. Saves are optimistic with rollback on
   failure, Escape cancels, and leaving the editor saves.
@@ -18,6 +29,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   task type, collapse each lane, and keep the workflow columns and drop
   targets inside every lane. The grouping is remembered per board and saved
   view, filters apply inside lanes, and card lists stay virtualized.
+- Board filter presets get a quick toolbar strip: one click applies a saved
+  view, owned presets can be removed inline, and shared presets stay
+  read-only. Preset ids and every filter group still round-trip through the
+  board URL, and the full Views picker keeps the rest of the presets.
 - The web shell shows an offline banner, and non-idempotent mutations pause
   while offline and resume on reconnect. Repeated actions while offline queue
   at most once per mutation hook, so a reconnect cannot replay duplicates.

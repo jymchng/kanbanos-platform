@@ -1,8 +1,9 @@
-import { DragEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
+  archiveTask,
   BoardSnapshot,
   Card as CardData,
   cancelTask,
@@ -12,6 +13,8 @@ import {
   getTaskTransitions,
   isAbortError,
   listTaskTypes,
+  transitionTask,
+  updateTask,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -26,6 +29,9 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
+import { BulkActionBar } from "./BulkActionBar";
+import { BulkAction, BulkOutcome, runBulkAction } from "./bulkActions";
+import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
@@ -53,8 +59,11 @@ import {
 } from "./boardFilters";
 import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
+import { FilterPresets } from "./FilterPresets";
 import { SwimlaneBoard } from "./SwimlaneBoard";
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
+import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
+import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
 import { CalendarView } from "@/features/calendar/CalendarView";
 
@@ -118,6 +127,11 @@ export default function BoardPage() {
   const { toast, pushToast: showToast, dismissToast } = useToastQueue();
   const [announcement, setAnnouncement] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  // Multi-select lives here, keyed by card id, so virtualized rows can mount
+  // and unmount without losing what is selected.
+  const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
+  const [bulkOutcomes, setBulkOutcomes] = useState<BulkOutcome[]>([]);
+  const selectionAnchor = useRef<string | null>(null);
 
   // Swimlane grouping is remembered per board and saved view. The ref skips
   // writing the old grouping into the newly selected view's slot.
@@ -133,6 +147,27 @@ export default function BoardPage() {
   const changeSwimlane = (group: SwimlaneGroup) => {
     setSwimlaneBy(group);
     writeSwimlane(boardId, swimlaneViewKey, group);
+  };
+
+  // Alert thresholds are browser preferences per board, like the default view.
+  const [agingThresholds, setAgingThresholds] = useState<AgingThresholds>(() => readAgingThresholds(boardId));
+  const [wipThresholds, setWipThresholds] = useState<WipThresholds>(() => readWipThresholds(boardId));
+  const alertScope = useRef(boardId);
+  useEffect(() => {
+    if (alertScope.current === boardId) return;
+    alertScope.current = boardId;
+    setAgingThresholds(readAgingThresholds(boardId));
+    setWipThresholds(readWipThresholds(boardId));
+  }, [boardId]);
+  const changeAgingWarn = (hours: number) => {
+    const next = agingPreset(hours);
+    setAgingThresholds(next);
+    writeAgingThresholds(boardId, next);
+  };
+  const changeWipWarn = (ratio: number) => {
+    const next = { ...wipThresholds, warnRatio: ratio };
+    setWipThresholds(next);
+    writeWipThresholds(boardId, next);
   };
 
   // The command palette lives in AppShell; it asks this page to toggle the
@@ -440,6 +475,26 @@ export default function BoardPage() {
   );
   const filtersActive = countActiveFilters(filters) > 0;
 
+  // Filters can hide selected cards; drop those so the bulk bar only ever
+  // acts on what the user can see.
+  useEffect(() => {
+    const visible = new Set(allFilteredCards.map((card) => card.id));
+    setSelectedCardIds((current) => {
+      const next = new Set([...current].filter((id) => visible.has(id)));
+      return next.size === current.size ? current : next;
+    });
+  }, [allFilteredCards]);
+
+  const bulkStateOptions = useMemo(() => {
+    const options = new Map<string, string>();
+    for (const column of snapshotQuery.data?.columns ?? []) {
+      for (const state of column.column.state_keys) {
+        if (!options.has(state)) options.set(state, column.column.label);
+      }
+    }
+    return Array.from(options, ([key, label]) => ({ key, label }));
+  }, [snapshotQuery.data]);
+
   const columnLabelByState = (state: string) =>
     snapshotQuery.data?.columns.find((column) => column.column.state_keys.includes(state))?.column.label;
 
@@ -571,7 +626,59 @@ export default function BoardPage() {
     void requestMoveToColumn(card, column);
   });
 
-  const handleOpenCard = useCallback((cardId: string) => setDrawerTaskId(cardId), []);
+  const handleCardOpen = useEvent((cardId: string, event?: ReactMouseEvent<HTMLDivElement>) => {
+    if (!event || (!event.shiftKey && !event.ctrlKey && !event.metaKey)) {
+      setDrawerTaskId(cardId);
+      return;
+    }
+    event.preventDefault();
+    if (event.shiftKey) {
+      const ordered = allFilteredCards.map((card) => card.id);
+      setSelectedCardIds((current) => selectRange(ordered, current, selectionAnchor.current, cardId));
+      return;
+    }
+    selectionAnchor.current = cardId;
+    setSelectedCardIds((current) => toggleSelection(current, cardId));
+  });
+
+  const handleToggleColumn = useEvent((column: ColumnWithCards) => {
+    setSelectedCardIds((current) => toggleAllSelection(current, column.cards.map((card) => card.id)));
+  });
+
+  const clearSelection = useCallback(() => {
+    setSelectedCardIds(new Set());
+    setBulkOutcomes([]);
+    selectionAnchor.current = null;
+  }, []);
+
+  const bulkMutation = useMutation({
+    mutationFn: (action: BulkAction) => {
+      const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));
+      return runBulkAction(cards, action, {
+        transitions: (taskId) => loadTransitions(taskId),
+        transition: (taskId, key) => transitionTask(taskId, key),
+        update: (taskId, input, version) => updateTask(taskId, input, version),
+        archive: (taskId) => archiveTask(taskId),
+        cancel: (taskId, reason) => cancelTask(taskId, reason),
+      });
+    },
+    onSuccess: (outcomes) => {
+      setBulkOutcomes(outcomes);
+      const failed = outcomes.filter((outcome) => !outcome.ok).map((outcome) => outcome.cardId);
+      setSelectedCardIds(new Set(failed));
+      const succeeded = outcomes.length - failed.length;
+      showToast(
+        failed.length === 0 ? "success" : "error",
+        `${succeeded} of ${outcomes.length} cards updated${failed.length ? ` · ${failed.length} failed` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error) => {
+      showToast("error", error instanceof ApiError ? error.message : "Bulk action failed");
+    },
+  });
+
   const handleCloseDrawer = useCallback(() => setDrawerTaskId(null), []);
   const handleCancelCard = useCallback((card: CardData) => setCancelCard(card), []);
   const cardKey = useCallback((card: CardData) => card.id, []);
@@ -582,15 +689,17 @@ export default function BoardPage() {
         card={card}
         nameById={nameById}
         dragging={draggingCardId === card.id}
-        onOpen={handleOpenCard}
+        selected={selectedCardIds.has(card.id)}
+        onOpen={handleCardOpen}
         onDragStart={handleDragStart}
         onDragEnd={handleDragEnd}
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
+        agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, handleOpenCard, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit],
+    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -737,12 +846,40 @@ export default function BoardPage() {
             onCopyLink={handleCopyLink}
           />
         }
+        presetsBar={
+          <FilterPresets
+            views={savedViews.views}
+            activeViewId={activeViewId}
+            onApply={handleApplyView}
+            onRemove={(view) => void handleDeleteView(view.id)}
+          />
+        }
         views={views}
         activeView={activeView}
         onChangeView={changeView}
         swimlaneBy={swimlaneBy}
         onChangeSwimlane={changeSwimlane}
+        agingWarnHours={agingThresholds.warnHours}
+        onAgingWarnHoursChange={changeAgingWarn}
+        wipWarnRatio={wipThresholds.warnRatio}
+        onWipWarnRatioChange={changeWipWarn}
       />
+
+      {activeView === "kanban" ? (
+        <BulkActionBar
+          selectedCount={selectedCardIds.size}
+          stateOptions={bulkStateOptions}
+          assigneeOptions={assigneeOptions}
+          pending={bulkMutation.isPending}
+          outcomes={bulkOutcomes}
+          onMove={(toState) => bulkMutation.mutate({ type: "move", toState })}
+          onAssign={(assigneeIds) => bulkMutation.mutate({ type: "assign", assigneeIds })}
+          onTag={(tag) => bulkMutation.mutate({ type: "tag", tag })}
+          onArchive={() => bulkMutation.mutate({ type: "archive" })}
+          onCancel={(reason) => bulkMutation.mutate({ type: "cancel", reason })}
+          onClear={clearSelection}
+        />
+      ) : null}
 
       <CyclePanel
         boardId={boardId}
@@ -821,6 +958,7 @@ export default function BoardPage() {
           onDragOver={handleDragOverColumn}
           onDragLeave={handleDragLeaveColumn}
           onDrop={handleDrop}
+          wipThresholds={wipThresholds}
         />
       ) : (
         <div className="min-h-0 flex-1">
@@ -830,10 +968,16 @@ export default function BoardPage() {
                 <BoardColumn
                   key={column.column.key}
                   column={column}
+                  selection={{
+                    selected: column.cards.filter((card) => selectedCardIds.has(card.id)).length,
+                    total: column.cards.length,
+                    onToggleAll: () => handleToggleColumn(column),
+                  }}
                   dragOver={dragOverColumn === column.column.key}
                   onDragOver={handleDragOverColumn}
                   onDragLeave={handleDragLeaveColumn}
                   onDrop={handleDrop}
+                  wipThresholds={wipThresholds}
                 >
                   <VirtualizedCardList
                     items={column.cards}

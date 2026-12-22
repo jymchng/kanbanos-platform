@@ -38,6 +38,9 @@ type Repository interface {
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
 	SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error)
+	// StateEnteredAt reports when each task entered its current workflow
+	// state, for board aging badges.
+	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
 
 	CreateRelationship(ctx context.Context, r *dtask.TaskRelationship) error
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
@@ -386,6 +389,11 @@ func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filte
 	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
 }
 
+// StateEnteredAt reports when each task entered its current workflow state.
+func (s *Service) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
+	return s.repo.StateEnteredAt(ctx, tenantID, taskIDs)
+}
+
 // Update applies an optimistic-concurrency update (PRD 20.4). The write and
 // its events share one transaction, and the returned task carries the new
 // version.
@@ -720,6 +728,13 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	tr, err := s.workflows.ValidateTransition(wf, t.StateKey, in.TransitionKey, gc)
 	if err != nil {
 		return nil, err
+	}
+	// A blocked card may not start active work. Terminal moves (done,
+	// cancelled) and moves back to an open state stay available.
+	if t.Blocked {
+		if target := findWorkflowState(wf, tr.ToKey); target != nil && target.Category == dworkflow.CategoryActive {
+			return nil, apperrors.Conflict("task is blocked by an unfinished dependency")
+		}
 	}
 
 	err = s.tx.InTx(ctx, func(tx context.Context) error {
@@ -1604,6 +1619,56 @@ var knownRelTypes = map[string]bool{
 	dtask.RelTests: true, dtask.RelReferences: true,
 }
 
+// dependencyEdge normalizes a blocks/depends_on relationship to the directed
+// "blocker -> blocked" edge. depends_on is the same edge stated from the other
+// side: A depends on B means B blocks A.
+func dependencyEdge(rel dtask.TaskRelationship) (from, to string, ok bool) {
+	switch rel.TypeKey {
+	case dtask.RelBlocks:
+		return rel.FromTaskID, rel.ToTaskID, true
+	case dtask.RelDependsOn:
+		return rel.ToTaskID, rel.FromTaskID, true
+	default:
+		return "", "", false
+	}
+}
+
+// dependencyWouldCycle reports whether adding the requested edge closes a
+// cycle in the existing blocks/depends_on graph.
+func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string) (bool, error) {
+	var edgeFrom, edgeTo string
+	switch typeKey {
+	case dtask.RelBlocks:
+		edgeFrom, edgeTo = fromTaskID, toTaskID
+	case dtask.RelDependsOn:
+		edgeFrom, edgeTo = toTaskID, fromTaskID
+	default:
+		return false, nil
+	}
+	queue := []string{edgeTo}
+	seen := map[string]bool{edgeTo: true}
+	for len(queue) > 0 {
+		current := queue[0]
+		queue = queue[1:]
+		if current == edgeFrom {
+			return true, nil
+		}
+		rels, err := s.repo.ListRelationships(ctx, tenantID, current)
+		if err != nil {
+			return false, err
+		}
+		for _, rel := range rels {
+			from, to, ok := dependencyEdge(rel)
+			if !ok || from != current || seen[to] {
+				continue
+			}
+			seen[to] = true
+			queue = append(queue, to)
+		}
+	}
+	return false, nil
+}
+
 func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in CreateRelationshipInput) (*dtask.TaskRelationship, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
@@ -1625,6 +1690,15 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 	}
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(from)); err != nil {
 		return nil, err
+	}
+	if in.TypeKey == dtask.RelBlocks || in.TypeKey == dtask.RelDependsOn {
+		cycle, err := s.dependencyWouldCycle(ctx, tenantID, in.FromTaskID, in.ToTaskID, in.TypeKey)
+		if err != nil {
+			return nil, err
+		}
+		if cycle {
+			return nil, apperrors.Validation("dependency would create a cycle")
+		}
 	}
 	rel := &dtask.TaskRelationship{
 		ID:         id.NewID(),

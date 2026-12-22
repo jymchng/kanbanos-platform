@@ -30,7 +30,37 @@ func NewTaskRepo(store *Store) *TaskRepo {
 	return &TaskRepo{store: store, commentStats: newCommentStatsCache(commentStatsTTL)}
 }
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id`
+// blockedTaskExpr is true when an unfinished task still blocks the outer
+// task: an incoming blocks edge or an outgoing depends_on edge. A blocker is
+// finished when it is cancelled/archived or sits in a terminal workflow state.
+const blockedTaskExpr = `(
+	EXISTS (
+		SELECT 1
+		FROM task_relationships dep
+		JOIN tasks blocker
+		  ON blocker.tenant_id = dep.tenant_id
+		 AND blocker.id = CASE WHEN dep.type_key = 'blocks' THEN dep.from_task_id ELSE dep.to_task_id END
+		WHERE dep.tenant_id = tasks.tenant_id
+		  AND ((dep.type_key = 'blocks' AND dep.to_task_id = tasks.id)
+		    OR (dep.type_key = 'depends_on' AND dep.from_task_id = tasks.id))
+		  AND blocker.cancelled_at IS NULL
+		  AND blocker.archived_at IS NULL
+		  AND NOT EXISTS (
+			SELECT 1
+			FROM workflow_definitions wf
+			CROSS JOIN LATERAL jsonb_array_elements(
+				CASE WHEN jsonb_typeof(wf.document->'states') = 'array'
+				     THEN wf.document->'states' ELSE '[]'::jsonb END) st
+			WHERE wf.tenant_id = blocker.tenant_id
+			  AND wf.key = blocker.workflow_key
+			  AND wf.version = blocker.workflow_version
+			  AND st->>'key' = blocker.state_key
+			  AND (st->>'is_terminal' = 'true' OR st->>'category' IN ('done','cancelled'))
+		  )
+	)
+)`
+
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, ` + blockedTaskExpr + ` AS blocked`
 
 func scanTask(row pgxRow) (*dtask.Task, error) {
 	var t dtask.Task
@@ -43,7 +73,7 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
 		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
-		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf); err != nil {
+		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &t.Blocked); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
 	t.BoardID = boardID
@@ -225,6 +255,13 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 			where += ` AND cancelled_at IS NOT NULL`
 		} else {
 			where += ` AND cancelled_at IS NULL`
+		}
+	}
+	if f.Blocked != nil {
+		if *f.Blocked {
+			where += ` AND ` + blockedTaskExpr
+		} else {
+			where += ` AND NOT ` + blockedTaskExpr
 		}
 	}
 	return where, args
@@ -561,6 +598,30 @@ func (r *TaskRepo) countCommentsForTasks(ctx context.Context, tenantID string, t
 	}
 	return out, rows.Err()
 
+}
+
+// StateEnteredAt maps task id to the time its current workflow state began.
+func (r *TaskRepo) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
+	out := make(map[string]time.Time, len(taskIDs))
+	if len(taskIDs) == 0 {
+		return out, nil
+	}
+	rows, err := r.store.db(ctx).Query(ctx,
+		`SELECT task_id, entered_at FROM workflow_instances WHERE tenant_id=$1 AND task_id = ANY($2::uuid[])`,
+		tenantID, taskIDs)
+	if err != nil {
+		return nil, wrapQuery(err, "state entered at")
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var taskID string
+		var at time.Time
+		if err := rows.Scan(&taskID, &at); err != nil {
+			return nil, wrapQuery(err, "state entered at")
+		}
+		out[taskID] = at
+	}
+	return out, rows.Err()
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
