@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useSearchParams } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -11,6 +12,9 @@ import { SkeletonList } from "@/components/ui/Skeleton";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
 import { formatRelative, initialsOf } from "@/lib/format";
+import { getTask } from "@/lib/api";
+import { getPrefetchBudget } from "@/lib/prefetchBudget";
+import { useListPrefetch } from "@/lib/useListPrefetch";
 import { moveReviewIndex, ReviewAction, ReviewItem } from "./reviewHelpers";
 import {
   countActiveReviewFilters,
@@ -77,6 +81,13 @@ export function ReviewQueue({
 }: ReviewQueueProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkTaskId = searchParams.get("task") ?? "";
+  const queryClient = useQueryClient();
+  const listIntent = useListPrefetch((taskId) => {
+    void getPrefetchBudget(queryClient).prefetch({
+      queryKey: ["task", taskId],
+      queryFn: ({ signal }) => getTask(taskId, signal),
+    });
+  });
 
   const initialStore = useMemo(() => readReviewFilterStore(identityId), [identityId]);
   const [filters, setFiltersState] = useState<ReviewFilters>(() => initialStore.last ?? emptyReviewFilters());
@@ -522,7 +533,7 @@ export function ReviewQueue({
         />
       ) : (
         <Card>
-          <div role="list" aria-label="Review queue items">
+          <div role="list" aria-label="Review queue items" {...listIntent}>
             <VirtualList
               items={filtered}
               getKey={reviewItemKey}
@@ -536,6 +547,7 @@ export function ReviewQueue({
                 return (
                   <div
                     role="listitem"
+                    data-prefetch-id={item.id}
                     ref={(node) => {
                       rowRefs.current[index] = node;
                     }}
