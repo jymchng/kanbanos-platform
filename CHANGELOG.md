@@ -364,7 +364,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - The unread inbox keeps its type-filtered reads ordered by `created_at` from
   a partial composite index, `notifications_recipient_unread_type_idx` on
   `notifications(tenant_id, recipient_id, type, created_at DESC) WHERE read =
-  FALSE` (migration `000026_notification_inbox_unread_type_idx`). The plain
+  FALSE` (migration `000027_notification_inbox_unread_type_idx`). The plain
   unread index from `000003_agent_comms` still serves the unfiltered unread
   page.
 - Task title search (`/tasks?q=`) keeps its `pg_trgm` GIN index on every
