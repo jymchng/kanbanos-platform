@@ -17,12 +17,14 @@ import (
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
+	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
@@ -112,10 +114,11 @@ func main() {
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
-	listener := store.NewListener(logger, postgres.EventsChannel)
+	listener := store.NewListener(logger, postgres.EventsChannel, postgres.AgentPushChannel)
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
 	go listener.Run(ctx)
+	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
 	(&loop{
 		batchSize:    outboxBatchSize,
@@ -137,10 +140,10 @@ func main() {
 			}
 		},
 		consume: func(ctx context.Context) (int, error) {
-			consumed := 0
+			consumed, firstSeq := 0, int64(0)
 			consumeStart := time.Now()
 			err := store.ConsumeBatch(ctx, outboxBatchSize, func(events []devent.Event) error {
-				consumed = len(events)
+				consumed, firstSeq = len(events), events[0].Seq
 				batchStart := time.Now()
 				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
 					observability.Int("outbox.batch_size", int64(len(events))))
@@ -188,6 +191,12 @@ func main() {
 				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
 				logger.Error("consume batch failed", "error", err)
 			}
+			if err == nil && consumed > 0 {
+				// Only a hint: the pushers also poll.
+				if err := agentEventRepo.NotifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
+					logger.Error("waking socket pushes failed", "error", err)
+				}
+			}
 			return consumed, err
 		},
 	}).run(ctx)
@@ -206,6 +215,36 @@ func durationFromEnv(logger *slog.Logger, key string, def time.Duration) time.Du
 		return def
 	}
 	return d
+}
+
+// startPusher pushes agent events to Unix domain sockets (KOS-IMP-38) next to
+// the outbox loop, never inside it. The returned function waits until all
+// connections have ended, which happens once ctx is cancelled.
+func startPusher(ctx context.Context, store *postgres.Store, repo *postgres.AgentEventRepo, listener *postgres.Listener, logger *slog.Logger) (wait func()) {
+	sockets, err := agentsocket.FromEnv(os.Getenv)
+	master := os.Getenv("AUTH_SECRET")
+	switch {
+	case err != nil:
+		logger.Error("socket delivery is off: invalid configuration", "error", err)
+		return func() {}
+	case sockets == nil:
+		return func() {}
+	case master == "":
+		logger.Error("socket delivery is off: AUTH_SECRET is not set")
+		return func() {}
+	}
+	pusher := appagentevents.NewPusher(repo, apppolicy.NewService(postgres.NewPolicyRepo(store)), sockets.Dial, master,
+		func(match func(string) bool) (<-chan struct{}, func()) {
+			sub := listener.Subscribe(postgres.AgentPushChannel, match)
+			return sub.C(), sub.Close
+		}, logger, appagentevents.PusherOptions{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pusher.Run(ctx)
+	}()
+	logger.Info("socket delivery enabled")
+	return func() { <-done }
 }
 
 // pruneAgentMessages deletes agent messages past their retention, bounded per

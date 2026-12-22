@@ -19,6 +19,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   settings `AGENT_MESSAGE_RATE_PER_MINUTE`, `AGENT_MESSAGE_BURST`,
   `AGENT_MAILBOX_LIMIT` and `AGENT_MESSAGE_RETENTION`. Migration
   `000014_agent_messaging`. See `docs/api/agent-messaging.md`.
+- Push to Unix domain sockets (KOS-IMP-38): an agent event subscription can set
+  `delivery: {"type":"uds","path":"/abs/path.sock"}`, and the worker connects
+  to that socket and pushes matching events in order, at least once, with
+  acknowledgements on the same connection. Both sides authenticate with an HMAC
+  handshake; the secret is returned once. Off unless `AGENT_EVENT_SOCKET_DIRS`
+  is set; `AGENT_EVENT_SOCKET_UIDS` allows further socket owners. Migration
+  `000013_agent_event_socket_push`; example listener in
+  `examples/uds-listener`.
 - Reconnect-safe live updates (KOS-NEXT-11): the web client keeps one socket
   per tab, reconnects with capped exponential backoff and jitter,
   resubscribes and replays from its last seen event cursor, and shows an

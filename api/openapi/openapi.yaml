@@ -856,7 +856,7 @@ paths:
     post:
       tags: [agents]
       summary: Create an event subscription
-      description: The subscription belongs to the token identity and starts at the tenant's latest event sequence. expires_at defaults to 7 days and is capped at 30 days. Event types accept exact names, "prefix.*" wildcards and the aliases board.activity, task.reviewed and task.commented.
+      description: The subscription belongs to the token identity and starts at the tenant's latest event sequence. expires_at defaults to 7 days and is capped at 30 days. Event types accept exact names, "prefix.*" wildcards and the aliases board.activity, task.reviewed and task.commented. With delivery the worker also pushes events to a Unix domain socket on its own host; the response then carries delivery.secret, which is not shown again.
       requestBody:
         required: true
         content:
@@ -881,7 +881,7 @@ paths:
     patch:
       tags: [agents]
       summary: Update a subscription
-      description: Only present fields are applied. Empty board_id/task_id clear the filter; clear_expires_at removes the expiry; cursor rewinds or advances the replay position.
+      description: Only present fields are applied. Empty board_id/task_id clear the filter; clear_expires_at removes the expiry; cursor rewinds or advances the replay position. delivery sets or replaces the socket target and returns a new delivery.secret once; null stops pushing.
       requestBody:
         content:
           application/json:
@@ -1484,17 +1484,29 @@ components:
       type: object
       description: Identity-scoped filter over the domain event outbox with a replay cursor.
       required: [id, tenant_id, identity_id, status, cursor]
-      properties: {id: {type: string, format: uuid, description: "Subscription identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, identity_id: {type: string, format: uuid, description: "Identity that owns the subscription (the token identity)."}, name: {type: string, description: "Display label."}, event_types: {type: array, items: {type: string}, description: "Event-type filters; empty means all. Supports exact names, prefix.* wildcards and aliases board.activity, task.reviewed, task.commented."}, board_id: {type: string, format: uuid, nullable: true, description: "Only deliver events on this board."}, task_id: {type: string, format: uuid, nullable: true, description: "Only deliver events for this task."}, cursor: {type: integer, format: int64, description: "Last acknowledged event sequence."}, status: {type: string, enum: [active, paused], description: "Paused subscriptions keep their deliveries but receive no new ones."}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time, nullable: true, description: "When the subscription is dropped by the worker."}, pending_deliveries: {type: integer, description: "Unacknowledged deliveries."}, lag_events: {type: integer, description: "Newest delivery sequence minus cursor."}}
+      properties: {id: {type: string, format: uuid, description: "Subscription identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, identity_id: {type: string, format: uuid, description: "Identity that owns the subscription (the token identity)."}, name: {type: string, description: "Display label."}, event_types: {type: array, items: {type: string}, description: "Event-type filters; empty means all. Supports exact names, prefix.* wildcards and aliases board.activity, task.reviewed, task.commented."}, board_id: {type: string, format: uuid, nullable: true, description: "Only deliver events on this board."}, task_id: {type: string, format: uuid, nullable: true, description: "Only deliver events for this task."}, cursor: {type: integer, format: int64, description: "Last acknowledged event sequence."}, status: {type: string, enum: [active, paused], description: "Paused subscriptions keep their deliveries but receive no new ones."}, created_at: {type: string, format: date-time}, updated_at: {type: string, format: date-time}, expires_at: {type: string, format: date-time, nullable: true, description: "When the subscription is dropped by the worker."}, pending_deliveries: {type: integer, description: "Unacknowledged deliveries."}, lag_events: {type: integer, description: "Newest delivery sequence minus cursor."}, delivery: {$ref: '#/components/schemas/AgentEventDeliveryTarget'}}
 
     AgentEventSubscriptionInput:
       type: object
       description: Subscription registration. Only the caller's identity is accepted; identity is taken from the token.
-      properties: {name: {type: string, maxLength: 200}, event_types: {type: array, maxItems: 50, items: {type: string}, example: [task.created, task.transitioned, board.activity]}, board_id: {type: string, format: uuid}, task_id: {type: string, format: uuid}, status: {type: string, enum: [active, paused], default: active}, expires_at: {type: string, format: date-time, description: "Defaults to now+7d; at most now+30d."}}
+      properties: {name: {type: string, maxLength: 200}, event_types: {type: array, maxItems: 50, items: {type: string}, example: [task.created, task.transitioned, board.activity]}, board_id: {type: string, format: uuid}, task_id: {type: string, format: uuid}, status: {type: string, enum: [active, paused], default: active}, expires_at: {type: string, format: date-time, description: "Defaults to now+7d; at most now+30d."}, delivery: {$ref: '#/components/schemas/AgentEventDeliveryInput'}}
+
+    AgentEventDeliveryInput:
+      type: object
+      description: Push target. Refused with 400 when the server has no AGENT_EVENT_SOCKET_DIRS, or when the path does not name a socket below one of them that is owned by an allowed user.
+      required: [type, path]
+      properties: {type: {type: string, enum: [uds]}, path: {type: string, maxLength: 107, example: /run/kanbanos-agents/atlas.sock, description: "Absolute path without '..' of a socket the agent is already listening on."}}
+
+    AgentEventDeliveryTarget:
+      type: object
+      description: Push target and the state of its connection. Absent when the subscription is only polled or streamed.
+      required: [type, path, state]
+      properties: {type: {type: string, enum: [uds]}, path: {type: string}, state: {type: string, enum: [pending, connected, retrying, stopped], description: "pending: waiting for the worker; connected: handshake done; retrying: the last connection failed or was lost; stopped: paused, expired or owner not active."}, connected_at: {type: string, format: date-time, description: "Last completed handshake."}, last_error: {type: string, description: "Why the last connection failed or ended."}, secret: {type: string, description: "Handshake secret. Only in the response that set the target."}}
 
     AgentEventSubscriptionPatch:
       type: object
       description: Partial update; absent fields are untouched.
-      properties: {name: {type: string}, event_types: {type: array, maxItems: 50, items: {type: string}}, board_id: {type: string, description: "UUID to set, empty string to clear."}, task_id: {type: string, description: "UUID to set, empty string to clear."}, status: {type: string, enum: [active, paused]}, expires_at: {type: string, format: date-time}, clear_expires_at: {type: boolean}, cursor: {type: integer, format: int64, minimum: 0}}
+      properties: {name: {type: string}, event_types: {type: array, maxItems: 50, items: {type: string}}, board_id: {type: string, description: "UUID to set, empty string to clear."}, task_id: {type: string, description: "UUID to set, empty string to clear."}, status: {type: string, enum: [active, paused]}, expires_at: {type: string, format: date-time}, clear_expires_at: {type: boolean}, cursor: {type: integer, format: int64, minimum: 0}, delivery: {nullable: true, allOf: [{$ref: '#/components/schemas/AgentEventDeliveryInput'}], description: "Object to set or replace the target (new secret), null to stop pushing."}}
 
     AgentEventDelivery:
       type: object

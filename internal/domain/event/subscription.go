@@ -42,9 +42,37 @@ type Subscription struct {
 	UpdatedAt  time.Time          `json:"updated_at"`
 	ExpiresAt  *time.Time         `json:"expires_at,omitempty"`
 
+	// Delivery is the push target; nil means poll and SSE only.
+	Delivery *DeliveryTarget `json:"delivery,omitempty"`
+
 	// Derived delivery statistics (filled by the service, not stored).
 	PendingDeliveries int64 `json:"pending_deliveries"`
 	LagEvents         int64 `json:"lag_events"`
+}
+
+// DeliveryUDS pushes deliveries to a Unix domain socket.
+const DeliveryUDS = "uds"
+
+// Connection states of a push target.
+const (
+	DeliveryPending   = "pending"   // waiting for the worker to connect
+	DeliveryConnected = "connected" // handshake done, events are pushed
+	DeliveryRetrying  = "retrying"  // the last connection failed or was lost
+	DeliveryStopped   = "stopped"   // paused, expired or owner disabled
+)
+
+// DeliveryTarget is where and how a subscription's events are pushed.
+type DeliveryTarget struct {
+	Type        string     `json:"type"`
+	Path        string     `json:"path"`
+	State       string     `json:"state"`
+	ConnectedAt *time.Time `json:"connected_at,omitempty"`
+	LastError   string     `json:"last_error,omitempty"`
+	// Secret authenticates the connection. It is present only in the response
+	// that set the target.
+	Secret string `json:"secret,omitempty"`
+	// Generation counts target changes; the secret depends on it.
+	Generation int64 `json:"-"`
 }
 
 // Expired reports whether the subscription is past its expiry at now.
