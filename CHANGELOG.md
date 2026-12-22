@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Cycle-time and cumulative-flow analytics: `GET /analytics?from=&to=` replays
+  the persisted task events into per-card lead/cycle time and a daily flow
+  snapshot, tenant-scoped, authorized with `view` on the tenant and cached for
+  30 seconds per tenant and range. The workspace dashboard shows the summary,
+  per-card table and flow grid with a date-range filter.
 - Triage inbox (card #47): new cards start pending and are listed by
   `GET /triage` until a triager accepts, assigns, duplicates or declines
   them through `POST /triage/actions` (single card or bulk selection).

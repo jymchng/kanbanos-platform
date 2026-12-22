@@ -1244,6 +1244,44 @@ export async function listActivity(params: ActivityParams = {}): Promise<Page<Au
   return list<AuditEvent>("/activity", { query: params });
 }
 
+export interface AnalyticsCardTiming {
+  task_id: string;
+  number: number;
+  title: string;
+  created_at: string;
+  started_at?: string;
+  completed_at?: string;
+  lead_seconds?: number;
+  cycle_seconds?: number;
+}
+
+export interface AnalyticsFlowPoint {
+  date: string;
+  counts: Record<string, number>;
+  total: number;
+}
+
+export interface AnalyticsSummary {
+  completed: number;
+  average_lead_seconds: number;
+  average_cycle_seconds: number;
+  median_lead_seconds: number;
+  median_cycle_seconds: number;
+}
+
+export interface AnalyticsReport {
+  from: string;
+  to: string;
+  states: string[];
+  summary: AnalyticsSummary;
+  cards: AnalyticsCardTiming[];
+  flow: AnalyticsFlowPoint[];
+}
+
+export async function getAnalytics(params: { from?: string; to?: string } = {}): Promise<AnalyticsReport> {
+  return request<AnalyticsReport>("/analytics", { query: { from: params.from, to: params.to } });
+}
+
 export async function listNotifications(unreadOnly = false, limit = 50): Promise<Page<Notification>> {
   return list<Notification>("/notifications", { query: { unread: unreadOnly ? "true" : undefined, limit } });
 }

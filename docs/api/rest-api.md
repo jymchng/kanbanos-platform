@@ -447,6 +447,7 @@ DELETE   /notification-preferences/{eventType}/{channel}
 GET|POST /notification-mutes     DELETE /notification-mutes/{id}
 GET      /activity?actor_id=&resource_type=&resource_id=&action=
 GET      /boards/{id}/activity?limit=&offset=&count=exact
+GET      /analytics?from=&to=
 GET      /roles                  GET /policies/rules
 GET      /search?q=&workspace_id=
 ```
@@ -499,6 +500,16 @@ presence heartbeats that referenced a task on the board. The exact
 task_title, actor_id, actor_type, actor_name, summary, payload, occurred_at}`.
 It requires `view` through a tenant membership, or one on the board or its
 owner node; other callers get 403 and an unknown board 404.
+
+`/analytics` returns tenant-scoped lead/cycle time per completed card plus a
+daily cumulative-flow snapshot, replayed from the persisted task events.
+`from`/`to` accept `YYYY-MM-DD` or RFC3339 and are inclusive; the default is the
+last 30 days and the range is capped at 366. It requires `view` on the tenant.
+The response is `{from, to, states, summary, cards, flow}`: `cards` carries
+`lead_seconds` (created to done) and `cycle_seconds` (first transition or claim
+to done), `flow` has one point per day with counts per state, and `summary`
+aggregates completed cards. Results are cached per tenant and range for 30
+seconds.
 
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,
