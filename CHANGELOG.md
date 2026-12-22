@@ -160,6 +160,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   service instead of being open to any authenticated identity; reads require
   `view`, writes require `configure`/`archive`. Duplicate board keys and view
   configuration are validated with actionable errors.
+- Task updates enforce `expected_version` (KOS-IMP-33): `PUT /tasks/{id}` and
+  `parent_child` relationships now increment the task version, so a second
+  write with the same version returns 409 `concurrency_conflict` instead of
+  silently overwriting. Clients must use the `version` from each response.
+  Task updates, claims, comments, comment resolution and `parent_child`
+  relationships commit with their events in one transaction. `parent_id: ""`
+  clears the parent; other values must name an existing task in the tenant and
+  may not create a cycle. `DELETE /task-relationships/{id}` requires `edit` on
+  the source task. The calendar, task drawer and agent console send the latest
+  version and explain a conflict.
 - The shared `Select` no longer clips its label text: a fixed `h-9` combined
   with the forms plugin's vertical padding left an 18px content box for a
   20px line. It also respects caller widths such as `w-56` instead of always

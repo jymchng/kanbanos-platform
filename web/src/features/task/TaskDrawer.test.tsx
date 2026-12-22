@@ -15,17 +15,20 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listIdentities: vi.fn(),
     listTaskComments: vi.fn(),
     listTaskHistory: vi.fn(),
+    updateTask: vi.fn(),
     api: { get: vi.fn() },
   };
 });
 
 import {
+  ApiError,
   api,
   getTask,
   getTaskTransitions,
   listIdentities,
   listTaskComments,
   listTaskHistory,
+  updateTask,
 } from "@/lib/api";
 
 const task: Task = {
@@ -117,5 +120,46 @@ describe("TaskDrawer data loading", () => {
 
     expect(listTaskComments).toHaveBeenCalledTimes(1);
     expect(listTaskHistory).not.toHaveBeenCalled();
+  });
+
+  it("sends the version of the previous save on the next edit", async () => {
+    const user = userEvent.setup();
+    // The server keeps the title and version it last stored.
+    let stored = task;
+    vi.mocked(getTask).mockImplementation(async () => stored);
+    vi.mocked(updateTask).mockImplementation(async (_id, input, version) => {
+      stored = { ...stored, ...input, version: version + 1 } as Task;
+      return stored;
+    });
+    renderDrawer();
+
+    await user.click(await screen.findByRole("button", { name: "Drawer performance" }));
+    await user.type(screen.getByDisplayValue("Drawer performance"), " one");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(await screen.findByRole("button", { name: "Drawer performance one" }));
+    await user.type(screen.getByDisplayValue("Drawer performance one"), " two");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateTask).mock.calls.map((call) => call[2])).toEqual([1, 2]);
+  });
+
+  it("reloads the task and keeps the draft on a version conflict", async () => {
+    const user = userEvent.setup();
+    vi.mocked(updateTask).mockRejectedValueOnce(new ApiError("stale", "concurrency_conflict", 409));
+    renderDrawer();
+
+    await user.click(await screen.findByRole("button", { name: "Drawer performance" }));
+    await user.type(screen.getByDisplayValue("Drawer performance"), " draft");
+    vi.mocked(getTask).mockResolvedValue({ ...task, version: 6 });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText("This card changed while you were editing")).toBeTruthy();
+    expect(screen.getByDisplayValue("Drawer performance draft")).toBeTruthy();
+
+    vi.mocked(updateTask).mockResolvedValue({ ...task, title: "Drawer performance draft", version: 7 });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(updateTask).mock.calls[1][2]).toBe(6);
   });
 });
