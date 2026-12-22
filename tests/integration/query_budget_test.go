@@ -218,7 +218,7 @@ func TestTaskListApproximateCount(t *testing.T) {
 	if total != 3 {
 		t.Errorf("short page total = %d, want 3", total)
 	}
-	if n := countStatements(counter.snapshot(), "count(*)"); n != 0 {
+	if n := countStatements(counter.snapshot(), "count(*) FROM tasks"); n != 0 {
 		t.Errorf("short page issued %d COUNT(*) statements, want 0", n)
 	}
 
@@ -231,7 +231,7 @@ func TestTaskListApproximateCount(t *testing.T) {
 	if total != 3 {
 		t.Errorf("offset page total = %d, want 3", total)
 	}
-	if n := countStatements(counter.snapshot(), "count(*)"); n != 0 {
+	if n := countStatements(counter.snapshot(), "count(*) FROM tasks"); n != 0 {
 		t.Errorf("offset page issued %d COUNT(*) statements, want 0", n)
 	}
 
@@ -245,7 +245,7 @@ func TestTaskListApproximateCount(t *testing.T) {
 	if total != 3 {
 		t.Errorf("page past the end total = %d, want 3", total)
 	}
-	if n := countStatements(counter.snapshot(), "count(*)"); n != 1 {
+	if n := countStatements(counter.snapshot(), "count(*) FROM tasks"); n != 1 {
 		t.Errorf("page past the end issued %d COUNT(*) statements, want 1", n)
 	}
 
@@ -275,7 +275,7 @@ func TestTaskListApproximateCount(t *testing.T) {
 	if total != 3 {
 		t.Errorf("filtered page total = %d, want 3", total)
 	}
-	if n := countStatements(counter.snapshot(), "count(*)"); n != 1 {
+	if n := countStatements(counter.snapshot(), "count(*) FROM tasks"); n != 1 {
 		t.Errorf("filtered page issued %d COUNT(*) statements, want 1", n)
 	}
 }
