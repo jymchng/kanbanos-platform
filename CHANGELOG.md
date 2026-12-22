@@ -11,6 +11,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   and `order=asc|desc` (default number descending). Keyset cursors are bound to
   the sort/order that produced them and pages break ties on id in the same
   direction, so a page walk cannot duplicate or skip rows.
+- The web shell shows an offline banner, and non-idempotent mutations pause
+  while offline and resume on reconnect. Repeated actions while offline queue
+  at most once per mutation hook, so a reconnect cannot replay duplicates.
 - Board and task requests now propagate an `AbortSignal` through the web API
   client and React Query hooks, so navigating away, closing the drawer or
   changing filters cancels in-flight reads. Aborted responses are ignored

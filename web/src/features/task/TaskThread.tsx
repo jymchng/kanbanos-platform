@@ -8,6 +8,7 @@ import {
   TaskComment,
   unresolveTaskComment,
 } from "@/lib/api";
+import { useOfflineMutation } from "@/lib/offline";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -84,7 +85,7 @@ export function TaskThread({
 
   // Replies are optimistic: the new comment appears immediately and the
   // snapshot is restored if the API rejects it.
-  const commentMutation = useMutation({
+  const commentMutation = useOfflineMutation({
     mutationFn: (input: { body: string; parentId: string | null; mentions?: string[]; internal: boolean }) =>
       addTaskComment(taskId, input.body, {
         internal: input.internal,
