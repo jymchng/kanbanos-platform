@@ -33,6 +33,7 @@ import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
 import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
+import { OfflineBanner } from "./OfflineBanner";
 
 interface NavEntry {
   to: string;
@@ -608,6 +609,8 @@ export default function AppShell() {
             ) : null}
           </div>
         </header>
+
+        <OfflineBanner />
 
         <main className="min-h-0 flex-1 overflow-y-auto" onClick={closeMenus}>
           <ErrorBoundary>
