@@ -295,6 +295,11 @@ function BoardCardComponent({
               cancelled
             </Badge>
           ) : null}
+          {card.blocked ? (
+            <Badge variant="amber" title="An unfinished dependency still blocks this card">
+              blocked
+            </Badge>
+          ) : null}
           <div className="relative">
             <button
               type="button"

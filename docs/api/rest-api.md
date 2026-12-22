@@ -194,7 +194,7 @@ Workflow definition document shape: see
 
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
-         assignee=&tag=&q=&unassigned=&cancelled=&include_cancelled_archived=&
+         assignee=&tag=&q=&unassigned=&cancelled=&blocked=&include_cancelled_archived=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
@@ -214,6 +214,8 @@ POST /tasks/{id}/reopen         {note}     # note-required reopen, keeps the rec
 POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
+                              # blocks/depends_on edges reject cycles; blocked
+                              # means the other end is still unfinished
 GET|POST /tasks/{id}/attachments       (multipart file upload or base64 JSON)
 GET  /attachments/{id}/content          DELETE /attachments/{id}
 POST /tasks/{id}/review-requests       {reviewer_ids[], note}
