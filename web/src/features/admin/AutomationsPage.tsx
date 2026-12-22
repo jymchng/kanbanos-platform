@@ -15,6 +15,7 @@
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
+import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { Link, useParams } from "react-router-dom";
 import {
   api,
@@ -54,6 +55,7 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { RoutingCard } from "./RoutingCard";
 import {
   Badge,
   Button,
@@ -281,6 +283,7 @@ export default function AutomationsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [alertsFor, setAlertsFor] = useState<string | null>(null);
+  const [routingFor, setRoutingFor] = useState<string | null>(null);
 
   const selected = automations.find((a) => a.id === selectedId) ?? null;
 
@@ -368,11 +371,11 @@ export default function AutomationsPage() {
       } catch {
         executionPolicy.alert_routing = a.alert_routing;
       }
+    } else {
+      executionPolicy.alert_routing = [];
     }
-    if (a.alert_fallback_recipients.trim()) {
-      executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
-        .split(",").map((id) => id.trim()).filter(Boolean);
-    }
+    executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
+      .split(",").map((id) => id.trim()).filter(Boolean);
     return {
       key: a.key,
       name: a.name,
@@ -474,6 +477,9 @@ export default function AutomationsPage() {
                   <Button size="sm" variant="secondary" onClick={() => setAlertsFor(alertsFor === selected.id ? null : selected.id)}>
                     {alertsFor === selected.id ? "Hide alerts" : "View alerts"}
                   </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setRoutingFor(routingFor === selected.id ? null : selected.id)}>
+                    {routingFor === selected.id ? "Hide routing" : "View routing"}
+                  </Button>
                 </span>
               </div>
               {selected.description ? (
@@ -572,6 +578,22 @@ export default function AutomationsPage() {
               automationId={alertsFor}
               name={selected.name}
               channels={selected.alert_channels}
+            />
+          ) : null}
+          {routingFor && selected ? (
+            <RoutingCard
+              key={routingFor}
+              automationId={routingFor}
+              name={selected.name}
+              initialRouting={selected.alert_routing}
+              initialFallback={selected.alert_fallback_recipients}
+              onSave={async (routing, fallback) => {
+                await api.put(
+                  `/automations/${routingFor}`,
+                  buildBody({ ...selected, alert_routing: routing, alert_fallback_recipients: fallback }),
+                );
+                await loadList();
+              }}
             />
           ) : null}
         </div>
@@ -1490,6 +1512,7 @@ function CreateAutomationDialog(props: {
               onChange={(e) => setAlertRouting(e.target.value)}
             />
             <div className="mt-2">
+              <RoutingRulesPanel value={alertRouting} onChange={setAlertRouting} />
               <RoutingTransferPanel
                 tenantId={getSessionIdentity()?.tenant_id ?? "local"}
                 rulesetKey={key.trim() || "new-automation"}
