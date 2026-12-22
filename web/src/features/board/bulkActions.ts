@@ -13,6 +13,8 @@ export interface BulkCard {
   state_key: string;
   tags?: string[];
   assignee_ids?: string[];
+  archived_at?: string | null;
+  cancelled_at?: string | null;
 }
 
 export type BulkAction =
@@ -38,10 +40,16 @@ export interface BulkActionDeps {
 /** One successful card's reversal recipe. Failed cards never get one. */
 export type BulkUndoStep =
   | { kind: "move"; cardId: string; number: number; title: string; fromState: string; toState: string }
-  | { kind: "assign"; cardId: string; number: number; title: string; previousAssigneeIds: string[]; version: number }
-  | { kind: "tag"; cardId: string; number: number; title: string; previousTags: string[]; version: number }
+  | {
+      kind: "assign"; cardId: string; number: number; title: string;
+      previousAssigneeIds: string[]; nextAssigneeIds: string[]; version: number;
+    }
+  | {
+      kind: "tag"; cardId: string; number: number; title: string;
+      previousTags: string[]; nextTags: string[]; version: number;
+    }
   | { kind: "archive"; cardId: string; number: number; title: string }
-  | { kind: "cancel"; cardId: string; number: number; title: string };
+  | { kind: "cancel"; cardId: string; number: number; title: string; reason: string };
 
 export interface BulkOutcome {
   cardId: string;
@@ -92,20 +100,25 @@ async function apply(card: BulkCard, action: BulkAction, deps: BulkActionDeps): 
       return {
         kind: "assign", ...base,
         previousAssigneeIds: card.assignee_ids ?? [],
+        nextAssigneeIds: action.assigneeIds,
         version: updated.version ?? card.version + 1,
       };
     }
     case "tag": {
       const tags = Array.from(new Set([...(card.tags ?? []), action.tag]));
       const updated = await deps.update(card.id, { tags }, card.version);
-      return { kind: "tag", ...base, previousTags: card.tags ?? [], version: updated.version ?? card.version + 1 };
+      return {
+        kind: "tag", ...base,
+        previousTags: card.tags ?? [], nextTags: tags,
+        version: updated.version ?? card.version + 1,
+      };
     }
     case "archive":
       await deps.archive(card.id);
       return { kind: "archive", ...base };
     case "cancel":
       await deps.cancel(card.id, action.reason);
-      return { kind: "cancel", ...base };
+      return { kind: "cancel", ...base, reason: action.reason };
   }
 }
 
@@ -164,6 +177,83 @@ export async function runBulkUndo(steps: BulkUndoStep[], deps: BulkUndoDeps): Pr
       number: step.number,
       title: step.title,
       kind: step.kind,
+      ok: result.status === "fulfilled",
+      error: result.status === "rejected" ? errorMessage(result.reason) : undefined,
+    };
+  });
+}
+
+export interface BulkRedoDeps {
+  /** Fresh card read: redo must not reuse the versions captured before the undo. */
+  getTask: (taskId: string) => Promise<BulkCard>;
+  transitions: (taskId: string) => Promise<WorkflowTransition[]>;
+  transition: (taskId: string, transitionKey: string) => Promise<unknown>;
+  update: (taskId: string, input: UpdateTaskInput, expectedVersion: number) => Promise<BulkUpdateResult>;
+  archive: (taskId: string) => Promise<unknown>;
+  cancel: (taskId: string, reason: string) => Promise<unknown>;
+}
+
+export interface BulkRedoOutcome {
+  cardId: string;
+  number: number;
+  title: string;
+  ok: boolean;
+  error?: string;
+}
+
+function sameValues(left: string[], right: string[]): boolean {
+  const a = [...left].sort();
+  const b = [...right].sort();
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+async function redoOne(step: BulkUndoStep, deps: BulkRedoDeps): Promise<void> {
+  const card = await deps.getTask(step.cardId);
+  switch (step.kind) {
+    case "move": {
+      if (card.state_key !== step.fromState) {
+        throw new Error(`card moved to ${card.state_key} since the undo`);
+      }
+      const transitions = await deps.transitions(card.id);
+      const transition = transitions.find((item) => item.to === step.toState);
+      if (!transition) throw new Error(`No transition from ${card.state_key} to ${step.toState}`);
+      await deps.transition(card.id, transition.key);
+      return;
+    }
+    case "assign": {
+      if (!sameValues(card.assignee_ids ?? [], step.previousAssigneeIds)) {
+        throw new Error("assignees changed since the undo");
+      }
+      await deps.update(card.id, { assignee_ids: step.nextAssigneeIds }, card.version);
+      return;
+    }
+    case "tag": {
+      if (!sameValues(card.tags ?? [], step.previousTags)) {
+        throw new Error("tags changed since the undo");
+      }
+      await deps.update(card.id, { tags: step.nextTags }, card.version);
+      return;
+    }
+    case "archive":
+      if (card.archived_at) throw new Error("card is already archived");
+      await deps.archive(card.id);
+      return;
+    case "cancel":
+      if (card.cancelled_at) throw new Error("card is already cancelled");
+      await deps.cancel(card.id, step.reason);
+      return;
+  }
+}
+
+/** Reapplies the undone actions, skipping cards that changed since the undo. */
+export async function runBulkRedo(steps: BulkUndoStep[], deps: BulkRedoDeps): Promise<BulkRedoOutcome[]> {
+  const settled = await Promise.allSettled(steps.map((step) => redoOne(step, deps)));
+  return settled.map((result, index) => {
+    const step = steps[index];
+    return {
+      cardId: step.cardId,
+      number: step.number,
+      title: step.title,
       ok: result.status === "fulfilled",
       error: result.status === "rejected" ? errorMessage(result.reason) : undefined,
     };

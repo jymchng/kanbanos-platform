@@ -10,6 +10,7 @@ import {
   ColumnWithCards,
   getIdentity,
   getSessionIdentity,
+  getTask,
   getTaskTransitions,
   isAbortError,
   listTaskTypes,
@@ -33,9 +34,10 @@ import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
 import { BulkUndoToast } from "./BulkUndoToast";
 import { InlineUndoToast } from "./InlineUndoToast";
-import { BulkAction, BulkOutcome, BulkUndoStep, runBulkAction, runBulkUndo } from "./bulkActions";
+import { BulkAction, BulkOutcome, BulkRedoOutcome, BulkUndoStep, runBulkAction, runBulkRedo, runBulkUndo } from "./bulkActions";
 import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
 import { useBulkUndo } from "./useBulkUndo";
+import { useRedoWindow } from "./useRedoWindow";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
@@ -139,6 +141,7 @@ export default function BoardPage() {
   // and unmount without losing what is selected.
   const [selectedCardIds, setSelectedCardIds] = useState<Set<string>>(() => new Set());
   const [bulkOutcomes, setBulkOutcomes] = useState<BulkOutcome[]>([]);
+  const [redoOutcomes, setRedoOutcomes] = useState<BulkRedoOutcome[]>([]);
   const selectionAnchor = useRef<string | null>(null);
 
   // Swimlane grouping is remembered per board and saved view. The ref skips
@@ -669,6 +672,32 @@ export default function BoardPage() {
     selectionAnchor.current = null;
   }, []);
 
+  const redoMutation = useMutation({
+    mutationFn: (steps: BulkUndoStep[]) =>
+      runBulkRedo(steps, {
+        getTask: (taskId) => getTask(taskId),
+        transitions: (taskId) => loadTransitions(taskId),
+        transition: (taskId, key) => transitionTask(taskId, key),
+        update: (taskId, input, version) => updateTask(taskId, input, version),
+        archive: (taskId) => archiveTask(taskId),
+        cancel: (taskId, reason) => cancelTask(taskId, reason),
+      }),
+    onSuccess: (outcomes) => {
+      setRedoOutcomes(outcomes);
+      const failed = outcomes.filter((outcome) => !outcome.ok).length;
+      showToast(
+        failed === 0 ? "success" : "error",
+        `Redo: ${outcomes.length - failed} reapplied${failed ? ` · ${failed} failed` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error) => {
+      showToast("error", error instanceof ApiError ? error.message : "Redo failed");
+    },
+  });
+  const redoWindow = useRedoWindow<BulkUndoStep[]>((steps) => redoMutation.mutate(steps));
+
   const undoMutation = useMutation({
     mutationFn: (steps: BulkUndoStep[]) =>
       runBulkUndo(steps, {
@@ -677,7 +706,7 @@ export default function BoardPage() {
         update: (taskId, input, version) => updateTask(taskId, input, version),
         restore: (taskId) => restoreTask(taskId),
       }),
-    onSuccess: (outcomes) => {
+    onSuccess: (outcomes, steps) => {
       setUndoOutcomes(outcomes);
       const failed = outcomes.filter((outcome) => !outcome.ok).length;
       const succeeded = outcomes.length - failed;
@@ -685,6 +714,11 @@ export default function BoardPage() {
         failed === 0 ? "success" : "error",
         `Undo: ${succeeded} restored${failed ? ` · ${failed} failed` : ""}`,
       );
+      const restored = new Set(outcomes.filter((outcome) => outcome.ok).map((outcome) => outcome.cardId));
+      const redoable = steps.filter((step) => restored.has(step.cardId));
+      setRedoOutcomes([]);
+      if (redoable.length > 0) redoWindow.offerRedo(redoable);
+      else redoWindow.dismiss();
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
@@ -700,6 +734,11 @@ export default function BoardPage() {
     undo: requestUndo,
     dismiss: dismissUndo,
   } = useBulkUndo((steps) => undoMutation.mutate(steps));
+  const dismissBulkUndo = useCallback(() => {
+    dismissUndo();
+    redoWindow.dismiss();
+    setRedoOutcomes([]);
+  }, [dismissUndo, redoWindow]);
 
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
@@ -724,6 +763,8 @@ export default function BoardPage() {
       // Only the cards that actually succeeded get an undo step.
       const undoCards = outcomes.flatMap((outcome) => (outcome.undo ? [outcome.undo] : []));
       setUndoOutcomes([]);
+      setRedoOutcomes([]);
+      redoWindow.dismiss();
       offerUndo(undoCards);
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -1130,7 +1171,11 @@ export default function BoardPage() {
         pending={undoMutation.isPending}
         outcomes={undoOutcomes}
         onUndo={requestUndo}
-        onDismiss={dismissUndo}
+        onDismiss={dismissBulkUndo}
+        redoOffer={redoWindow.offer}
+        redoPending={redoMutation.isPending}
+        redoOutcomes={redoOutcomes}
+        onRedo={redoWindow.redo}
       />
       <InlineUndoToast
         offer={quickEdit.undoOffer}
@@ -1138,6 +1183,10 @@ export default function BoardPage() {
         outcome={quickEdit.undoOutcome}
         onUndo={quickEdit.undo}
         onDismiss={quickEdit.dismissUndo}
+        redoOffer={quickEdit.redoOffer}
+        redoPending={quickEdit.redoPending}
+        redoOutcome={quickEdit.redoOutcome}
+        onRedo={quickEdit.redo}
       />
       {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>
