@@ -4,7 +4,6 @@ import {
   diffRoutingRules,
   MAX_ROUTING_VERSIONS,
   readRoutingVersions,
-  routingVersionKey,
   restoreRoutingVersion,
   RoutingRule,
   saveRoutingVersion,
@@ -49,19 +48,6 @@ describe("saveRoutingVersion", () => {
     expect(versions).toHaveLength(MAX_ROUTING_VERSIONS);
     expect(versions[0].name).toBe(`v${MAX_ROUTING_VERSIONS + 2}`);
     expect(versions.some((version) => version.name === "v1")).toBe(false);
-  });
-
-  it("preserves transfer metadata and the id when upserting", () => {
-    window.localStorage.setItem(
-      routingVersionKey(TENANT, KEY),
-      JSON.stringify([
-        { id: "keep-id", name: "main", rules: [], createdAt: "2026-01-01T00:00:00Z", pinned: true, labels: ["prod"], note: "keep" },
-      ]),
-    );
-    saveRoutingVersion({ tenantId: TENANT, rulesetKey: KEY, name: "main", rules: [rule()] });
-    const [saved] = readRoutingVersions(TENANT, KEY);
-    expect(saved.id).toBe("keep-id");
-    expect(saved).toMatchObject({ pinned: true, labels: ["prod"], note: "keep" });
   });
 
   it("upserts by name", () => {

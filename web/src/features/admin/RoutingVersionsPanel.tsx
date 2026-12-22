@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Badge, Button, Input } from "@/components/ui";
 import {
   cloneRoutingRules,
@@ -56,18 +56,6 @@ export function RoutingVersionsPanel({ value, onChange, tenantId, rulesetKey }: 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<string | null>(null);
-  const [restoringId, setRestoringId] = useState<string | null>(null);
-
-  // The panel stays mounted while the automation key is typed, so a scope
-  // change must reload the history instead of acting on the previous one.
-  useEffect(() => {
-    setVersions(readRoutingVersions(tenantId, rulesetKey));
-    setSelectedId(null);
-    setPendingDelete(null);
-    setError(null);
-    setNotice(null);
-  }, [tenantId, rulesetKey]);
 
   const current = parseRules(value);
   const selected = versions.find((version) => version.id === selectedId) ?? null;
@@ -95,36 +83,26 @@ export function RoutingVersionsPanel({ value, onChange, tenantId, rulesetKey }: 
     setNotice(`Cloned "${version.name}" into the editor. The version history is unchanged.`);
   };
 
-  // Restores are serialized in the panel. The helper also re-checks the
-  // history before writing it: if another tab changed it, the restored rules
-  // are persisted back (rollback) and the latest history is reported.
   const restore = async (version: RoutingVersion) => {
-    if (restoringId) return;
     setError(null);
     setNotice(null);
     if (!current) {
       setError("Fix the routing JSON before restoring a version.");
       return;
     }
-    setRestoringId(version.id);
-    try {
-      const result = await restoreRoutingVersion({
-        tenantId,
-        rulesetKey,
-        versionId: version.id,
-        currentRules: current,
-        persist: async (rules) => onChange(JSON.stringify(rules, null, 2)),
-      });
-      if (!result.ok) {
-        setVersions(result.versions);
-        setError(result.error instanceof Error ? result.error.message : "Restore failed; the rules were rolled back.");
-        return;
-      }
-      setVersions(result.versions);
-      setNotice(`Restored "${version.name}".`);
-    } finally {
-      setRestoringId(null);
+    const result = await restoreRoutingVersion({
+      tenantId,
+      rulesetKey,
+      versionId: version.id,
+      currentRules: current,
+      persist: async (rules) => onChange(JSON.stringify(rules, null, 2)),
+    });
+    if (!result.ok) {
+      setError(result.error instanceof Error ? result.error.message : "Restore failed; the rules were rolled back.");
+      return;
     }
+    setVersions(result.versions);
+    setNotice(`Restored "${version.name}".`);
   };
 
   const remove = (version: RoutingVersion) => {
@@ -168,41 +146,17 @@ export function RoutingVersionsPanel({ value, onChange, tenantId, rulesetKey }: 
               <Button size="sm" variant="ghost" onClick={() => clone(version)}>
                 Clone
               </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={restoringId !== null}
-                onClick={() => void restore(version)}
-              >
-                {restoringId === version.id ? "Restoring…" : "Restore"}
+              <Button size="sm" variant="outline" onClick={() => void restore(version)}>
+                Restore
               </Button>
-              {pendingDelete === version.id ? (
-                <span className="flex items-center gap-1">
-                  <span className="text-[10px] text-red-300">Delete?</span>
-                  <Button
-                    size="sm"
-                    variant="destructive"
-                    onClick={() => {
-                      remove(version);
-                      setPendingDelete(null);
-                    }}
-                  >
-                    Delete
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => setPendingDelete(null)}>
-                    Cancel
-                  </Button>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={`Delete version ${version.name}`}
-                  className="text-slate-500 hover:text-red-300"
-                  onClick={() => setPendingDelete(version.id)}
-                >
-                  ×
-                </button>
-              )}
+              <button
+                type="button"
+                aria-label={`Delete version ${version.name}`}
+                className="text-slate-500 hover:text-red-300"
+                onClick={() => remove(version)}
+              >
+                ×
+              </button>
             </li>
           ))}
         </ul>
