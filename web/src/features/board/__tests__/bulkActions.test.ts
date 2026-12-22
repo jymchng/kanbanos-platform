@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { WorkflowTransition } from "@/lib/api";
-import { BulkActionDeps, BulkCard, runBulkAction } from "../bulkActions";
+import { BulkActionDeps, BulkCard, runBulkAction, runBulkUndo } from "../bulkActions";
 
 const card = (id: string, overrides: Partial<BulkCard> = {}): BulkCard => ({
   id,
@@ -76,5 +76,88 @@ describe("runBulkAction", () => {
     expect(d.archive).toHaveBeenCalledWith("1");
     await runBulkAction([card("2")], { type: "cancel", reason: "duplicate" }, d);
     expect(d.cancel).toHaveBeenCalledWith("2", "duplicate");
+  });
+});
+
+describe("bulk undo", () => {
+  it("offers undo only for the successful subset", async () => {
+    const d = deps({
+      archive: vi.fn(async (id: string) => {
+        if (id === "2") throw new Error("forbidden");
+        return {};
+      }),
+    });
+    const outcomes = await runBulkAction([card("1"), card("2")], { type: "archive" }, d);
+    expect(outcomes[0].undo?.kind).toBe("archive");
+    expect(outcomes[1].undo).toBeUndefined();
+
+    const restore = vi.fn().mockResolvedValue({});
+    const undoOutcomes = await runBulkUndo([outcomes[0].undo!], {
+      transitions: vi.fn().mockResolvedValue([]),
+      transition: vi.fn().mockResolvedValue({}),
+      update: vi.fn().mockResolvedValue({}),
+      restore,
+    });
+    expect(undoOutcomes).toEqual([
+      { cardId: "1", number: 1, title: "Card 1", kind: "archive", ok: true, error: undefined },
+    ]);
+    expect(restore).toHaveBeenCalledWith("1");
+  });
+
+  it("moves a card back through the reverse transition", async () => {
+    const d = deps({
+      transitions: vi.fn().mockResolvedValue([transition("to-review", "review")]),
+    });
+    const outcomes = await runBulkAction([card("1")], { type: "move", toState: "review" }, d);
+    expect(outcomes[0].undo).toMatchObject({ kind: "move", fromState: "todo", toState: "review" });
+
+    const transitionBack = vi.fn().mockResolvedValue({});
+    const undoOutcomes = await runBulkUndo([outcomes[0].undo!], {
+      transitions: vi.fn().mockResolvedValue([transition("to-todo", "todo")]),
+      transition: transitionBack,
+      update: vi.fn().mockResolvedValue({}),
+      restore: vi.fn().mockResolvedValue({}),
+    });
+    expect(undoOutcomes[0].ok).toBe(true);
+    expect(transitionBack).toHaveBeenCalledWith("1", "to-todo");
+  });
+
+  it("reports a per-card conflict without stopping the others", async () => {
+    const d = deps({
+      update: vi.fn(async (id: string) => {
+        if (id === "2") throw new Error("concurrency_conflict");
+        return { version: 5 };
+      }),
+    });
+    const outcomes = await runBulkAction(
+      [card("1", { assignee_ids: ["old"] }), card("2", { assignee_ids: ["old"] })],
+      { type: "assign", assigneeIds: ["new"] },
+      d,
+    );
+    expect(outcomes[1].undo).toBeUndefined();
+
+    const update = vi.fn(async (id: string) => {
+      if (id === "2") throw new Error("concurrency_conflict");
+      return {};
+    });
+    const undoOutcomes = await runBulkUndo(
+      [
+        { kind: "assign", cardId: "1", number: 1, title: "Card 1", previousAssigneeIds: ["old"], version: 5 },
+        { kind: "assign", cardId: "2", number: 2, title: "Card 2", previousAssigneeIds: ["old"], version: 3 },
+      ],
+      {
+        transitions: vi.fn().mockResolvedValue([]),
+        transition: vi.fn().mockResolvedValue({}),
+        update,
+        restore: vi.fn().mockResolvedValue({}),
+      },
+    );
+    expect(undoOutcomes.map((outcome) => [outcome.cardId, outcome.ok])).toEqual([
+      ["1", true],
+      ["2", false],
+    ]);
+    expect(undoOutcomes[1].error).toBe("concurrency_conflict");
+    expect(update).toHaveBeenNthCalledWith(1, "1", { assignee_ids: ["old"] }, 5);
+    expect(update).toHaveBeenNthCalledWith(2, "2", { assignee_ids: ["old"] }, 3);
   });
 });

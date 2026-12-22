@@ -13,6 +13,7 @@ import {
   getTaskTransitions,
   isAbortError,
   listTaskTypes,
+  restoreTask,
   transitionTask,
   updateTask,
   WorkflowTransition,
@@ -30,8 +31,10 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
-import { BulkAction, BulkOutcome, runBulkAction } from "./bulkActions";
+import { BulkUndoToast } from "./BulkUndoToast";
+import { BulkAction, BulkOutcome, BulkUndoStep, runBulkAction, runBulkUndo } from "./bulkActions";
 import { selectRange, toggleAllSelection, toggleSelection } from "./cardSelection";
+import { useBulkUndo } from "./useBulkUndo";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
 import { WorkloadView } from "./WorkloadView";
@@ -651,6 +654,38 @@ export default function BoardPage() {
     selectionAnchor.current = null;
   }, []);
 
+  const undoMutation = useMutation({
+    mutationFn: (steps: BulkUndoStep[]) =>
+      runBulkUndo(steps, {
+        transitions: (taskId) => loadTransitions(taskId),
+        transition: (taskId, key) => transitionTask(taskId, key),
+        update: (taskId, input, version) => updateTask(taskId, input, version),
+        restore: (taskId) => restoreTask(taskId),
+      }),
+    onSuccess: (outcomes) => {
+      setUndoOutcomes(outcomes);
+      const failed = outcomes.filter((outcome) => !outcome.ok).length;
+      const succeeded = outcomes.length - failed;
+      showToast(
+        failed === 0 ? "success" : "error",
+        `Undo: ${succeeded} restored${failed ? ` · ${failed} failed` : ""}`,
+      );
+      void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    },
+    onError: (error) => {
+      showToast("error", error instanceof ApiError ? error.message : "Undo failed");
+    },
+  });
+  const {
+    offer: undoOffer,
+    outcomes: undoOutcomes,
+    setOutcomes: setUndoOutcomes,
+    offerUndo,
+    undo: requestUndo,
+    dismiss: dismissUndo,
+  } = useBulkUndo((steps) => undoMutation.mutate(steps));
+
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
       const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));
@@ -671,6 +706,10 @@ export default function BoardPage() {
         failed.length === 0 ? "success" : "error",
         `${succeeded} of ${outcomes.length} cards updated${failed.length ? ` · ${failed.length} failed` : ""}`,
       );
+      // Only the cards that actually succeeded get an undo step.
+      const undoCards = outcomes.flatMap((outcome) => (outcome.undo ? [outcome.undo] : []));
+      setUndoOutcomes([]);
+      offerUndo(undoCards);
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
     },
@@ -1026,6 +1065,13 @@ export default function BoardPage() {
         defaultBoardId={boardId}
       />
 
+      <BulkUndoToast
+        offer={undoOffer}
+        pending={undoMutation.isPending}
+        outcomes={undoOutcomes}
+        onUndo={requestUndo}
+        onDismiss={dismissUndo}
+      />
       {toast ? <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={dismissToast} /> : null}
     </div>
   );
