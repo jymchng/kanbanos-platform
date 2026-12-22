@@ -30,6 +30,8 @@ const state: GraphSnapshotState = {
       targetType: "node",
       targetId: "9f8e7d6c-0000-4000-8000-000000000001",
       text: "waiting on the API",
+      authorId: "u1",
+      authorName: "Ada",
       createdAt: "2026-01-02T03:04:05Z",
       updatedAt: "2026-01-02T03:04:05Z",
     },
