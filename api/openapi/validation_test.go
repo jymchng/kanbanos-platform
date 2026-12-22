@@ -103,10 +103,8 @@ func checkRefs(doc map[string]any) []string {
 
 // checkOperations walks every path/operation, validates the path shape and
 // checks that operationIds are unique (they are optional in OpenAPI).
-func checkOperations(doc map[string]any) (int, []string) {
-	var errs []string
+func checkOperations(doc map[string]any) (operations int, operationIDs int, errs []string) {
 	seen := map[string]string{}
-	count := 0
 	paths, _ := doc["paths"].(map[string]any)
 	for _, path := range sortedKeys(paths) {
 		base := childPath("$.paths", path)
@@ -132,7 +130,7 @@ func checkOperations(doc map[string]any) (int, []string) {
 			if !ok {
 				continue
 			}
-			count++
+			operations++
 			opBase := base + "." + method
 			op, ok := rawOp.(map[string]any)
 			if !ok {
@@ -143,6 +141,7 @@ func checkOperations(doc map[string]any) (int, []string) {
 			if !ok || id == "" {
 				continue
 			}
+			operationIDs++
 			if previous, duplicate := seen[id]; duplicate {
 				errs = append(errs, fmt.Sprintf("%s: operationId %q is already used by %s", opBase, id, previous))
 			} else {
@@ -150,7 +149,7 @@ func checkOperations(doc map[string]any) (int, []string) {
 			}
 		}
 	}
-	return count, errs
+	return operations, operationIDs, errs
 }
 
 func asObject(doc map[string]any, raw any) (map[string]any, bool) {
@@ -179,6 +178,16 @@ func validateExamples(doc map[string]any) (int, []string) {
 		item, ok := paths[path].(map[string]any)
 		if !ok {
 			continue
+		}
+		// Path items may be a $ref; resolve it so their examples are not skipped.
+		if ref, ok := item["$ref"].(string); ok {
+			resolved, found := resolveRef(doc, ref)
+			if !found {
+				continue // checkRefs reports it
+			}
+			if mapped, ok := resolved.(map[string]any); ok {
+				item = mapped
+			}
 		}
 		for _, method := range httpMethods {
 			rawOp, ok := item[method]
@@ -398,12 +407,14 @@ func validateValue(doc map[string]any, schema any, value any, path string, errs 
 	}
 }
 
+// The example check covers media-type-level `example` and `examples[].value`
+// only. `schema.example` and parameter examples are out of scope by design.
 func TestSpecificationOperationsRefsAndExamples(t *testing.T) {
 	doc := loadSpec(t)
 	if errs := checkRefs(doc); len(errs) > 0 {
 		t.Errorf("unresolved $refs:\n%s", strings.Join(errs, "\n"))
 	}
-	operations, opErrs := checkOperations(doc)
+	operations, operationIDs, opErrs := checkOperations(doc)
 	if len(opErrs) > 0 {
 		t.Errorf("operation errors:\n%s", strings.Join(opErrs, "\n"))
 	}
@@ -418,7 +429,10 @@ func TestSpecificationOperationsRefsAndExamples(t *testing.T) {
 		t.Fatal("no examples were validated")
 	}
 	paths, _ := doc["paths"].(map[string]any)
-	t.Logf("%d paths, %d operations, %d examples validated", len(paths), operations, checked)
+	t.Logf(
+		"%d paths, %d operations (%d operationIds), %d examples validated",
+		len(paths), operations, operationIDs, checked,
+	)
 }
 
 func TestUnresolvedRefIsReportedWithPath(t *testing.T) {
@@ -478,5 +492,28 @@ func TestInvalidExampleIsReportedWithJSONPath(t *testing.T) {
 	want := `$.paths["/x"].get.responses["200"].content["application/json"].example.id`
 	if len(errs) == 0 || !strings.Contains(errs[0], want) {
 		t.Fatalf("want an error at %s, got %v", want, errs)
+	}
+}
+
+func TestDuplicateOperationIdIsReportedWithBothPaths(t *testing.T) {
+	doc := map[string]any{
+		"paths": map[string]any{
+			"/a": map[string]any{"get": map[string]any{"operationId": "listThings"}},
+			"/b": map[string]any{"post": map[string]any{"operationId": "listThings"}},
+		},
+	}
+
+	operations, operationIDs, errs := checkOperations(doc)
+
+	if operations != 2 || operationIDs != 2 {
+		t.Fatalf("operations=%d operationIDs=%d, want 2 and 2", operations, operationIDs)
+	}
+	if len(errs) != 1 {
+		t.Fatalf("want one duplicate error, got %v", errs)
+	}
+	for _, want := range []string{`listThings`, `$.paths["/a"].get`, `$.paths["/b"].post`} {
+		if !strings.Contains(errs[0], want) {
+			t.Errorf("error %q does not mention %q", errs[0], want)
+		}
 	}
 }
