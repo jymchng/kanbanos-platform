@@ -102,7 +102,7 @@ function TimelineRowInner({ entry, isLast, nameOf }: TimelineRowProps) {
           </span>
         </div>
         {entry.detail ? (
-          <p className="mt-0.5 whitespace-pre-wrap text-xs text-slate-400">{entry.detail}</p>
+          <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-400 [overflow-wrap:anywhere]">{entry.detail}</p>
         ) : null}
         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
           <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-[8px] font-semibold text-slate-300">

@@ -362,7 +362,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   {reopenMutation.isPending ? "Reopening..." : "Reopen card"}
                 </Button>
               </div>
-              <p className="mt-1 whitespace-pre-wrap text-red-200/90">{task.cancel_reason}</p>
+              <p className="mt-1 whitespace-pre-wrap break-words text-red-200/90">{task.cancel_reason}</p>
               <p className="mt-1 text-[10px] text-red-400/80">
                 {task.cancelled_by ? `${nameOf(task.cancelled_by)} · ` : ""}
                 {formatDateTime(task.cancelled_at)}
@@ -382,7 +382,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   <button
                     type="button"
                     onClick={() => setTitleDraft(task.title)}
-                    className="w-full rounded-md border border-transparent px-2 py-1 text-left text-sm text-slate-100 hover:border-slate-700 hover:bg-slate-800/60"
+                    className="w-full rounded-md border border-transparent px-2 py-1 text-left text-sm text-slate-100 break-words [overflow-wrap:anywhere] hover:border-slate-700 hover:bg-slate-800/60"
                   >
                     {task.title}
                   </button>
@@ -409,7 +409,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   <button
                     type="button"
                     onClick={() => setDescriptionDraft(task.description ?? "")}
-                    className="w-full rounded-md border border-transparent px-2 py-1 text-left text-sm text-slate-300 hover:border-slate-700 hover:bg-slate-800/60"
+                    className="w-full rounded-md border border-transparent px-2 py-1 text-left text-sm text-slate-300 break-words [overflow-wrap:anywhere] hover:border-slate-700 hover:bg-slate-800/60"
                   >
                     {task.description || "Click to add a description"}
                   </button>
@@ -504,8 +504,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   <div className="divide-y divide-slate-800 rounded-md border border-slate-800">
                     {attributes.map(([key, value]) => (
                       <div key={key} className="flex items-start justify-between gap-3 px-3 py-1.5 text-xs">
-                        <span className="text-slate-500">{key}</span>
-                        <span className="max-w-56 break-all text-right text-slate-200">
+                        <span className="min-w-0 break-words text-slate-500">{key}</span>
+                        <span className="min-w-0 max-w-56 break-all text-right text-slate-200">
                           {typeof value === "string" ? value : JSON.stringify(value)}
                         </span>
                       </div>
@@ -606,7 +606,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                             ) : null}
                           </div>
                           {review.summary || review.note ? (
-                            <p className="mt-1 whitespace-pre-wrap text-xs text-slate-300">
+                            <p className="mt-1 whitespace-pre-wrap break-words text-xs text-slate-300 [overflow-wrap:anywhere]">
                               {review.summary || review.note}
                             </p>
                           ) : null}
