@@ -455,6 +455,7 @@ GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
 POST|DELETE /automations/{id}/alert-mute   # snooze with expiry / clear
 POST     /automations/{id}/test-alert      # labelled test notice
+POST     /automations/{id}/simulate-routing # hypothetical task -> matched rule/recipients
 GET      /notifications?unread=  POST /notifications/{id}/read
 GET|POST /notification-rules
 GET      /inbox?filter=&unread=&limit=&offset=
