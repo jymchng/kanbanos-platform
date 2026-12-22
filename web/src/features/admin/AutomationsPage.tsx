@@ -14,6 +14,7 @@
  * listAutomationRuns use typed helpers.
  */
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
