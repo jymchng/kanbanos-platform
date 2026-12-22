@@ -47,6 +47,12 @@ export interface VirtualListProps<T> {
   onEndReached?: () => void;
   hasMore?: boolean;
   footer?: React.ReactNode;
+  /**
+   * Index that must stay mounted and visible, such as the keyboard-focused row.
+   * It is rendered even when it falls outside the current window, and the list
+   * scrolls it into view when the index changes.
+   */
+  activeIndex?: number;
 }
 
 function MeasuredItem({
@@ -91,6 +97,7 @@ export function VirtualList<T>({
   onEndReached,
   hasMore = false,
   footer,
+  activeIndex,
 }: VirtualListProps<T>) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const heightsRef = useRef(new Map<string, number>());
@@ -132,6 +139,40 @@ export function VirtualList<T>({
     [offsets, scrollTop, viewportHeight, overscan],
   );
 
+  // The active row stays mounted even when it is outside the window, so
+  // keyboard focus can move to it before the scroll position catches up.
+  const renderIndices = useMemo(() => {
+    const indices: number[] = [];
+    for (let index = start; index < end; index += 1) indices.push(index);
+    if (
+      activeIndex !== undefined &&
+      activeIndex >= 0 &&
+      activeIndex < items.length &&
+      (activeIndex < start || activeIndex >= end)
+    ) {
+      indices.push(activeIndex);
+      indices.sort((a, b) => a - b);
+    }
+    return indices;
+  }, [start, end, activeIndex, items.length]);
+
+  // Keep the active row in view. This runs after the row has mounted, so a
+  // keyboard move never focuses an unmounted row.
+  useEffect(() => {
+    if (activeIndex === undefined) return;
+    const element = containerRef.current;
+    if (!element || activeIndex < 0 || activeIndex >= items.length) return;
+    const top = offsets[activeIndex] ?? 0;
+    const height = heightsRef.current.get(getKey(items[activeIndex], activeIndex)) ?? estimateSize;
+    const viewport = element.clientHeight || viewportHeight;
+    const viewTop = element.scrollTop;
+    const viewBottom = viewTop + viewport;
+    if (top >= viewTop && top + height <= viewBottom) return;
+    const next = Math.max(0, top - Math.max(0, (viewport - height) / 2));
+    element.scrollTop = next;
+    setScrollTop(next);
+  }, [activeIndex, offsets, items, getKey, estimateSize, viewportHeight]);
+
   const handleScroll = useCallback(
     (event: React.UIEvent<HTMLDivElement>) => {
       const element = event.currentTarget;
@@ -155,8 +196,8 @@ export function VirtualList<T>({
   return (
     <div ref={containerRef} onScroll={handleScroll} className={cn("overflow-y-auto", className)}>
       <div style={{ height: total, position: "relative" }}>
-        {items.slice(start, end).map((item, indexInSlice) => {
-          const index = start + indexInSlice;
+        {renderIndices.map((index) => {
+          const item = items[index];
           const key = getKey(item, index);
           return (
             <div key={key} style={{ position: "absolute", top: offsets[index], left: 0, right: 0 }}>

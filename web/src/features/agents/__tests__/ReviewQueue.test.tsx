@@ -75,6 +75,29 @@ function renderQueue(
 const rows = () => screen.getAllByRole("listitem");
 const press = (key: string) => fireEvent.keyDown(document.body, { key });
 
+function makeItems(count: number): ReviewItem[] {
+  return Array.from({ length: count }, (_, index) => {
+    const number = index + 1;
+    return {
+      id: `t${number}`,
+      number,
+      title: `Task ${number}`,
+      stateKey: index % 3 === 0 ? "review" : "testing",
+      priority: ["low", "medium", "high"][index % 3],
+      assigneeIds: [],
+      origin: "board" as const,
+    };
+  });
+}
+
+function scrollerOf(container: HTMLElement): HTMLElement {
+  const node = container.querySelector<HTMLElement>('[class*="overflow-y-auto"]');
+  if (!node) throw new Error("review queue scroll container not found");
+  return node;
+}
+
+const activeLabel = () => (document.activeElement as HTMLElement | null)?.getAttribute("aria-label") ?? "";
+
 describe("ReviewQueue", () => {
   beforeEach(() => {
     localStorage.clear();
@@ -125,9 +148,7 @@ describe("ReviewQueue", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save filter" }));
     fireEvent.change(screen.getByLabelText("Filter name"), { target: { value: "Login filter" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(screen.getByRole("option", { name: "Login filter" })).toBeTruthy(),
-    );
+    await waitFor(() => expect(screen.getByRole("option", { name: "Login filter" })).toBeTruthy());
     first.unmount();
 
     renderQueue();
@@ -195,6 +216,62 @@ describe("ReviewQueue", () => {
     expect(mocks.recordReviewVerdict).toHaveBeenCalledWith("t2", "approve", "Shared summary");
     await waitFor(() => expect(screen.queryByText("2 selected")).toBeNull());
     await waitFor(() => expect(screen.getByText(/2 verdicts recorded/)).toBeTruthy());
+  });
+
+  it("virtualizes 500 queue items so the mounted DOM stays bounded", async () => {
+    const many = makeItems(500);
+    const started = performance.now();
+    const view = renderQueue(many);
+    const renderMs = performance.now() - started;
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+
+    // eslint-disable-next-line no-console
+    console.table([
+      { scenario: "500 review items", mountedRows: rows().length, renderMs: Math.round(renderMs) },
+    ]);
+
+    expect(rows().length).toBeLessThan(30);
+    expect(screen.getByText("500 of 500")).toBeTruthy();
+
+    const scroller = scrollerOf(view.container);
+    scroller.scrollTop = 72 * 200;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(screen.getByText("Task 201")).toBeTruthy());
+    expect(rows().length).toBeLessThan(30);
+  });
+
+  it("keeps the selection when the virtualized queue scrolls", async () => {
+    const view = renderQueue(makeItems(500));
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    press("x");
+    expect(screen.getByText("1 selected")).toBeTruthy();
+
+    const scroller = scrollerOf(view.container);
+    scroller.scrollTop = 72 * 200;
+    fireEvent.scroll(scroller);
+    await waitFor(() => expect(screen.getByText("Task 201")).toBeTruthy());
+    expect(screen.getByText("1 selected")).toBeTruthy();
+
+    fireEvent.click(screen.getByLabelText("Select #201 Task 201"));
+    expect(screen.getByText("2 selected")).toBeTruthy();
+  });
+
+  it("keeps keyboard navigation working across the rendered window", async () => {
+    renderQueue(makeItems(500));
+    await waitFor(() => expect(document.activeElement).toBe(rows()[0]));
+    for (let step = 1; step <= 12; step += 1) {
+      press("j");
+      await waitFor(() => expect(activeLabel()).toContain(`Task ${step + 1}`));
+    }
+    expect(rows().length).toBeLessThan(30);
+    press("k");
+    await waitFor(() => expect(activeLabel()).toContain("Task 12"));
+  });
+
+  it("focuses a deep link far down the virtualized queue", async () => {
+    renderQueue(makeItems(500), { initialEntries: ["/review-queue?task=t250"] });
+    await waitFor(() => expect(activeLabel()).toContain("Task 250"));
+    expect(rows().length).toBeLessThan(30);
   });
 
   it("keeps failed bulk items selected and reports the partial failure", async () => {
