@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Alert routing simulator in the automations admin: a hypothetical task
+  (priority, type, assignee, board) resolves through the same routing function
+  as real alerts, showing the matched rule, recipients, channels and the full
+  fallback chain with why each candidate was used or skipped. A matrix view
+  runs priority × type combinations, and the test-alert action requires an
+  explicit second confirmation before sending.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,

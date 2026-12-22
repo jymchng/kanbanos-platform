@@ -39,6 +39,9 @@ type fakeAutoRepo struct {
 	escalationOK    bool
 	escalationCalls int
 	taskContext     *dautomation.AlertTaskContext
+	routingAudits   []dautomation.RoutingAudit
+	lastAuditFilter dautomation.RoutingAuditFilter
+	lastAuditPage   pagination.PageRequest
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -58,6 +61,15 @@ func (f *fakeAutoRepo) ListDefinitions(context.Context, string, pagination.PageR
 }
 func (f *fakeAutoRepo) UpdateDefinition(context.Context, *dautomation.Definition) error {
 	return nil
+}
+func (f *fakeAutoRepo) UpdateDefinitionWithRoutingAudit(_ context.Context, _ *dautomation.Definition, entry *dautomation.RoutingAudit) error {
+	f.routingAudits = append(f.routingAudits, *entry)
+	return nil
+}
+func (f *fakeAutoRepo) ListRoutingAudit(_ context.Context, _, _ string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
+	f.lastAuditFilter = filter
+	f.lastAuditPage = page
+	return f.routingAudits, int64(len(f.routingAudits)), nil
 }
 func (f *fakeAutoRepo) DeleteDefinition(context.Context, string, string) error {
 	return nil

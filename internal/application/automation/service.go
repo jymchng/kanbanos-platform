@@ -28,6 +28,10 @@ type Repository interface {
 	GetDefinitionByKey(ctx context.Context, tenantID, key string) (*dautomation.Definition, error)
 	ListDefinitions(ctx context.Context, tenantID string, page pagination.PageRequest) ([]dautomation.Definition, int64, error)
 	UpdateDefinition(ctx context.Context, a *dautomation.Definition) error
+	// UpdateDefinitionWithRoutingAudit saves the definition and the routing
+	// audit entry in one transaction.
+	UpdateDefinitionWithRoutingAudit(ctx context.Context, a *dautomation.Definition, entry *dautomation.RoutingAudit) error
+	ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error)
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
 	ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error)
@@ -1226,17 +1230,43 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	a.Trigger = in.Trigger
 	a.Conditions = in.Conditions
 	a.Actions = in.Actions
+	before := dautomation.RoutingSnapshotOf(a.Policy)
 	if in.Policy != nil {
 		if err := validateAlertPolicy(in.Policy); err != nil {
 			return nil, err
 		}
 		a.Policy = *in.Policy
 	}
+	after := dautomation.RoutingSnapshotOf(a.Policy)
 	a.UpdatedAt = time.Now().UTC()
-	if err := s.repo.UpdateDefinition(ctx, a); err != nil {
+	if before.Equal(after) {
+		if err := s.repo.UpdateDefinition(ctx, a); err != nil {
+			return nil, err
+		}
+		return a, nil
+	}
+	entry := &dautomation.RoutingAudit{
+		ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
+		ActorID: appctx.ActorID(ctx), ActorType: string(appctx.ActorTypeFrom(ctx)),
+		Before: before, After: after, ChangedAt: a.UpdatedAt,
+	}
+	if err := s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry); err != nil {
 		return nil, err
 	}
 	return a, nil
+}
+
+// ListRoutingAudit returns the routing change log for one automation, newest
+// first, optionally filtered by actor and date range.
+func (s *Service) ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) (pagination.Page[dautomation.RoutingAudit], error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return pagination.Page[dautomation.RoutingAudit]{}, err
+	}
+	items, total, err := s.repo.ListRoutingAudit(ctx, tenantID, automationID, filter, page.Normalize())
+	if err != nil {
+		return pagination.Page[dautomation.RoutingAudit]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
 }
 
 func (s *Service) Delete(ctx context.Context, tenantID, automationID string) error {
@@ -1264,6 +1294,82 @@ func (s *Service) GetRun(ctx context.Context, tenantID, automationID, runID stri
 		return nil, apperrors.NotFound("automation run %q not found", runID)
 	}
 	return run, nil
+}
+
+// SimulateRouting explains how a hypothetical task would be routed by the same
+// resolver real alerts use, including each rule's outcome and the fallback
+// chain.
+func (s *Service) SimulateRouting(
+	ctx context.Context,
+	tenantID, automationID string,
+	task dautomation.AlertTaskContext,
+) (*dautomation.RoutingSimulation, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	matchedIndex, _ := dautomation.MatchAlertRoute(def.Policy, task)
+	recipients := dautomation.ResolveAlertRecipients(def.Policy, task)
+	chain := []dautomation.RoutingCandidate{}
+
+	for i, route := range def.Policy.AlertRouting {
+		reason := "no match"
+		switch {
+		case !route.IsEnabled():
+			reason = "disabled"
+		case len(route.Recipients) == 0:
+			reason = "no recipients"
+		case i == matchedIndex:
+			reason = "first match"
+		case route.Matches(task):
+			reason = "matches but an earlier rule won"
+		}
+		chain = append(chain, dautomation.RoutingCandidate{
+			Source: fmt.Sprintf("rule %d", i+1), Recipients: route.Recipients,
+			Used: i == matchedIndex, Reason: reason,
+		})
+	}
+	appendFallback := func(source string, values []string) {
+		if len(values) == 0 {
+			return
+		}
+		used := matchedIndex < 0 && len(recipients) > 0 && equalStrings(recipients, values)
+		reason := "not reached: a rule matched"
+		if matchedIndex < 0 {
+			reason = "no rule matched"
+			if !used {
+				reason = "shadowed by a higher fallback"
+			}
+		}
+		chain = append(chain, dautomation.RoutingCandidate{Source: source, Recipients: values, Used: used, Reason: reason})
+	}
+	appendFallback("fallback recipients", def.Policy.AlertFallbackRecipients)
+	appendFallback("legacy alert recipients", def.Policy.AlertRecipients)
+	if len(recipients) == 0 && def.CreatedBy != "" {
+		recipients = []string{def.CreatedBy}
+		chain = append(chain, dautomation.RoutingCandidate{
+			Source: "rule creator", Recipients: recipients, Used: true, Reason: "no routing or fallback recipients",
+		})
+	}
+	return &dautomation.RoutingSimulation{
+		Task: task, MatchedRule: matchedIndex, Recipients: recipients,
+		Channels: def.Policy.AlertChannels, FallbackChain: chain,
+	}, nil
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func mustJSON(v any) json.RawMessage {
