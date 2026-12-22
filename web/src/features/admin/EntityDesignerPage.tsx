@@ -16,7 +16,7 @@
  * export), so they go through a local rawCall() mirroring the client
  * conventions (bearer token from storage, /api/v1 base, envelope unwrap).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { getToken, listEntities, listEntityTypes, listWorkspaces } from "@/lib/api";
 import type { EntityRecord, EntityTypeDefinition, Workspace } from "@/lib/api";
@@ -766,6 +766,7 @@ function CreateTypeDialog(props: {
   onCreated: (key: string, msg: string) => void | Promise<void>;
 }) {
   const [key, setKey] = useState("");
+  const errorId = useId();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [hierarchyBound, setHierarchyBound] = useState(false);
@@ -798,12 +799,12 @@ function CreateTypeDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New entity type">
       <div className="space-y-3">
-        {error ? <Banner id="new-entity-type-error" kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-entity-type-error" : undefined} value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
+          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
         </Field>
         <Field label="Name">
-          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-entity-type-error" : undefined} value={name} onChange={(e) => setName(e.target.value)} />
+          <Input value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />

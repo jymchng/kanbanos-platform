@@ -13,7 +13,7 @@
  * /api/v1 base, {data} envelope unwrapping) because the scaffold client has
  * no typed helpers for them and no generic `api` export.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { getConfigEffective, getToken, listConfigs, publishConfig } from "@/lib/api";
 import type { ConfigDefinition, ConfigVersion } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -852,6 +852,7 @@ function CreateWorkflowDialog(props: {
   onCreated: (id: string, msg: string) => void | Promise<void>;
 }) {
   const [key, setKey] = useState("");
+  const errorId = useId();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -908,12 +909,12 @@ function CreateWorkflowDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New workflow">
       <div className="space-y-3">
-        {error ? <Banner id="new-workflow-error" kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-workflow-error" : undefined} value={key} onChange={(e) => setKey(e.target.value)} placeholder="software_dev" />
+          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="software_dev" />
         </Field>
         <Field label="Name">
-          <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "new-workflow-error" : undefined} value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Development" />
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Development" />
         </Field>
         <p className="text-xs text-slate-500">
           The draft starts with a minimal todo-done flow; edit states and transitions after creation.

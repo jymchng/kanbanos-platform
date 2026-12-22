@@ -14,7 +14,7 @@
  * scaffold client (which also has no generic `api` export), so they go
  * through a local rawCall() mirroring the client conventions.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { getToken, listAgents, listIdentities, listMemberships } from "@/lib/api";
 import type { AgentProfile, Identity, Membership } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -563,6 +563,7 @@ function RegisterAgentDialog(props: {
   onRegistered: (msg: string) => void | Promise<void>;
 }) {
   const [username, setUsername] = useState("");
+  const errorId = useId();
   const [displayName, setDisplayName] = useState("");
   const [provider, setProvider] = useState("anthropic");
   const [model, setModel] = useState("");
@@ -646,13 +647,13 @@ function RegisterAgentDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="Register agent" widthClassName="max-w-xl">
       <div className="space-y-3">
-        {error ? <Banner id="register-agent-error" kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
-            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "register-agent-error" : undefined} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />
+            <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />
           </Field>
           <Field label="Display name">
-            <Input aria-invalid={error ? true : undefined} aria-describedby={error ? "register-agent-error" : undefined} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Atlas" />
+            <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Atlas" />
           </Field>
           <Field label="Provider">
             <Input value={provider} onChange={(e) => setProvider(e.target.value)} />

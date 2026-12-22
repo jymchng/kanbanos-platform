@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useState } from "react";
+import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
@@ -59,10 +59,16 @@ function Field(props: { label: string; error?: string; hint?: string; children: 
   // The error/hint lives inside the label, so without this the message would
   // become part of the control's accessible name instead of its description.
   const child = React.isValidElement(props.children)
-    ? React.cloneElement(props.children as React.ReactElement<Record<string, unknown>>, {
-        "aria-invalid": props.error ? true : undefined,
-        "aria-describedby": describedBy,
-      })
+    ? (() => {
+        const element = props.children as React.ReactElement<Record<string, unknown>>;
+        const existingDescribedBy = element.props["aria-describedby"];
+        const mergedDescribedBy =
+          [existingDescribedBy, describedBy].filter(Boolean).join(" ") || undefined;
+        return React.cloneElement(element, {
+          "aria-invalid": props.error ? true : element.props["aria-invalid"],
+          "aria-describedby": mergedDescribedBy,
+        });
+      })()
     : props.children;
   return (
     <div className="block text-sm">
@@ -97,6 +103,17 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
   const [ownerNodeId, setOwnerNodeId] = useState("");
   const [errors, setErrors] = useState<FieldErrors>({});
   const [busy, setBusy] = useState(false);
+  const formRef = useRef<HTMLDivElement>(null);
+
+  // Move focus to the first invalid control (or the general alert) so a
+  // keyboard user is not left on the submit button after a failed submit.
+  useEffect(() => {
+    if (Object.keys(errors).length === 0) return;
+    const target =
+      formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+      formRef.current?.querySelector<HTMLElement>('[role="alert"][tabindex]');
+    target?.focus();
+  }, [errors]);
 
   const workflowsQuery = useQuery({
     queryKey: ["workflows"],
@@ -204,9 +221,9 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
 
   return (
     <Dialog open onClose={onClose} title="New board" widthClassName="max-w-2xl">
-      <div className="space-y-4">
+      <div className="space-y-4" ref={formRef}>
         {errorBanner ? (
-          <div role="alert" className="rounded border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200">
+          <div role="alert" tabIndex={-1} className="rounded border border-red-900 bg-red-950/60 px-3 py-2 text-sm text-red-200 outline-none focus-visible:ring-2 focus-visible:ring-red-500">
             {errorBanner}
           </div>
         ) : null}
