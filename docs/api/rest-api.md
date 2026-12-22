@@ -446,6 +446,7 @@ POST     /agent/tickets          POST /agent/tickets/verify
 
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
+GET      /automations/routing-schema   # published JSON schema for routing rules
 GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only

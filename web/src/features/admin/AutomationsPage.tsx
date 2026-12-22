@@ -19,6 +19,7 @@ import {
   api,
   getAutomationAlertState,
   getAutomationRun,
+  getRoutingRuleSchema,
   listAutomationAlerts,
   listAutomationRuns,
   listAutomations,
@@ -52,6 +53,7 @@ import {
   TimelineFilter,
   timelineActionTypes,
 } from "./runDiff";
+import { RoutingJSONEditor } from "./RoutingJSONEditor";
 import {
   Badge,
   Button,
@@ -1303,8 +1305,17 @@ function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [routingSchema, setRoutingSchema] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    getRoutingRuleSchema()
+      .then((schema) => { if (active) setRoutingSchema(schema); })
+      .catch(() => { if (active) setRoutingSchema(null); });
+    return () => { active = false; };
+  }, []);
 
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
@@ -1480,13 +1491,7 @@ function CreateAutomationDialog(props: {
             <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
           </Field>
           <Field label="Alert routing rules (JSON array, ordered, optional)">
-            <Textarea
-              rows={4}
-              className="font-mono"
-              placeholder='[{"priorities":["critical"],"recipients":["<identity-id>"]}]'
-              value={alertRouting}
-              onChange={(e) => setAlertRouting(e.target.value)}
-            />
+            <RoutingJSONEditor value={alertRouting} onChange={setAlertRouting} schema={routingSchema} />
           </Field>
         </div>
         <Field label="Trigger config (JSON, optional)">

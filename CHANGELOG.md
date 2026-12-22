@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Published routing-rule JSON schema (`GET /automations/routing-schema`)
+  derived from the `AlertRoute` model and the shared UUID pattern, with field
+  descriptions and the catch-all invariant. The raw routing editor validates
+  documents against it, shows path-level issues with the matching field hint,
+  and offers field-hint buttons that insert snippets.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
