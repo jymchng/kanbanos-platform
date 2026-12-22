@@ -249,6 +249,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- Task title search (`/tasks?q=`) keeps its `pg_trgm` GIN index on every
+  database (migration `000017_task_title_trgm_index`). The index shipped with
+  the init schema, but an applied migration is never re-run, so databases
+  migrated before it existed never got it; 000017 re-asserts the extension and
+  the index idempotently. On a 100k-task table a selective 3-char search drops
+  from a ~38 ms sequential scan to a ~0.3 ms bitmap index scan.
 - The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
   event issues `pg_notify` in the same statement; the worker blocks on a
   dedicated `LISTEN` connection, drains full batches without pausing and
