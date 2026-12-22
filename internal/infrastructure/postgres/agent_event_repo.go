@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -21,7 +22,10 @@ type AgentEventRepo struct {
 // NewAgentEventRepo constructs the repository.
 func NewAgentEventRepo(store *Store) *AgentEventRepo { return &AgentEventRepo{store: store} }
 
-const subscriptionCols = `id, tenant_id, identity_id, name, event_types, board_id::text, task_id::text, cursor, status, created_at, updated_at, expires_at`
+const subscriptionCols = `id, tenant_id, identity_id, name, event_types, board_id::text, task_id::text, cursor, status, created_at, updated_at, expires_at,
+                delivery_type, delivery_path, delivery_generation, delivery_connected_at, delivery_error,
+                CASE WHEN delivery_state='connected' AND (delivery_lease_until IS NULL OR delivery_lease_until < now())
+                     THEN 'retrying' ELSE delivery_state END`
 
 const deliveryCols = `id, subscription_id, tenant_id, event_seq, event_id, event_type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at, delivered_at, acked_at`
 
@@ -33,12 +37,19 @@ func scanSubscription(row pgxRow) (*devent.Subscription, error) {
 	var sub devent.Subscription
 	var types []byte
 	var status string
+	var deliveryType, deliveryPath *string
+	var target devent.DeliveryTarget
 	if err := row.Scan(&sub.ID, &sub.TenantID, &sub.IdentityID, &sub.Name, &types,
-		&sub.BoardID, &sub.TaskID, &sub.Cursor, &status, &sub.CreatedAt, &sub.UpdatedAt, &sub.ExpiresAt); err != nil {
+		&sub.BoardID, &sub.TaskID, &sub.Cursor, &status, &sub.CreatedAt, &sub.UpdatedAt, &sub.ExpiresAt,
+		&deliveryType, &deliveryPath, &target.Generation, &target.ConnectedAt, &target.LastError, &target.State); err != nil {
 		return nil, wrapQuery(err, "agent event subscription")
 	}
 	sub.EventTypes = scanStrings(types)
 	sub.Status = devent.SubscriptionStatus(status)
+	if deliveryType != nil && deliveryPath != nil {
+		target.Type, target.Path = *deliveryType, *deliveryPath
+		sub.Delivery = &target
+	}
 	return &sub, nil
 }
 
@@ -53,6 +64,15 @@ func scanDelivery(row pgxRow) (*devent.Delivery, error) {
 }
 
 func (r *AgentEventRepo) CreateSubscription(ctx context.Context, sub *devent.Subscription) error {
+	return r.store.InTx(ctx, func(ctx context.Context) error {
+		if err := r.insertSubscription(ctx, sub); err != nil || sub.Delivery == nil {
+			return err
+		}
+		return r.setPushTarget(ctx, sub)
+	})
+}
+
+func (r *AgentEventRepo) insertSubscription(ctx context.Context, sub *devent.Subscription) error {
 	_, err := r.store.db(ctx).Exec(ctx, `
                 INSERT INTO agent_event_subscriptions
                         (id, tenant_id, identity_id, name, event_types, board_id, task_id, cursor, status, created_at, updated_at, expires_at)
@@ -96,15 +116,29 @@ func (r *AgentEventRepo) ListSubscriptions(ctx context.Context, tenantID, identi
 	return out, total, rows.Err()
 }
 
-func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription) error {
+func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription, change appagentevents.SubscriptionChange) error {
+	return r.store.InTx(ctx, func(ctx context.Context) error {
+		if err := r.updateSubscription(ctx, sub, change.Cursor); err != nil {
+			return err
+		}
+		if change.Delivery {
+			return r.setPushTarget(ctx, sub)
+		}
+		return r.notifyPush(ctx, sub.ID)
+	})
+}
+
+func (r *AgentEventRepo) updateSubscription(ctx context.Context, sub *devent.Subscription, setCursor bool) error {
 	ct, err := r.store.db(ctx).Exec(ctx, `
                 UPDATE agent_event_subscriptions SET
-                        name=$3, event_types=$4, board_id=$5, task_id=$6, cursor=$7,
+                        name=$3, event_types=$4, board_id=$5, task_id=$6,
+                        cursor=CASE WHEN $11 THEN $7 ELSE cursor END,
+                        delivery_since=CASE WHEN $11 AND delivery_since IS NOT NULL THEN now() ELSE delivery_since END,
                         status=$8, updated_at=$9, expires_at=$10
                 WHERE tenant_id=$1 AND id=$2`,
 		sub.TenantID, sub.ID, sub.Name, jsonArray(mustJSON(sub.EventTypes)),
 		interfaceOrNil(sub.BoardID), interfaceOrNil(sub.TaskID), sub.Cursor, sub.Status,
-		sub.UpdatedAt, timePtr(sub.ExpiresAt))
+		sub.UpdatedAt, timePtr(sub.ExpiresAt), setCursor)
 	if err != nil {
 		return wrapQuery(err, "update agent event subscription")
 	}
@@ -124,7 +158,7 @@ func (r *AgentEventRepo) DeleteSubscription(ctx context.Context, tenantID, subsc
 	if ct.RowsAffected() == 0 {
 		return errNotFound("subscription")
 	}
-	return nil
+	return r.notifyPush(ctx, subscriptionID)
 }
 
 // LatestEventSeq is the tenant's newest outbox sequence; a new subscription
@@ -270,6 +304,12 @@ func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, err
 		}
 		if ct.RowsAffected() > 0 {
 			delivered++
+			if sub.Delivery != nil {
+				// Sent when this transaction commits, together with the row.
+				if err := r.notifyPush(ctx, sub.ID); err != nil {
+					return delivered, err
+				}
+			}
 		}
 	}
 	return delivered, nil

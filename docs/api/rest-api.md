@@ -353,7 +353,7 @@ POST /agent/executions/{id}/complete {output_refs, token_usage, cost_info}
 POST /agent/executions/{id}/fail    {error}
 POST /agent/presence {status, active_task_count, task_ids, metadata}
 GET  /agent/presence?active_within_seconds=&status=
-POST /agent/subscriptions {name, event_types, board_id, task_id, expires_at}
+POST /agent/subscriptions {name, event_types, board_id, task_id, expires_at, delivery}
 GET  /agent/subscriptions        GET|PATCH|DELETE /agent/subscriptions/{id}
 GET  /agent/events?subscription_id=&cursor=&limit=
 GET  /agent/events/stream?subscription_id=&cursor=    (SSE)

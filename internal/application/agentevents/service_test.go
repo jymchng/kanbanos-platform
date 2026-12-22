@@ -43,6 +43,12 @@ type fakeRepo struct {
 	fanOutCount  int
 	fanOutErr    error
 	pruneCalls   int
+	targetsSet   int64
+	pushTargets  int
+}
+
+func (f *fakeRepo) CountPushTargets(context.Context, string, string, string) (int, error) {
+	return f.pushTargets, nil
 }
 
 func newFakeRepo() *fakeRepo {
@@ -50,6 +56,10 @@ func newFakeRepo() *fakeRepo {
 }
 
 func (f *fakeRepo) CreateSubscription(_ context.Context, sub *devent.Subscription) error {
+	if sub.Delivery != nil {
+		f.targetsSet++
+		sub.Delivery.Generation = f.targetsSet
+	}
 	f.subs[sub.ID] = *sub
 	f.order = append(f.order, sub.ID)
 	return nil
@@ -61,6 +71,10 @@ func (f *fakeRepo) GetSubscription(_ context.Context, tenantID, subscriptionID s
 		return nil, apperrors.NotFound("subscription not found")
 	}
 	out := sub
+	if sub.Delivery != nil {
+		target := *sub.Delivery
+		out.Delivery = &target
+	}
 	return &out, nil
 }
 
@@ -83,9 +97,13 @@ func (f *fakeRepo) ListSubscriptions(_ context.Context, tenantID, identityID str
 	return out, total, nil
 }
 
-func (f *fakeRepo) UpdateSubscription(_ context.Context, sub *devent.Subscription) error {
+func (f *fakeRepo) UpdateSubscription(_ context.Context, sub *devent.Subscription, change SubscriptionChange) error {
 	if _, ok := f.subs[sub.ID]; !ok {
 		return apperrors.NotFound("subscription not found")
+	}
+	if change.Delivery && sub.Delivery != nil {
+		f.targetsSet++
+		sub.Delivery.Generation = f.targetsSet
 	}
 	f.subs[sub.ID] = *sub
 	return nil

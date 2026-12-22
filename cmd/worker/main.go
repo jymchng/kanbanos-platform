@@ -17,11 +17,13 @@ import (
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
@@ -82,10 +84,11 @@ func main() {
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
-	listener := store.NewListener(logger, postgres.EventsChannel)
+	listener := store.NewListener(logger, postgres.EventsChannel, postgres.AgentPushChannel)
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
 	go listener.Run(ctx)
+	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
 	(&loop{
 		batchSize:    outboxBatchSize,
@@ -159,6 +162,36 @@ func main() {
 		},
 	}).run(ctx)
 	logger.Info("worker stopping")
+}
+
+// startPusher pushes agent events to Unix domain sockets (KOS-IMP-38) next to
+// the outbox loop, never inside it. The returned function waits until all
+// connections have ended, which happens once ctx is cancelled.
+func startPusher(ctx context.Context, store *postgres.Store, repo *postgres.AgentEventRepo, listener *postgres.Listener, logger *slog.Logger) (wait func()) {
+	sockets, err := agentsocket.FromEnv(os.Getenv)
+	master := os.Getenv("AUTH_SECRET")
+	switch {
+	case err != nil:
+		logger.Error("socket delivery is off: invalid configuration", "error", err)
+		return func() {}
+	case sockets == nil:
+		return func() {}
+	case master == "":
+		logger.Error("socket delivery is off: AUTH_SECRET is not set")
+		return func() {}
+	}
+	pusher := appagentevents.NewPusher(repo, apppolicy.NewService(postgres.NewPolicyRepo(store)), sockets.Dial, master,
+		func(match func(string) bool) (<-chan struct{}, func()) {
+			sub := listener.Subscribe(postgres.AgentPushChannel, match)
+			return sub.C(), sub.Close
+		}, logger, appagentevents.PusherOptions{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		pusher.Run(ctx)
+	}()
+	logger.Info("socket delivery enabled")
+	return func() { <-done }
 }
 
 // pollIntervalFromEnv reads WORKER_POLL_INTERVAL: how often the worker checks

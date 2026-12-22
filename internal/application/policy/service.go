@@ -131,7 +131,7 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 
 	scope, err := s.scopeForIdentity(ctx, res.TenantID, idn.ID)
 	if err != nil {
-		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve scope: " + err.Error()}
+		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve scope: " + err.Error(), Err: err}
 	}
 	if len(scope.RoleKeys) == 0 && !scope.AllNodes {
 		return dpolicy.Decision{Allowed: false, Reason: "caller has no membership in this tenant"}
@@ -153,7 +153,7 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 	// Rules that cannot be read may contain a deny, so the request is denied.
 	rules, err := s.repo.ListRules(ctx, res.TenantID)
 	if err != nil {
-		return dpolicy.Decision{Allowed: false, Reason: "failed to load policy rules"}
+		return dpolicy.Decision{Allowed: false, Reason: "failed to load policy rules", Err: err}
 	}
 	for _, r := range rules {
 		if r.Effect != "deny" || !ruleApplies(r, action, resourceType) {
@@ -167,7 +167,7 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 	// 3. RBAC: role permission sets resolved from memberships.
 	roles, err := s.repo.RolesByKeys(ctx, res.TenantID, roleKeys)
 	if err != nil {
-		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve roles"}
+		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve roles", Err: err}
 	}
 	for _, role := range roles {
 		if hasPermission(role.Permissions, action) {

@@ -7,6 +7,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Push to Unix domain sockets (KOS-IMP-38): an agent event subscription can set
+  `delivery: {"type":"uds","path":"/abs/path.sock"}`, and the worker connects
+  to that socket and pushes matching events in order, at least once, with
+  acknowledgements on the same connection. Both sides authenticate with an HMAC
+  handshake; the secret is returned once. Off unless `AGENT_EVENT_SOCKET_DIRS`
+  is set; `AGENT_EVENT_SOCKET_UIDS` allows further socket owners. Migration
+  `000013_agent_event_socket_push`; example listener in
+  `examples/uds-listener`.
 - Agent event subscriptions (KOS-IMP-28): `POST/GET/PATCH/DELETE
   /agent/subscriptions` register identity-scoped event filters (event types
   with `task.*`-style wildcards and `board.activity`/`task.reviewed`/
