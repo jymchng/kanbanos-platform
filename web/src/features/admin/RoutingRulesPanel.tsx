@@ -3,6 +3,7 @@ import { Badge, Button, Input, Textarea } from "@/components/ui";
 import {
   AlertRoute,
   applyRoutingAdd,
+  normalizeAlertRoute,
   parseAlertRoutes,
   parseRouting,
   previewRoutingAdd,
@@ -47,19 +48,13 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
   const [saving, setSaving] = useState(false);
 
   let existing: AlertRoute[] = [];
+  let existingError: string | null = null;
   try {
     existing = parseRouting(value);
-  } catch {
+  } catch (e) {
     existing = [];
+    existingError = e instanceof Error ? e.message : "invalid routing JSON";
   }
-  const invalidJson = (() => {
-    try {
-      parseRouting(value);
-      return false;
-    } catch {
-      return true;
-    }
-  })();
 
   const preview = useMemo(() => previewRoutingAdd(existing, additions), [existing, additions]);
 
@@ -67,7 +62,15 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
     setNotice(null);
     setError(null);
     const template = templateById(id);
-    const route = template?.build({ recipient, boardId, assigneeId });
+    let route = template?.build({ recipient, boardId, assigneeId });
+    if (route) {
+      try {
+        route = normalizeAlertRoute(route);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : "Template produced an invalid rule.");
+        return;
+      }
+    }
     if (!route) {
       setError(
         template?.needs === "board"
@@ -84,6 +87,10 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
   const addBulk = () => {
     setError(null);
     setNotice(null);
+    if (existingError) {
+      setError(`Existing routing JSON is invalid (${existingError}). Fix it before adding rules.`);
+      return;
+    }
     try {
       const parsed: unknown = JSON.parse(bulkText);
       const routes = parseAlertRoutes(parsed);
@@ -95,6 +102,10 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
   };
 
   const append = async () => {
+    if (existingError) {
+      setError(`Existing routing JSON is invalid (${existingError}). Fix it before appending.`);
+      return;
+    }
     setSaving(true);
     setError(null);
     setNotice(null);
@@ -143,7 +154,13 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
           aria-label="Bulk routing rules JSON"
         />
         <div className="mt-1 flex justify-end">
-          <Button size="sm" variant="outline" disabled={!bulkText.trim()} onClick={addBulk}>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={!bulkText.trim() || existingError !== null}
+            title={existingError ? "Fix the existing routing JSON first" : undefined}
+            onClick={addBulk}
+          >
             Add to draft
           </Button>
         </div>
@@ -174,8 +191,10 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
 
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Preview (evaluation order)</p>
-        {invalidJson ? (
-          <p className="mt-1 text-xs text-red-300">Existing routing JSON is invalid; fix it before appending.</p>
+        {existingError ? (
+          <p role="alert" className="mt-1 text-xs text-red-300">
+            Existing routing JSON is invalid ({existingError}); fix it before appending.
+          </p>
         ) : preview.routes.length === 0 ? (
           <p className="mt-1 text-xs text-slate-500">No routing rules yet.</p>
         ) : (
@@ -209,7 +228,7 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
       {notice ? <p className="text-xs text-emerald-300">{notice}</p> : null}
 
       <div className="flex justify-end">
-        <Button size="sm" variant="primary" disabled={saving || additions.length === 0 || invalidJson} onClick={() => void append()}>
+        <Button size="sm" variant="primary" disabled={saving || additions.length === 0 || existingError !== null} onClick={() => void append()}>
           {saving ? "Appending…" : `Append ${additions.length || ""} rule${additions.length === 1 ? "" : "s"}`.trim()}
         </Button>
       </div>

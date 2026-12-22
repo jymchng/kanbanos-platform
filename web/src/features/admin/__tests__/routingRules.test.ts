@@ -130,17 +130,30 @@ describe("parseRouting", () => {
     expect(() => parseRouting("[not json")).toThrow();
   });
 
+  const validId = "a1000000-0000-4000-8000-000000000001";
+
   it("rejects malformed routes instead of letting the panel crash", () => {
     expect(() => parseAlertRoutes([{}])).toThrow(/recipients/);
     expect(() => parseRouting('[{"recipients":[]}]')).toThrow(/recipients/);
     expect(() => parseRouting('[{"recipients":"agent-1"}]')).toThrow(/recipients/);
-    expect(() => parseRouting('[{"recipients":["agent-1"],"priorities":"high"}]')).toThrow(/priorities/);
-    expect(() => parseRouting('[{"recipients":["agent-1"],"assignee_ids":[42]}]')).toThrow(/assignee_ids/);
+    expect(() => parseRouting(`[{"recipients":["${validId}"],"priorities":"high"}]`)).toThrow(/priorities/);
+    expect(() => parseRouting(`[{"recipients":["${validId}"],"assignee_ids":[42]}]`)).toThrow(/assignee_ids/);
   });
 
-  it("normalizes a valid route unchanged", () => {
-    expect(parseRouting('[{"recipients":[" agent-1 "," "],"priorities":[" high ",""],"enabled":true}]')).toEqual([
-      { recipients: ["agent-1"], priorities: ["high"], enabled: true },
+  it("matches the server's lowercase UUIDv4 validation", () => {
+    expect(() => parseRouting(`[{"recipients":["${validId.toUpperCase()}"]}]`)).toThrow(/UUIDv4/);
+    expect(() => parseRouting('[{"recipients":["a1000000-0000-5000-8000-000000000001"]}]')).toThrow(/UUIDv4/);
+    expect(() => parseRouting(`[{"recipients":["${validId}"],"assignee_ids":["agent-1"]}]`)).toThrow(/UUIDv4/);
+    expect(() => parseRouting(`[{"recipients":["${validId}"],"board_id":"board-1"}]`)).toThrow(/UUIDv4/);
+  });
+
+  it("surfaces unknown fields", () => {
+    expect(() => parseRouting(`[{"recipients":["${validId}"],"mystery":true}]`)).toThrow(/unknown field.*mystery/);
+  });
+
+  it("normalizes a valid route", () => {
+    expect(parseRouting(`[{"recipients":[" ${validId} "," "],"priorities":[" high ",""],"enabled":true}]`)).toEqual([
+      { recipients: [validId], priorities: ["high"], enabled: true },
     ]);
   });
 });
