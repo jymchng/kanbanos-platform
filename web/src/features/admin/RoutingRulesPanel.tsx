@@ -3,6 +3,7 @@ import { Badge, Button, Input, Textarea } from "@/components/ui";
 import {
   AlertRoute,
   applyRoutingAdd,
+  parseAlertRoutes,
   parseRouting,
   previewRoutingAdd,
   ROUTING_TEMPLATES,
@@ -85,8 +86,8 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
     setNotice(null);
     try {
       const parsed: unknown = JSON.parse(bulkText);
-      if (!Array.isArray(parsed)) throw new Error("Bulk rules must be a JSON array.");
-      setAdditions((current) => [...current, ...(parsed as AlertRoute[])]);
+      const routes = parseAlertRoutes(parsed);
+      setAdditions((current) => [...current, ...routes]);
       setBulkText("");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Bulk rules must be valid JSON.");

@@ -189,11 +189,53 @@ export async function applyRoutingAdd(
   }
 }
 
+function stringArray(value: unknown, field: string, index: number): string[] | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    throw new Error(`Rule ${index + 1}: ${field} must be an array of strings.`);
+  }
+  return value.map((entry) => entry.trim()).filter(Boolean);
+}
+
+/**
+ * Validates and normalizes one routing rule. Criteria and recipients must be
+ * string arrays, and a rule without a recipient can never notify anyone.
+ */
+export function normalizeAlertRoute(value: unknown, index = 0): AlertRoute {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`Rule ${index + 1} must be an object.`);
+  }
+  const raw = value as Record<string, unknown>;
+  const recipients = stringArray(raw.recipients, "recipients", index);
+  if (!recipients || recipients.length === 0) {
+    throw new Error(`Rule ${index + 1}: recipients must be a non-empty array of strings.`);
+  }
+  const route: AlertRoute = { recipients };
+  const priorities = stringArray(raw.priorities, "priorities", index);
+  if (priorities?.length) route.priorities = priorities;
+  const typeKeys = stringArray(raw.type_keys, "type_keys", index);
+  if (typeKeys?.length) route.type_keys = typeKeys;
+  const assigneeIds = stringArray(raw.assignee_ids, "assignee_ids", index);
+  if (assigneeIds?.length) route.assignee_ids = assigneeIds;
+  if (raw.board_id !== undefined && raw.board_id !== null) {
+    if (typeof raw.board_id !== "string") throw new Error(`Rule ${index + 1}: board_id must be a string.`);
+    if (raw.board_id.trim()) route.board_id = raw.board_id.trim();
+  }
+  if (raw.enabled !== undefined) {
+    if (typeof raw.enabled !== "boolean") throw new Error(`Rule ${index + 1}: enabled must be a boolean.`);
+    route.enabled = raw.enabled;
+  }
+  return route;
+}
+
+export function parseAlertRoutes(value: unknown): AlertRoute[] {
+  if (!Array.isArray(value)) throw new Error("Routing rules must be a JSON array.");
+  return value.map((entry, index) => normalizeAlertRoute(entry, index));
+}
+
 /** Parses the routing JSON blob; empty means no rules. Throws on invalid JSON. */
 export function parseRouting(value: string): AlertRoute[] {
   const trimmed = value.trim();
   if (!trimmed) return [];
-  const parsed: unknown = JSON.parse(trimmed);
-  if (!Array.isArray(parsed)) throw new Error("Routing rules must be a JSON array.");
-  return parsed as AlertRoute[];
+  return parseAlertRoutes(JSON.parse(trimmed) as unknown);
 }

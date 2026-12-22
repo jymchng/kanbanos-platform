@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   AlertRoute,
   applyRoutingAdd,
+  parseAlertRoutes,
   parseRouting,
   previewRoutingAdd,
   ROUTING_TEMPLATES,
@@ -127,5 +128,19 @@ describe("parseRouting", () => {
     expect(parseRouting("")).toEqual([]);
     expect(() => parseRouting("{}")).toThrow(/JSON array/);
     expect(() => parseRouting("[not json")).toThrow();
+  });
+
+  it("rejects malformed routes instead of letting the panel crash", () => {
+    expect(() => parseAlertRoutes([{}])).toThrow(/recipients/);
+    expect(() => parseRouting('[{"recipients":[]}]')).toThrow(/recipients/);
+    expect(() => parseRouting('[{"recipients":"agent-1"}]')).toThrow(/recipients/);
+    expect(() => parseRouting('[{"recipients":["agent-1"],"priorities":"high"}]')).toThrow(/priorities/);
+    expect(() => parseRouting('[{"recipients":["agent-1"],"assignee_ids":[42]}]')).toThrow(/assignee_ids/);
+  });
+
+  it("normalizes a valid route unchanged", () => {
+    expect(parseRouting('[{"recipients":[" agent-1 "," "],"priorities":[" high ",""],"enabled":true}]')).toEqual([
+      { recipients: ["agent-1"], priorities: ["high"], enabled: true },
+    ]);
   });
 });
