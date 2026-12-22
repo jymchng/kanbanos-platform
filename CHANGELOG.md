@@ -23,6 +23,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   per board; the tooltip gives the full duration and since timestamp.
 - Board columns and swimlane cells turn amber near a WIP limit and red when it
   is breached, with configurable warning ratios and the usage in the header.
+- Column preferences on the board: a toolbar popover shows/hides and reorders
+  board columns, persisted per board and identity with a one-click reset.
+  The order and visibility apply to every board view (kanban, list, calendar,
+  workload, swimlanes) and hidden columns no longer contribute cards to
+  filter options. Corrupt or stale stored preferences fall back to the
+  board's defaults.
 - Inline quick edit on board cards: double-click a card (or press Enter) to
   edit its title, priority and due date. Saves are optimistic with rollback on
   failure, Escape cancels, and leaving the editor saves.
