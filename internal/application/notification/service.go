@@ -6,10 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -33,6 +36,7 @@ type Repository interface {
 	ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error)
 
 	WebhookRepository
+	EmailRepository
 
 	ListPreferences(ctx context.Context, tenantID, ownerID string) ([]dnotification.Preference, error)
 	UpsertPreference(ctx context.Context, tenantID, ownerID string, p *dnotification.Preference) error
@@ -44,23 +48,28 @@ type Repository interface {
 	ActiveMute(ctx context.Context, tenantID, ownerID, resourceType, resourceID string, at time.Time) (bool, error)
 }
 
-// Service implements notification use cases, including the webhook delivery
-// channel (see webhook.go).
+// Service implements notification use cases, including the webhook and email
+// delivery channels (see webhook.go and email.go).
 type Service struct {
-	repo       Repository
-	webhook    WebhookConfig
-	httpClient *http.Client
+	repo          Repository
+	enforcer      apppolicy.Enforcer
+	webhook       WebhookConfig
+	httpClient    *http.Client
+	email         EmailConfig
+	emailSender   EmailSender
+	emailResolver EmailResolver
 }
 
-// NewService constructs the notification service. Options tune webhook
-// delivery; the defaults are production settings.
-func NewService(repo Repository, opts ...Option) *Service {
-	s := &Service{repo: repo, webhook: DefaultWebhookConfig()}
+// NewService constructs the notification service. The enforcer guards webhook
+// management and other identities' rules. Options tune webhook delivery; the
+// defaults are production settings.
+func NewService(repo Repository, enforcer apppolicy.Enforcer, opts ...Option) *Service {
+	s := &Service{repo: repo, enforcer: enforcer, webhook: DefaultWebhookConfig()}
 	for _, opt := range opts {
 		opt(s)
 	}
 	if s.httpClient == nil {
-		s.httpClient = &http.Client{Timeout: s.webhook.HTTPTimeout}
+		s.httpClient = newWebhookClient(s.webhook)
 	}
 	return s
 }
@@ -92,26 +101,31 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 			!wantsEvent(ctx, s.repo, tenantID, recipient, notifType) {
 			continue
 		}
-		allowed, err := preferenceAllows(ctx, s.repo, tenantID, recipient, notifType, dnotification.ChannelInApp)
+		inAppAllowed, err := preferenceAllows(ctx, s.repo, tenantID, recipient, notifType, dnotification.ChannelInApp)
 		if err != nil {
 			return err
 		}
-		if !allowed {
-			continue
+		body := bodyFor(eventType, evt)
+		if inAppAllowed {
+			n := &dnotification.Notification{
+				ID:           appid.NewID(),
+				TenantID:     tenantID,
+				RecipientID:  recipient,
+				Channel:      dnotification.ChannelInApp,
+				Type:         notifType,
+				Title:        title,
+				Body:         body,
+				ResourceType: resourceType,
+				ResourceID:   resourceID,
+				CreatedAt:    clock.Now(),
+			}
+			if err := s.repo.CreateNotification(ctx, n); err != nil {
+				return err
+			}
 		}
-		n := &dnotification.Notification{
-			ID:           appid.NewID(),
-			TenantID:     tenantID,
-			RecipientID:  recipient,
-			Channel:      dnotification.ChannelInApp,
-			Type:         notifType,
-			Title:        title,
-			Body:         bodyFor(eventType, evt),
-			ResourceType: resourceType,
-			ResourceID:   resourceID,
-			CreatedAt:    clock.Now(),
-		}
-		if err := s.repo.CreateNotification(ctx, n); err != nil {
+		// The email channel has its own opt-in and preferences; a recipient
+		// who turned in-app off can still receive email and vice versa.
+		if err := s.enqueueEmail(ctx, tenantID, recipient, eventType, notifType, title, body, resourceType, resourceID); err != nil {
 			return err
 		}
 	}
@@ -248,6 +262,15 @@ func requireIdentity(ctx context.Context, tenantID string) (appctx.IdentityConte
 	return idn, nil
 }
 
+// requireConfigure authorizes tenant-level notification administration:
+// webhooks, and notification rules that are not the caller's own.
+func (s *Service) requireConfigure(ctx context.Context, tenantID, resourceType string) error {
+	if _, err := requireIdentity(ctx, tenantID); err != nil {
+		return err
+	}
+	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, resourceType, tenantID)
+}
+
 // requireRecipient enforces that inbox operations are performed by, and for,
 // the authenticated identity in its own tenant. Notifications are personal:
 // no policy role grants access to someone else's inbox.
@@ -343,16 +366,20 @@ type UpsertRuleInput struct {
 	Enabled    bool                    `json:"enabled"`
 }
 
+// UpsertRule stores a rule for the caller, or for another owner when the
+// caller holds configure.
 func (s *Service) UpsertRule(ctx context.Context, tenantID string, in UpsertRuleInput) (*dnotification.Rule, error) {
-	idn, ok := appctx.IdentityFrom(ctx)
-	if !ok {
-		return nil, apperrors.Unauthorized("authentication required")
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return nil, err
 	}
 	if in.OwnerID == "" {
 		in.OwnerID = idn.ID
 	}
 	if in.OwnerID != idn.ID {
-		return nil, apperrors.Forbidden("notification preferences can only be managed for the authenticated identity")
+		if err := s.requireConfigure(ctx, tenantID, "notification_rule"); err != nil {
+			return nil, err
+		}
 	}
 	if len(in.Channels) == 0 {
 		in.Channels = []dnotification.Channel{dnotification.ChannelInApp}
@@ -373,11 +400,37 @@ func (s *Service) UpsertRule(ctx context.Context, tenantID string, in UpsertRule
 	return r, nil
 }
 
+// DeleteRule removes one of the caller's rules. Any other rule id, whether it
+// exists or not, needs configure.
 func (s *Service) DeleteRule(ctx context.Context, tenantID, ruleID string) error {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return err
+	}
+	own, err := s.repo.ListRules(ctx, tenantID, idn.ID)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(own, func(r dnotification.Rule) bool { return r.ID == ruleID }) {
+		if err := s.requireConfigure(ctx, tenantID, "notification_rule"); err != nil {
+			return err
+		}
+	}
 	return s.repo.DeleteRule(ctx, tenantID, ruleID)
 }
 
+// ListRules returns the rules of one owner; reading another owner's rules
+// needs configure.
 func (s *Service) ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error) {
+	idn, err := requireIdentity(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if ownerID != idn.ID {
+		if err := s.requireConfigure(ctx, tenantID, "notification_rule"); err != nil {
+			return nil, err
+		}
+	}
 	return s.repo.ListRules(ctx, tenantID, ownerID)
 }
 
@@ -501,12 +554,4 @@ func (s *Service) Unmute(ctx context.Context, tenantID, muteID string) error {
 		return err
 	}
 	return s.repo.DeleteMute(ctx, tenantID, idn.ID, muteID)
-}
-
-// validateURL is shared with the webhook channel in webhook.go.
-func validateURL(u string) error {
-	if len(u) < 8 || !(len(u) > 7 && (u[:7] == "http://" || u[:8] == "https://")) {
-		return apperrors.Validation("webhook URL must be an http(s) URL")
-	}
-	return nil
 }

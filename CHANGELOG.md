@@ -7,6 +7,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Email notification delivery (KOS-IMP-35): the `email` channel is now
+  dispatched, not just stored. SMTP is configured with `SMTP_HOST`,
+  `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS_MODE`
+  (`none`, `starttls` or implicit `tls`), `SMTP_TIMEOUT` and the retry knobs
+  `EMAIL_MAX_ATTEMPTS`, `EMAIL_BACKOFF_BASE` and `EMAIL_BACKOFF_MAX`; settings
+  are validated at startup and the password is never logged. A recipient gets
+  email when a notification rule targets the channel or an explicit
+  preference enables it. The worker sends rendered text/HTML messages over
+  `net/smtp`, retries transient failures with exponential backoff, dead-letters
+  permanent ones (SMTP 5xx, auth) and keeps every delivery as an audit record
+  read by `GET /email/deliveries` and `GET /email/deliveries/{id}`. Migration
+  `000016_email_deliveries`; see `docs/api/agent-inbox.md`.
+
 - Agent-filed follow-up cards (KOS-IMP-30): `POST /agent/tasks` lets an agent
   file a card for work it cannot finish now. The agent identity from the token
   is the reporter and creator; tenant comes from the token and workspace from
@@ -236,6 +249,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   permission on the node, so node-scoped memberships work; tagging needs `edit`
   on the target. An agent may only change its own status and endpoint. See
   `docs/api/authorization.md`.
+- Webhook administration is authorized and deliveries can no longer reach
+  internal services (KOS-IMP-32). Before, any authenticated identity could
+  register a receiver for every tenant event, and could make the worker request
+  internal addresses and read the answer. All `/webhooks` routes and other
+  owners' notification rules now need `configure`. The worker checks the
+  address it connects to and refuses everything that is not public, does not
+  follow redirects and ignores proxy variables. **Upgrade note:** receivers on
+  an internal network stop getting deliveries until their range is listed in
+  the new worker setting `WEBHOOK_ALLOWED_CIDRS`.
 - Identity, credential, membership, tenant and workspace administration is now
   authorized (KOS-IMP-30). Before, any authenticated identity, including a
   `viewer`, could grant itself `tenant_admin`. Identity, credential and

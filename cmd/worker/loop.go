@@ -19,6 +19,8 @@ type loop struct {
 
 	webhookTick <-chan time.Time
 	webhooks    func(ctx context.Context)
+	emailTick   <-chan time.Time
+	emails      func(ctx context.Context)
 	dueTick     <-chan time.Time
 	dueScan     func(ctx context.Context)
 	gcTick      <-chan time.Time
@@ -49,6 +51,10 @@ func (l *loop) run(ctx context.Context) {
 				return
 			case <-l.webhookTick:
 				l.webhooks(ctx)
+			case <-l.emailTick:
+				if l.emails != nil {
+					l.emails(ctx)
+				}
 			case <-l.dueTick:
 				l.dueScan(ctx)
 			case <-l.gcTick:
@@ -64,6 +70,10 @@ func (l *loop) run(ctx context.Context) {
 			return
 		case <-l.webhookTick:
 			l.webhooks(ctx)
+		case <-l.emailTick:
+			if l.emails != nil {
+				l.emails(ctx)
+			}
 		case <-l.dueTick:
 			l.dueScan(ctx)
 		case <-l.gcTick:
