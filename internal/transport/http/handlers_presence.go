@@ -71,7 +71,12 @@ func (s *Server) handleBoardActivity(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	page, err := s.activity.BoardFeed(r.Context(), tenantID, pathValue(r, "id"), pageFromRequest(r))
+	boardID := pathValue(r, "id")
+	if err := s.boards.RequireContentAccess(r.Context(), tenantID, boardID); err != nil {
+		writeError(w, err)
+		return
+	}
+	page, err := s.activity.BoardFeed(r.Context(), tenantID, boardID, pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return

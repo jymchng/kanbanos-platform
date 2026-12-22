@@ -245,6 +245,20 @@ func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.Bo
 	return s.repo.GetDefinition(ctx, tenantID, boardID)
 }
 
+// RequireContentAccess authorizes reading what is on a board: its tasks,
+// comments and history. On top of the check Get makes, which any membership in
+// the tenant can pass, the caller's scope must cover this board or its owner
+// node, as it must for a task on the board.
+func (s *Service) RequireContentAccess(ctx context.Context, tenantID, boardID string) error {
+	b, err := s.Get(ctx, tenantID, boardID)
+	if err != nil {
+		return err
+	}
+	res := boardResource(tenantID, b.ID, b.WorkspaceID)
+	res.BoardID, res.NodeID = &b.ID, b.OwnerNodeID
+	return s.require(ctx, dpolicy.ActionView, res)
+}
+
 func (s *Service) List(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
 	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, "", workspaceID)); err != nil {
 		return pagination.Page[dboard.BoardDefinition]{}, err

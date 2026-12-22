@@ -20,6 +20,8 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
+	appboard "github.com/kanbanos/platform/internal/application/board"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
@@ -314,7 +316,9 @@ func TestBoardActivityFeed(t *testing.T) {
 	presence(7, otherBoard)
 
 	srv := httptest.NewServer(httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
-		Logger: quietLogger(), Store: store, Activity: appactivity.NewService(postgres.NewActivityRepo(store)),
+		Logger: quietLogger(), Store: store,
+		Boards:   appboard.NewService(postgres.NewBoardRepo(store), nil, nil, apppolicy.NewService(postgres.NewPolicyRepo(store))),
+		Activity: appactivity.NewService(postgres.NewActivityRepo(store)),
 	}).Handler())
 	defer srv.Close()
 	token, err := authx.IssueToken([]byte(authSecret), map[string]any{

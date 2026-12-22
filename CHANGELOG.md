@@ -186,7 +186,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - `GET /boards/{id}/activity` no longer fails with a 500 on every request
   (KOS-IMP-35). Each source of the feed is now limited to the requested page
-  and read through the board's tasks; migration
+  and read through the board's tasks, and the caller needs `view` on that
+  board; migration
   `000012_domain_events_aggregate_idx` adds the index this needs.
 - `POST /boards` (and board update/archive) now authorize through the policy
   service instead of being open to any authenticated identity; reads require
