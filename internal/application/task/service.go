@@ -118,6 +118,15 @@ type AttachmentStore interface {
 	GetAttachment(ctx context.Context, tenantID, attachmentID string) (*dtask.Attachment, error)
 	DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (storageKey string, err error)
 	StorageKeyReferenced(ctx context.Context, storageKey string) (bool, error)
+	StorageUsage(ctx context.Context, tenantID string) (bytes int64, count int, err error)
+	TaskAttachmentCount(ctx context.Context, tenantID, taskID string) (int, error)
+}
+
+// AttachmentLimits bounds attachment storage per tenant and per task. A zero
+// value disables the corresponding limit.
+type AttachmentLimits struct {
+	TenantQuotaBytes int64
+	MaxPerTask       int
 }
 
 // Option customizes a Service at construction time without widening every
@@ -134,17 +143,24 @@ func WithAttachmentStore(store AttachmentStore) Option {
 	return func(s *Service) { s.attachments = store }
 }
 
+// WithAttachmentLimits enforces tenant byte quotas and per-task caps before
+// bytes are stored.
+func WithAttachmentLimits(limits AttachmentLimits) Option {
+	return func(s *Service) { s.attachmentLimits = limits }
+}
+
 // Service implements task use cases.
 type Service struct {
-	repo        Repository
-	workflows   WorkflowCoordinator
-	types       TaskTypeReader
-	enforcer    Enforcer
-	events      Events
-	tx          TxRunner
-	mentions    MentionResolver
-	blobs       BlobStore
-	attachments AttachmentStore
+	repo             Repository
+	workflows        WorkflowCoordinator
+	types            TaskTypeReader
+	enforcer         Enforcer
+	events           Events
+	tx               TxRunner
+	mentions         MentionResolver
+	blobs            BlobStore
+	attachments      AttachmentStore
+	attachmentLimits AttachmentLimits
 }
 
 func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeReader, enforcer Enforcer, events Events, tx TxRunner, mentions MentionResolver, opts ...Option) *Service {
@@ -1509,15 +1525,29 @@ func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAtta
 	if err := validateRequired("storage_key", in.StorageKey); err != nil {
 		return nil, err
 	}
+	if in.SizeBytes < 0 {
+		return nil, apperrors.Validation("size_bytes must not be negative")
+	}
+	if err := s.checkAttachmentLimits(ctx, tenantID, in.TaskID, in.SizeBytes); err != nil {
+		return nil, err
+	}
+	contentType := normalizeMediaType(in.ContentType)
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+	checksum := strings.TrimSpace(in.Checksum)
+	if checksum == "" && isSHA256Hex(in.StorageKey) {
+		checksum = in.StorageKey
+	}
 	a := &dtask.Attachment{
 		ID:          id.NewID(),
 		TenantID:    tenantID,
 		TaskID:      in.TaskID,
 		FileName:    in.FileName,
-		ContentType: orDefault(in.ContentType, "application/octet-stream"),
+		ContentType: contentType,
 		SizeBytes:   in.SizeBytes,
 		StorageKey:  in.StorageKey,
-		Checksum:    in.Checksum,
+		Checksum:    checksum,
 		UploadedBy:  idn.ID,
 		CreatedAt:   clock.Now(),
 	}
@@ -1532,6 +1562,13 @@ func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAtta
 }
 
 func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return nil, err
+	}
 	return s.repo.ListAttachments(ctx, tenantID, taskID)
 }
 

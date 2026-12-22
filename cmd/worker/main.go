@@ -22,6 +22,7 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
@@ -67,7 +68,34 @@ func main() {
 	tagRepo := postgres.NewTagRepo(store)
 	agentMessageRepo := postgres.NewAgentMessageRepo(store)
 	agentEventRepo := postgres.NewAgentEventRepo(store)
+	taskRepo := postgres.NewTaskRepo(store)
 	agentEventDispatcher := appagentevents.NewDispatcher(agentEventRepo, logger, appagentevents.DispatcherOptions{})
+
+	// Attachment storage is shared with the server. The worker only needs it
+	// to garbage-collect orphaned blobs left behind by cascade-deleted tasks.
+	blobStore, err := storage.New(storage.Config{
+		Driver:   envOr("STORAGE_DRIVER", storage.DriverLocal),
+		LocalDir: envOr("STORAGE_LOCAL_DIR", "./data/attachments"),
+		S3: storage.S3Config{
+			Endpoint:  os.Getenv("S3_ENDPOINT"),
+			Bucket:    os.Getenv("S3_BUCKET"),
+			Region:    os.Getenv("S3_REGION"),
+			AccessKey: os.Getenv("S3_ACCESS_KEY"),
+			SecretKey: os.Getenv("S3_SECRET_KEY"),
+		},
+	})
+	if err != nil {
+		logger.Error("attachment storage init failed", "error", err)
+		os.Exit(1)
+	}
+	lister, ok := blobStore.(storage.ListerDeleter)
+	if !ok {
+		logger.Error("attachment storage driver cannot list objects; garbage collection disabled")
+	}
+	gcTick, gcRun := attachmentGC(lister, taskRepo, logger)
+	if gcRun != nil {
+		go gcRun(ctx) // one pass at startup, then on every tick
+	}
 
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
@@ -96,6 +124,8 @@ func main() {
 		webhookTick:  webhookTicker.C,
 		webhooks:     func(ctx context.Context) { drainWebhooks(ctx, notificationSvc, logger) },
 		dueTick:      dueTicker.C,
+		gcTick:       gcTick,
+		gc:           gcRun,
 		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
 			runDueDateScan(scanCtx, store, notificationSvc, logger)
@@ -194,6 +224,42 @@ func pruneAgentMessages(ctx context.Context, repo *postgres.AgentMessageRepo, re
 			return
 		}
 	}
+}
+
+// attachmentGC builds the periodic orphan-blob collector. A nil function
+// means collection is disabled or the driver cannot list objects.
+func attachmentGC(store storage.ListerDeleter, refs storage.ReferenceSource, logger *slog.Logger) (<-chan time.Time, func(context.Context)) {
+	if store == nil || envOr("STORAGE_GC_ENABLED", "true") == "false" {
+		return nil, nil
+	}
+	every := envDuration(logger, "STORAGE_GC_INTERVAL", 6*time.Hour)
+	grace := envDuration(logger, "STORAGE_GC_GRACE", time.Hour)
+	ticker := time.NewTicker(every)
+	return ticker.C, func(ctx context.Context) {
+		res, err := storage.RunGC(ctx, store, refs, storage.GCConfig{Grace: grace})
+		if err != nil && ctx.Err() == nil {
+			logger.Error("attachment garbage collection failed", "error", err)
+		}
+		if res.Deleted > 0 {
+			logger.Info("attachment garbage collection removed orphaned blobs",
+				"deleted", res.Deleted, "freed_bytes", res.FreedBytes, "scanned", res.Scanned)
+		}
+	}
+}
+
+// envDuration reads a Go duration setting, falling back to def when it is
+// unset, invalid or non-positive.
+func envDuration(logger *slog.Logger, key string, def time.Duration) time.Duration {
+	raw := os.Getenv(key)
+	if raw == "" {
+		return def
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		logger.Warn("invalid duration setting, using the default", "key", key, "value", raw, "default", def.String())
+		return def
+	}
+	return d
 }
 
 // drainWebhooks claims and sends due webhook deliveries outside any

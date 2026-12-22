@@ -21,6 +21,8 @@ type loop struct {
 	webhooks    func(ctx context.Context)
 	dueTick     <-chan time.Time
 	dueScan     func(ctx context.Context)
+	gcTick      <-chan time.Time
+	gc          func(ctx context.Context)
 }
 
 // run blocks until ctx is cancelled.
@@ -49,6 +51,10 @@ func (l *loop) run(ctx context.Context) {
 				l.webhooks(ctx)
 			case <-l.dueTick:
 				l.dueScan(ctx)
+			case <-l.gcTick:
+				if l.gc != nil {
+					l.gc(ctx)
+				}
 			default:
 			}
 			continue
@@ -60,6 +66,10 @@ func (l *loop) run(ctx context.Context) {
 			l.webhooks(ctx)
 		case <-l.dueTick:
 			l.dueScan(ctx)
+		case <-l.gcTick:
+			if l.gc != nil {
+				l.gc(ctx)
+			}
 		case <-wake:
 			fetch = true
 		case <-poll.C:

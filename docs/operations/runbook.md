@@ -104,6 +104,9 @@ your orchestrator.
 | MCP `rate_limited` (-32000) | Tool calls exceeded the per-identity/session bucket | Back off for `retry_after_ms`; raise `MCP_RATE_LIMIT_RPS`/`MCP_RATE_LIMIT_BURST` or disable for trusted clients |
 | Metrics port in use | `METRICS_ADDR` already bound (e.g. another server) | Change or unset `METRICS_ADDR` |
 | WebSocket drops via proxy | Missing upgrade headers or short timeout | Forward `Upgrade`/`Connection`, disable read timeout on `/api/v1/ws` |
+| Uploads return 413 `quota_exceeded` | Tenant byte quota or per-task attachment cap reached | Delete attachments or raise `STORAGE_TENANT_QUOTA_BYTES` / `STORAGE_MAX_ATTACHMENTS_PER_TASK` |
+| Uploads fail with "attachment storage is not configured" | Server started with a broken storage driver | Fix `STORAGE_*`/`S3_*`; startup errors name the exact variable |
+| Orphaned attachment files keep growing | Worker down or `STORAGE_GC_ENABLED=false` | Check worker logs for `attachment garbage collection`; GC runs at startup and every `STORAGE_GC_INTERVAL` with a `STORAGE_GC_GRACE` safety window |
 | Automations vanish but outbox is empty | Worker down, or handler errors already marked the batch published | Restart the worker and read its logs; lag alone will not show it |
 
 ## 6. Backup and restore
@@ -113,8 +116,8 @@ PostgreSQL is the only state. The full strategy is in
 
 - Nightly `pg_dump --format=custom` plus WAL archiving for PITR. Back up
   everything, including the outbox and MCP audit tables. Attachment blobs
-  live outside PostgreSQL under `STORAGE_LOCAL_DIR` (default
-  `./data/attachments`); back that directory or volume up in the same window.
+  live outside PostgreSQL: back up `STORAGE_LOCAL_DIR` (default
+  `./data/attachments`) or the `S3_BUCKET` in the same window.
 - Rehearse restores quarterly against an isolated Postgres: start the server,
   then check health, login, a board snapshot, a guarded transition and the
   audit trail.

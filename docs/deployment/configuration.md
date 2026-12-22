@@ -20,9 +20,19 @@ Complete environment variable reference. Sources of truth:
 | `AGENT_MESSAGE_BURST` | `60` | server, mcp-stdio | Agent messages one identity can send at once. |
 | `AGENT_MAILBOX_LIMIT` | `1000` | server, mcp-stdio | Unacknowledged agent messages one identity can hold. |
 | `LOG_LEVEL` | `info` | server | `debug`, `info`, `warn`, `error` (slog level). JSON logs on stdout. |
-| `STORAGE_DRIVER` | `local` | server | Attachment storage driver. Only `local` is implemented. |
-| `STORAGE_LOCAL_DIR` | `./data/attachments` | server | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. |
+| `STORAGE_DRIVER` | `local` | server, worker | Attachment blob driver: `local` (filesystem) or `s3` (any S3-compatible object store). An unknown value fails startup with the supported names. |
+| `STORAGE_LOCAL_DIR` | `./data/attachments` | server, worker | Root directory for content-addressed attachment files (`<aa>/<bb>/<sha256>`). Created on startup. Ignored by the S3 driver. |
+| `S3_ENDPOINT` | empty | server, worker | S3-compatible endpoint URL, e.g. `http://minio:9000`. Required when `STORAGE_DRIVER=s3`. |
+| `S3_BUCKET` | empty | server, worker | Bucket holding attachment objects. Required for the S3 driver. |
+| `S3_REGION` | `us-east-1` | server, worker | SigV4 signing region. |
+| `S3_ACCESS_KEY` / `S3_SECRET_KEY` | empty | server, worker | Credentials for the S3 driver. Required together. |
+| `STORAGE_TENANT_QUOTA_BYTES` | `0` | server | Logical attachment bytes allowed per tenant (`0` disables the quota). Logical means one count per attachment row even when identical bytes are deduplicated on disk. Exceeding it returns HTTP `413` with code `quota_exceeded`. |
+| `STORAGE_MAX_ATTACHMENTS_PER_TASK` | `50` | server | Attachment rows allowed per task (`0` disables the cap). |
+| `STORAGE_GC_ENABLED` | `true` | worker | Enable garbage collection of blobs no attachment references (including blobs orphaned by cascade-deleted tasks). |
+| `STORAGE_GC_INTERVAL` | `6h` | worker | How often the worker runs a collection pass. |
+| `STORAGE_GC_GRACE` | `1h` | worker | Objects modified more recently than this are never collected, protecting uploads whose metadata transaction has not committed yet. |
 | `METRICS_ADDR` | `:9090` | server, worker | Prometheus `/metrics` listen address. `off` disables it. Each process has its own registry; use distinct ports when both run on one host. |
+| `PPROF_ADDR` | `off` | server | Listen address for the Go profiling endpoints (`/debug/pprof/`). `off` (or empty) disables the listener. It is a separate debug server, never the public API port, and every request needs a bearer token whose tenant-scoped role grants `configure` (tenant administrator). Prefer binding it to a private interface or localhost. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | empty | server, worker, mcp-stdio | OTLP/HTTP collector base URL; empty disables tracing (no-op tracer). |
 | `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | empty | server, worker, mcp-stdio | Traces-specific override of the OTLP endpoint. |
 | `OTEL_SERVICE_NAME` | per binary | server, worker, mcp-stdio | Resource `service.name` override. |
@@ -52,7 +62,6 @@ session):
 |----------|---------|-------------------|--------|
 | `REDIS_URL` | empty | caching / pubsub | Not used by current code (outbox + Postgres cover events). |
 | `WORKER_ENABLED` | `true` | process supervision | The worker is a separate binary; this flag has no effect today. |
-| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY`, `S3_SECRET_KEY` | empty | S3-compatible storage driver | Reserved; the local driver is the only implemented attachment backend. |
 | `LOG_FORMAT` | `json` | logger | slog JSON handler is hardcoded; the knob is reserved. |
 | `DEFAULT_PAGE_SIZE` | `50` | pagination | Pagination defaults are `50`/`200` in the shared pagination package. |
 | `MAX_PAGE_SIZE` | `200` | pagination | Reserved as an env knob. |
