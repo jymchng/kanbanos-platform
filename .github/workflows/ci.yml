@@ -301,7 +301,9 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
-          go-version-file: go.mod
+          # gosec v2.31 requires a newer Go than the module's 1.25 target;
+          # the scanner does not need the project's toolchain to analyse it.
+          go-version: stable
           cache: true
 
       - name: Install gosec
