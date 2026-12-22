@@ -46,9 +46,11 @@ print('created task #'+str(d['number']), '| state:', d['state_key'], '| version:
 open('/tmp/tid','w').write(d['id'])" || exit 1
 TID=$(cat /tmp/tid)
 
-echo "### 3. transition backlog -> ready"
+echo "### 3. transition backlog -> ready -> implementation"
 curl -s -X POST "$BASE/tasks/$TID/transitions" -H "Authorization: Bearer $ALICE" -H "Content-Type: application/json" \
   -d '{"transition_key":"ready_it"}' | py "import sys,json;print('state:', json.load(sys.stdin)['data']['state_key'])"
+curl -s -X POST "$BASE/tasks/$TID/transitions" -H "Authorization: Bearer $ALICE" -H "Content-Type: application/json" \
+  -d '{"transition_key":"start_impl"}' | py "import sys,json;print('state:', json.load(sys.stdin)['data']['state_key'])"
 
 echo "### 4. guard blocks submit_review without pr_url"
 curl -s -X POST "$BASE/tasks/$TID/transitions" -H "Authorization: Bearer $ALICE" -H "Content-Type: application/json" \
@@ -74,11 +76,19 @@ e=json.load(sys.stdin)['data']['error']
 print('stale update error:', e['code'])"
 
 echo "### 7. agent discover + claim + execution lifecycle"
+# The demo seed no longer ships placeholder cards, so create the card this
+# section drives and put it in the ready pool.
+AGENT_TASK=$(curl -s -X POST "$BASE/tasks" -H "Authorization: Bearer $ALICE" -H "Content-Type: application/json" \
+  -d '{"workspace_id":"b0000000-0000-4000-8000-000000000001","type_key":"task","title":"Smoke agent task","priority":"high","attributes":{"acceptance_criteria":"works"}}' \
+  | py "import sys,json;print(json.load(sys.stdin)['data']['id'])")
+curl -s -X POST "$BASE/tasks/$AGENT_TASK/transitions" -H "Authorization: Bearer $ALICE" -H "Content-Type: application/json" \
+  -d '{"transition_key":"ready_it"}' > /dev/null
+AGENT_VERSION=$(curl -s "$BASE/tasks/$AGENT_TASK" -H "Authorization: Bearer $ALICE" | py "import sys,json;print(json.load(sys.stdin)['data']['version'])")
 curl -s "$BASE/agent/tasks?workspace_id=b0000000-0000-4000-8000-000000000001" -H "Authorization: Bearer $ATLAS" | py "
 import sys,json
 d=json.load(sys.stdin)['data']
 print('atlas discoverable:', [(t['number'], t['title']) for t in d])"
-CLAIM=$(curl -s -X POST "$BASE/agent/tasks/d1000000-0000-4000-8000-000000000004/claim" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" -d '{"expected_version":1}')
+CLAIM=$(curl -s -X POST "$BASE/agent/tasks/$AGENT_TASK/claim" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" -d "{\"expected_version\":$AGENT_VERSION}")
 echo "$CLAIM" | py "
 import sys,json
 d=json.load(sys.stdin)['data']
@@ -88,14 +98,14 @@ print('execution:', d['execution']['status'])
 open('/tmp/exec','w').write(d['execution']['id'])"
 EXEC=$(cat /tmp/exec)
 curl -s -X POST "$BASE/agent/executions/$EXEC/progress" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
-  -d '{"log":"working on WIP limits"}' | py "import sys,json;print('progress logs:', len(json.load(sys.stdin)['data']['logs']))"
-curl -s -X POST "$BASE/agent/tasks/d1000000-0000-4000-8000-000000000004/transitions" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
+  -d '{"log":"working on the smoke task"}' | py "import sys,json;print('progress logs:', len(json.load(sys.stdin)['data']['logs']))"
+curl -s -X POST "$BASE/tasks/$AGENT_TASK/transitions" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
   -d '{"transition_key":"start_impl"}' | py "import sys,json;print('task moved to:', json.load(sys.stdin)['data']['state_key'])"
 curl -s -X POST "$BASE/agent/executions/$EXEC/complete" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
-  -d '{"output_refs":["diff://wip-limits"],"token_usage":{"input":1200,"output":800}}' | py "import sys,json;print('execution:', json.load(sys.stdin)['data']['status'])"
+  -d '{"output_refs":["diff://smoke"],"token_usage":{"input":1200,"output":800}}' | py "import sys,json;print('execution:', json.load(sys.stdin)['data']['status'])"
 
 echo "### 8. delegation check"
-curl -s -X POST "$BASE/agent/tasks/d1000000-0000-4000-8000-000000000004/delegate" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
+curl -s -X POST "$BASE/agent/tasks/$AGENT_TASK/delegate" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
   -d '{"delegate_agent_id":"a2000000-0000-4000-8000-000000000002","note":"check feasibility"}' | py "
 import sys,json
 d=json.load(sys.stdin)['data']
@@ -115,7 +125,7 @@ curl -s -X POST "$MCP" -H "Authorization: Bearer $ATLAS" -H "Content-Type: appli
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_my_identity","arguments":{}}}' \
   | py "import sys,json;print('get_my_identity:', json.load(sys.stdin)['result']['structuredContent'])"
 curl -s -X POST "$MCP" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_everything","arguments":{"q":"WIP"}}}' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"search_everything","arguments":{"q":"Smoke"}}}' \
   | py "import sys,json;print('search hits:', [t['title'] for t in json.load(sys.stdin)['result']['structuredContent']['tasks']])"
 curl -s -X POST "$MCP" -H "Authorization: Bearer $ATLAS" -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":5,"method":"prompts/get","params":{"name":"execute_task","arguments":{"task_id":"x"}}}' \
