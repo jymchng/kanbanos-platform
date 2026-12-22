@@ -10,9 +10,11 @@ import {
   ColumnWithCards,
   getIdentity,
   getSessionIdentity,
+  getTask,
   getTaskTransitions,
   isAbortError,
   listTaskTypes,
+  listViews,
   restoreTask,
   transitionTask,
   updateTask,
@@ -64,7 +66,7 @@ import {
   readDefaultView,
   writeDefaultView,
 } from "./boardFilters";
-import { BoardViewOption, useBoardSavedViews } from "./useBoardSavedViews";
+import { BoardViewOption, useBoardSavedViews, viewsKey } from "./useBoardSavedViews";
 import { SavedViewsMenu } from "./SavedViewsMenu";
 import { FilterPresets } from "./FilterPresets";
 import { ColumnPreferencesMenu } from "./ColumnPreferencesMenu";
@@ -762,10 +764,16 @@ export default function BoardPage() {
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
+        onIntentPrefetch={() => {
+          void queryClient.prefetchQuery({
+            queryKey: ["task", card.id],
+            queryFn: ({ signal }) => getTask(card.id, signal),
+          });
+        }}
         agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds],
+    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds, queryClient],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -911,6 +919,12 @@ export default function BoardPage() {
             ) : null}
             <SavedViewsMenu
               controller={savedViews}
+              onIntentPrefetch={() => {
+                void queryClient.prefetchQuery({
+                  queryKey: viewsKey(boardId),
+                  queryFn: ({ signal }) => listViews(boardId, signal),
+                });
+              }}
               filters={filters}
               activeViewId={activeViewId}
               defaultViewId={defaultViewId}
@@ -927,6 +941,7 @@ export default function BoardPage() {
         presetsBar={
           <FilterPresets
             views={savedViews.views}
+
             activeViewId={activeViewId}
             onApply={handleApplyView}
             onRemove={(view) => void handleDeleteView(view.id)}

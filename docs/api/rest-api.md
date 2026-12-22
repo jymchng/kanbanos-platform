@@ -488,6 +488,12 @@ run, and `/replay` re-executes all of them: it is a dry run unless
 `?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
 and `kind`, and action side effects reuse the original run's idempotency keys.
 
+An automation's `execution_policy` may set `alert_channels`
+(`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
+`30m`) and `alert_recipients`. Failure notices are deduped by consecutive
+failures plus the cooldown, carry the failing run's link, and a single recovery
+notice is sent when a later run succeeds.
+
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`
 narrows any filter). `GET /inbox/counts` returns

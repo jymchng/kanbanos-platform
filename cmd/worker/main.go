@@ -164,7 +164,7 @@ func main() {
 		store: store, tags: apptag.NewService(tagRepo, policySvc),
 		notifications: notificationSvc, tasks: automationTasks,
 	}
-	automationSvc := appautomation.NewService(automationRepo, policySvc, executor)
+	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
 

@@ -34,19 +34,28 @@ import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
 import { OfflineBanner } from "./OfflineBanner";
+import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
+import { snapshotKey } from "@/features/board/useRescheduleCard";
+import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 
 interface NavEntry {
   to: string;
   label: string;
   end?: boolean;
+  /** Warm the destination's data when the user shows intent. */
+  prefetch?: () => void;
 }
 
+const noop = () => {};
+
 function NavItem({ entry, onNavigate }: { entry: NavEntry; onNavigate?: () => void }) {
+  const intent = usePrefetchOnIntent(entry.prefetch ?? noop, { enabled: Boolean(entry.prefetch) });
   return (
     <NavLink
       to={entry.to}
       end={entry.end}
       onClick={onNavigate}
+      {...intent}
       className={({ isActive }) =>
         cn(
           "group flex items-center gap-2 rounded border px-2 py-1.5 text-[13px] leading-5 transition-colors",
@@ -215,6 +224,12 @@ export default function AppShell() {
     ? (boardsQuery.data ?? []).map((board) => ({
         to: `/workspaces/${workspaceId}/boards/${board.id}`,
         label: board.name,
+        prefetch: () => {
+          void queryClient.prefetchQuery({
+            queryKey: snapshotKey(board.id),
+            queryFn: ({ client }) => fetchBoardSnapshot(client, board.id),
+          });
+        },
       }))
     : [];
   const configureEntries: NavEntry[] = workspaceId
