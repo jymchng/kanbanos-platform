@@ -136,14 +136,14 @@ function HandoffEntry({ handoff, nameOf }: { handoff: TaskHandoff; nameOf: (id: 
           <span className="font-medium text-slate-200">{to}</span>
         </div>
 
-        <p className="mt-2 whitespace-pre-wrap text-sm text-slate-300">{handoff.summary}</p>
+        <p className="mt-2 whitespace-pre-wrap break-words text-sm text-slate-300 [overflow-wrap:anywhere]">{handoff.summary}</p>
 
         {decisions.length > 0 ? (
           <div className="mt-2.5">
             <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Decisions</p>
             <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs text-slate-300">
               {decisions.map((decision, index) => (
-                <li key={`${decision}-${index}`}>{decision}</li>
+                <li key={`${decision}-${index}`} className="break-words [overflow-wrap:anywhere]">{decision}</li>
               ))}
             </ul>
           </div>

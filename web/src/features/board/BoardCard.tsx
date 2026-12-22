@@ -107,9 +107,9 @@ function BoardCardComponent({
         dragging && "opacity-40",
       )}
     >
-      <div className="flex items-center justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5">
+      <div className="flex items-start justify-between gap-2 border-b border-dotted border-slate-700 pb-1.5">
         <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">#{card.number}</span>
-        <div className="flex items-center gap-1">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
           <Badge variant="indigo">{card.type_key}</Badge>
           {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
           {isCancelled ? (
@@ -169,9 +169,9 @@ function BoardCardComponent({
           </div>
         </div>
       </div>
-      <p className="mt-2 line-clamp-3 text-[13px] font-medium leading-5 text-slate-100">{card.title}</p>
+      <p className="mt-2 line-clamp-3 break-words text-[13px] font-medium leading-5 text-slate-100">{card.title}</p>
       {isCancelled && card.cancel_reason ? (
-        <p className="mt-1.5 line-clamp-2 text-[11px] italic text-red-300/80">{card.cancel_reason}</p>
+        <p className="mt-1.5 line-clamp-2 break-words text-[11px] italic text-red-300/80">{card.cancel_reason}</p>
       ) : null}
       {(card.tags ?? []).length > 0 ? (
         <div className="mt-2 flex flex-wrap gap-1">
