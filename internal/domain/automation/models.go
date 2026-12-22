@@ -120,6 +120,15 @@ type ExecutionPolicy struct {
 	AlertAfterFailures int      `json:"alert_after_failures,omitempty"`
 	AlertCooldown      string   `json:"alert_cooldown,omitempty"`
 	AlertRecipients    []string `json:"alert_recipients,omitempty"`
+
+	// Digest batches alerts into one hourly/daily notice; escalation adds
+	// recipients/webhook after a number of unresolved failures; quiet hours
+	// suppress sends without losing history or state.
+	AlertDigest               string      `json:"alert_digest,omitempty"`
+	AlertEscalationAfter      int         `json:"alert_escalation_after,omitempty"`
+	AlertEscalationRecipients []string    `json:"alert_escalation_recipients,omitempty"`
+	AlertEscalationWebhook    bool        `json:"alert_escalation_webhook,omitempty"`
+	QuietHours                *QuietHours `json:"quiet_hours,omitempty"`
 }
 
 // Definition is an automation rule (PRD 22.1).
@@ -197,6 +206,9 @@ type AlertState struct {
 	ResolvedAt          *time.Time `json:"resolved_at,omitempty"`
 	MutedUntil          *time.Time `json:"muted_until,omitempty"`
 	MuteReason          string     `json:"mute_reason,omitempty"`
+	PendingAlerts       int        `json:"pending_alerts"`
+	LastDigestAt        *time.Time `json:"last_digest_at,omitempty"`
+	EscalatedAt         *time.Time `json:"escalated_at,omitempty"`
 	UpdatedAt           time.Time  `json:"updated_at"`
 }
 
@@ -221,6 +233,7 @@ type Alert struct {
 	Channels            []string `json:"channels"`
 	Recipients          []string `json:"recipients"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`
+	Count               int      `json:"count,omitempty"`
 }
 
 // AlertHistory is one audited alert delivery attempt (or suppression).

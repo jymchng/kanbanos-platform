@@ -51,6 +51,10 @@ type Repository interface {
 	SetAlertMute(ctx context.Context, tenantID, automationID string, until *time.Time, reason string, now time.Time) (*dautomation.AlertState, error)
 	AddAlertHistory(ctx context.Context, entry *dautomation.AlertHistory) error
 	ListAlertHistory(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.AlertHistory, int64, error)
+	IncrementPendingAlert(ctx context.Context, automationID string) (int, error)
+	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time) (int, bool, error)
+	ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error)
+	ListAlerting(ctx context.Context) ([]dautomation.Definition, error)
 }
 
 // ActionExecutor executes one declarative action. Implemented in the
@@ -356,6 +360,7 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 	}
 	now := time.Now().UTC()
 	channels := def.Policy.AlertChannels
+	quiet := quietNow(def.Policy, now)
 	if run.Status == "failed" {
 		state, err := s.repo.RecordAlertFailure(ctx, def.TenantID, def.ID, run.ID, now)
 		if err != nil {
@@ -368,15 +373,30 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 		if len(channels) == 0 || state.ConsecutiveFailures < threshold {
 			return
 		}
+		muted := state.Muted(now)
+		s.maybeEscalate(ctx, def, run, state, now, muted || quiet)
+
+		if def.Policy.AlertDigest != "" {
+			if _, err := s.repo.IncrementPendingAlert(ctx, def.ID); err != nil {
+				return
+			}
+			if !dautomation.DigestDue(state.LastDigestAt, now, def.Policy.AlertDigest) {
+				return
+			}
+			count, claimed, err := s.repo.ClaimDigest(ctx, def.ID,
+				dautomation.DigestWindowStart(now, def.Policy.AlertDigest), now)
+			if err != nil || !claimed || count == 0 {
+				return
+			}
+			s.sendAlert(ctx, def, run, "digest", channels, muted || quiet, count, 0)
+			return
+		}
+
 		claimed, err := s.repo.ClaimAlertNotification(ctx, def.ID, now.Add(-alertCooldown(def.Policy)), now)
 		if err != nil || !claimed {
 			return
 		}
-		muted := state.Muted(now)
-		s.recordAlertHistory(ctx, def, run, "failed", channels, muted)
-		if !muted && s.alerts != nil {
-			_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "failed", channels, state.ConsecutiveFailures))
-		}
+		s.sendAlert(ctx, def, run, "failed", channels, muted || quiet, 0, state.ConsecutiveFailures)
 		return
 	}
 	if run.Status == "completed" {
@@ -388,11 +408,120 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 		if state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID); err == nil && state != nil {
 			muted = state.Muted(now)
 		}
-		s.recordAlertHistory(ctx, def, run, "resolved", channels, muted)
-		if !muted && s.alerts != nil {
-			_ = s.alerts.DispatchAutomationAlert(ctx, alertFor(def, run, "resolved", channels, 0))
-		}
+		s.sendAlert(ctx, def, run, "resolved", channels, muted || quiet, 0, 0)
 	}
+}
+
+// sendAlert records history first (even when suppressed), then dispatches the
+// notice unless muted or inside quiet hours.
+func (s *Service) sendAlert(
+	ctx context.Context,
+	def *dautomation.Definition,
+	run *dautomation.Run,
+	kind string,
+	channels []string,
+	suppressed bool,
+	count int,
+	failures int,
+) {
+	alert := alertFor(def, run, kind, channels, failures)
+	alert.Count = count
+	switch kind {
+	case "digest":
+		alert.Title = fmt.Sprintf("%d alert(s) for %s", count, def.Key)
+		alert.Body = fmt.Sprintf("%d automation alert(s) were batched for this digest window.", count)
+	case "escalated":
+		alert.Title = fmt.Sprintf("Automation %s still failing", def.Key)
+		alert.Body = fmt.Sprintf("Run %s is still unresolved after repeated failures.", run.ID)
+	}
+	s.recordAlertHistory(ctx, def, run, kind, channels, suppressed)
+	if suppressed || s.alerts == nil {
+		return
+	}
+	_ = s.alerts.DispatchAutomationAlert(ctx, alert)
+}
+
+// maybeEscalate sends one escalation per open alert period, adding configured
+// recipients and the webhook channel. It does not consume the once-per-state
+// claim while sends are suppressed, so escalation happens after quiet hours or
+// unmuting.
+func (s *Service) maybeEscalate(
+	ctx context.Context,
+	def *dautomation.Definition,
+	run *dautomation.Run,
+	state *dautomation.AlertState,
+	now time.Time,
+	suppressed bool,
+) {
+	after := def.Policy.AlertEscalationAfter
+	if after <= 0 || state.ConsecutiveFailures < after || suppressed || s.alerts == nil {
+		return
+	}
+	claimed, err := s.repo.ClaimEscalation(ctx, def.ID, now)
+	if err != nil || !claimed {
+		return
+	}
+	channels := append([]string{}, def.Policy.AlertChannels...)
+	if def.Policy.AlertEscalationWebhook {
+		channels = uniqueStrings(append(channels, "webhook"))
+	}
+	alert := alertFor(def, run, "escalated", channels, state.ConsecutiveFailures)
+	alert.Recipients = uniqueStrings(append(alert.Recipients, def.Policy.AlertEscalationRecipients...))
+	s.recordAlertHistory(ctx, def, run, "escalated", channels, false)
+	_ = s.alerts.DispatchAutomationAlert(ctx, alert)
+}
+
+// FlushDigests sends due hourly/daily digests for alerting automations. It is
+// called by the worker even when no new run happened, so a digest is not held
+// until the next failure.
+func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) {
+	defs, err := s.repo.ListAlerting(ctx)
+	if err != nil {
+		return 0, err
+	}
+	sent := 0
+	for i := range defs {
+		def := &defs[i]
+		digest := def.Policy.AlertDigest
+		if digest == "" || quietNow(def.Policy, now) {
+			continue
+		}
+		state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID)
+		if err != nil || state == nil || state.PendingAlerts == 0 || state.Muted(now) {
+			continue
+		}
+		if !dautomation.DigestDue(state.LastDigestAt, now, digest) {
+			continue
+		}
+		count, claimed, err := s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, digest), now)
+		if err != nil {
+			return sent, err
+		}
+		if !claimed || count == 0 {
+			continue
+		}
+		run := &dautomation.Run{ID: state.LastRunID}
+		s.sendAlert(ctx, def, run, "digest", def.Policy.AlertChannels, false, count, 0)
+		sent++
+	}
+	return sent, nil
+}
+
+func quietNow(policy dautomation.ExecutionPolicy, now time.Time) bool {
+	return policy.QuietHours != nil && policy.QuietHours.Contains(now)
+}
+
+func uniqueStrings(values []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, value := range values {
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
 }
 
 // recordAlertHistory audits every would-be alert, including suppressed ones,
@@ -567,6 +696,22 @@ func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
 	for _, recipient := range policy.AlertRecipients {
 		if !appid.IsValid(recipient) {
 			return apperrors.Validation("alert recipient %q is not a UUID", recipient)
+		}
+	}
+	if !dautomation.ValidDigest(policy.AlertDigest) {
+		return apperrors.Validation("alert_digest must be empty, hourly or daily")
+	}
+	if policy.AlertEscalationAfter < 0 {
+		return apperrors.Validation("alert_escalation_after must not be negative")
+	}
+	for _, recipient := range policy.AlertEscalationRecipients {
+		if !appid.IsValid(recipient) {
+			return apperrors.Validation("escalation recipient %q is not a UUID", recipient)
+		}
+	}
+	if policy.QuietHours != nil {
+		if err := policy.QuietHours.Validate(); err != nil {
+			return apperrors.Validation("quiet_hours: %v", err)
 		}
 	}
 	return nil
