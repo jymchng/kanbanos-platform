@@ -1555,6 +1555,7 @@ function RunDiffPanel(props: {
 
 // ---------------------------------------------------------------- create
 
+/** Exported for the focused accessibility tests. */
 export function CreateAutomationDialog(props: {
   onClose: () => void;
   onCreated: (msg: string) => void | Promise<void>;
@@ -1786,8 +1787,8 @@ export function CreateAutomationDialog(props: {
           <Field label="Key (stable identifier)">
             <Input
               ref={keyRef}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
+              aria-invalid={error && !key.trim() ? true : undefined}
+              aria-describedby={error && !key.trim() ? errorId : undefined}
               value={key}
               onChange={(e) => setKey(e.target.value)}
               placeholder="stale_bug_escalation"
@@ -1796,8 +1797,8 @@ export function CreateAutomationDialog(props: {
           <Field label="Name">
             <Input
               ref={nameRef}
-              aria-invalid={error ? true : undefined}
-              aria-describedby={error ? errorId : undefined}
+              aria-invalid={error && !name.trim() ? true : undefined}
+              aria-describedby={error && !name.trim() ? errorId : undefined}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />

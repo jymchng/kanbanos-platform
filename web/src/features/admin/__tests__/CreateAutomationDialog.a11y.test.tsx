@@ -22,7 +22,10 @@ describe("CreateAutomationDialog validation accessibility", () => {
     mocks.post.mockRejectedValue(new Error("key already exists"));
     render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
 
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    const submit = screen.getByRole("button", { name: "Create" });
+    submit.focus();
+    expect(document.activeElement).toBe(submit);
+    fireEvent.click(submit);
 
     const alert = await screen.findByRole("alert");
     await waitFor(() => expect(alert.textContent).toContain("Key, name and trigger type are required"));
@@ -33,7 +36,9 @@ describe("CreateAutomationDialog validation accessibility", () => {
 
     // With the key filled, the next rejection puts focus on the name.
     fireEvent.change(key, { target: { value: "stale_bug" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create" }));
+    submit.focus();
+    expect(document.activeElement).toBe(submit);
+    fireEvent.click(submit);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
     expect(screen.getByLabelText("Name").getAttribute("aria-describedby")).toBe(alert.id);
   });
