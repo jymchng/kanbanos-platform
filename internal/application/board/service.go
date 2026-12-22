@@ -348,6 +348,7 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	// needs the exact COUNT(*) for a large board.
 	tasksPage, err := s.tasks.List(ctx, tenantID, dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
+		TriageStates:             dtask.BoardTriageStates(),
 		IncludeCancelledArchived: opts.IncludeCancelled, ApproximateTotal: true,
 	}, pagination.PageRequest{Limit: limit})
 	if err != nil {
