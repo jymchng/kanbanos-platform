@@ -455,9 +455,16 @@ export interface ColumnWithCards {
   over_limit: boolean;
 }
 
+export interface TaskDependency {
+  from_task_id: string;
+  to_task_id: string;
+  type_key: string;
+}
+
 export interface BoardSnapshot {
   definition: BoardDefinition;
   columns: ColumnWithCards[];
+  dependencies?: TaskDependency[];
   total: number;
 }
 

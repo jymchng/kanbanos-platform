@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Board dependency graph: a read-only Dependencies view draws cards as nodes
+  and `blocks`/`depends_on` relationships as directed edges. It supports
+  pan/zoom, highlights cycles and the upstream chain of a selected blocked
+  card, opens a card on click, and caps very large boards with a visible count.
+  The board snapshot now carries the dependency edges alongside its columns.
 - Card dependencies: tasks can be linked with the existing `blocks` and
   `depends_on` relationship types. Blocked cards are marked on the board,
   task list and drawer, the blocked state is filterable, dependency cycles are
