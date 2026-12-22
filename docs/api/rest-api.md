@@ -444,6 +444,7 @@ POST     /agent/tickets          POST /agent/tickets/verify
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/{id}/runs
+GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions

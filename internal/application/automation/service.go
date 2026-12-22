@@ -790,6 +790,18 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, f
 	return pagination.NewPage(items, total, page), nil
 }
 
+// GetRun returns one run, scoped to its tenant and automation.
+func (s *Service) GetRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
+	run, err := s.repo.GetRun(ctx, tenantID, runID)
+	if err != nil {
+		return nil, err
+	}
+	if run.AutomationID != automationID {
+		return nil, apperrors.NotFound("automation run %q not found", runID)
+	}
+	return run, nil
+}
+
 func mustJSON(v any) json.RawMessage {
 	b, err := json.Marshal(v)
 	if err != nil {

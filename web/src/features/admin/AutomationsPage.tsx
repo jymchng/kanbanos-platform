@@ -13,9 +13,16 @@
  * client is used and responses pass through `unwrap()`. listAutomations and
  * listAutomationRuns use typed helpers.
  */
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, listAutomationRuns, listAutomations, replayAutomationRun, retryAutomationRun } from "@/lib/api";
+import {
+  api,
+  getAutomationRun,
+  listAutomationRuns,
+  listAutomations,
+  replayAutomationRun,
+  retryAutomationRun,
+} from "@/lib/api";
 import type { AutomationDef, AutomationRun } from "@/lib/api";
 import {
   AutomationRunFilters,
@@ -25,6 +32,16 @@ import {
   canRetry,
   runLabel,
 } from "./automationRuns";
+import {
+  ActionDiffRow,
+  diffRunActions,
+  EMPTY_TIMELINE_FILTER,
+  filterTimeline,
+  runTimeline,
+  TimelineEvent,
+  TimelineFilter,
+  timelineActionTypes,
+} from "./runDiff";
 import {
   Badge,
   Button,
@@ -490,6 +507,24 @@ function RunsCard(props: { automationId: string; name: string }) {
   const [busyRunId, setBusyRunId] = useState<string | null>(null);
   const [replayPreview, setReplayPreview] = useState<{ runId: string; actions: number } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [diff, setDiff] = useState<{ origin: AutomationRun; child: AutomationRun } | null>(null);
+  const [diffBusy, setDiffBusy] = useState<string | null>(null);
+  const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>(EMPTY_TIMELINE_FILTER);
+
+  const openDiff = async (run: AutomationRun) => {
+    if (!run.origin_run_id || diffBusy) return;
+    setDiffBusy(run.id);
+    setError(null);
+    try {
+      const origin = await getAutomationRun(props.automationId, run.origin_run_id);
+      setTimelineFilter(EMPTY_TIMELINE_FILTER);
+      setDiff({ origin, child: run });
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setDiffBusy(null);
+    }
+  };
 
   // The busy guard is the double-click protection; the server also rejects a
   // second in-flight child run with a 409.
@@ -649,7 +684,8 @@ function RunsCard(props: { automationId: string; name: string }) {
             {runs.map((r) => {
               const attempted = r.action_results?.length ?? r.actions_run ?? 0;
               return (
-                <tr key={r.id} className="border-b border-slate-900 align-top">
+                <Fragment key={r.id}>
+                <tr className="border-b border-slate-900 align-top">
                   <td className="py-1.5 pr-3 text-xs text-slate-500">{shortTime(r.started_at)}</td>
                   <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
                     <div>{r.trigger_type || r.trigger_event || "-"}</div>
@@ -732,6 +768,16 @@ function RunsCard(props: { automationId: string; name: string }) {
                           Confirm replay ({replayPreview.actions})
                         </Button>
                       ) : null}
+                      {r.origin_run_id ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={diffBusy !== null}
+                          onClick={() => void openDiff(r)}
+                        >
+                          {diffBusy === r.id ? "Loading diff..." : "Diff vs origin"}
+                        </Button>
+                      ) : null}
                     </div>
                   </td>
                   <td className="py-1.5 text-xs text-slate-500">
@@ -743,6 +789,19 @@ function RunsCard(props: { automationId: string; name: string }) {
                     ) : null}
                   </td>
                 </tr>
+                {diff?.child.id === r.id ? (
+                  <tr>
+                    <td colSpan={7} className="border-b border-slate-900 bg-slate-950/60 p-3">
+                      <RunDiffPanel
+                        origin={diff.origin}
+                        child={diff.child}
+                        filter={timelineFilter}
+                        onFilter={setTimelineFilter}
+                      />
+                    </td>
+                  </tr>
+                ) : null}
+                </Fragment>
               );
             })}
           </tbody>
@@ -766,6 +825,129 @@ function RunsCard(props: { automationId: string; name: string }) {
         </Button>
       </div>
     </Card>
+  );
+}
+
+// ---------------------------------------------------------------- run diff
+
+function diffStateClass(state: string): string {
+  switch (state) {
+    case "failed": return "border-red-800 text-red-300";
+    case "fixed": return "border-emerald-700 text-emerald-300";
+    case "matching": return "border-slate-700 text-slate-400";
+    case "skipped": return "border-amber-700 text-amber-300";
+    default: return "border-indigo-700 text-indigo-300";
+  }
+}
+
+function ActionSideView(props: { side?: { status: string; error?: string; startedAt?: string; finishedAt?: string | null } }) {
+  if (!props.side) return <span className="text-slate-600">-</span>;
+  return (
+    <div className="space-y-0.5">
+      <div className={props.side.status === "failed" ? "text-red-300" : "text-slate-300"}>{props.side.status}</div>
+      {props.side.error ? <div className="max-w-xs text-[10px] text-red-400">{props.side.error}</div> : null}
+      <div className="text-[10px] text-slate-600">
+        {props.side.startedAt ? String(props.side.startedAt).slice(11, 19) : "-"}
+        {" → "}
+        {props.side.finishedAt ? String(props.side.finishedAt).slice(11, 19) : "-"}
+      </div>
+    </div>
+  );
+}
+
+function RunDiffPanel(props: {
+  origin: AutomationRun;
+  child: AutomationRun;
+  filter: TimelineFilter;
+  onFilter: (filter: TimelineFilter) => void;
+}) {
+  const rows: ActionDiffRow[] = diffRunActions(props.origin, props.child);
+  const events: TimelineEvent[] = runTimeline(props.child);
+  const visible = filterTimeline(events, props.filter);
+  const actionTypes = timelineActionTypes(events);
+  const statuses = Array.from(new Set(events.flatMap((event) => (event.status ? [event.status] : [])))).sort();
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        <span>
+          Origin <code className="text-slate-300">{props.origin.id.slice(0, 8)}</code> →{" "}
+          <span className="uppercase text-indigo-300">{props.child.kind ?? "child"}</span>{" "}
+          <code className="text-slate-300">{props.child.id.slice(0, 8)}</code>
+        </span>
+        <Badge className={diffStateClass(props.child.status)}>{props.child.status}</Badge>
+        {props.child.error ? <span className="text-red-300">{props.child.error}</span> : null}
+      </div>
+
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+            <th className="py-1 pr-3 font-medium">Action</th>
+            <th className="py-1 pr-3 font-medium">Origin</th>
+            <th className="py-1 pr-3 font-medium">{props.child.kind ?? "child"}</th>
+            <th className="py-1 font-medium">Diff</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.index} className="border-b border-slate-900 align-top">
+              <td className="py-1.5 pr-3 font-mono text-xs text-slate-300">
+                #{row.index} {row.actionType}
+              </td>
+              <td className="py-1.5 pr-3 text-xs"><ActionSideView side={row.origin} /></td>
+              <td className="py-1.5 pr-3 text-xs"><ActionSideView side={row.child} /></td>
+              <td className="py-1.5">
+                <Badge className={diffStateClass(row.state)}>{row.state}</Badge>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+
+      <div>
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Outcome timeline</h3>
+          <Select
+            aria-label="Timeline phase"
+            className="h-7 w-28"
+            value={props.filter.phase}
+            onChange={(event) => props.onFilter({ ...props.filter, phase: event.target.value as TimelineFilter["phase"] })}
+          >
+            <option value="all">All events</option>
+            <option value="started">Started</option>
+            <option value="finished">Finished</option>
+          </Select>
+          <Select
+            aria-label="Timeline action"
+            className="h-7 w-36"
+            value={props.filter.actionType}
+            onChange={(event) => props.onFilter({ ...props.filter, actionType: event.target.value })}
+          >
+            <option value="">Any action</option>
+            {actionTypes.map((type) => <option key={type} value={type}>{type}</option>)}
+          </Select>
+          <Select
+            aria-label="Timeline status"
+            className="h-7 w-32"
+            value={props.filter.status}
+            onChange={(event) => props.onFilter({ ...props.filter, status: event.target.value })}
+          >
+            <option value="">Any status</option>
+            {statuses.map((status) => <option key={status} value={status}>{status}</option>)}
+          </Select>
+        </div>
+        <ol className="space-y-0.5">
+          {visible.map((event) => (
+            <li key={event.id} className="flex items-center gap-2 font-mono text-[11px]">
+              <span className="w-16 shrink-0 tabular-nums text-slate-600">{String(event.at).slice(11, 19)}</span>
+              <span className="text-slate-400">{event.kind.replace(/_/g, " ")}</span>
+              <span className="text-slate-300">{event.label}</span>
+            </li>
+          ))}
+          {visible.length === 0 ? <li className="text-[11px] text-slate-600">No events match.</li> : null}
+        </ol>
+      </div>
+    </div>
   );
 }
 
