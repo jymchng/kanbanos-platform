@@ -129,10 +129,34 @@ interface RequestOptions {
   query?: Record<string, QueryValue>;
   /** Sent as If-None-Match so an unchanged resource can answer 304. */
   ifNoneMatch?: string | null;
+  /** Cancels the request when the owning query is unmounted or superseded. */
+  signal?: AbortSignal;
 }
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** isAbortError reports a cancelled request, which callers must not surface. */
+export function isAbortError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "name" in error &&
+    (error as { name?: unknown }).name === "AbortError";
+}
+
+function abortReason(signal?: AbortSignal): unknown {
+  if (signal?.reason !== undefined) return signal.reason;
+  return new DOMException("Aborted", "AbortError");
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(abortReason(signal));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    function onAbort() {
+      clearTimeout(timer);
+      reject(abortReason(signal));
+    }
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**
@@ -153,7 +177,7 @@ async function fetchWithRateLimitRetry(url: string, init: RequestInit, path: str
     notifyRateLimit({ path, method, attempt: attempt + 1, retryAfterMs: delay, retried: canRetry });
     if (!canRetry) return response;
     attempt += 1;
-    await sleep(delay);
+    await sleep(delay, init.signal ?? undefined);
   }
 }
 
@@ -190,6 +214,7 @@ async function requestRaw<T>(
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
     },
     path,
   );
@@ -242,6 +267,7 @@ async function requestEnvelope(path: string, options: RequestOptions = {}): Prom
       method: options.method ?? "GET",
       headers,
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
     },
     path,
   );
@@ -1017,26 +1043,29 @@ export interface MeResponse {
   memberships: Membership[];
 }
 
-export async function getMe(): Promise<MeResponse> {
-  return request<MeResponse>("/me");
+export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
+  return request<MeResponse>("/me", { signal });
 }
 
 export async function listWorkspaces(): Promise<Page<Workspace>> {
   return list<Workspace>("/workspaces");
 }
 
-export async function getWorkspace(workspaceId: string): Promise<Workspace> {
-  return request<Workspace>(`/workspaces/${workspaceId}`);
+export async function getWorkspace(workspaceId: string, signal?: AbortSignal): Promise<Workspace> {
+  return request<Workspace>(`/workspaces/${workspaceId}`, { signal });
 }
 
-export async function listBoards(workspaceId?: string): Promise<Page<BoardDefinition>> {
-  return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId } });
+export async function listBoards(workspaceId?: string, signal?: AbortSignal): Promise<Page<BoardDefinition>> {
+  return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId }, signal });
 }
 
-export async function getBoardSnapshot(boardId: string): Promise<BoardSnapshot> {
+export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): Promise<BoardSnapshot> {
   // Cancelled cards are kept in the snapshot (even when cancellation archived
   // them) so the board's cancelled filter can select them.
-  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, { query: { include_cancelled: true } });
+  return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, {
+    query: { include_cancelled: true },
+    signal,
+  });
 }
 
 export async function listCycles(boardId: string): Promise<Cycle[]> {
@@ -1100,10 +1129,12 @@ export interface ConditionalSnapshot {
 export async function getBoardSnapshotConditional(
   boardId: string,
   etag?: string | null,
+  signal?: AbortSignal,
 ): Promise<ConditionalSnapshot> {
   const result = await requestRaw<BoardSnapshot>(`/boards/${boardId}/snapshot`, {
     query: { include_cancelled: true },
     ifNoneMatch: etag,
+    signal,
   });
   return {
     snapshot: result.notModified ? null : result.data,
@@ -1132,8 +1163,8 @@ export type TaskListParams = {
   offset?: number;
 }
 
-export async function listTasks(params: TaskListParams = {}): Promise<Page<Task>> {
-  return list<Task>("/tasks", { query: params });
+export async function listTasks(params: TaskListParams = {}, signal?: AbortSignal): Promise<Page<Task>> {
+  return list<Task>("/tasks", { query: params, signal });
 }
 
 export interface CreateTaskInput {
@@ -1153,8 +1184,8 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
   return request<Task>("/tasks", { method: "POST", body: input });
 }
 
-export async function getTask(taskId: string): Promise<Task> {
-  return request<Task>(`/tasks/${taskId}`);
+export async function getTask(taskId: string, signal?: AbortSignal): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}`, { signal });
 }
 
 export interface UpdateTaskInput {
@@ -1252,16 +1283,16 @@ export async function reopenTask(taskId: string, note: string): Promise<Task> {
   });
 }
 
-export async function listTaskTypes(): Promise<Page<TaskType>> {
-  return list<TaskType>("/task-types");
+export async function listTaskTypes(signal?: AbortSignal): Promise<Page<TaskType>> {
+  return list<TaskType>("/task-types", { signal });
 }
 
-export async function listWorkflows(): Promise<Page<WorkflowDefinition>> {
-  return list<WorkflowDefinition>("/workflows");
+export async function listWorkflows(signal?: AbortSignal): Promise<Page<WorkflowDefinition>> {
+  return list<WorkflowDefinition>("/workflows", { signal });
 }
 
-export async function getTaskTransitions(taskId: string): Promise<WorkflowTransition[]> {
-  const page = await list<WorkflowTransition>(`/tasks/${taskId}/transitions`);
+export async function getTaskTransitions(taskId: string, signal?: AbortSignal): Promise<WorkflowTransition[]> {
+  const page = await list<WorkflowTransition>(`/tasks/${taskId}/transitions`, { signal });
   return Array.from(page);
 }
 
@@ -1286,14 +1317,14 @@ export async function recordReviewVerdict(
 }
 
 /** Every reviewer request/verdict on a task, newest state per reviewer. */
-export async function listTaskReviews(taskId: string): Promise<ReviewRequestRecord[]> {
-  const page = await list<ReviewRequestRecord>(`/tasks/${taskId}/reviews`);
+export async function listTaskReviews(taskId: string, signal?: AbortSignal): Promise<ReviewRequestRecord[]> {
+  const page = await list<ReviewRequestRecord>(`/tasks/${taskId}/reviews`, { signal });
   return Array.from(page);
 }
 
 /** Handoff notes on a task, oldest first as returned by the server. */
-export async function listTaskHandoffs(taskId: string): Promise<TaskHandoff[]> {
-  const page = await list<TaskHandoff>(`/tasks/${taskId}/handoffs`);
+export async function listTaskHandoffs(taskId: string, signal?: AbortSignal): Promise<TaskHandoff[]> {
+  const page = await list<TaskHandoff>(`/tasks/${taskId}/handoffs`, { signal });
   return Array.from(page);
 }
 
@@ -1321,8 +1352,12 @@ export async function searchHierarchy(
   workspaceId: string,
   q: string,
   params: { limit?: number } = {},
+  signal?: AbortSignal,
 ): Promise<Page<HierarchyNode>> {
-  return list<HierarchyNode>("/hierarchy/search", { query: { workspace_id: workspaceId, q, limit: params.limit } });
+  return list<HierarchyNode>("/hierarchy/search", {
+    query: { workspace_id: workspaceId, q, limit: params.limit },
+    signal,
+  });
 }
 
 export async function listNodeTypes(schemaId: string): Promise<Page<NodeType>> {
@@ -1354,8 +1389,8 @@ export type ActivityParams = {
   limit?: number;
 }
 
-export async function listActivity(params: ActivityParams = {}): Promise<Page<AuditEvent>> {
-  return list<AuditEvent>("/activity", { query: params });
+export async function listActivity(params: ActivityParams = {}, signal?: AbortSignal): Promise<Page<AuditEvent>> {
+  return list<AuditEvent>("/activity", { query: params, signal });
 }
 
 export interface AnalyticsCardTiming {
@@ -1471,12 +1506,15 @@ export async function listMemberships(
   return list<Membership>("/memberships", { query: params });
 }
 
-export async function listIdentities(params: { type?: string; q?: string; limit?: number } = {}): Promise<Page<Identity>> {
-  return list<Identity>("/identities", { query: params });
+export async function listIdentities(
+  params: { type?: string; q?: string; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<Page<Identity>> {
+  return list<Identity>("/identities", { query: params, signal });
 }
 
-export async function getIdentity(identityId: string): Promise<Identity> {
-  return request<Identity>(`/identities/${identityId}`);
+export async function getIdentity(identityId: string, signal?: AbortSignal): Promise<Identity> {
+  return request<Identity>(`/identities/${identityId}`, { signal });
 }
 
 export interface IdentitySearchParams {
@@ -1491,13 +1529,16 @@ export interface IdentitySearchParams {
  * parameter is always sent (empty on the first page) because its presence is
  * what switches the endpoint from offset to cursor pagination.
  */
-export async function searchIdentities(params: IdentitySearchParams = {}): Promise<CursorPage<Identity>> {
+export async function searchIdentities(
+  params: IdentitySearchParams = {},
+  signal?: AbortSignal,
+): Promise<CursorPage<Identity>> {
   const query = new URLSearchParams();
   if (params.type) query.set("type", params.type);
   if (params.q) query.set("q", params.q);
   if (params.limit) query.set("limit", String(params.limit));
   query.set("cursor", params.cursor ?? "");
-  return cursorList<Identity>(`/identities?${query.toString()}`);
+  return cursorList<Identity>(`/identities?${query.toString()}`, { signal });
 }
 
 export async function listAgentExecutions(
@@ -1699,18 +1740,22 @@ export interface CursorParams {
 export async function listTaskComments(
   taskId: string,
   params: CursorParams = {},
+  signal?: AbortSignal,
 ): Promise<CursorPage<TaskComment>> {
   return cursorList<TaskComment>(`/tasks/${taskId}/comments`, {
     query: { limit: params.limit, cursor: params.cursor ?? undefined },
+    signal,
   });
 }
 
 export async function listTaskHistory(
   taskId: string,
   params: CursorParams = {},
+  signal?: AbortSignal,
 ): Promise<CursorPage<TaskHistoryEntry>> {
   return cursorList<TaskHistoryEntry>(`/tasks/${taskId}/history`, {
     query: { limit: params.limit, cursor: params.cursor ?? undefined },
+    signal,
   });
 }
 
@@ -1773,8 +1818,8 @@ export function attachmentContentUrl(attachmentId: string): string {
   return `${window.location.origin}${attachmentContentPath(attachmentId)}`;
 }
 
-export async function listTaskAttachments(taskId: string): Promise<Page<TaskAttachment>> {
-  return list<TaskAttachment>(`/tasks/${taskId}/attachments`);
+export async function listTaskAttachments(taskId: string, signal?: AbortSignal): Promise<Page<TaskAttachment>> {
+  return list<TaskAttachment>(`/tasks/${taskId}/attachments`, { signal });
 }
 
 /**
@@ -1831,12 +1876,12 @@ export async function deleteTaskAttachment(attachmentId: string): Promise<void> 
 }
 
 /** Fetches attachment bytes with the bearer token for object-URL previews. */
-export async function fetchAttachmentBlob(attachmentId: string): Promise<Blob> {
+export async function fetchAttachmentBlob(attachmentId: string, signal?: AbortSignal): Promise<Blob> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   const path = attachmentContentPath(attachmentId);
-  const response = await fetchWithRateLimitRetry(path, { headers }, path);
+  const response = await fetchWithRateLimitRetry(path, { headers, signal }, path);
   if (!response.ok) {
     throw new ApiError("Failed to load attachment", "attachment_fetch_failed", response.status);
   }
@@ -1911,8 +1956,8 @@ export interface Role {
   scope_id?: string | null;
 }
 
-export async function listRoles(): Promise<Page<Role>> {
-  return list<Role>("/roles");
+export async function listRoles(signal?: AbortSignal): Promise<Page<Role>> {
+  return list<Role>("/roles", { signal });
 }
 
 export interface AgentCapability {
@@ -1925,8 +1970,8 @@ export async function listAgentCapabilities(): Promise<Page<AgentCapability>> {
   return list<AgentCapability>("/agent/capabilities");
 }
 
-export async function getBoard(boardId: string): Promise<BoardDefinition> {
-  return request<BoardDefinition>(`/boards/${boardId}`);
+export async function getBoard(boardId: string, signal?: AbortSignal): Promise<BoardDefinition> {
+  return request<BoardDefinition>(`/boards/${boardId}`, { signal });
 }
 
 export interface SavedView {
@@ -1951,8 +1996,8 @@ export interface SaveViewInput {
   sharing?: string;
 }
 
-export async function listViews(boardId: string): Promise<Page<SavedView>> {
-  return list<SavedView>("/views", { query: { board_id: boardId } });
+export async function listViews(boardId: string, signal?: AbortSignal): Promise<Page<SavedView>> {
+  return list<SavedView>("/views", { query: { board_id: boardId }, signal });
 }
 
 export async function saveView(input: SaveViewInput): Promise<SavedView> {

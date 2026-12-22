@@ -13,6 +13,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   (`tasks`, `roll-forward`, `burndown`, plus `/boards/{id}/velocity`), with
   migration `000023_cycles` adding the `cycles` table and `tasks.cycle_id`.
   The board UI gets a cycle strip with picker, charts and card assignment.
+- Board and task requests now propagate an `AbortSignal` through the web API
+  client and React Query hooks, so navigating away, closing the drawer or
+  changing filters cancels in-flight reads. Aborted responses are ignored
+  instead of surfacing as errors or overwriting newer state.
 - REST JSON responses of 1 KiB or more are gzip-compressed when the client
   sends `Accept-Encoding: gzip`. Negotiation is advertised with
   `Vary: Accept-Encoding`; compressed responses carry a weak ETag and drop
