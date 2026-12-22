@@ -140,7 +140,9 @@ The operator enables it with `AGENT_EVENT_SOCKET_DIRS` (see
 3. Accept connections, run the handshake, and acknowledge events.
 
 `"delivery": null` stops pushing. [`examples/uds-listener`](../../examples/uds-listener/main.go)
-is a complete listener that uses only Go's standard library.
+is a complete listener that uses only Go's standard library. An agent that runs
+[`kanbanos-bridge`](../operations/agent-bridge.md) can use the bridge's socket
+instead of one of its own.
 
 `delivery` in responses:
 

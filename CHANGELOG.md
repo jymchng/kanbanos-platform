@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
+  for messages to and from other agents and for pushed KanbanOS events. Bridges
+  on one host deliver to each other directly, authenticated by tickets;
+  everything else, and every message whose direct delivery is not confirmed,
+  goes through KanbanOS without duplicates. Subcommands `serve`, `send`, `recv`
+  and `peers`; see `docs/operations/agent-bridge.md`.
 - Email notification delivery (KOS-IMP-35): the `email` channel is now
   dispatched, not just stored. SMTP is configured with `SMTP_HOST`,
   `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS_MODE`
