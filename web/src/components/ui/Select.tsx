@@ -22,7 +22,7 @@ export function Select({ className, children, ...rest }: React.SelectHTMLAttribu
         "min-h-[32px] rounded border border-slate-700 bg-slate-900 py-1 pl-2 pr-8 text-sm leading-5 text-slate-100",
         !hasWidthOverride && "w-full",
         "focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600",
-        "disabled:cursor-not-allowed disabled:opacity-50",
+        "disabled:cursor-not-allowed disabled:text-slate-500",
         className,
       )}
       {...rest}

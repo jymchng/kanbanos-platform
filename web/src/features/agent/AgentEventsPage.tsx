@@ -381,13 +381,13 @@ export default function AgentEventsPage() {
             Subscribe to platform events and follow the deliveries for this identity.
           </p>
         </div>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <label htmlFor="subscription-select" className="text-sm text-slate-400">
             Subscription
           </label>
           <Select
             id="subscription-select"
-            className="w-64"
+            className="min-w-0 flex-1 sm:w-64 sm:flex-none"
             value={selectedId}
             onChange={(e) => setSelectedId(e.target.value)}
             disabled={subs.length === 0}

@@ -216,7 +216,7 @@ export default function AgentsAdminPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(260px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Agent identities ({identities.length})
           </h2>
@@ -260,7 +260,7 @@ export default function AgentsAdminPage() {
                       className={
                         "mx-0.5 cursor-pointer rounded px-2 py-1.5 text-left outline-none " +
                         (isSelected
-                          ? "bg-indigo-950/70 ring-1 ring-indigo-800"
+                          ? "bg-indigo-950/70 ring-1 ring-indigo-800 focus-visible:ring-2 focus-visible:ring-indigo-600"
                           : "hover:bg-slate-900 focus-visible:ring-1 focus-visible:ring-slate-600")
                       }
                     >
@@ -286,7 +286,7 @@ export default function AgentsAdminPage() {
           )}
         </Card>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           {selected ? (
             <>
               <Card className="p-4">
@@ -486,34 +486,36 @@ function MembershipEditor(props: {
       ) : memberships.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No memberships. Grant one below.</p>
       ) : (
-        <table className="mb-3 w-full text-sm">
-          <thead>
-            <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="py-1 pr-3 font-medium">Resource</th>
-              <th className="py-1 pr-3 font-medium">Resource ID</th>
-              <th className="py-1 pr-3 font-medium">Roles</th>
-              <th className="py-1 font-medium" />
-            </tr>
-          </thead>
-          <tbody>
-            {memberships.map((m) => (
-              <tr key={m.id} className="border-b border-slate-900">
-                <td className="py-1.5 pr-3">
-                  <Badge className="normal-case">{m.resource_type}</Badge>
-                </td>
-                <td className="py-1.5 pr-3 font-mono text-xs text-slate-400">
-                  {m.resource_id || "tenant-wide"}
-                </td>
-                <td className="py-1.5 pr-3 text-slate-300">{m.role_keys.join(", ")}</td>
-                <td className="py-1.5 text-right">
-                  <Button size="sm" variant="destructive" onClick={() => void revoke(m)} disabled={props.busy}>
-                    Revoke
-                  </Button>
-                </td>
+        <div className="overflow-x-auto">
+          <table className="mb-3 w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
+                <th className="py-1 pr-3 font-medium">Resource</th>
+                <th className="py-1 pr-3 font-medium">Resource ID</th>
+                <th className="py-1 pr-3 font-medium">Roles</th>
+                <th className="py-1 font-medium" />
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {memberships.map((m) => (
+                <tr key={m.id} className="border-b border-slate-900">
+                  <td className="py-1.5 pr-3">
+                    <Badge className="normal-case">{m.resource_type}</Badge>
+                  </td>
+                  <td className="py-1.5 pr-3 font-mono text-xs text-slate-400">
+                    {m.resource_id || "tenant-wide"}
+                  </td>
+                  <td className="py-1.5 pr-3 text-slate-300">{m.role_keys.join(", ")}</td>
+                  <td className="py-1.5 text-right">
+                    <Button size="sm" variant="destructive" onClick={() => void revoke(m)} disabled={props.busy}>
+                      Revoke
+                    </Button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <div className="rounded border border-slate-800 bg-slate-950/60 p-3">

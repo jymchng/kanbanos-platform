@@ -38,7 +38,7 @@ export function AnalyticsPanel() {
             value={range.from}
             max={range.to}
             onChange={(event) => setRange((current) => ({ ...current, from: event.target.value }))}
-            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300"
+            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
           />
         </label>
         <label className="flex items-center gap-1 font-mono text-[10px] uppercase tracking-wide text-slate-500">
@@ -48,7 +48,7 @@ export function AnalyticsPanel() {
             value={range.to}
             min={range.from}
             onChange={(event) => setRange((current) => ({ ...current, to: event.target.value }))}
-            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300"
+            className="rounded border border-slate-800 bg-slate-950 px-1.5 py-1 text-[11px] text-slate-300 focus:border-indigo-600 focus:outline-none focus:ring-1 focus:ring-indigo-600"
           />
         </label>
       </div>
@@ -80,7 +80,7 @@ export function AnalyticsPanel() {
           </div>
 
           <div className="mt-3 grid gap-3 lg:grid-cols-2">
-            <div className="border border-slate-800 bg-slate-900">
+            <div className="min-w-0 border border-slate-800 bg-slate-900">
               <div className="border-b border-slate-800 px-3 py-2 font-mono text-[10px] uppercase tracking-label text-slate-500">
                 Per card
               </div>
@@ -116,7 +116,7 @@ export function AnalyticsPanel() {
               )}
             </div>
 
-            <div className="border border-slate-800 bg-slate-900">
+            <div className="min-w-0 border border-slate-800 bg-slate-900">
               <div className="border-b border-slate-800 px-3 py-2 font-mono text-[10px] uppercase tracking-label text-slate-500">
                 Cumulative flow
               </div>

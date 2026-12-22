@@ -484,7 +484,7 @@ export default function AppShell() {
                     type="button"
                     aria-label="New board"
                     onClick={() => setCreateBoardOpen(true)}
-                    className="inline-flex min-h-6 items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-label text-indigo-400 hover:bg-slate-800 hover:text-indigo-300"
+                    className="inline-flex min-h-6 items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-label text-indigo-500 hover:bg-slate-800 hover:text-indigo-300"
                   >
                     + New
                   </button>
@@ -563,7 +563,7 @@ export default function AppShell() {
 
           {workspaceId ? (
             <>
-              <span className="hidden pr-1 font-mono text-[10px] uppercase tracking-label text-slate-500 md:inline">
+              <span className="hidden pr-1 font-mono text-[10px] uppercase tracking-label text-slate-500 lg:inline">
                 Workspace
               </span>
               <Select
@@ -646,7 +646,7 @@ export default function AppShell() {
               <span className="flex h-6 w-6 items-center justify-center rounded-sm border border-indigo-700 bg-indigo-950 font-mono text-[10px] font-bold text-indigo-300">
                 {identity?.display_name?.slice(0, 2).toUpperCase() ?? "??"}
               </span>
-              <span className="hidden max-w-32 truncate md:inline">{identity?.display_name ?? "Account"}</span>
+              <span className="hidden max-w-32 truncate lg:inline">{identity?.display_name ?? "Account"}</span>
             </button>
             {userMenuOpen ? (
               <>

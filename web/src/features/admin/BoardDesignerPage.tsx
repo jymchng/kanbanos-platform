@@ -21,6 +21,7 @@ import {
   listWorkspaces,
 } from "@/lib/api";
 import type { BoardDefinition, WorkflowDefinition } from "@/lib/api";
+import { readableChip } from "@/lib/color";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -334,7 +335,7 @@ export default function BoardDesignerPage() {
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
-        <Card className="p-3">
+        <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
             Boards ({boards.length})
           </h2>
@@ -365,7 +366,7 @@ export default function BoardDesignerPage() {
           )}
         </Card>
 
-        <Card className="p-4">
+        <Card className="min-w-0 p-4">
           {!board ? (
             <EmptyState title="Select a board" description="Pick a board on the left, or create a new one." />
           ) : busy && !savedBoard ? (
@@ -571,8 +572,8 @@ export default function BoardDesignerPage() {
                   {board.columns.map((c, i) => (
                     <div key={i} className="min-w-[130px] flex-1 rounded border border-slate-800 bg-slate-900/60">
                       <div
-                        className="rounded-t px-2 py-1 text-xs font-semibold text-white"
-                        style={{ backgroundColor: c.color || "#8e2a22" }}
+                        className="rounded-t px-2 py-1 text-xs font-semibold"
+                        style={readableChip(c.color)}
                       >
                         {c.label}
                       </div>
