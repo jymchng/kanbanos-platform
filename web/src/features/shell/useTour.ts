@@ -1,29 +1,27 @@
 import { useCallback, useEffect, useState } from "react";
+import { getSessionIdentity } from "@/lib/api";
 
-export const TOUR_DONE_KEY = "kanbanos_tour_done";
+const TOUR_DONE_PREFIX = "kanbanos_tour_done";
 export const TOUR_EVENT = "kanbanos:start-tour";
 
-export function tourDone(): boolean {
+/** Completion is per identity so a shared browser does not hide the tour from the next person. */
+export function tourDoneKey(identityId: string): string {
+  return `${TOUR_DONE_PREFIX}:${identityId || "anonymous"}`;
+}
+
+export function tourDone(identityId: string): boolean {
   try {
-    return window.localStorage.getItem(TOUR_DONE_KEY) === "1";
+    return window.localStorage.getItem(tourDoneKey(identityId)) === "1";
   } catch {
     return false;
   }
 }
 
-export function markTourDone(): void {
+export function markTourDone(identityId: string): void {
   try {
-    window.localStorage.setItem(TOUR_DONE_KEY, "1");
+    window.localStorage.setItem(tourDoneKey(identityId), "1");
   } catch {
     // Storage unavailable: the tour simply may reopen next time.
-  }
-}
-
-export function resetTour(): void {
-  try {
-    window.localStorage.removeItem(TOUR_DONE_KEY);
-  } catch {
-    // Nothing to reset.
   }
 }
 
@@ -38,7 +36,8 @@ export function requestTour(): void {
  * reopens on a replay request even after it was dismissed.
  */
 export function useTour() {
-  const [open, setOpen] = useState(() => !tourDone());
+  const identityId = getSessionIdentity()?.id ?? "";
+  const [open, setOpen] = useState(() => !tourDone(identityId));
 
   useEffect(() => {
     const start = () => setOpen(true);
@@ -47,14 +46,9 @@ export function useTour() {
   }, []);
 
   const close = useCallback(() => {
-    markTourDone();
+    markTourDone(identityId);
     setOpen(false);
-  }, []);
+  }, [identityId]);
 
-  const replay = useCallback(() => {
-    resetTour();
-    setOpen(true);
-  }, []);
-
-  return { open, close, replay };
+  return { open, close };
 }

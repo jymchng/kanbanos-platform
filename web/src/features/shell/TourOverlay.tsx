@@ -35,9 +35,13 @@ export function TourOverlay({ open, onClose }: TourOverlayProps) {
       setSteps([]);
       return;
     }
-    setSteps(TOUR_STEPS.filter((candidate) => document.querySelector(candidate.target)));
+    const resolved = TOUR_STEPS.filter((candidate) => document.querySelector(candidate.target));
+    setSteps(resolved);
     setIndex(0);
-  }, [open]);
+    // Nothing to point at on this page: close instead of staying invisibly
+    // open and surprising the user after a later navigation.
+    if (resolved.length === 0) onClose();
+  }, [open, onClose]);
 
   // Polite live region: the first render is empty, then the step text lands,
   // so each step change is announced once.

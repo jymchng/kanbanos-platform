@@ -129,4 +129,10 @@ describe("TourOverlay", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("closes when no step has an anchor on the page", () => {
+    const onClose = vi.fn();
+    render(<TourOverlay open onClose={onClose} />);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
 });
