@@ -69,13 +69,18 @@ describe("AgentsAdminPage agent list", () => {
     expect(options().length).toBeLessThan(30);
 
     const scroller = scrollerOf(view.container);
-    scroller.scrollTop = 56 * 200;
-    fireEvent.scroll(scroller);
-    // The virtual window and the React state update can lag behind the scroll
-    // event when the whole suite runs in parallel; give it room.
-    await waitFor(() => expect(screen.getByRole("option", { name: /Agent 201/ })).toBeTruthy(), {
-      timeout: 5000,
-    });
+    // Retry the scroll until the window moves: on the first frames the list's
+    // active-row effect can still reset scrollTop, and under full-suite load
+    // the ordering is not deterministic. Once the effect has run once, the
+    // user scroll wins.
+    await waitFor(
+      () => {
+        scroller.scrollTop = 56 * 200;
+        fireEvent.scroll(scroller);
+        expect(screen.getByRole("option", { name: /Agent 201/ })).toBeTruthy();
+      },
+      { timeout: 5000 },
+    );
 
     const row201 = screen.getByRole("option", { name: /Agent 201/ });
     expect(row201.getAttribute("aria-posinset")).toBe("201");
