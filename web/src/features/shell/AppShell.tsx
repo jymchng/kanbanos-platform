@@ -17,6 +17,7 @@ import {
 import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
+import { useFeatureFlag } from "@/lib/featureFlags";
 import { rememberWorkspaceId } from "@/lib/workspace";
 import { RECENT_TASKS_EVENT, readRecentTasks, type RecentTask } from "@/lib/recentTasks";
 import { requestToggleBoardFilters } from "@/lib/commandEvents";
@@ -246,8 +247,14 @@ export default function AppShell() {
         { to: `/workspaces/${workspaceId}/board-designer`, label: "Board Designer" },
       ]
     : [];
+  const adminFlagsEnabled = useFeatureFlag("admin_feature_flags").enabled;
   const automationEntries: NavEntry[] = workspaceId
-    ? [{ to: `/workspaces/${workspaceId}/automations`, label: "Automations" }]
+    ? [
+        { to: `/workspaces/${workspaceId}/automations`, label: "Automations" },
+        ...(adminFlagsEnabled
+          ? [{ to: `/workspaces/${workspaceId}/feature-flags`, label: "Feature Flags" }]
+          : []),
+      ]
     : [];
   const agentEntries: NavEntry[] = [
     ...(workspaceId

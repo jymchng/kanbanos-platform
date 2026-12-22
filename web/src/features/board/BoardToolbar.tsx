@@ -35,6 +35,7 @@ export interface BoardToolbarProps {
   onAgingWarnHoursChange: (hours: number) => void;
   wipWarnRatio: number;
   onWipWarnRatioChange: (ratio: number) => void;
+  swimlanesEnabled?: boolean;
 }
 
 function FilterChip({
@@ -133,6 +134,7 @@ export function BoardToolbar({
   onAgingWarnHoursChange,
   wipWarnRatio,
   onWipWarnRatioChange,
+  swimlanesEnabled = true,
 }: BoardToolbarProps) {
   const activeCount = countActiveFilters(filters);
 
@@ -172,7 +174,7 @@ export function BoardToolbar({
             className="w-full sm:w-56"
             aria-label="Search cards"
           />
-          {activeView === "kanban" ? (
+          {activeView === "kanban" && swimlanesEnabled ? (
             <Select
               aria-label="Swimlanes"
               value={swimlaneBy}
