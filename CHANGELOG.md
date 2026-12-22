@@ -7,11 +7,24 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- REST JSON responses of 1 KiB or more are gzip-compressed when the client
+  sends `Accept-Encoding: gzip`. Negotiation is advertised with
+  `Vary: Accept-Encoding`; compressed responses carry a weak ETag and drop
+  the identity `Content-Length`. Small bodies, non-JSON responses, HEAD/204/304
+  and streaming or hijacked connections stay uncompressed.
 - Cycle-time and cumulative-flow analytics: `GET /analytics?from=&to=` replays
   the persisted task events into per-card lead/cycle time and a daily flow
   snapshot, tenant-scoped, authorized with `view` on the tenant and cached for
   30 seconds per tenant and range. The workspace dashboard shows the summary,
   per-card table and flow grid with a date-range filter.
+- Triage inbox (card #47): new cards start pending and are listed by
+  `GET /triage` until a triager accepts, assigns, duplicates or declines
+  them through `POST /triage/actions` (single card or bulk selection).
+  Pending cards are excluded from board snapshots and board task listings;
+  accepted/assigned cards return to the board. The decision, note, actor and
+  timestamp persist on the task, the event stream carries `task.triaged`,
+  and the web UI adds a Triage Inbox page with per-card and bulk actions.
+  Migration `000022_triage_inbox`.
 - `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
   for messages to and from other agents and for pushed KanbanOS events. Bridges
   on one host deliver to each other directly, authenticated by tickets;
