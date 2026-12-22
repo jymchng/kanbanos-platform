@@ -7,22 +7,25 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
-- Agent bridge (KOS-IMP-37): `kanbanos-bridge` is one local Unix domain
-  socket per agent session, carrying agent-to-agent messages and KanbanOS
-  event pushes, so an agent needs one listener. `serve` publishes a leased
-  `uds` endpoint, renews it and withdraws it on exit; the socket directory is
-  `0700` and the socket `0600`, a stale socket is replaced only when nobody
-  listens on it and it is ours, and `SO_PEERCRED` plus `--allow-uid` decide who
-  may connect. Messages go directly to another bridge on the same host (after
-  the receiver verified the sender's ticket with KanbanOS) and through the
-  server otherwise or when the direct attempt fails, with duplicates removed
-  by message id and idempotency key. The server mailbox is read with a cursor,
-  backoff and a bounded local queue. The local newline-delimited JSON protocol
-  (send, receive, ack, peers, ping, listen for event pushes) is documented in
-  `docs/operations/agent-bridge.md`. Subcommands `send`, `recv` and `peers`
-  serve shell-based agents; credentials come from a file or the environment,
-  never from arguments. Built by the Makefile and the Dockerfile.
-
+- `kanbanos-bridge` (KOS-IMP-37): gives an agent one local Unix domain socket
+  for messages to and from other agents and for pushed KanbanOS events. Bridges
+  on one host deliver to each other directly, authenticated by tickets;
+  everything else, and every message whose direct delivery is not confirmed,
+  goes through KanbanOS without duplicates. Subcommands `serve`, `send`, `recv`
+  and `peers`; see `docs/operations/agent-bridge.md`.
+- Collaboration APIs over MCP (KOS-IMP-31): 21 new tools reuse the same
+  application services as REST, so authorization, validation and identity
+  scoping are identical. Inbox: `list_inbox`, `get_inbox_counts`,
+  `mark_inbox_read`, `mark_all_inbox_read`. Reviews and handoffs:
+  `request_review`, `record_review_verdict`, `list_reviews`,
+  `get_review_queue`, `create_handoff`, `list_handoffs`. Presence and agent
+  events: `heartbeat_agent_presence`, `list_agent_presence`,
+  `create_agent_subscription`, `list_agent_subscriptions`,
+  `get_agent_subscription`, `update_agent_subscription`,
+  `delete_agent_subscription`, `list_agent_events`, `ack_agent_event`.
+  Filing: `file_card`, `list_filed_cards`. `ToolDeps` now carries the
+  notification and agent-event services; the stdio binary composes them too.
+  Catalogue updated in `docs/mcp/tools.md`.
 - Email notification delivery (KOS-IMP-35): the `email` channel is now
   dispatched, not just stored. SMTP is configured with `SMTP_HOST`,
   `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS_MODE`
@@ -35,7 +38,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   permanent ones (SMTP 5xx, auth) and keeps every delivery as an audit record
   read by `GET /email/deliveries` and `GET /email/deliveries/{id}`. Migration
   `000016_email_deliveries`; see `docs/api/agent-inbox.md`.
-
 - Agent-filed follow-up cards (KOS-IMP-30): `POST /agent/tasks` lets an agent
   file a card for work it cannot finish now. The agent identity from the token
   is the reporter and creator; tenant comes from the token and workspace from
@@ -44,8 +46,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `blocked_reason`, and are linked to their origin with `parent_id` plus a
   `references` relationship. Creation goes through the normal task engine, so
   the `task.created` event is emitted, and the board must be visible to the
-  agent. `GET /agent/tasks/filed` lists the caller's own filed cards. No new
-  MCP tool: `create_task` already covers creation for agents. Migration
+  agent. `GET /agent/tasks/filed` lists the caller's own filed cards. MCP
+  exposes the same surface as `file_card` and `list_filed_cards`. Migration
   `000015_agent_filed_cards`.
 - Agent endpoints and messaging (KOS-IMP-36): agents on different machines can
   find and talk to each other. `PUT/GET/DELETE /agent/endpoints` is a registry
@@ -237,6 +239,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   drag-and-drop and render performance (not yet run by CI).
 - MCP `resolve_task_comment` tool (the catalogue is now 35 tools).
 
+### Removed
+
+- The demo placeholder cards from `000002_seed_demo` (acme #1-8 and helix
+  #1-4) are removed by `000018_remove_placeholder_tasks`, together with their
+  workflow instances, history and comments. The demo tenants, boards,
+  workflows, identities and configuration stay, and a workspace with no
+  tasks left restarts numbering at 1.
+
 ### Changed
 
 - The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
@@ -257,6 +267,23 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Configuration, automation, task type, entity, hierarchy, tag and agent
+  profile writes are authorized (KOS-IMP-31). Before, any authenticated
+  identity, including a `viewer`, could rewrite workflows, automations and the
+  hierarchy. Configuration, automations, types and the tag vocabulary need
+  `configure` on the tenant; entity and node writes need the matching
+  permission on the node, so node-scoped memberships work; tagging needs `edit`
+  on the target. An agent may only change its own status and endpoint. See
+  `docs/api/authorization.md`.
+- Webhook administration is authorized and deliveries can no longer reach
+  internal services (KOS-IMP-32). Before, any authenticated identity could
+  register a receiver for every tenant event, and could make the worker request
+  internal addresses and read the answer. All `/webhooks` routes and other
+  owners' notification rules now need `configure`. The worker checks the
+  address it connects to and refuses everything that is not public, does not
+  follow redirects and ignores proxy variables. **Upgrade note:** receivers on
+  an internal network stop getting deliveries until their range is listed in
+  the new worker setting `WEBHOOK_ALLOWED_CIDRS`.
 - Identity, credential, membership, tenant and workspace administration is now
   authorized (KOS-IMP-30). Before, any authenticated identity, including a
   `viewer`, could grant itself `tenant_admin`. Identity, credential and
@@ -276,6 +303,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- `POST /hierarchy-nodes` looked up the node type without a tenant and always
+  failed, and `add_tag` automations always failed because the worker has no
+  identity; both work (KOS-IMP-31).
 - WebSocket live updates work (KOS-IMP-34). Every upgrade of `/api/v1/ws`
   failed with a 500 because the logging, metrics and tracing wrappers hid the
   connection, and nothing fed the hub. The server now tails `domain_events`

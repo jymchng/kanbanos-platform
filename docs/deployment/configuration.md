@@ -48,6 +48,9 @@ Worker-adjacent:
 |----------|---------|-----------|-------------|
 | `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook deliveries, and for events when no notification arrives. Events normally wake it at once. |
 | `AGENT_MESSAGE_RETENTION` | `24h` | worker | Go duration. How long agent messages are kept after they were sent, once they are acknowledged or expired. Also how long an idempotency key is remembered. |
+| `WEBHOOK_ALLOWED_CIDRS` | empty | worker | Comma-separated CIDR ranges that webhook deliveries may reach although they are not public, for example `10.20.0.0/16,fd00:1::/32`. By default loopback, private, link-local, carrier-grade NAT, multicast and reserved addresses are refused. List only the receivers' ranges: whoever can configure webhooks can make the worker call any port there and read up to 4 KiB of the answer. An invalid value stops the worker at startup. |
+
+Webhook deliveries connect directly: `HTTP_PROXY` and `HTTPS_PROXY` are ignored.
 
 Email notifications (SMTP). Email is off unless `SMTP_HOST` and `SMTP_FROM`
 are set; the worker sends and the server only queues deliveries. Settings are
@@ -143,6 +146,7 @@ session):
 |--------|-------|
 | `kanbanos-migrate` | `-database` (env `DATABASE_URL`), `-migrations` (env `MIGRATIONS_DIR`, default `./migrations`), `-dir up\|down` (default `up`); there is no `-seed` flag -- plain `up` applies `000002_seed_demo` |
 | `kanbanos-mcp-stdio` | `-database`, `-auth-secret`, `-token` (env fallbacks: `DATABASE_URL`, `AUTH_SECRET`, `KANBANOS_TOKEN`) |
+| `kanbanos-bridge` | see [agent bridge](../operations/agent-bridge.md) |
 | `kanbanos-server` | env only |
 | `kanbanos-worker` | env only |
 

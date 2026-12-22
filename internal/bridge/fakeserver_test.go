@@ -31,9 +31,12 @@ type fakeKanbanOS struct {
 	acked      map[string]bool
 	idempotent map[string]*dmsg.Receipt
 	tickets    map[string]*fakeTicket
+	notify     map[string]chan struct{}
 	seq        int64
 	nextID     int
 	sends      int
+	publishes  int
+	dir        string // shared by the bridges' sockets
 	down       bool
 	expired    bool
 }
@@ -53,8 +56,9 @@ func newFake(t testing.TB) *fakeKanbanOS {
 		t: t, identities: map[string]*fakeIdentity{}, tokens: map[string]string{},
 		endpoints: map[string]*dmsg.Endpoint{}, messages: map[string][]*dmsg.Message{},
 		acked: map[string]bool{}, idempotent: map[string]*dmsg.Receipt{},
-		tickets: map[string]*fakeTicket{},
+		tickets: map[string]*fakeTicket{}, notify: map[string]chan struct{}{},
 	}
+	f.dir = shortDir(t)
 	f.srv = httptest.NewServer(http.HandlerFunc(f.route))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -114,32 +118,6 @@ func (f *fakeKanbanOS) hasEndpoint(id string) bool {
 	return ok
 }
 
-// messageCount is the number of messages stored for an identity.
-func (f *fakeKanbanOS) messageCount(identityID string) int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.messages[identityID])
-}
-
-func (f *fakeKanbanOS) endpointCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return len(f.endpoints)
-}
-
-// dropEndpoint removes an endpoint behind the bridge's back.
-func (f *fakeKanbanOS) dropEndpoint(id string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	delete(f.endpoints, id)
-	for i, candidate := range f.order {
-		if candidate == id {
-			f.order = append(f.order[:i], f.order[i+1:]...)
-			break
-		}
-	}
-}
-
 func (f *fakeKanbanOS) caller(w http.ResponseWriter, r *http.Request) (string, bool) {
 	token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	f.mu.Lock()
@@ -163,24 +141,10 @@ func (f *fakeKanbanOS) route(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	path := strings.TrimPrefix(r.URL.Path, "/api/v1")
 	switch {
-	case r.Method == http.MethodGet && path == "/agent/me":
+	case r.Method == http.MethodGet && path == "/me":
 		if id, ok := f.caller(w, r); ok {
-			data(w, map[string]any{"profile": map[string]any{"id": id}, "memberships": []any{}})
+			data(w, map[string]any{"identity": map[string]any{"id": id, "username": f.identity(id).Username}})
 		}
-	case r.Method == http.MethodGet && strings.HasPrefix(path, "/identities/"):
-		if _, ok := f.caller(w, r); !ok {
-			return
-		}
-		f.mu.Lock()
-		i := f.identities[strings.TrimPrefix(path, "/identities/")]
-		f.mu.Unlock()
-		if i == nil {
-			fail(w, http.StatusNotFound, "not_found", "no such identity")
-			return
-		}
-		data(w, map[string]any{"identity": map[string]any{
-			"id": i.ID, "tenant_id": "tenant", "type": i.Type, "username": i.Username, "display_name": i.DisplayName,
-		}})
 	case r.Method == http.MethodPut && path == "/agent/endpoints":
 		f.publish(w, r)
 	case r.Method == http.MethodGet && path == "/agent/endpoints":
@@ -243,6 +207,7 @@ func (f *fakeKanbanOS) publish(w http.ResponseWriter, r *http.Request) {
 	found.Capabilities = in.Capabilities
 	found.IdentityType, found.Username, found.DisplayName = i.Type, i.Username, i.DisplayName
 	found.RenewedAt, found.ExpiresAt = now, now.Add(lease)
+	f.publishes++
 	data(w, found)
 }
 
@@ -252,7 +217,7 @@ func (f *fakeKanbanOS) listEndpoints(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	f.mu.Lock()
-	out := []*dmsg.Endpoint{}
+	out := []dmsg.Endpoint{}
 	for _, id := range f.order {
 		e := f.endpoints[id]
 		if e == nil || e.ExpiresAt.Before(time.Now()) {
@@ -273,7 +238,7 @@ func (f *fakeKanbanOS) listEndpoints(w http.ResponseWriter, r *http.Request) {
 		if v := q.Get("capability"); v != "" && !contains(e.Capabilities, v) {
 			continue
 		}
-		out = append(out, e)
+		out = append(out, *e)
 	}
 	f.mu.Unlock()
 	data(w, out)
@@ -331,7 +296,7 @@ func (f *fakeKanbanOS) send(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if in.IdempotencyKey != "" {
-		if first, ok := f.idempotent[in.IdempotencyKey]; ok {
+		if first, ok := f.idempotent[sender+in.IdempotencyKey]; ok {
 			copied := *first
 			copied.Duplicate = true
 			data(w, &copied)
@@ -377,9 +342,10 @@ func (f *fakeKanbanOS) send(w http.ResponseWriter, r *http.Request) {
 			m.IdempotencyKey = &in.IdempotencyKey
 		}
 		f.messages[rid] = append(f.messages[rid], m)
+		f.wakeLocked(rid)
 	}
 	if in.IdempotencyKey != "" {
-		f.idempotent[in.IdempotencyKey] = receipt
+		f.idempotent[sender+in.IdempotencyKey] = receipt
 	}
 	data(w, receipt)
 }
@@ -400,8 +366,13 @@ func (f *fakeKanbanOS) receive(w http.ResponseWriter, r *http.Request) {
 	for {
 		f.mu.Lock()
 		msgs := f.pendingLocked(identity, cursor, limit)
+		ch := f.notify[identity]
+		if ch == nil {
+			ch = make(chan struct{})
+			f.notify[identity] = ch
+		}
 		f.mu.Unlock()
-		if len(msgs) > 0 || wait == 0 || time.Now().After(deadline) {
+		if len(msgs) > 0 || wait == 0 {
 			next := cursor
 			if len(msgs) > 0 {
 				next = msgs[len(msgs)-1].Seq
@@ -409,9 +380,18 @@ func (f *fakeKanbanOS) receive(w http.ResponseWriter, r *http.Request) {
 			data(w, map[string]any{"messages": msgs, "next_cursor": next, "has_more": false})
 			return
 		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			data(w, map[string]any{"messages": []any{}, "next_cursor": cursor, "has_more": false})
+			return
+		}
+		timer := time.NewTimer(remaining)
 		select {
-		case <-time.After(10 * time.Millisecond):
+		case <-ch:
+			timer.Stop()
+		case <-timer.C:
 		case <-r.Context().Done():
+			timer.Stop()
 			return
 		}
 	}
@@ -429,6 +409,13 @@ func (f *fakeKanbanOS) pendingLocked(identity string, cursor int64, limit int) [
 		}
 	}
 	return out
+}
+
+func (f *fakeKanbanOS) wakeLocked(identity string) {
+	if ch := f.notify[identity]; ch != nil {
+		close(ch)
+		f.notify[identity] = make(chan struct{})
+	}
 }
 
 func (f *fakeKanbanOS) ack(w http.ResponseWriter, r *http.Request, messageID string) {
@@ -506,14 +493,6 @@ func (f *fakeKanbanOS) verifyTicket(w http.ResponseWriter, r *http.Request) {
 		"sender":    map[string]any{"identity_id": s.ID, "username": s.Username, "display_name": s.DisplayName, "type": s.Type},
 		"issued_at": time.Now(), "expires_at": t.Expires,
 	})
-}
-
-// party builds the sender description of an identity.
-func (f *fakeKanbanOS) party(identityID string) dmsg.Party {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	i := f.identities[identityID]
-	return dmsg.Party{IdentityID: i.ID, Username: i.Username, DisplayName: i.DisplayName, Type: i.Type}
 }
 
 func data(w http.ResponseWriter, v any) {

@@ -4,33 +4,88 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	dmsg "github.com/kanbanos/platform/internal/domain/agentmsg"
 )
 
-// Client talks to the KanbanOS REST API with one identity's bearer token.
-// The token is never put into an error or a log line.
+// TokenSource returns a bearer token. It is asked again when KanbanOS refuses
+// the current one, because tokens expire after a day.
+type TokenSource func(ctx context.Context) (string, error)
+
+// refreshInterval is the shortest time between two questions to the source.
+const refreshInterval = 5 * time.Second
+
+// Client talks to the KanbanOS REST API as one identity. Credentials are never
+// put into an error or a log line.
 type Client struct {
-	base  string
+	base   string
+	source TokenSource
+	hc     *http.Client
+
+	mu    sync.Mutex
 	token string
-	hc    *http.Client
+	asked time.Time
 }
 
-// NewClient builds a client for base (for example http://localhost:8080/api/v1).
+// NewClient builds a client for base (for example http://localhost:8080/api/v1)
+// with a fixed token.
 func NewClient(base, token string) *Client {
+	return NewClientFrom(base, func(context.Context) (string, error) { return token, nil })
+}
+
+// NewClientFrom builds a client that gets its token from source.
+func NewClientFrom(base string, source TokenSource) *Client {
 	return &Client{
-		base:  strings.TrimRight(base, "/"),
-		token: token,
-		hc:    &http.Client{Timeout: 70 * time.Second}, // longer than the 30 s long poll
+		base: strings.TrimRight(base, "/"), source: source,
+		hc: &http.Client{
+			Timeout: 70 * time.Second, // longer than the 30 s long poll
+			// The API does not redirect; following one could hand the
+			// credentials to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
+}
+
+// PasswordLogin returns a source that logs in for every new token.
+func PasswordLogin(base, tenant, username, password string) TokenSource {
+	c := NewClient(base, "")
+	return func(ctx context.Context) (string, error) {
+		var out struct {
+			Token string `json:"token"`
+		}
+		err := c.request(ctx, "", http.MethodPost, "/auth/login",
+			map[string]string{"tenant_slug": tenant, "username": username, "password": password}, &out)
+		if err != nil {
+			return "", fmt.Errorf("log in: %w", err)
+		}
+		return out.Token, nil
+	}
+}
+
+// currentToken returns the token to use. refused is the token KanbanOS just
+// refused, if any.
+func (c *Client) currentToken(ctx context.Context, refused string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.token != "" && (c.token != refused || time.Since(c.asked) < refreshInterval) {
+		return c.token, nil
+	}
+	token, err := c.source(ctx)
+	if err != nil {
+		return "", err
+	}
+	c.token, c.asked = token, time.Now()
+	return token, nil
 }
 
 // APIError is a refused request. It carries no token or body.
@@ -46,7 +101,8 @@ func (e *APIError) Error() string {
 
 // Retryable reports whether the same request may succeed later.
 func (e *APIError) Retryable() bool {
-	return e.Status == http.StatusTooManyRequests || e.Status >= 500 || e.Status == 0
+	// A refused token can be replaced while the bridge runs.
+	return e.Status == http.StatusUnauthorized || e.Status == http.StatusTooManyRequests || e.Status >= 500
 }
 
 // Retryable reports whether err is worth retrying.
@@ -58,27 +114,32 @@ func Retryable(err error) bool {
 	return true // network errors and timeouts
 }
 
-func asAPI(err error, target **APIError) bool {
-	for err != nil {
-		if e, ok := err.(*APIError); ok {
-			*target = e
-			return true
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return false
-		}
-		err = u.Unwrap()
+func asAPI(err error, target **APIError) bool { return errors.As(err, target) }
+
+// do runs one request, once more with a new token if the first was refused.
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	token, err := c.currentToken(ctx, "")
+	if err != nil {
+		return err
 	}
-	return false
+	err = c.request(ctx, token, method, path, in, out)
+	var api *APIError
+	if !asAPI(err, &api) || api.Status != http.StatusUnauthorized {
+		return err
+	}
+	renewed, sourceErr := c.currentToken(ctx, token)
+	if sourceErr != nil || renewed == token {
+		return err
+	}
+	return c.request(ctx, renewed, method, path, in, out)
 }
 
-// do runs one request. in is encoded as JSON when not nil, and out receives
-// the "data" member of the response when not nil.
-func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+// request encodes in as JSON when not nil, and decodes the "data" member of the
+// response into out when not nil.
+func (c *Client) request(ctx context.Context, token, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
-		raw, err := json.Marshal(in)
+		raw, err := encodeJSON(in)
 		if err != nil {
 			return fmt.Errorf("encode request: %w", err)
 		}
@@ -88,7 +149,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -132,39 +195,17 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	return nil
 }
 
-// Me returns the caller's identity id from GET /agent/me.
+// Me returns the caller's identity name.
 func (c *Client) Me(ctx context.Context) (string, error) {
 	var out struct {
-		Profile struct {
-			ID string `json:"id"`
-		} `json:"profile"`
+		Identity struct {
+			Username string `json:"username"`
+		} `json:"identity"`
 	}
-	if err := c.do(ctx, http.MethodGet, "/agent/me", nil, &out); err != nil {
+	if err := c.do(ctx, http.MethodGet, "/me", nil, &out); err != nil {
 		return "", err
 	}
-	if out.Profile.ID == "" {
-		return "", &APIError{Status: 500, Code: "invalid_response", Message: "the profile has no identity id"}
-	}
-	return out.Profile.ID, nil
-}
-
-// Identity is one identity of the tenant, as the directory shows it.
-type Identity struct {
-	ID          string `json:"id"`
-	Username    string `json:"username"`
-	DisplayName string `json:"display_name"`
-	Type        string `json:"type"`
-}
-
-// Identity returns one identity of the caller's tenant.
-func (c *Client) Identity(ctx context.Context, identityID string) (*Identity, error) {
-	var out struct {
-		Identity Identity `json:"identity"`
-	}
-	if err := c.do(ctx, http.MethodGet, "/identities/"+url.PathEscape(identityID), nil, &out); err != nil {
-		return nil, err
-	}
-	return &out.Identity, nil
+	return out.Identity.Username, nil
 }
 
 // PublishEndpoint registers or renews this bridge's endpoint.

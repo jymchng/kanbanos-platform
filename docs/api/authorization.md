@@ -79,6 +79,8 @@ resources. The permission must come from a tenant-scoped membership.
 | `POST /tenants` | system actor | always `403` through REST |
 | `GET /workspaces`, `GET /workspaces/{id}` | authentication | own tenant only |
 | `POST /workspaces` | `configure` | |
+| `/webhooks`, `/webhooks/{id}`, `/webhooks/{id}/test`, `/webhooks/deliveries[/{id}]` | `configure` | reads too: deliveries carry event payloads and receiver responses |
+| `GET /notification-rules`, `POST /notification-rules` | authentication | own rules; another owner's need `configure` |
 
 **No granting above yourself.** A membership can only carry roles whose
 permissions are all held by the caller through its own tenant-scoped
@@ -94,6 +96,34 @@ reading or writing anything; it returns the `Forbidden` error to pass on.
 login before authentication) and is always allowed. Every authenticated
 transport must therefore install the identity first: REST does so behind
 `requireAuth`, MCP HTTP and stdio through `AuthContext`.
+
+## Configuration and content writes
+
+Reads need authentication only. The services do the checks, so REST and MCP
+answer with the same `forbidden` error.
+
+| Endpoint | Requires | Decided on |
+|----------|----------|------------|
+| `POST /configurations`, `POST /configurations/import`, `PUT /configurations/{id}/draft`, `POST /configurations/{id}/publish` | `configure` | tenant |
+| `POST /automations`, `PUT /automations/{id}`, `DELETE /automations/{id}` | `configure` | tenant: actions run as the platform |
+| `POST /task-types`, `POST /entity-types` | `configure` | tenant |
+| `POST /tags`, `POST /tag-categories` | `configure` | tenant |
+| `POST /tags/bind`, `POST /tags/unbind` | `edit` | the tagged task, entity or node |
+| `POST /entities` | `create` | the node in `hierarchy_node_id` |
+| `PUT /entities/{id}`, `DELETE /entities/{id}`, restore | `edit`, `archive`, `restore` | the entity's node |
+| Entity relationships | `edit` on the source, `view` on the target | their nodes |
+| `POST /hierarchy-nodes` | `create` | the parent node; for a root node, the tenant |
+| `PUT /hierarchy-nodes/{id}`, `DELETE /hierarchy-nodes/{id}`, `POST /hierarchy-nodes/{id}/restore` | `edit`, `archive`, `restore` | the node |
+| `POST /hierarchy-nodes/{id}/move` | `move` | the node and its new parent; for a move to the root, the tenant |
+| `POST /hierarchy-node-relationships` | `edit` on the source, `view` on the target | the nodes |
+| `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
+
+An entity on no node can be reached from any membership, like an unplaced task.
+The seeded `member` role has no `archive`, `restore` or `configure`.
+
+Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,
+because `Publish` did. Automation actions run in the worker as the system
+actor, and the tags they set are recorded as created by `system`.
 
 ## ABAC conditions
 

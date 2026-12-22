@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -167,7 +168,7 @@ func draftInput(domain dconfig.Domain, key, name string, doc json.RawMessage) ap
 
 func TestCreateDraftHappyPath(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	def, err := svc.CreateDraft(context.Background(), "t1", "alice",
 		draftInput(dconfig.DomainWorkflow, "software_dev", "Software Dev", json.RawMessage(`{"name":"Software Dev"}`)))
 	if err != nil {
@@ -187,7 +188,7 @@ func TestCreateDraftHappyPath(t *testing.T) {
 
 func TestCreateDraftValidationFailures(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	ctx := context.Background()
 
 	good := json.RawMessage(`{"name":"ok"}`)
@@ -258,7 +259,7 @@ func TestCreateDraftValidationFailures(t *testing.T) {
 
 func TestCreateDraftRunsRegisteredValidator(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	svc.RegisterValidator(dconfig.DomainWorkflow, func(document json.RawMessage) []dconfig.Issue {
 		return []dconfig.Issue{{Path: "$.states", Code: "required", Message: "at least one state"}}
 	})
@@ -274,7 +275,7 @@ func TestCreateDraftRunsRegisteredValidator(t *testing.T) {
 
 func TestPublishLifecycleAndImmutability(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	ctx := context.Background()
 	def, err := svc.CreateDraft(ctx, "t1", "alice",
 		draftInput(dconfig.DomainNaming, "naming_rules", "Naming", json.RawMessage(`{"prefix":"ACME"}`)))
@@ -326,7 +327,7 @@ func TestPublishLifecycleAndImmutability(t *testing.T) {
 
 func TestGetEffectiveInheritanceMerge(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	ctx := context.Background()
 
 	parent, err := svc.CreateDraft(ctx, "t1", "alice", appconfig.CreateDraftInput{
@@ -415,7 +416,7 @@ func TestGetEffectiveInheritanceMerge(t *testing.T) {
 
 func TestGetEffectiveRejectsInheritanceCycle(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	ctx := context.Background()
 	doc := json.RawMessage(`{"name":"x"}`)
 	a, err := svc.CreateDraft(ctx, "t1", "alice", draftInput(dconfig.DomainTemplate, "tpl_a", "A", doc))
@@ -441,7 +442,7 @@ func TestGetEffectiveRejectsInheritanceCycle(t *testing.T) {
 
 func TestCompareVersionsDiff(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	ctx := context.Background()
 	def, err := svc.CreateDraft(ctx, "t1", "alice", appconfig.CreateDraftInput{
 		Domain: dconfig.DomainWorkflow, Key: "flow", Name: "Flow",
@@ -492,7 +493,7 @@ func TestCompareVersionsDiff(t *testing.T) {
 
 func TestExportImportRoundtrip(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	ctx := context.Background()
 
 	parent, err := svc.CreateDraft(ctx, "t1", "alice", draftInput(dconfig.DomainWorkflow, "base_flow", "Base", json.RawMessage(`{"name":"Base"}`)))
@@ -535,7 +536,7 @@ func TestExportImportRoundtrip(t *testing.T) {
 
 	// Import into a fresh tenant: parents first, both created.
 	fresh := newFakeConfigRepo()
-	created, skipped, err := appconfig.NewService(fresh).Import(ctx, "t2", "bob", packed)
+	created, skipped, err := appconfig.NewService(fresh, policytest.New(nil)).Import(ctx, "t2", "bob", packed)
 	if err != nil {
 		t.Fatalf("Import failed: %v", err)
 	}
@@ -555,7 +556,7 @@ func TestExportImportRoundtrip(t *testing.T) {
 	}
 
 	// Re-importing skips existing keys.
-	created2, skipped2, err := appconfig.NewService(fresh).Import(ctx, "t2", "bob", packed)
+	created2, skipped2, err := appconfig.NewService(fresh, policytest.New(nil)).Import(ctx, "t2", "bob", packed)
 	if err != nil {
 		t.Fatalf("re-import failed: %v", err)
 	}
@@ -566,7 +567,7 @@ func TestExportImportRoundtrip(t *testing.T) {
 
 func TestImportRejectsUnknownFormat(t *testing.T) {
 	repo := newFakeConfigRepo()
-	svc := appconfig.NewService(repo)
+	svc := appconfig.NewService(repo, policytest.New(nil))
 	_, _, err := svc.Import(context.Background(), "t1", "alice", &dconfig.ImportDocument{Format: "other/v9"})
 	if !apperrors.Is(err, apperrors.CodeValidation) {
 		t.Fatalf("expected validation error for unknown format, got %v", err)

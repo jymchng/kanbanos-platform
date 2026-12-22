@@ -74,6 +74,13 @@ func main() {
 	taskRepo := postgres.NewTaskRepo(store)
 	agentEventDispatcher := appagentevents.NewDispatcher(agentEventRepo, logger, appagentevents.DispatcherOptions{})
 
+	webhookConfig := appnotification.DefaultWebhookConfig()
+	webhookConfig.AllowedCIDRs, err = appnotification.ParseAllowedCIDRs(os.Getenv("WEBHOOK_ALLOWED_CIDRS"))
+	if err != nil {
+		logger.Error("invalid WEBHOOK_ALLOWED_CIDRS", "error", err)
+		os.Exit(1)
+	}
+
 	// Attachment storage is shared with the server. The worker only needs it
 	// to garbage-collect orphaned blobs left behind by cascade-deleted tasks.
 	blobStore, err := storage.New(storage.Config{
@@ -119,22 +126,24 @@ func main() {
 		}
 		return idn.Email, nil
 	}
-	emailOpts := []appnotification.Option{
+	notificationOpts := []appnotification.Option{
+		appnotification.WithWebhookConfig(webhookConfig),
 		appnotification.WithEmailConfig(emailCfg),
 		appnotification.WithEmailResolver(emailResolver),
 	}
 	if emailCfg.Enabled() {
-		emailOpts = append(emailOpts, appnotification.WithEmailSender(appnotification.NewSMTPSender(emailCfg)))
+		notificationOpts = append(notificationOpts, appnotification.WithEmailSender(appnotification.NewSMTPSender(emailCfg)))
 		logger.Info("email delivery enabled",
 			"smtp_host", emailCfg.Host, "smtp_port", emailCfg.Port, "smtp_tls", emailCfg.TLSMode,
 			"from", emailCfg.From, "password_set", emailCfg.Password != "")
 	}
-	notificationSvc := appnotification.NewService(notificationRepo, emailOpts...)
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	notificationSvc := appnotification.NewService(notificationRepo, policySvc, notificationOpts...)
 
 	// Automation engine consumes task/tag/notification actions; the task
 	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo), notifications: notificationSvc}
-	automationSvc := appautomation.NewService(automationRepo, executor)
+	executor := &workerActionExecutor{store: store, tags: apptag.NewService(tagRepo, policySvc), notifications: notificationSvc}
+	automationSvc := appautomation.NewService(automationRepo, policySvc, executor)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
 

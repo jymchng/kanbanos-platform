@@ -94,55 +94,104 @@ func CheckSocketPath(path string) error {
 	return nil
 }
 
-// Listen creates the bridge socket. The directory is made private, an existing
-// socket is replaced only when nobody is listening on it and it belongs to the
-// current user, and the socket itself ends up 0600.
-func Listen(path string) (net.Listener, error) {
+// Listen creates the bridge socket. Missing directories are created private. An
+// existing socket is replaced only when nobody listens on it and it belongs to
+// the current user. The socket is 0600, or open to every user when shared is
+// set; the bridge then relies on the peer credentials of each connection.
+func Listen(path string, shared bool) (*Listener, error) {
 	if err := CheckSocketPath(path); err != nil {
 		return nil, err
 	}
 	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, SocketDirMode); err != nil {
+	dirMode, mode := os.FileMode(SocketDirMode), os.FileMode(SocketMode)
+	if shared {
+		dirMode, mode = 0o711, 0o666
+	}
+	if err := os.MkdirAll(dir, dirMode); err != nil {
 		return nil, fmt.Errorf("create socket directory: %w", err)
 	}
-	if err := tidyDir(dir); err != nil {
+	if err := checkDir(dir); err != nil {
 		return nil, err
 	}
+	unlock, err := lockDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if err := clearStale(path); err != nil {
 		return nil, err
 	}
 	old := syscall.Umask(0o077)
-	ln, err := net.Listen("unix", path)
+	ln, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	syscall.Umask(old)
 	if err != nil {
 		return nil, fmt.Errorf("listen on %s: %w", path, err)
 	}
-	if err := os.Chmod(path, SocketMode); err != nil {
+	ln.SetUnlinkOnClose(false)
+	if err := os.Chmod(path, mode); err != nil {
 		_ = ln.Close()
 		return nil, fmt.Errorf("set socket mode: %w", err)
 	}
-	return ln, nil
+	pin, err := os.OpenFile(path, oPath|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		_ = ln.Close()
+		return nil, fmt.Errorf("inspect the new socket: %w", err)
+	}
+	return &Listener{UnixListener: ln, path: path, pin: pin}, nil
 }
 
-// tidyDir makes sure the socket directory is a private directory of ours.
-func tidyDir(dir string) error {
-	info, err := os.Lstat(dir)
+// Listener is a socket that Remove deletes only if it is still the one that
+// was created.
+type Listener struct {
+	*net.UnixListener
+	path string
+	// pin holds the file, not a connection. While it is open the inode number
+	// cannot be given to a successor's socket, so comparing it is reliable.
+	pin *os.File
+}
+
+// oPath is Linux's O_PATH, which package syscall does not name.
+const oPath = 0x200000
+
+// Remove deletes the socket file, unless another program replaced it.
+func (l *Listener) Remove() {
+	defer func() { _ = l.pin.Close() }()
+	mine, err := l.pin.Stat()
+	if err != nil {
+		return
+	}
+	if info, err := os.Lstat(l.path); err == nil && os.SameFile(info, mine) {
+		_ = os.Remove(l.path)
+	}
+}
+
+// checkDir refuses a directory in which another user could replace the socket.
+func checkDir(dir string) error {
+	info, err := os.Stat(dir)
 	if err != nil {
 		return fmt.Errorf("inspect socket directory: %w", err)
 	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", dir)
-	}
 	uid, ok := fileOwner(info)
-	if !ok || uid != uint32(os.Getuid()) {
-		return fmt.Errorf("%s is not owned by the current user", dir)
+	if !ok || (uid != 0 && uid != uint32(os.Getuid())) {
+		return fmt.Errorf("%s belongs to another user", dir)
 	}
-	if info.Mode().Perm()&0o077 != 0 {
-		if err := os.Chmod(dir, SocketDirMode); err != nil {
-			return fmt.Errorf("make the socket directory private: %w", err)
-		}
+	if info.Mode().Perm()&0o022 != 0 && info.Mode()&os.ModeSticky == 0 {
+		return fmt.Errorf("%s is writable by other users; use a private directory", dir)
 	}
 	return nil
+}
+
+// lockDir keeps two bridges from judging the same socket stale at once.
+func lockDir(dir string) (func(), error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil, fmt.Errorf("open socket directory: %w", err)
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		_ = f.Close()
+		return nil, fmt.Errorf("lock socket directory: %w", err)
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 // clearStale removes path if it is a socket of ours that nobody listens on.
@@ -175,17 +224,6 @@ func clearStale(path string) error {
 	return nil
 }
 
-// RemoveSocket removes path if it is still a socket of ours.
-func RemoveSocket(path string) {
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode()&os.ModeSocket == 0 {
-		return
-	}
-	if uid, ok := fileOwner(info); ok && uid == uint32(os.Getuid()) {
-		_ = os.Remove(path)
-	}
-}
-
 // fileOwner returns the user id that owns info.
 func fileOwner(info os.FileInfo) (uint32, bool) {
 	st, ok := info.Sys().(*syscall.Stat_t)
@@ -193,34 +231,4 @@ func fileOwner(info os.FileInfo) (uint32, bool) {
 		return 0, false
 	}
 	return st.Uid, true
-}
-
-// checkPeerAddress validates a published peer address before dialing it. The
-// address is untrusted input: it must be an absolute, normalized socket path
-// of a socket owned by an allowed user.
-func checkPeerAddress(path string, extraUIDs []uint32) error {
-	if err := CheckSocketPath(path); err != nil {
-		return err
-	}
-	info, err := os.Lstat(path)
-	if err != nil {
-		return fmt.Errorf("the peer socket is not available: %w", err)
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return errors.New("the peer address is not a socket")
-	}
-	uid, ok := fileOwner(info)
-	if !ok {
-		return errors.New("the peer socket owner cannot be determined")
-	}
-	allowed := uid == uint32(os.Getuid())
-	for _, candidate := range extraUIDs {
-		if uid == candidate {
-			allowed = true
-		}
-	}
-	if !allowed {
-		return errors.New("the peer socket is owned by another user")
-	}
-	return nil
 }

@@ -198,6 +198,7 @@ export default function AppShell() {
           { to: `/workspaces/${workspaceId}/agents`, label: "Agent Registry", end: true },
         ]
       : []),
+    { to: "/agents/messages", label: "Messages" },
     { to: "/agents", label: "Agent Console" },
     { to: "/agents/events", label: "Event Stream" },
   ];

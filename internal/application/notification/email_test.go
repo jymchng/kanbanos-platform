@@ -206,7 +206,7 @@ func queuedEmail(id string, attempts, max int) dnotification.EmailDelivery {
 func TestDeliverDueEmailsRetriesThenSucceeds(t *testing.T) {
 	repo := &fakeRepo{claimedEmails: []dnotification.EmailDelivery{queuedEmail("d1", 0, 3)}}
 	sender := &fakeSender{errs: []error{errors.New("connection reset")}}
-	svc := appnotification.NewService(repo,
+	svc := appnotification.NewService(repo, testPolicy(),
 		appnotification.WithEmailConfig(appnotification.DefaultEmailConfig()),
 		appnotification.WithEmailSender(sender))
 
@@ -238,7 +238,7 @@ func TestDeliverDueEmailsRetriesThenSucceeds(t *testing.T) {
 func TestDeliverDueEmailsDeadLettersPermanentFailure(t *testing.T) {
 	repo := &fakeRepo{claimedEmails: []dnotification.EmailDelivery{queuedEmail("d1", 0, 5)}}
 	sender := &fakeSender{errs: []error{&appnotification.EmailError{Err: errors.New("535 auth"), Permanent: true}}}
-	svc := appnotification.NewService(repo,
+	svc := appnotification.NewService(repo, testPolicy(),
 		appnotification.WithEmailConfig(appnotification.DefaultEmailConfig()),
 		appnotification.WithEmailSender(sender))
 	if _, err := svc.DeliverDueEmails(context.Background(), 10); err != nil {
@@ -252,7 +252,7 @@ func TestDeliverDueEmailsDeadLettersPermanentFailure(t *testing.T) {
 func TestDeliverDueEmailsDeadLettersExhaustedBudget(t *testing.T) {
 	repo := &fakeRepo{claimedEmails: []dnotification.EmailDelivery{queuedEmail("d1", 2, 3)}}
 	sender := &fakeSender{errs: []error{errors.New("timeout")}}
-	svc := appnotification.NewService(repo,
+	svc := appnotification.NewService(repo, testPolicy(),
 		appnotification.WithEmailConfig(appnotification.DefaultEmailConfig()),
 		appnotification.WithEmailSender(sender))
 	if _, err := svc.DeliverDueEmails(context.Background(), 10); err != nil {
@@ -271,7 +271,7 @@ func emailService(repo *fakeRepo, resolver appnotification.EmailResolver, opts .
 		appnotification.WithEmailResolver(resolver),
 	}
 	options = append(options, opts...)
-	return appnotification.NewService(repo, options...)
+	return appnotification.NewService(repo, testPolicy(), options...)
 }
 
 func fixedResolver(address string) appnotification.EmailResolver {
@@ -382,7 +382,7 @@ func TestEmailDeliveryAuditIsRecipientScoped(t *testing.T) {
 		{ID: "d1", TenantID: "t1", RecipientID: "u1"},
 		{ID: "d2", TenantID: "t1", RecipientID: "u2"},
 	}}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	page, err := svc.ListEmailDeliveries(agentCtx("u1"), "t1", "u1", pagination.PageRequest{})
 	if err != nil {
 		t.Fatalf("ListEmailDeliveries: %v", err)

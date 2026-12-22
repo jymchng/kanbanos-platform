@@ -23,11 +23,13 @@ import (
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	appsearch "github.com/kanbanos/platform/internal/application/search"
 	apptask "github.com/kanbanos/platform/internal/application/task"
@@ -84,14 +86,16 @@ func main() {
 	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	tenantSvc := apptenant.NewService(postgres.NewTenantRepo(store), policySvc)
 	identitySvc := appidentity.NewService(postgres.NewIdentityRepo(store), policySvc)
-	hierarchySvc := apphierarchy.NewService(postgres.NewHierarchyRepo(store))
+	hierarchySvc := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policySvc)
 	workflowSvc := appworkflow.NewService(postgres.NewWorkflowRepo(store))
-	taskTypeSvc := apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store))
+	taskTypeSvc := apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policySvc)
 	events := postgres.NewOutboxPublisher(store)
 	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(postgres.NewBoardRepo(store), taskSvc, workflowSvc, policySvc)
 	agentSvc := appagent.NewService(postgres.NewAgentRepo(store), taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
 		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
+	agentEventSvc := appagentevents.NewService(postgres.NewAgentEventRepo(store), policySvc)
+	notificationSvc := appnotification.NewService(postgres.NewNotificationRepo(store), policySvc)
 	// No notification listener here: a waiting receive polls instead, which
 	// saves a database connection per agent.
 	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, *secret,
@@ -102,6 +106,7 @@ func main() {
 		Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 		Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
 		TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
+		Notifications: notificationSvc, AgentEvents: agentEventSvc,
 	}
 	// In-process counters for the rate limiter; stdio has no scrape endpoint.
 	metrics := observability.NewMetrics()

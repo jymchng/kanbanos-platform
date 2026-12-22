@@ -376,10 +376,10 @@ function CommentRowInner({
             {expanded ? "Hide resolved comment" : "Show resolved comment"}
           </button>
         ) : (
-          <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{comment.body}</p>
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-slate-200 [overflow-wrap:anywhere]">{comment.body}</p>
         )}
         {expanded && isResolved ? (
-          <p className="mt-1.5 whitespace-pre-wrap text-xs text-slate-200">{comment.body}</p>
+          <p className="mt-1.5 whitespace-pre-wrap break-words text-xs text-slate-200 [overflow-wrap:anywhere]">{comment.body}</p>
         ) : null}
         <div className="mt-1.5 flex items-center gap-3">
           <button

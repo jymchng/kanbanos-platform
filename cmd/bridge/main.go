@@ -6,8 +6,8 @@
 //	kanbanos-bridge recv     read messages from it
 //	kanbanos-bridge peers    list reachable agent endpoints
 //
-// Credentials for serve come from KANBANOS_TOKEN or --token-file, never from
-// an argument, and are never logged. See docs/operations/agent-bridge.md.
+// Credentials for serve come from a file or the environment, never from an
+// argument, and are never logged. See docs/operations/agent-bridge.md.
 package main
 
 import (
@@ -21,6 +21,8 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -73,23 +75,26 @@ run "kanbanos-bridge <command> -h" for the flags of one command
 func serve(args []string) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	api := fs.String("api", envOr("KANBANOS_API_URL", "http://localhost:8080/api/v1"), "KanbanOS API base URL")
-	tokenFile := fs.String("token-file", envOr("KANBANOS_TOKEN_FILE", ""), "file holding the bearer token (or set KANBANOS_TOKEN)")
+	tokenFile := fs.String("token-file", os.Getenv("KANBANOS_TOKEN_FILE"), "file with the bearer token, read again when it expires (or set KANBANOS_TOKEN)")
+	passwordFile := fs.String("password-file", os.Getenv("KANBANOS_PASSWORD_FILE"), "file with the password, to log in with --tenant and --username (or set KANBANOS_PASSWORD)")
+	tenant := fs.String("tenant", os.Getenv("KANBANOS_TENANT"), "tenant slug for the login")
 	socket := fs.String("socket", "", "socket path (default $XDG_RUNTIME_DIR/kanbanos/<username>-<session>.sock)")
 	session := fs.String("session", envOr("KANBANOS_SESSION", "default"), "session label of this bridge")
 	hostID := fs.String("host-id", envOr("KANBANOS_HOST_ID", ""), "host id shared by bridges on this machine (default: host name)")
-	username := fs.String("username", "", "identity name for the default socket path (default: read from KanbanOS)")
+	username := fs.String("username", os.Getenv("KANBANOS_USERNAME"), "identity name, for the login and the default socket path (default: read from KanbanOS)")
 	lease := fs.Duration("lease", bridge.DefaultLease, "endpoint lease")
-	queueLimit := fs.Int("queue-limit", bridge.DefaultQueueLimit, "most messages held for local clients")
+	queueLimit := fs.Int("queue-limit", bridge.DefaultQueueLimit, "most messages held, in each direction")
 	var allowUIDs uintList
-	var capabilities stringList
-	fs.Var(&allowUIDs, "allow-uid", "also accept connections from this user id (repeatable)")
+	var capabilities, peerDirs stringList
+	fs.Var(&allowUIDs, "allow-uid", "user id whose bridges, or KanbanOS itself, may also deliver here (repeatable)")
+	fs.Var(&peerDirs, "peer-dir", "directory with sockets of peers, besides this socket's own (repeatable)")
 	fs.Var(&capabilities, "capability", "capability to publish with the endpoint (repeatable)")
 	verbose := fs.Bool("verbose", false, "log debug messages")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
 
-	token, err := loadToken(*tokenFile)
+	source, err := credentials(*api, *tokenFile, *tenant, *username, *passwordFile)
 	if err != nil {
 		return err
 	}
@@ -100,13 +105,16 @@ func serve(args []string) error {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 
 	server := bridge.NewServer(bridge.Config{
-		Client: bridge.NewClient(*api, token), Logger: logger,
+		Client: bridge.NewClientFrom(*api, source), Logger: logger,
 		Username: *username, HostID: *hostID, Session: *session, SocketPath: *socket,
-		AllowUIDs: allowUIDs, Capabilities: capabilities, Lease: *lease, QueueLimit: *queueLimit,
+		AllowUIDs: allowUIDs, PeerDirs: peerDirs, Capabilities: capabilities, Lease: *lease, QueueLimit: *queueLimit,
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	return server.Run(ctx)
+	if err := server.Run(ctx); err != nil && ctx.Err() == nil {
+		return err
+	}
+	return nil
 }
 
 // send posts one message through the bridge.
@@ -155,12 +163,11 @@ func recv(args []string) error {
 	cursor := fs.Int64("cursor", 0, "skip messages up to this sequence number")
 	limit := fs.Int("limit", 50, "most messages to read")
 	wait := fs.Int("wait-seconds", 0, "wait for a message when there is none")
-	endpoint := fs.String("endpoint-id", "", "leave out messages addressed to other endpoints")
 	ack := fs.Bool("ack", false, "acknowledge every message after printing it")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	frame := bridge.Frame{Op: bridge.OpReceive, Cursor: *cursor, Limit: *limit, WaitSeconds: *wait, EndpointID: *endpoint}
+	frame := bridge.Frame{Op: bridge.OpReceive, Cursor: *cursor, Limit: *limit, WaitSeconds: *wait}
 	out, err := request(*socket, *username, *session, frame)
 	if err != nil {
 		return err
@@ -231,7 +238,7 @@ func request(socket, username, session string, frame bridge.Frame) (json.RawMess
 	}
 	_ = nc.SetReadDeadline(time.Now().Add(time.Duration(max(frame.WaitSeconds, 0)+35) * time.Second))
 	for {
-		answer, err := c.Read(bridge.MaxFrame)
+		answer, err := c.Read(bridge.MaxReplyFrame)
 		if err != nil {
 			return nil, err
 		}
@@ -251,38 +258,77 @@ func request(socket, username, session string, frame bridge.Frame) (json.RawMess
 	}
 }
 
-// resolveSocket finds the bridge socket: the flag, then
-// KANBANOS_BRIDGE_SOCKET, then the default path.
+// resolveSocket finds the bridge socket: the flag or KANBANOS_BRIDGE_SOCKET,
+// then the default path of the given user, then the only bridge there is.
 func resolveSocket(flagValue, username, session string) (string, error) {
 	if flagValue != "" {
 		return flagValue, nil
 	}
-	if env := os.Getenv("KANBANOS_BRIDGE_SOCKET"); env != "" {
-		return env, nil
+	if username != "" {
+		return bridge.DefaultSocketPath(username, session)
 	}
-	if username == "" {
-		return "", errors.New("no bridge socket: pass --socket, set KANBANOS_BRIDGE_SOCKET, or pass --username for the default path")
+	pattern, err := bridge.DefaultSocketPath("*", session)
+	if err != nil {
+		return "", err
 	}
-	return bridge.DefaultSocketPath(username, session)
+	found, err := filepath.Glob(filepath.Join(filepath.Dir(pattern), "*-"+strings.TrimPrefix(filepath.Base(pattern), "_-")))
+	if err != nil {
+		return "", err
+	}
+	if len(found) != 1 {
+		return "", fmt.Errorf("found %d bridge sockets of session %q: pass --socket or --username, or set KANBANOS_BRIDGE_SOCKET", len(found), session)
+	}
+	return found[0], nil
 }
 
-// loadToken reads the credential from a file or the environment.
-func loadToken(file string) (string, error) {
-	if file != "" {
-		raw, err := os.ReadFile(file)
-		if err != nil {
-			return "", fmt.Errorf("read the token file: %w", err)
-		}
-		token := strings.TrimSpace(string(raw))
-		if token == "" {
-			return "", errors.New("the token file is empty")
-		}
-		return token, nil
+// credentials picks where bearer tokens come from. Files are read again for
+// every new token, so they can be replaced while the bridge runs.
+func credentials(api, tokenFile, tenant, username, passwordFile string) (bridge.TokenSource, error) {
+	if tokenFile != "" {
+		return checked(func(context.Context) (string, error) { return readSecret(tokenFile) })
 	}
 	if token := strings.TrimSpace(os.Getenv("KANBANOS_TOKEN")); token != "" {
-		return token, nil
+		return func(context.Context) (string, error) { return token, nil }, nil
 	}
-	return "", errors.New("a credential is required: set KANBANOS_TOKEN or pass --token-file")
+	password := func() (string, error) { return os.Getenv("KANBANOS_PASSWORD"), nil }
+	if passwordFile != "" {
+		password = func() (string, error) { return readSecret(passwordFile) }
+	}
+	if first, err := password(); err != nil {
+		return nil, err
+	} else if first == "" {
+		return nil, errors.New("credentials are required: --token-file, KANBANOS_TOKEN, --password-file or KANBANOS_PASSWORD")
+	}
+	if tenant == "" || username == "" {
+		return nil, errors.New("logging in with a password needs --tenant and --username")
+	}
+	return func(ctx context.Context) (string, error) {
+		secret, err := password()
+		if err != nil {
+			return "", err
+		}
+		return bridge.PasswordLogin(api, tenant, username, secret)(ctx)
+	}, nil
+}
+
+// checked reports a source that does not work at once.
+func checked(source bridge.TokenSource) (bridge.TokenSource, error) {
+	if _, err := source(context.Background()); err != nil {
+		return nil, err
+	}
+	return source, nil
+}
+
+func readSecret(file string) (string, error) {
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return "", fmt.Errorf("read the credential file: %w", err)
+	}
+	secret := strings.TrimSpace(string(raw))
+	if secret == "" {
+		return "", fmt.Errorf("the credential file %s is empty", file)
+	}
+	return secret, nil
 }
 
 // readBody takes the body from the flag, the file or stdin.
@@ -300,6 +346,9 @@ func readBody(inline, file string) (json.RawMessage, error) {
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, bridge.MaxBodyBytes+1))
 		if err != nil {
 			return nil, err
+		}
+		if len(raw) > bridge.MaxBodyBytes {
+			return nil, fmt.Errorf("the body is larger than %d bytes", bridge.MaxBodyBytes)
 		}
 		if len(raw) == 0 {
 			return nil, errors.New("a body is required: pass --body, --body-file or write it to stdin")
@@ -326,11 +375,11 @@ type uintList []uint32
 func (u *uintList) String() string { return fmt.Sprint(*u) }
 
 func (u *uintList) Set(value string) error {
-	var n uint32
-	if _, err := fmt.Sscanf(value, "%d", &n); err != nil {
+	n, err := strconv.ParseUint(value, 10, 32)
+	if err != nil {
 		return fmt.Errorf("%q is not a user id", value)
 	}
-	*u = append(*u, n)
+	*u = append(*u, uint32(n))
 	return nil
 }
 

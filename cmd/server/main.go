@@ -178,10 +178,10 @@ func main() {
 		}
 		return idn.Email, nil
 	}
-	configSvc := appconfig.NewService(configRepo)
-	hierarchySvc := apphierarchy.NewService(hierarchyRepo)
+	configSvc := appconfig.NewService(configRepo, policySvc)
+	hierarchySvc := apphierarchy.NewService(hierarchyRepo, policySvc)
 	workflowSvc := appworkflow.NewService(workflowRepo)
-	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo)
+	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo, policySvc)
 	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc,
 		apptask.WithBlobStore(blobStore), apptask.WithAttachmentStore(taskRepo),
 		apptask.WithAttachmentLimits(apptask.AttachmentLimits{
@@ -190,8 +190,8 @@ func main() {
 		}),
 		apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
-	tagSvc := apptag.NewService(tagRepo)
-	entitySvc := appentity.NewService(entityRepo)
+	tagSvc := apptag.NewService(tagRepo, policySvc)
+	entitySvc := appentity.NewService(entityRepo, policySvc)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
 		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
 	agentEventSvc := appagentevents.NewService(agentEventRepo, policySvc)
@@ -205,8 +205,8 @@ func main() {
 		agentEventSvc.EnableSocketDelivery(appagentevents.SocketDelivery{Check: sockets.Check, MasterSecret: cfg.AuthSecret})
 	}
 	activitySvc := appactivity.NewService(activityRepo)
-	automationSvc := appautomation.NewService(automationRepo, nil) // executor wired below
-	notificationSvc := appnotification.NewService(notificationRepo,
+	automationSvc := appautomation.NewService(automationRepo, policySvc, nil) // executor wired below
+	notificationSvc := appnotification.NewService(notificationRepo, policySvc,
 		appnotification.WithEmailConfig(cfg.Email),
 		appnotification.WithEmailResolver(emailResolver))
 	searchSvc := appsearch.NewService(searchAdapters{
@@ -222,7 +222,7 @@ func main() {
 
 	// Automation action executor: bridges declarative actions to services.
 	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
-	automationSvc = appautomation.NewService(automationRepo, executor)
+	automationSvc = appautomation.NewService(automationRepo, policySvc, executor)
 
 	go listener.Run(ctx)
 
@@ -251,6 +251,7 @@ func main() {
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
 			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
+			Notifications: notificationSvc, AgentEvents: agentEventSvc,
 		}),
 		Resources: mcpserver.StaticResources(),
 		Prompts:   mcpserver.BuildPrompts(),
@@ -261,6 +262,7 @@ func main() {
 			Tenants: tenantSvc, Identities: identitySvc, Hierarchy: hierarchySvc,
 			Boards: boardSvc, Workflows: workflowSvc, Tasks: taskSvc,
 			TaskTypes: taskTypeSvc, Agents: agentSvc, Search: searchSvc, Messages: agentMessageSvc,
+			Notifications: notificationSvc, AgentEvents: agentEventSvc,
 		},
 	})
 

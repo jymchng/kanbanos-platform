@@ -63,7 +63,7 @@ for the seeded `atlas` agent identity (sub
 
 - `initialize` answers with `protocolVersion 2024-11-05`,
   `serverInfo.name == "kanbanos"` and a session id,
-- `tools/list` exposes at least 30 tools (37 in the current build),
+- `tools/list` exposes at least 30 tools (62 in the current build),
 - `tools/call get_my_identity` returns the authenticated agent
   (`type: "agent"`, username `atlas`).
 

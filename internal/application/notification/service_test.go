@@ -23,6 +23,7 @@ type fakeRepo struct {
 	markAll      int64
 	counts       dnotification.InboxCounts
 	rules        []dnotification.Rule
+	deletedRules []string
 
 	// Webhook channel state.
 	webhooks   []dnotification.WebhookEndpoint
@@ -78,7 +79,10 @@ func (r *fakeRepo) CountInbox(_ context.Context, _, _ string) (dnotification.Inb
 }
 
 func (r *fakeRepo) UpsertRule(context.Context, *dnotification.Rule) error { return nil }
-func (r *fakeRepo) DeleteRule(context.Context, string, string) error      { return nil }
+func (r *fakeRepo) DeleteRule(_ context.Context, _, ruleID string) error {
+	r.deletedRules = append(r.deletedRules, ruleID)
+	return nil
+}
 func (r *fakeRepo) ListRules(_ context.Context, _, ownerID string) ([]dnotification.Rule, error) {
 	var out []dnotification.Rule
 	for _, rule := range r.rules {
@@ -307,7 +311,7 @@ func agentCtx(id string) context.Context {
 
 func TestDispatchEventCancelNotifiesReporterAndAssignees(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	err := svc.DispatchEvent(context.Background(), map[string]any{
 		"recipient_ids": []any{"u1", "u2"},
 		"reporter_id":   "u1",
@@ -328,7 +332,7 @@ func TestDispatchEventCancelNotifiesReporterAndAssignees(t *testing.T) {
 
 func TestDispatchEventCancelFallsBackToPayloadAudience(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	err := svc.DispatchEvent(context.Background(), map[string]any{
 		"reporter_id":  "u-reporter",
 		"assignee_ids": []any{"u-a1", "u-reporter"},
@@ -343,7 +347,7 @@ func TestDispatchEventCancelFallsBackToPayloadAudience(t *testing.T) {
 
 func TestDispatchEventReopenNotifiesAudience(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	if err := svc.DispatchEvent(context.Background(), map[string]any{
 		"recipient_ids": []any{"u1"},
 	}, "t1", "task.reopened", "task", "task-1"); err != nil {
@@ -356,7 +360,7 @@ func TestDispatchEventReopenNotifiesAudience(t *testing.T) {
 
 func TestDispatchEventMentionNotification(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	err := svc.DispatchEvent(context.Background(), map[string]any{
 		"mentions": []any{"u1", "u2", "u1"},
 		"body":     "please look @u1",
@@ -388,7 +392,7 @@ func TestDispatchEventRespectsRecipientRules(t *testing.T) {
 		ID: "rule-1", TenantID: "t1", OwnerID: "u1",
 		EventTypes: []string{dnotification.EventAssigned}, Enabled: true,
 	}}}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	if err := svc.DispatchEvent(context.Background(), map[string]any{
 		"mentions": []any{"u1", "u2"},
 	}, "t1", "comment.created", "task", "task-1"); err != nil {
@@ -400,7 +404,7 @@ func TestDispatchEventRespectsRecipientRules(t *testing.T) {
 }
 
 func TestListRejectsForeignRecipient(t *testing.T) {
-	svc := appnotification.NewService(&fakeRepo{})
+	svc := appnotification.NewService(&fakeRepo{}, testPolicy())
 	_, err := svc.List(agentCtx("u1"), "t1", "u2", dnotification.InboxFilter{}, pagination.PageRequest{})
 	if !apperrors.Is(err, apperrors.CodeForbidden) {
 		t.Fatalf("expected forbidden, got %v", err)
@@ -408,7 +412,7 @@ func TestListRejectsForeignRecipient(t *testing.T) {
 }
 
 func TestListRejectsTenantMismatch(t *testing.T) {
-	svc := appnotification.NewService(&fakeRepo{})
+	svc := appnotification.NewService(&fakeRepo{}, testPolicy())
 	_, err := svc.List(agentCtx("u1"), "t2", "u1", dnotification.InboxFilter{}, pagination.PageRequest{})
 	if !apperrors.Is(err, apperrors.CodeTenantMismatch) {
 		t.Fatalf("expected tenant mismatch, got %v", err)
@@ -416,7 +420,7 @@ func TestListRejectsTenantMismatch(t *testing.T) {
 }
 
 func TestListRejectsUnknownFilter(t *testing.T) {
-	svc := appnotification.NewService(&fakeRepo{})
+	svc := appnotification.NewService(&fakeRepo{}, testPolicy())
 	_, err := svc.List(agentCtx("u1"), "t1", "u1", dnotification.InboxFilter{Category: "everything"}, pagination.PageRequest{})
 	if !apperrors.Is(err, apperrors.CodeValidation) {
 		t.Fatalf("expected validation error, got %v", err)
@@ -425,7 +429,7 @@ func TestListRejectsUnknownFilter(t *testing.T) {
 
 func TestListPassesFilterToRepository(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	filter := dnotification.InboxFilter{Category: dnotification.InboxMentioned, UnreadOnly: true}
 	page, err := svc.List(agentCtx("u1"), "t1", "u1", filter, pagination.PageRequest{Limit: 10, Offset: 5})
 	if err != nil {
@@ -444,7 +448,7 @@ func TestListPassesFilterToRepository(t *testing.T) {
 
 func TestMarkReadIsRecipientScoped(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	if err := svc.MarkRead(agentCtx("u1"), "t1", "u1", "n1"); err != nil {
 		t.Fatalf("MarkRead: %v", err)
 	}
@@ -461,7 +465,7 @@ func TestMarkAllReadAndCounts(t *testing.T) {
 		markAll: 4,
 		counts:  dnotification.InboxCounts{Total: 9, Unread: 4, Mentioned: 2, Assigned: 1, ReviewRequested: 1},
 	}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	n, err := svc.MarkAllRead(agentCtx("u1"), "t1", "u1")
 	if err != nil || n != 4 {
 		t.Fatalf("MarkAllRead = %d, %v; want 4", n, err)
@@ -482,7 +486,7 @@ func TestDispatchEventRespectsPreferences(t *testing.T) {
 	repo := &fakeRepo{preferences: map[string][]dnotification.Preference{
 		"u1": {{EventType: dnotification.EventMentioned, Channel: dnotification.ChannelInApp, Enabled: false}},
 	}}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	if err := svc.DispatchEvent(context.Background(), map[string]any{
 		"mentions": []any{"u1", "u2"},
 	}, "t1", "comment.created", "task", "task-1"); err != nil {
@@ -500,7 +504,7 @@ func TestDispatchEventSuppressesMutedResource(t *testing.T) {
 		{ID: "m1", OwnerID: "u1", ResourceType: "task", ResourceID: "task-1"},
 		{ID: "m2", OwnerID: "u2", ResourceType: "task", ResourceID: "task-1", Until: &past},
 	}}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	if err := svc.DispatchEvent(context.Background(), map[string]any{
 		"mentions": []any{"u1", "u2"},
 	}, "t1", "comment.created", "task", "task-1"); err != nil {
@@ -533,7 +537,7 @@ func TestDispatchEventSuppressesMutedResource(t *testing.T) {
 
 func TestPreferencesAreIdentityScoped(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 
 	if _, err := svc.ListPreferences(context.Background(), "t1"); !apperrors.Is(err, apperrors.CodeUnauthorized) {
 		t.Fatalf("expected unauthorized without identity, got %v", err)
@@ -570,7 +574,7 @@ func TestPreferencesAreIdentityScoped(t *testing.T) {
 
 func TestMuteResourceAndUndo(t *testing.T) {
 	repo := &fakeRepo{}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 
 	if _, err := svc.MuteResource(context.Background(), "t1", appnotification.MuteInput{ResourceType: "task", ResourceID: "task-1"}); !apperrors.Is(err, apperrors.CodeUnauthorized) {
 		t.Fatalf("expected unauthorized without identity, got %v", err)
@@ -607,7 +611,7 @@ func TestGroupsAndGroupMarkReadAreRecipientScoped(t *testing.T) {
 		groups:      []dnotification.InboxGroup{{ResourceType: "task", ResourceID: "task-1", Total: 3, Unread: 2}},
 		groupMarked: 2,
 	}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 
 	groups, err := svc.Groups(agentCtx("u1"), "t1", "u1")
 	if err != nil || len(groups) != 1 || groups[0].Unread != 2 {
@@ -637,7 +641,7 @@ func TestSinceIsRecipientScoped(t *testing.T) {
 		{ID: "n1", RecipientID: "u1", CreatedAt: now},
 		{ID: "n2", RecipientID: "u1", CreatedAt: now.Add(-time.Hour)},
 	}}
-	svc := appnotification.NewService(repo)
+	svc := appnotification.NewService(repo, testPolicy())
 	items, err := svc.Since(agentCtx("u1"), "t1", "u1", now.Add(-time.Minute), 0)
 	if err != nil {
 		t.Fatalf("Since: %v", err)

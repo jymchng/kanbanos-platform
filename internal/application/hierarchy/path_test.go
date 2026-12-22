@@ -7,6 +7,7 @@ import (
 	"time"
 
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -154,7 +155,7 @@ func newHierarchyFixture() (*fakeHierarchyRepo, *apphierarchy.Service) {
 		cp := n
 		repo.nodes[n.ID] = &cp
 	}
-	return repo, apphierarchy.NewService(repo)
+	return repo, apphierarchy.NewService(repo, policytest.New(nil))
 }
 
 // The hierarchy package computes node paths internally (splitPath,
@@ -305,7 +306,7 @@ func TestCreateNodeComputesMaterializedPath(t *testing.T) {
 	ctx := context.Background()
 
 	// Child of p2: path must extend the parent's path, depth parent+1.
-	child, err := svc.CreateNode(ctx, "alice", apphierarchy.CreateNodeInput{
+	child, err := svc.CreateNode(ctx, "t1", "alice", apphierarchy.CreateNodeInput{
 		WorkspaceID: "w1", SchemaID: "schema1", NodeTypeKey: "board",
 		ParentID: ptr("p2"), Name: "New Board",
 	})
@@ -323,7 +324,7 @@ func TestCreateNodeComputesMaterializedPath(t *testing.T) {
 	}
 
 	// Root creation: path is the bare node id plus separator (nodePathRoot).
-	root, err := svc.CreateNode(ctx, "alice", apphierarchy.CreateNodeInput{
+	root, err := svc.CreateNode(ctx, "t1", "alice", apphierarchy.CreateNodeInput{
 		WorkspaceID: "w1", SchemaID: "schema1", NodeTypeKey: "federation", Name: "New Federation",
 	})
 	if err != nil {
@@ -367,7 +368,7 @@ func TestCreateNodeValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := svc.CreateNode(ctx, "alice", tc.in)
+			_, err := svc.CreateNode(ctx, "t1", "alice", tc.in)
 			if !apperrors.Is(err, tc.code) {
 				t.Fatalf("expected %s error, got %v", tc.code, err)
 			}

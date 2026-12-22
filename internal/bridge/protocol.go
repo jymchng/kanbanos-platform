@@ -4,47 +4,58 @@
 //
 // # Local protocol
 //
-// The local protocol is newline-delimited JSON, one object per line, at most
-// MaxFrame bytes without the terminator. Every frame carries "v", the protocol
-// version (1). A client sends a request with an "op" and its own "id"; the
-// bridge answers with the same "id" and either "ok":true and a "result" or
-// "ok":false and an "error" {"code":X,"message":M}. Unknown fields are ignored.
+// The local protocol is newline-delimited JSON, one object per line. Every
+// frame carries "v", the protocol version (1). Frames to the bridge are at most
+// MaxFrame bytes, frames from it at most MaxReplyFrame, without the terminator.
+// A client sends a request with an "op" and its own "id"; the bridge answers
+// with the same "id" and either "ok":true and a "result" or "ok":false and an
+// "error" {"code":X,"message":M}. Unknown fields are ignored.
 //
-// Operations:
+// Operations of the agent, for processes of the bridge's own user:
 //
 //	send     to (identity_id, username, endpoint_id or topic), kind, body,
 //	         reply_to, correlation_id, task_id, ttl_seconds, idempotency_key
-//	receive  cursor, limit, wait_seconds, endpoint_id
-//	ack      message_id, or delivery_id for an event push
+//	receive  cursor, limit, wait_seconds; answered when a message is there, so
+//	         other requests on the connection can be answered before it
+//	ack      message_id, or delivery_id for a pushed event
 //	peers    filter {identity_id, username, host_id, capability, kind}
+//	listen   subscription_id, secret: receive the events KanbanOS pushes for
+//	         that subscription on this connection
 //	ping
-//	listen   subscription_id, secret: accept KanbanOS event pushes for that
-//	         subscription on this connection
 //
-// The bridge also pushes frames that are not answers: an event delivery
+// A pushed event is a frame without "ok":
 //
 //	{"v":1,"op":"event","subscription_id":S,
 //	 "delivery":{"id":D,"event":{...},"payload_omitted":true}}
 //
-// which the client acknowledges with an ack for delivery_id D.
+// # Between bridges
 //
-// Two bridges on one host deliver messages to each other directly over the
-// same socket with the internal "deliver" operation, after the receiver has
-// verified the sender's ticket with KanbanOS. Everything else goes through the
-// server, and receivers see one stream either way.
+// The calling bridge connects to the socket of an endpoint on the same host:
+//
+//	open       endpoint_id, ticket: answered after KanbanOS verified the ticket
+//	deliver    message (DirectMessage): answered when it is queued
+//	delivered  sent by the receiver, without answer: message_id was
+//	           acknowledged by the agent
+//
+// The caller keeps every message until "delivered". If the connection ends
+// before that, it sends the message through KanbanOS with the idempotency key
+// "bridge:<message id>", by which the receiver recognizes a copy.
 package bridge
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	dmsg "github.com/kanbanos/platform/internal/domain/agentmsg"
+	"github.com/kanbanos/platform/internal/shared/udswire"
 )
 
 const (
@@ -56,6 +67,9 @@ const (
 	// MaxFrame is the largest local frame: the server's message limit plus
 	// room for the envelope around a body of that size.
 	MaxFrame = MaxBodyBytes + 8<<10
+	// MaxReplyFrame is the largest frame a bridge writes. It leaves room for
+	// an event of udswire.MaxFrame bytes.
+	MaxReplyFrame = udswire.MaxFrame + 8<<10
 )
 
 // Local operations.
@@ -66,8 +80,10 @@ const (
 	OpPeers   = "peers"
 	OpPing    = "ping"
 	OpListen  = "listen"
-	// OpDeliver is bridge-to-bridge direct delivery; it is not for clients.
-	OpDeliver = "deliver"
+	// OpOpen, OpDeliver and OpDelivered are spoken between bridges.
+	OpOpen      = "open"
+	OpDeliver   = "deliver"
+	OpDelivered = "delivered"
 	// OpEvent is pushed by the bridge to a listening client.
 	OpEvent = "event"
 )
@@ -83,7 +99,9 @@ const (
 	CodeRateLimited    = "rate_limited"
 	CodeQueueFull      = "queue_full"
 	CodeUnavailable    = "unavailable"
-	CodeInternal       = "internal"
+
+	// CodeExpired asks the calling bridge to open a new connection.
+	CodeExpired = "expired"
 )
 
 var (
@@ -155,16 +173,12 @@ type Frame struct {
 	SubscriptionID string `json:"subscription_id,omitempty"`
 	Secret         string `json:"secret,omitempty"`
 
-	// deliver (bridge to bridge)
+	// open, deliver (bridge to bridge)
 	Ticket  string          `json:"ticket,omitempty"`
 	Message json.RawMessage `json:"message,omitempty"`
 
 	// event (bridge to listening client)
 	Delivery *EventDelivery `json:"delivery,omitempty"`
-
-	// results
-	Path   string `json:"path,omitempty"`
-	Queued bool   `json:"queued,omitempty"`
 }
 
 // EventDelivery is one event pushed by KanbanOS and handed to a local client.
@@ -174,20 +188,16 @@ type EventDelivery struct {
 	PayloadOmitted bool            `json:"payload_omitted,omitempty"`
 }
 
-// DirectMessage is the envelope of a bridge-to-bridge delivery.
+// DirectMessage is a message handed from bridge to bridge. The sender is not
+// part of it: it is whoever the ticket of the connection names.
 type DirectMessage struct {
-	// ID identifies the message end to end. It is also the idempotency key
-	// used if the delivery falls back to the server, so the receiver can
-	// drop a duplicate whichever path it came by.
-	ID             string           `json:"id"`
-	Kind           dmsg.MessageKind `json:"kind"`
-	Sender         dmsg.Party       `json:"sender"`
-	Body           json.RawMessage  `json:"body"`
-	ReplyTo        string           `json:"reply_to,omitempty"`
-	CorrelationID  string           `json:"correlation_id,omitempty"`
-	TaskID         string           `json:"task_id,omitempty"`
-	IdempotencyKey string           `json:"idempotency_key,omitempty"`
-	CreatedAt      time.Time        `json:"created_at"`
+	ID            string           `json:"id"`
+	Kind          dmsg.MessageKind `json:"kind"`
+	Body          json.RawMessage  `json:"body"`
+	ReplyTo       string           `json:"reply_to,omitempty"`
+	CorrelationID string           `json:"correlation_id,omitempty"`
+	TTLSeconds    int              `json:"ttl_seconds,omitempty"`
+	CreatedAt     time.Time        `json:"created_at"`
 }
 
 // Conn frames local protocol messages over a stream connection. Writes may
@@ -195,14 +205,12 @@ type DirectMessage struct {
 type Conn struct {
 	nc  net.Conn
 	r   *bufio.Reader
-	wmu chan struct{} // a one-slot semaphore, so no goroutine holds a mutex while blocked
+	wmu sync.Mutex
 }
 
 // NewConn wraps a connected socket.
 func NewConn(nc net.Conn) *Conn {
-	c := &Conn{nc: nc, r: bufio.NewReaderSize(nc, MaxFrame+1), wmu: make(chan struct{}, 1)}
-	c.wmu <- struct{}{}
-	return c
+	return &Conn{nc: nc, r: bufio.NewReader(nc)}
 }
 
 // NetConn returns the underlying connection.
@@ -214,6 +222,10 @@ func (c *Conn) Read(limit int) (Frame, error) {
 	if err != nil {
 		return Frame{}, err
 	}
+	return parseFrame(line)
+}
+
+func parseFrame(line []byte) (Frame, error) {
 	var f Frame
 	if err := json.Unmarshal(line, &f); err != nil {
 		return Frame{}, ErrMalformed
@@ -224,19 +236,18 @@ func (c *Conn) Read(limit int) (Frame, error) {
 	return f, nil
 }
 
-// Write sends one frame, stamping the protocol version, and restores the
-// connection's write deadline afterwards.
+// Write sends one frame, stamping the protocol version.
 func (c *Conn) Write(f Frame, timeout time.Duration) error {
 	f.V = ProtocolVersion
-	raw, err := json.Marshal(f)
+	raw, err := encodeJSON(f)
 	if err != nil {
 		return fmt.Errorf("encode frame: %w", err)
 	}
-	if len(raw) > MaxFrame {
+	if len(raw) > MaxReplyFrame {
 		return ErrFrameTooLarge
 	}
-	<-c.wmu
-	defer func() { c.wmu <- struct{}{} }()
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
 	if timeout > 0 {
 		if err := c.nc.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
 			return err
@@ -250,7 +261,7 @@ func (c *Conn) Write(f Frame, timeout time.Duration) error {
 func (c *Conn) Reply(req Frame, result any, timeout time.Duration) error {
 	f := Frame{ID: req.ID, Op: req.Op, OK: boolPtr(true)}
 	if result != nil {
-		raw, err := json.Marshal(result)
+		raw, err := encodeJSON(result)
 		if err != nil {
 			return err
 		}
@@ -263,6 +274,18 @@ func (c *Conn) Reply(req Frame, result any, timeout time.Duration) error {
 func (c *Conn) ReplyError(req Frame, code, message string, timeout time.Duration) error {
 	return c.Write(Frame{ID: req.ID, Op: req.Op, OK: boolPtr(false),
 		Error: &FrameError{Code: code, Message: message}}, timeout)
+}
+
+// encodeJSON encodes without escaping <, > and &. Escaping would make a body
+// up to six times longer than the size its sender was allowed.
+func encodeJSON(v any) ([]byte, error) {
+	var out bytes.Buffer
+	enc := json.NewEncoder(&out)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
 }
 
 func boolPtr(b bool) *bool { return &b }

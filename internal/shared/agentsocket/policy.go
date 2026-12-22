@@ -9,6 +9,7 @@ package agentsocket
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -127,3 +128,7 @@ func below(dir, path string) (string, bool) {
 	rel, ok := strings.CutPrefix(path, dir+"/")
 	return rel, ok && rel != ""
 }
+
+// PeerUID returns the user the process at the other end of conn runs as. It
+// is only supported on Linux.
+func PeerUID(conn *net.UnixConn) (uint32, error) { return peerUID(conn) }

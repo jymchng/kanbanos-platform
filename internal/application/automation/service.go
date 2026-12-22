@@ -9,8 +9,10 @@ import (
 	"strings"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	appid "github.com/kanbanos/platform/internal/shared/id"
@@ -43,11 +45,18 @@ type ActionExecutor interface {
 // Service implements automation use cases.
 type Service struct {
 	repo     Repository
+	enforcer apppolicy.Enforcer
 	executor ActionExecutor
 }
 
-func NewService(repo Repository, executor ActionExecutor) *Service {
-	return &Service{repo: repo, executor: executor}
+func NewService(repo Repository, enforcer apppolicy.Enforcer, executor ActionExecutor) *Service {
+	return &Service{repo: repo, enforcer: enforcer, executor: executor}
+}
+
+// requireConfigure authorizes automation administration. Actions run as the
+// platform, so whoever defines them acts with more than their own rights.
+func (s *Service) requireConfigure(ctx context.Context, tenantID string) error {
+	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, "automation", tenantID)
 }
 
 // CreateInput is the validated input for automation creation.
@@ -68,6 +77,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.requireConfigure(ctx, idn.TenantID); err != nil {
+		return nil, err
 	}
 	if err := validate.StableKey("key", in.Key); err != nil {
 		return nil, err
@@ -406,6 +418,9 @@ func (s *Service) List(ctx context.Context, tenantID string, page pagination.Pag
 }
 
 func (s *Service) Update(ctx context.Context, tenantID, automationID string, in CreateInput) (*dautomation.Definition, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	a, err := s.repo.GetDefinition(ctx, tenantID, automationID)
 	if err != nil {
 		return nil, err
@@ -430,6 +445,9 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 }
 
 func (s *Service) Delete(ctx context.Context, tenantID, automationID string) error {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return err
+	}
 	return s.repo.DeleteDefinition(ctx, tenantID, automationID)
 }
 

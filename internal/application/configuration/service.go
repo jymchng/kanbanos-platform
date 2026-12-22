@@ -10,7 +10,9 @@ import (
 	"sort"
 	"strings"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -50,13 +52,15 @@ type PublicationHook func(ctx context.Context, def *dconfig.Definition, version 
 // Service implements configuration use cases.
 type Service struct {
 	repo       Repository
+	enforcer   apppolicy.Enforcer
 	validators map[dconfig.Domain]Validator
 	hooks      map[dconfig.Domain][]PublicationHook
 }
 
-func NewService(repo Repository) *Service {
+func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
 	return &Service{
 		repo:       repo,
+		enforcer:   enforcer,
 		validators: map[dconfig.Domain]Validator{},
 		hooks:      map[dconfig.Domain][]PublicationHook{},
 	}
@@ -70,6 +74,13 @@ func (s *Service) RegisterValidator(domain dconfig.Domain, v Validator) {
 // RegisterHook registers a post-publish materialization hook.
 func (s *Service) RegisterHook(domain dconfig.Domain, h PublicationHook) {
 	s.hooks[domain] = append(s.hooks[domain], h)
+}
+
+// requireConfigure authorizes changes to the tenant's configuration. A
+// published document becomes workflows, task types and hierarchy schemas, so
+// drafts are guarded too. Publication hooks are not: they run inside Publish.
+func (s *Service) requireConfigure(ctx context.Context, tenantID string) error {
+	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, "configuration", tenantID)
 }
 
 // CreateDraftInput is the input for creating a new configuration draft.
@@ -89,6 +100,9 @@ type CreateDraftInput struct {
 
 // CreateDraft creates a definition and its first draft version.
 func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in CreateDraftInput) (*dconfig.Definition, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	if !isValidDomain(in.Domain) {
 		return nil, apperrors.Validation("unknown configuration domain %q", string(in.Domain))
 	}
@@ -168,6 +182,9 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 // immutable (PRD 8.3): if the definition is published, a new draft version
 // is created from the published one.
 func (s *Service) UpdateDraft(ctx context.Context, tenantID, actor, definitionID string, document json.RawMessage, changeSummary string) (*dconfig.Version, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	def, err := s.repo.GetDefinition(ctx, tenantID, definitionID)
 	if err != nil {
 		return nil, err
@@ -230,6 +247,9 @@ func (s *Service) Validate(ctx context.Context, tenantID, definitionID string) (
 // Publish transitions the current draft to published, creating an immutable
 // version and running registered materialization hooks (PRD 8.2).
 func (s *Service) Publish(ctx context.Context, tenantID, actor, definitionID string, changeSummary string) (*dconfig.Version, error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return nil, err
+	}
 	def, err := s.repo.GetDefinition(ctx, tenantID, definitionID)
 	if err != nil {
 		return nil, err
@@ -329,11 +349,17 @@ func (s *Service) GetEffective(ctx context.Context, tenantID, definitionID strin
 
 // DeprecateDefinition marks a definition deprecated (PRD 8.2).
 func (s *Service) DeprecateDefinition(ctx context.Context, tenantID, definitionID string) error {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return err
+	}
 	return s.repo.SetDefinitionStatus(ctx, tenantID, definitionID, dconfig.DefinitionDeprecated)
 }
 
 // ArchiveDefinition archives a definition.
 func (s *Service) ArchiveDefinition(ctx context.Context, tenantID, definitionID string) error {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return err
+	}
 	return s.repo.SetDefinitionStatus(ctx, tenantID, definitionID, dconfig.DefinitionArchived)
 }
 
@@ -432,6 +458,9 @@ func (s *Service) Export(ctx context.Context, tenantID string, domains []dconfig
 // Import applies a portable configuration document, creating definitions and
 // versions. Existing definitions with the same key are skipped unless empty.
 func (s *Service) Import(ctx context.Context, tenantID, actor string, doc *dconfig.ImportDocument) (created int, skipped int, err error) {
+	if err := s.requireConfigure(ctx, tenantID); err != nil {
+		return 0, 0, err
+	}
 	if doc.Format != "kanbanos.config/v1" {
 		return 0, 0, apperrors.Validation("unsupported import format %q", doc.Format)
 	}

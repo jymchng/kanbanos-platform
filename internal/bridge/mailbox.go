@@ -2,169 +2,201 @@ package bridge
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
 	dmsg "github.com/kanbanos/platform/internal/domain/agentmsg"
+	"github.com/kanbanos/platform/internal/shared/id"
 )
 
 const (
-	// DefaultQueueLimit is the most messages the bridge holds for its clients.
-	DefaultQueueLimit = 1000
-	// seenLimit bounds the ids remembered for duplicate removal.
-	seenLimit = 4096
+	// DefaultQueueLimit is the most messages the bridge holds, in each
+	// direction.
+	DefaultQueueLimit = 256
+	// handledLimit bounds the acknowledged messages remembered to recognize
+	// late copies.
+	handledLimit = 10000
+	// pageBytes ends a page of messages early; one message always fits.
+	pageBytes = 512 << 10
+
+	// relayKeyPrefix marks the idempotency key of a message whose id was
+	// chosen by the sending bridge.
+	relayKeyPrefix = "bridge:"
 )
 
 // Entry is one message in the local mailbox.
 type Entry struct {
-	Seq  int64        `json:"seq"`
-	Path string       `json:"path"` // "direct" or "relay"
-	Msg  dmsg.Message `json:"message"`
+	Seq  int64  `json:"seq"`
+	Path string `json:"path"` // how the first copy arrived: "direct" or "relay"
+	// Msg.ID is the id its sender was told, on either path.
+	Msg dmsg.Message `json:"message"`
+
+	key string
+	// acks tell every party that delivered a copy that it was handled.
+	acks []func()
 }
 
-// mailbox is the bounded, ordered queue shared by every local client. A
-// message stays until a client acknowledges it, so a crash loses nothing that
-// KanbanOS has not acked in turn.
+type addResult int
+
+const (
+	added addResult = iota
+	// duplicate: a copy is still queued; its acknowledgement covers this one.
+	duplicate
+	// handled: a copy was already acknowledged.
+	handled
+	full
+	// conflict: another sender's queued message has the same id.
+	conflict
+)
+
+// mailbox is the bounded, ordered queue shared by every local client. A message
+// stays until a client acknowledges it or it expires.
 type mailbox struct {
 	mu      sync.Mutex
 	limit   int
 	nextSeq int64
 	entries []*Entry
-	byID    map[string]*Entry
-	seen    map[string]struct{}
+	handled map[string]bool
 	order   []string
-	notify  chan struct{}
+	changed chan struct{} // closed and replaced when a message arrives
 }
 
 func newMailbox(limit int) *mailbox {
-	if limit <= 0 {
-		limit = DefaultQueueLimit
-	}
-	return &mailbox{
-		limit: limit, byID: map[string]*Entry{}, seen: map[string]struct{}{}, notify: make(chan struct{}, 1),
-	}
+	return &mailbox{limit: limit, handled: map[string]bool{}, changed: make(chan struct{})}
 }
 
-// keys are the identities of a message for duplicate removal: its id and, when
-// set, its idempotency key, which survives a fallback from a direct delivery
-// to the relay.
-func keys(m dmsg.Message) []string {
-	out := []string{"m:" + m.ID}
-	if m.IdempotencyKey != nil && *m.IdempotencyKey != "" {
-		out = append(out, "k:"+*m.IdempotencyKey)
-	}
-	return out
-}
-
-// add queues a message. It reports whether it was added, whether it was a
-// duplicate, or whether the mailbox is full.
-func (m *mailbox) add(msg dmsg.Message, path string) (added, duplicate, full bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, k := range keys(msg) {
-		if _, ok := m.seen[k]; ok {
-			return false, true, false
+// identify gives a relayed message the id its sender was told. Only the
+// sender's own messages can be copies of each other, so the key contains it.
+func identify(m *dmsg.Message) (key string) {
+	if m.IdempotencyKey != nil {
+		if chosen, ok := strings.CutPrefix(*m.IdempotencyKey, relayKeyPrefix); ok && id.IsValid(chosen) {
+			m.ID = chosen
 		}
 	}
-	if len(m.entries) >= m.limit {
-		return false, false, true
+	return m.Sender.IdentityID + "/" + m.ID
+}
+
+// add queues a message and wakes the readers.
+func (m *mailbox) add(msg dmsg.Message, path string, ack func()) addResult {
+	relayID := msg.ID
+	key := identify(&msg)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pruneLocked()
+	direct := 0
+	for _, e := range m.entries {
+		if e.key == key {
+			e.acks = append(e.acks, ack)
+			return duplicate
+		}
+		if e.Path == "direct" {
+			direct++
+		}
+	}
+	if m.handled[key] {
+		return handled
+	}
+	// Direct senders are not rate limited by the server, so they may not take
+	// the room that relayed messages need.
+	if len(m.entries) >= m.limit || (path == "direct" && direct >= max(1, m.limit/2)) {
+		return full
+	}
+	if m.findLocked(msg.ID) >= 0 {
+		if msg.ID == relayID || m.findLocked(relayID) >= 0 {
+			return conflict
+		}
+		msg.ID = relayID
 	}
 	m.nextSeq++
-	e := &Entry{Seq: m.nextSeq, Path: path, Msg: msg}
-	m.entries = append(m.entries, e)
-	m.byID[msg.ID] = e
-	for _, k := range keys(msg) {
-		m.remember(k)
-	}
-	select {
-	case m.notify <- struct{}{}:
-	default:
-	}
-	return true, false, false
+	m.entries = append(m.entries, &Entry{Seq: m.nextSeq, Path: path, Msg: msg, key: key, acks: []func(){ack}})
+	close(m.changed)
+	m.changed = make(chan struct{})
+	return added
 }
 
-// remember records a key as handled, dropping the oldest beyond the bound.
-func (m *mailbox) remember(key string) {
-	if _, ok := m.seen[key]; ok {
-		return
+func (m *mailbox) findLocked(messageID string) int {
+	return slices.IndexFunc(m.entries, func(e *Entry) bool { return e.Msg.ID == messageID })
+}
+
+func (m *mailbox) pruneLocked() {
+	now := time.Now()
+	m.entries = slices.DeleteFunc(m.entries, func(e *Entry) bool { return now.After(e.Msg.ExpiresAt) })
+}
+
+// ack removes a message and tells whoever delivered it. It reports whether the
+// message was queued.
+func (m *mailbox) ack(messageID string) bool {
+	m.mu.Lock()
+	i := m.findLocked(messageID)
+	if i < 0 {
+		m.mu.Unlock()
+		return false
 	}
-	m.seen[key] = struct{}{}
-	m.order = append(m.order, key)
-	if len(m.order) > seenLimit {
-		delete(m.seen, m.order[0])
+	e := m.entries[i]
+	m.entries = slices.Delete(m.entries, i, i+1)
+	m.handled[e.key] = true
+	m.order = append(m.order, e.key)
+	if len(m.order) > handledLimit {
+		delete(m.handled, m.order[0])
 		m.order = m.order[1:]
 	}
-}
-
-// ack removes a message. The second result reports whether it was queued.
-func (m *mailbox) ack(messageID string) (Entry, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	e, ok := m.byID[messageID]
-	if !ok {
-		return Entry{}, false
+	m.mu.Unlock()
+	for _, ack := range e.acks {
+		ack()
 	}
-	delete(m.byID, messageID)
-	for i, candidate := range m.entries {
-		if candidate == e {
-			m.entries = append(m.entries[:i], m.entries[i+1:]...)
-			break
-		}
-	}
-	return *e, true
+	return true
 }
 
-// list returns messages after cursor.
-func (m *mailbox) list(cursor int64, limit int) []Entry {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.listLocked(cursor, limit)
-}
-
-func (m *mailbox) listLocked(cursor int64, limit int) []Entry {
-	if limit <= 0 {
+// page returns messages after cursor, and whether there are more. It waits up
+// to wait for the first one.
+func (m *mailbox) page(ctx context.Context, cursor int64, limit int, wait time.Duration) (out []Entry, more bool) {
+	if limit <= 0 || limit > 100 {
 		limit = 50
 	}
-	out := make([]Entry, 0, min(limit, len(m.entries)))
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		m.pruneLocked()
+		out, more = m.pageLocked(cursor, limit)
+		changed := m.changed
+		m.mu.Unlock()
+		if len(out) > 0 || wait <= 0 {
+			return out, more
+		}
+		select {
+		case <-changed:
+		case <-timer.C:
+			return out, false
+		case <-ctx.Done():
+			return out, false
+		}
+	}
+}
+
+func (m *mailbox) pageLocked(cursor int64, limit int) ([]Entry, bool) {
+	out := []Entry{}
+	size := 0
 	for _, e := range m.entries {
 		if e.Seq <= cursor {
 			continue
 		}
+		size += len(e.Msg.Body) + 1024
+		if len(out) == limit || (len(out) > 0 && size > pageBytes) {
+			return out, true
+		}
 		out = append(out, *e)
-		if len(out) == limit {
-			break
-		}
 	}
-	return out
-}
-
-// wait returns the next messages, waiting up to wait for one. A cancelled
-// context ends the wait.
-func (m *mailbox) wait(ctx context.Context, cursor int64, limit int, wait time.Duration) []Entry {
-	if out := m.list(cursor, limit); len(out) > 0 || wait <= 0 {
-		return out
-	}
-	timer := time.NewTimer(wait)
-	defer timer.Stop()
-	deadline := timer.C
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-deadline:
-			return m.list(cursor, limit)
-		case <-m.notify:
-			if out := m.list(cursor, limit); len(out) > 0 {
-				return out
-			}
-		}
-	}
+	return out, false
 }
 
 // hasRoom reports whether another message fits.
 func (m *mailbox) hasRoom() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.pruneLocked()
 	return len(m.entries) < m.limit
 }
 

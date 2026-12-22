@@ -6,10 +6,12 @@ import (
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appagentmsg "github.com/kanbanos/platform/internal/application/agentmsg"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
+	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	appsearch "github.com/kanbanos/platform/internal/application/search"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
@@ -24,16 +26,18 @@ import (
 // transport adapters: all validation and authorization lives in the
 // application services (anti-pattern 34.11).
 type ToolDeps struct {
-	Tenants    *apptenant.Service
-	Identities *appidentity.Service
-	Hierarchy  *apphierarchy.Service
-	Boards     *appboard.Service
-	Workflows  *appworkflow.Service
-	Tasks      *apptask.Service
-	TaskTypes  *apptask.TaskTypeService
-	Agents     *appagent.Service
-	Search     *appsearch.Service
-	Messages   *appagentmsg.Service
+	Tenants       *apptenant.Service
+	Identities    *appidentity.Service
+	Hierarchy     *apphierarchy.Service
+	Boards        *appboard.Service
+	Workflows     *appworkflow.Service
+	Tasks         *apptask.Service
+	TaskTypes     *apptask.TaskTypeService
+	Agents        *appagent.Service
+	Search        *appsearch.Service
+	Messages      *appagentmsg.Service
+	Notifications *appnotification.Service
+	AgentEvents   *appagentevents.Service
 }
 
 // args helpers.
@@ -1000,5 +1004,6 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 	)
 
-	return append(tools, messageTools(d)...)
+	tools = append(tools, messageTools(d)...)
+	return append(tools, collabTools(d)...)
 }
