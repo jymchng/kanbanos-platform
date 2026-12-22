@@ -55,7 +55,18 @@ Liveness probe.
 ```
 GET|POST /tenants            GET|PUT /tenants/{id}
 GET|POST /workspaces         GET /workspaces/{id}
+GET      /feature-flags      GET|PUT|DELETE /feature-flags/{key}
 ```
+
+Tenant feature flags have `mode` `default|off|on|rollout` and a rollout
+`percentage`. Rollout uses a deterministic FNV bucket of tenant + flag, so the
+same tenant always gets the same decision and N% enables exactly buckets
+0..N-1. `default` inherits the platform catalogue default; a missing override
+is `default`. `GET /feature-flags` is readable by any authenticated identity in
+the tenant because the web feature gates resolve from it; `PUT`/`DELETE`
+require `configure`. Resolution is cached per process for a short TTL (30s by
+default) and invalidated immediately on every local write, so another
+instance's change becomes visible without a restart.
 
 Callers only see their own tenant (any other id is `404`), and `POST /tenants`
 is reserved for the platform operator. Required permissions for this section
@@ -451,6 +462,7 @@ GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
 POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
 POST|DELETE /automations/{id}/alert-mute   # snooze with expiry / clear
@@ -512,6 +524,12 @@ fields all match the task wins (values inside a field are ORed); disabled
 rules are skipped. `alert_fallback_recipients` (then the legacy
 `alert_recipients`, then the rule creator) is used when no rule matches.
 
+`POST /automations/routing-warnings` runs advisory static analysis over a
+policy's rules and returns `{warnings: [{code, rule_index, related_index,
+message}]}` for unreachable rules, exact duplicates, overlapping matches, a
+missing catch-all and a misplaced catch-all. The warnings are explanations
+only: they never block creating or updating a valid rule set. The admin rule
+editor shows them behind “Check conflicts”.
 Routing rules can be exported and imported as JSON in the admin editor. Imports
 are schema-validated (issues carry JSON paths such as `[0].recipients[1]`),
 preview conflicts, and apply in `merge` or `replace` mode; a merge keeps the

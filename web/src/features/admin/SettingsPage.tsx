@@ -17,6 +17,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { api, getMe, listIdentities, listMemberships, revokeMembership } from "@/lib/api";
+import { requestTour } from "@/features/shell/useTour";
 import type { Identity, Membership } from "@/lib/api";
 import {
   Badge,
@@ -223,6 +224,19 @@ export default function SettingsPage() {
           />
         </div>
       )}
+
+      <Card className="flex flex-wrap items-center gap-3 p-4">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-200">Keyboard tour</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Replay the first-run walkthrough of the command palette, quick add, board navigation,
+            undo/redo and the shortcut cheat sheet.
+          </p>
+        </div>
+        <Button className="ml-auto" variant="secondary" onClick={requestTour}>
+          Replay tour
+        </Button>
+      </Card>
 
       {selectedMember ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">

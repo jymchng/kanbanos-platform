@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Alert routing conflict detection: the admin rule editor can statically
+  analyze ordered routing rules for unreachable rules, exact duplicates,
+  overlapping matches, a missing catch-all and a misplaced catch-all, with a
+  readable explanation per warning. Warnings are advisory and never block
+  saving, and a deterministic test matrix covers every conflict class.
 - Diff history filtering and bulk clear: search history by template name or
   version, show pinned entries only, multi-select (including all visible) and
   clear the selection or everything after an inline confirmation with counts.
@@ -26,6 +31,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   fallback chain with why each candidate was used or skipped. A matrix view
   runs priority × type combinations, and the test-alert action requires an
   explicit second confirmation before sending.
+- Tenant feature flags: `default`, `off`, `on` and percentage rollout modes
+  with deterministic tenant bucketing, a process cache invalidated on every
+  admin change, a tenant admin page, and a `useFeatureFlag`/`FeatureGate` web
+  hook that hides disabled features cleanly. Board swimlanes respect the
+  `board_swimlanes` flag.
 - Automation alert routing: ordered rules can direct alerts by task priority,
   type, assignee or board, with first-match-wins semantics, disabled rules
   skipped and configurable fallback recipients. Invalid rules (bad UUIDs,
