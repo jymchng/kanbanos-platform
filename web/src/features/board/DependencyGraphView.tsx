@@ -13,6 +13,7 @@ import {
   blockedChainHighlight,
   buildDependencyGraph,
   findCycleHighlight,
+  graphEdgeLabel,
   graphNodeLabel,
   layoutDependencyGraph,
   shortGraphTitle,
@@ -958,10 +959,17 @@ export function DependencyGraphView({
                     opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
                     markerEnd={`url(#dep-arrow-${arrow})`}
                     data-edge-id={edge.id}
+                    role="button"
+                    aria-label={graphEdgeLabel(edge, displayGraph.nodes)}
                     tabIndex={0}
-                    className="cursor-pointer"
+                    className="cursor-pointer outline-none focus-visible:stroke-indigo-400"
                     onClick={(event) => {
                       event.stopPropagation();
+                      setSelectedEdgeId(edge.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
                       setSelectedEdgeId(edge.id);
                     }}
                   />
