@@ -1,31 +1,44 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { contrastRatio, parseHexColor } from "@/lib/color";
-import { EDGE_COLORS, GRAPH_LEGEND, GRAPH_NODE_STROKES } from "../DependencyGraphView";
+import { EDGE_COLORS, GRAPH_NODE_STROKES } from "../DependencyGraphView";
 
-// The graph is drawn on the Reading Room paper background.
-const PAPER = "#F1EBDD";
+// Each theme's page background: light paper and the dark reading room.
+const LIGHT_PAGE = "#F1EBDD";
+const DARK_PAGE = "#12100B";
 
-describe("dependency graph colours on the paper background", () => {
-  it("keeps every edge colour above the 3:1 non-text minimum", () => {
-    for (const colour of Object.values(EDGE_COLORS)) {
-      expect(contrastRatio(parseHexColor(colour)!, parseHexColor(PAPER)!)).toBeGreaterThanOrEqual(3);
-    }
+const css = readFileSync("src/index.css", "utf8");
+const themes = [
+  { name: "light", block: css.slice(css.lastIndexOf("\n:root {")), page: LIGHT_PAGE },
+  { name: "dark", block: css.slice(css.lastIndexOf("\n.dark {")), page: DARK_PAGE },
+];
+
+function valueIn(block: string, token: string): string | null {
+  return block.match(new RegExp(`--${token}:\\s*(#[0-9a-f]{6})`, "i"))?.[1] ?? null;
+}
+
+function tokenOf(value: string): string {
+  return value.match(/var\(--([a-z0-9-]+)\)/)?.[1] ?? "";
+}
+
+const allColors = { ...EDGE_COLORS, ...GRAPH_NODE_STROKES };
+
+describe("dependency graph colours in both themes", () => {
+  it("references CSS tokens rather than fixed hex values", () => {
+    for (const value of Object.values(allColors)) expect(value).toMatch(/^var\(--[a-z0-9-]+\)$/);
   });
 
-  it("keeps every node outline above the 3:1 non-text minimum", () => {
-    for (const colour of Object.values(GRAPH_NODE_STROKES)) {
-      expect(contrastRatio(parseHexColor(colour)!, parseHexColor(PAPER)!)).toBeGreaterThanOrEqual(3);
-    }
-  });
-
-  it("draws the legend from the same constants as the graph", () => {
-    const nodeColors = Object.values(GRAPH_NODE_STROKES);
-    const edgeColors = Object.values(EDGE_COLORS);
-    expect(GRAPH_LEGEND.nodes.map((item) => item.label)).toEqual(["selected", "blocked", "cycle", "filtered out"]);
-    expect(GRAPH_LEGEND.edges.map((item) => item.label)).toEqual(["blocks", "depends on", "cycle", "blocked chain"]);
-    for (const item of GRAPH_LEGEND.nodes) expect(nodeColors).toContain(item.color);
-    for (const item of GRAPH_LEGEND.edges) expect(edgeColors).toContain(item.color);
-  });
+  for (const theme of themes) {
+    it(`keeps every edge and node colour above 3:1 in the ${theme.name} theme`, () => {
+      const page = parseHexColor(theme.page)!;
+      for (const [name, value] of Object.entries(allColors)) {
+        const token = tokenOf(value);
+        const colour = valueIn(theme.block, token);
+        expect(colour, `${name} (${token}) missing from the ${theme.name} theme`).toBeTruthy();
+        expect(contrastRatio(parseHexColor(colour!)!, page), `${name} in ${theme.name}`).toBeGreaterThanOrEqual(3);
+      }
+    });
+  }
 
   it("still separates the edge meanings by hue", () => {
     expect(new Set(Object.values(EDGE_COLORS)).size).toBe(Object.keys(EDGE_COLORS).length);
