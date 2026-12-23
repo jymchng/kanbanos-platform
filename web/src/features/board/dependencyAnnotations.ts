@@ -21,6 +21,7 @@ export function annotationStorageKey(boardId: string): string {
 export function sanitizeAnnotations(value: unknown): GraphAnnotation[] {
   if (!Array.isArray(value)) return [];
   const out: GraphAnnotation[] = [];
+  const seen = new Set<string>();
   for (const entry of value) {
     if (!entry || typeof entry !== "object") continue;
     const raw = entry as Record<string, unknown>;
@@ -34,6 +35,8 @@ export function sanitizeAnnotations(value: unknown): GraphAnnotation[] {
     ) {
       continue;
     }
+    if (seen.has(raw.id)) continue;
+    seen.add(raw.id);
     const createdAt = typeof raw.createdAt === "string" ? raw.createdAt : "";
     out.push({
       id: raw.id,
