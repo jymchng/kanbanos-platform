@@ -46,6 +46,7 @@ interface SelectOption {
   label: string;
 }
 
+/** Exported for the focused accessibility tests. */
 export interface AttributeDef {
   key: string;
   label: string;
@@ -56,6 +57,7 @@ export interface AttributeDef {
   filterable: boolean;
 }
 
+/** Exported for the focused accessibility tests. */
 export interface EntityTypeLocal {
   id: string;
   key: string;
@@ -691,6 +693,7 @@ function controlFor(
   }
 }
 
+/** Exported for the focused accessibility tests. */
 export function CreateEntityDialog(props: {
   entityType: EntityTypeLocal;
   workspaceId: string;
@@ -706,19 +709,22 @@ export function CreateEntityDialog(props: {
   const errorId = useId();
   const titleRef = useRef<HTMLInputElement>(null);
 
-  const setValue = (key: string, v: unknown) => setValues((cur) => ({ ...cur, [key]: v }));
+  // Editing a field clears its invalid state immediately.
+  const setValue = (key: string, v: unknown) => {
+    setValues((cur) => ({ ...cur, [key]: v }));
+    setInvalidKey((cur) => (cur === key ? null : cur));
+  };
 
-  // Move focus to the control named by the last validation failure.
-  useEffect(() => {
-    if (!invalidKey) return;
-    if (invalidKey === "title") titleRef.current?.focus();
-    else document.getElementById(`entity-attr-${invalidKey}`)?.focus();
-  }, [invalidKey, error]);
+  const focusControl = (key: string) => {
+    if (key === "title") titleRef.current?.focus();
+    else document.getElementById(`entity-attr-${key}`)?.focus();
+  };
 
   const submit = async () => {
     if (!title.trim()) {
       setError("Title is required.");
       setInvalidKey("title");
+      focusControl("title");
       return;
     }
     // Validate required attributes and assemble the attributes object.
@@ -730,6 +736,7 @@ export function CreateEntityDialog(props: {
       if (a.required && isEmpty) {
         setError(`Attribute "${a.label}" is required.`);
         setInvalidKey(a.key);
+        focusControl(a.key);
         return;
       }
       if (isEmpty) continue;
@@ -739,6 +746,7 @@ export function CreateEntityDialog(props: {
         } catch {
           setError(`Attribute "${a.label}" must be valid JSON.`);
           setInvalidKey(a.key);
+          focusControl(a.key);
           return;
         }
       } else {
@@ -778,7 +786,10 @@ export function CreateEntityDialog(props: {
             aria-invalid={invalidKey === "title" ? true : undefined}
             aria-describedby={invalidKey === "title" ? errorId : undefined}
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setInvalidKey((cur) => (cur === "title" ? null : cur));
+            }}
           />
         </Field>
         {entityType.attributes.length === 0 ? (

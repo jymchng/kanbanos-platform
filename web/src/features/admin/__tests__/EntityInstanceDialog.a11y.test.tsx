@@ -42,6 +42,11 @@ describe("CreateEntityDialog validation accessibility", () => {
     expect(owner.getAttribute("aria-invalid")).toBe("true");
     expect(owner.getAttribute("aria-describedby")).toBe(alert.id);
     expect(document.activeElement).toBe(owner);
+
+    // Editing the field clears its invalid state immediately.
+    fireEvent.change(owner, { target: { value: "platform" } });
+    expect(owner.getAttribute("aria-invalid")).toBeNull();
+    expect(owner.getAttribute("aria-describedby")).toBeNull();
   });
 
   it("marks, describes and focuses an attribute with invalid JSON", () => {
