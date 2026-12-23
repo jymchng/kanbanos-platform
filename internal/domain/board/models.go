@@ -106,6 +106,9 @@ type BoardSnapshot struct {
 	// Dependencies are the blocks/depends_on edges whose endpoints are both
 	// on this board. The graph view consumes them read-only.
 	Dependencies []TaskDependency `json:"dependencies,omitempty"`
+	// Links are the remaining named relationships (duplicates, relates_to,
+	// clones, caused_by, ...) between cards on this board.
+	Links []TaskDependency `json:"links,omitempty"`
 }
 
 // TaskDependency is one directed dependency edge as stored in

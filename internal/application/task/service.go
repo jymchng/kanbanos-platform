@@ -1616,26 +1616,31 @@ type CreateRelationshipInput struct {
 
 var knownRelTypes = map[string]bool{
 	dtask.RelParentChild: true, dtask.RelBlocks: true, dtask.RelDependsOn: true,
-	dtask.RelRelated: true, dtask.RelDuplicates: true, dtask.RelImplements: true,
+	dtask.RelRelated: true, dtask.RelDuplicates: true, dtask.RelClones: true,
+	dtask.RelCausedBy: true, dtask.RelImplements: true,
 	dtask.RelTests: true, dtask.RelReferences: true,
 }
 
-// dependencyEdge normalizes a blocks/depends_on relationship to the directed
-// "blocker -> blocked" edge. depends_on is the same edge stated from the other
-// side: A depends on B means B blocks A.
-func dependencyEdge(rel dtask.TaskRelationship) (from, to string, ok bool) {
+// relationshipEdge normalizes a cycle-relevant relationship to its directed
+// edge. depends_on is the same edge stated from the other side: A depends on B
+// means B blocks A. duplicates/clones/caused_by point from the subject to the
+// target.
+func relationshipEdge(rel dtask.TaskRelationship) (from, to string, ok bool) {
 	switch rel.TypeKey {
 	case dtask.RelBlocks:
 		return rel.FromTaskID, rel.ToTaskID, true
 	case dtask.RelDependsOn:
 		return rel.ToTaskID, rel.FromTaskID, true
 	default:
+		if dtask.RelationshipRejectsCycle(rel.TypeKey) {
+			return rel.FromTaskID, rel.ToTaskID, true
+		}
 		return "", "", false
 	}
 }
 
 // dependencyWouldCycle reports whether adding the requested edge closes a
-// cycle in the existing blocks/depends_on graph.
+// cycle in the existing graph for a cycle-rejecting relationship type.
 func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string) (bool, error) {
 	var edgeFrom, edgeTo string
 	switch typeKey {
@@ -1644,7 +1649,10 @@ func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID
 	case dtask.RelDependsOn:
 		edgeFrom, edgeTo = toTaskID, fromTaskID
 	default:
-		return false, nil
+		if !dtask.RelationshipRejectsCycle(typeKey) {
+			return false, nil
+		}
+		edgeFrom, edgeTo = fromTaskID, toTaskID
 	}
 	queue := []string{edgeTo}
 	seen := map[string]bool{edgeTo: true}
@@ -1659,7 +1667,7 @@ func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID
 			return false, err
 		}
 		for _, rel := range rels {
-			from, to, ok := dependencyEdge(rel)
+			from, to, ok := relationshipEdge(rel)
 			if !ok || from != current || seen[to] {
 				continue
 			}
@@ -1692,7 +1700,7 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(from)); err != nil {
 		return nil, err
 	}
-	if in.TypeKey == dtask.RelBlocks || in.TypeKey == dtask.RelDependsOn {
+	if dtask.RelationshipRejectsCycle(in.TypeKey) {
 		cycle, err := s.dependencyWouldCycle(ctx, tenantID, in.FromTaskID, in.ToTaskID, in.TypeKey)
 		if err != nil {
 			return nil, err

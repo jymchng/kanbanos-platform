@@ -701,15 +701,16 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 	return out, rows.Err()
 }
 
-// ListBoardDependencies returns blocks/depends_on edges whose two task ends
-// both belong to the board.
+// ListBoardDependencies returns relationship edges whose two task ends both
+// belong to the board. The board service splits dependency types from named
+// links.
 func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
 		FROM task_relationships rel
 		JOIN tasks a ON a.id = rel.from_task_id AND a.tenant_id = rel.tenant_id
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
-		WHERE rel.tenant_id = $1 AND rel.type_key IN ('blocks', 'depends_on')
+		WHERE rel.tenant_id = $1
 		  AND a.board_id = $2 AND b.board_id = $2
 		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
 	if err != nil {

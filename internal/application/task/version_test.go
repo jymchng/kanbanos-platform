@@ -216,6 +216,26 @@ func TestCreateRelationshipRejectsDependencyCycle(t *testing.T) {
 	if err := link(taskC, taskA, dtask.RelDependsOn); !apperrors.Is(err, apperrors.CodeValidation) {
 		t.Fatalf("C depends on A = %v, want a validation cycle error", err)
 	}
+
+	// Named links that represent lineage reject cycles too.
+	f = newVersionFixture(t)
+	if err := link(taskA, taskB, dtask.RelDuplicates); err != nil {
+		t.Fatal(err)
+	}
+	if err := link(taskB, taskC, dtask.RelDuplicates); err != nil {
+		t.Fatal(err)
+	}
+	if err := link(taskC, taskA, dtask.RelDuplicates); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("duplicates cycle = %v, want a validation error", err)
+	}
+
+	// relates_to is symmetric, so a triangle is allowed.
+	f = newVersionFixture(t)
+	for _, edge := range [][2]string{{taskA, taskB}, {taskB, taskC}, {taskC, taskA}} {
+		if err := link(edge[0], edge[1], dtask.RelRelated); err != nil {
+			t.Fatalf("relates_to %v: %v", edge, err)
+		}
+	}
 }
 
 func titleUpdate(title string, version int) dtask.UpdateInput {

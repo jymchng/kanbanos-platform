@@ -14,8 +14,34 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/feedback/Toast";
+import { linkLabel } from "./taskLinkLabels";
 
-type AddMode = "blocked_by" | "blocks";
+type AddMode = "blocked_by" | "blocks" | "duplicates" | "relates_to" | "clones" | "caused_by";
+
+const MODE_TYPE: Record<AddMode, string> = {
+  blocked_by: "depends_on",
+  blocks: "blocks",
+  duplicates: "duplicates",
+  relates_to: "related_to",
+  clones: "clones",
+  caused_by: "caused_by",
+};
+const MODE_LABEL: Record<AddMode, string> = {
+  blocked_by: "Blocked by",
+  blocks: "Blocks",
+  duplicates: "Duplicates",
+  relates_to: "Relates to",
+  clones: "Clones",
+  caused_by: "Caused by",
+};
+const MODE_HINT: Record<AddMode, string> = {
+  blocked_by: "blocks this",
+  blocks: "blocked by this",
+  duplicates: "duplicated by this",
+  relates_to: "relates to this",
+  clones: "cloned from this",
+  caused_by: "causes this",
+};
 
 function otherEnd(rel: TaskRelationship, taskId: string): string {
   return rel.from_task_id === taskId ? rel.to_task_id : rel.from_task_id;
@@ -42,6 +68,7 @@ function DependencySection({
   titleFor,
   onRemove,
   removing,
+  labelFor,
 }: {
   title: string;
   relationships: TaskRelationship[];
@@ -49,6 +76,7 @@ function DependencySection({
   titleFor: (taskId: string) => string;
   onRemove: (relationshipId: string) => void;
   removing: boolean;
+  labelFor?: (relationship: TaskRelationship) => string;
 }) {
   return (
     <div>
@@ -62,7 +90,7 @@ function DependencySection({
             return (
               <li key={rel.id} className="flex items-center gap-2 px-2 py-1.5 text-xs">
                 <span className="min-w-0 flex-1 truncate text-slate-300">{titleFor(other)}</span>
-                <Badge variant="slate">{rel.type_key}</Badge>
+                <Badge variant="slate">{labelFor ? labelFor(rel) : rel.type_key}</Badge>
                 <button
                   type="button"
                   aria-label={`Remove dependency ${titleFor(other)}`}
@@ -101,14 +129,18 @@ export function TaskDependencies({ task }: { task: Task }) {
     () => dependencyRelationships.filter((rel) => isBlockedBy(rel, task.id)),
     [dependencyRelationships, task.id],
   );
+  const namedRelationships = useMemo(
+    () => relationships.filter((rel) => !isBlockedBy(rel, task.id) && !isBlocking(rel, task.id)),
+    [relationships, task.id],
+  );
   const blocking = useMemo(
     () => dependencyRelationships.filter((rel) => isBlocking(rel, task.id)),
     [dependencyRelationships, task.id],
   );
 
   const relatedIds = useMemo(
-    () => Array.from(new Set(dependencyRelationships.map((rel) => otherEnd(rel, task.id)))),
-    [dependencyRelationships, task.id],
+    () => Array.from(new Set(relationships.map((rel) => otherEnd(rel, task.id)))),
+    [relationships, task.id],
   );
   const relatedQueries = useQueries({
     queries: relatedIds.map((taskId) => ({
@@ -129,8 +161,8 @@ export function TaskDependencies({ task }: { task: Task }) {
     enabled: search.trim().length >= 2,
   });
   const existingIds = useMemo(
-    () => new Set([task.id, ...dependencyRelationships.map((rel) => otherEnd(rel, task.id))]),
-    [dependencyRelationships, task.id],
+    () => new Set([task.id, ...relationships.map((rel) => otherEnd(rel, task.id))]),
+    [relationships, task.id],
   );
   const candidates = (candidateQuery.data ?? []).filter((candidate) => !existingIds.has(candidate.id));
 
@@ -199,6 +231,15 @@ export function TaskDependencies({ task }: { task: Task }) {
         onRemove={(relationshipId) => remove.mutate(relationshipId)}
         removing={remove.isPending}
       />
+      <DependencySection
+        title="Named links"
+        relationships={namedRelationships}
+        taskId={task.id}
+        titleFor={titleFor}
+        onRemove={(relationshipId) => remove.mutate(relationshipId)}
+        removing={remove.isPending}
+        labelFor={(rel) => linkLabel(rel.type_key, rel.from_task_id === task.id ? "forward" : "inverse")}
+      />
 
       <div className="flex flex-wrap items-center gap-2">
         <Select
@@ -207,8 +248,11 @@ export function TaskDependencies({ task }: { task: Task }) {
           onChange={(event) => setMode(event.target.value as AddMode)}
           className="w-36"
         >
-          <option value="blocked_by">Blocked by</option>
-          <option value="blocks">Blocks</option>
+          {(Object.keys(MODE_LABEL) as AddMode[]).map((value) => (
+            <option key={value} value={value}>
+              {MODE_LABEL[value]}
+            </option>
+          ))}
         </Select>
         <Input
           value={search}
@@ -232,7 +276,7 @@ export function TaskDependencies({ task }: { task: Task }) {
               onClick={() =>
                 add.mutate({
                   toTaskId: candidate.id,
-                  typeKey: mode === "blocked_by" ? "depends_on" : "blocks",
+                  typeKey: MODE_TYPE[mode],
                 })
               }
               className="flex w-full items-center gap-2 rounded border border-slate-800 px-2 py-1.5 text-left text-xs text-slate-300 hover:border-slate-600 hover:bg-slate-800/50 disabled:opacity-50"
@@ -240,7 +284,7 @@ export function TaskDependencies({ task }: { task: Task }) {
               <span className="text-slate-500">#{candidate.number}</span>
               <span className="min-w-0 flex-1 truncate">{candidate.title}</span>
               <span className="text-[10px] uppercase text-indigo-300">
-                {mode === "blocked_by" ? "blocks this" : "blocked by this"}
+                {MODE_HINT[mode]}
               </span>
             </button>
           ))}
