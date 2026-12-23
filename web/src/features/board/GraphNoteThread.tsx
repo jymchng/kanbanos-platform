@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -10,6 +11,8 @@ export interface GraphNoteThreadProps {
   onEditReply: (replyId: string, text: string) => void;
   onDeleteReply: (replyId: string) => void;
   onToggleResolved: () => void;
+  /** Optional rich renderer shared with the note body (mentions, card links). */
+  renderText?: (text: string) => ReactNode;
 }
 
 /**
@@ -17,7 +20,7 @@ export interface GraphNoteThreadProps {
  * expanded, a reply composer and resolve/unresolve. The parent decides whether
  * a resolved thread is shown at all.
  */
-export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onToggleResolved }: GraphNoteThreadProps) {
+export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onToggleResolved, renderText }: GraphNoteThreadProps) {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
@@ -94,9 +97,9 @@ export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onT
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center gap-2">
-                  <p dir="auto" className="min-w-0 flex-1 break-words text-slate-300">
-                    {reply.text}
-                  </p>
+                  <div dir="auto" className="min-w-0 flex-1 break-words text-slate-300">
+                    {renderText ? renderText(reply.text) : reply.text}
+                  </div>
                   <button
                     type="button"
                     aria-label={`Edit reply by ${reply.authorName || reply.authorId || "unknown"}`}
