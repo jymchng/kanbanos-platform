@@ -166,6 +166,10 @@ func errorStatus(code apperrors.Code) int {
 func writeError(w http.ResponseWriter, err error) {
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
+		if appErr.Code == apperrors.CodeUnauthorized {
+			// RFC 9110: a 401 must say which challenge the client should use.
+			w.Header().Set("WWW-Authenticate", `Bearer realm="kanbanos"`)
+		}
 		writeJSON(w, errorStatus(appErr.Code), map[string]any{
 			"error": map[string]any{"code": appErr.Code, "message": appErr.Message, "details": appErr.Details},
 		})
