@@ -167,7 +167,7 @@ export default function DashboardPage() {
                       <span aria-hidden className="h-1.5 w-1.5 rotate-45 border border-slate-600 bg-slate-900" />
                     </div>
                     <div className="flex flex-1 flex-col px-3 py-3">
-                      <h3 className="truncate text-sm font-semibold text-slate-100 group-hover:text-indigo-600">
+                      <h3 className="truncate text-sm font-semibold text-slate-100 group-hover:text-indigo-600 dark:text-indigo-300">
                         {board.name}
                       </h3>
                       {board.description ? (

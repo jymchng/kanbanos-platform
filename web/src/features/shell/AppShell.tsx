@@ -23,6 +23,7 @@ import { RECENT_TASKS_EVENT, readRecentTasks, type RecentTask } from "@/lib/rece
 import { requestToggleBoardFilters } from "@/lib/commandEvents";
 import { NotificationBell } from "@/features/notifications/NotificationBell";
 import { ConnectionStatus } from "@/features/realtime/ConnectionStatus";
+import { ThemeToggle } from "./ThemeToggle";
 import { Button } from "@/components/ui/Button";
 import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
@@ -491,7 +492,7 @@ export default function AppShell() {
                       className={({ isActive }) =>
                         cn(
                           "block truncate rounded px-2 py-1 font-mono text-[11px] transition-colors",
-                          isActive ? "text-indigo-600" : "text-slate-500 hover:text-slate-300",
+                          isActive ? "text-indigo-600 dark:text-indigo-300" : "text-slate-500 hover:text-slate-300",
                         )
                       }
                     >
@@ -659,6 +660,7 @@ export default function AppShell() {
             ?
           </button>
 
+          <ThemeToggle />
           <ConnectionStatus />
           <NotificationBell />
 

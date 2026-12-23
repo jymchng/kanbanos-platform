@@ -6,104 +6,22 @@ import forms from "@tailwindcss/forms";
  * The product is a working card catalogue: warm paper, near-black ink, an
  * oxblood stamp for primary marks, filed-green / ochre / prussian state inks,
  * hairline rules and squared corners. The legacy utility names (slate,
- * indigo, ...) are kept in the markup and remapped here, so every surface
- * inherits the same world.
+ * indigo, ...) are kept in the markup and remapped here.
+ *
+ * Every colour resolves through CSS custom properties (RGB channels) defined
+ * in src/index.css, so the same markup renders the light reading room and the
+ * dark "night reading" theme when <html> has the `dark` class.
  */
-const paper = {
-  50: "#14110B",
-  100: "#17140E",
-  200: "#262218",
-  300: "#383326",
-  400: "#4A4333",
-  500: "#5C5340",
-  600: "#6E644C",
-  700: "#C6B896",
-  800: "#DDD2B8",
-  900: "#FAF6EA",
-  950: "#F1EBDD",
-};
 
-const stamp = {
-  50: "#3B0F0B",
-  100: "#571511",
-  200: "#6E1D18",
-  300: "#7C211C",
-  400: "#B65445",
-  500: "#A3362B",
-  600: "#8E2A22",
-  700: "#B4654F",
-  800: "#D9A99A",
-  900: "#EED3C9",
-  950: "#F6E7E1",
-};
+const SHADES_11 = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
+const SHADES_10 = [100, 200, 300, 400, 500, 600, 700, 800, 900, 950];
 
-const filed = {
-  100: "#1C3627",
-  200: "#234430",
-  300: "#2E553D",
-  400: "#356246",
-  500: "#3D6B4F",
-  600: "#4A7A5B",
-  700: "#6F9A63",
-  800: "#A9C6A0",
-  900: "#D7E5D1",
-  950: "#EAF1E6",
-};
-
-const overdue = {
-  100: "#551C12",
-  200: "#6A2318",
-  300: "#7E2A1D",
-  400: "#8F2E20",
-  500: "#B64A36",
-  600: "#A33226",
-  700: "#C77F6C",
-  800: "#E0B0A2",
-  900: "#F2D5CC",
-  950: "#F9E9E4",
-};
-
-const ochre = {
-  100: "#4A330D",
-  200: "#5E4112",
-  300: "#7A5416",
-  400: "#8F651B",
-  500: "#A8731F",
-  600: "#B98633",
-  700: "#B8944E",
-  800: "#D8BC82",
-  900: "#EFE1C2",
-  950: "#F7EFDD",
-};
-
-const prussian = {
-  100: "#122839",
-  200: "#183345",
-  300: "#244861",
-  400: "#28516D",
-  500: "#2C5677",
-  600: "#3C6C8E",
-  700: "#7FA3B8",
-  800: "#B0C6D2",
-  900: "#DCE7EC",
-  950: "#EDF3F5",
-};
-
-const violet = {
-  100: "#2B1833",
-  200: "#382041",
-  300: "#4A2E56",
-  400: "#533563",
-  500: "#5B3A6B",
-  600: "#73507F",
-  700: "#9A7FA8",
-  800: "#BFA8C9",
-  900: "#E4DAE8",
-  950: "#F1EBF3",
-};
+const ramp = (name, shades) =>
+  Object.fromEntries(shades.map((shade) => [shade, `rgb(var(--${name}-${shade}) / <alpha-value>)`]));
 
 /** @type {import('tailwindcss').Config} */
 export default {
+  darkMode: "class",
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
@@ -113,25 +31,25 @@ export default {
       },
       colors: {
         // Legacy names, remapped into the reading room.
-        slate: paper,
-        gray: paper,
-        zinc: paper,
-        neutral: paper,
-        stone: paper,
-        indigo: stamp,
-        blue: prussian,
-        sky: prussian,
-        emerald: filed,
-        green: filed,
-        red: overdue,
-        rose: overdue,
-        amber: ochre,
-        yellow: ochre,
-        orange: ochre,
-        purple: violet,
-        violet,
-        white: "#FFFDF6",
-        black: "#1B1811",
+        slate: ramp("paper", SHADES_11),
+        gray: ramp("paper", SHADES_11),
+        zinc: ramp("paper", SHADES_11),
+        neutral: ramp("paper", SHADES_11),
+        stone: ramp("paper", SHADES_11),
+        indigo: ramp("stamp", SHADES_11),
+        blue: ramp("prussian", SHADES_10),
+        sky: ramp("prussian", SHADES_10),
+        emerald: ramp("filed", SHADES_10),
+        green: ramp("filed", SHADES_10),
+        red: ramp("overdue", SHADES_10),
+        rose: ramp("overdue", SHADES_10),
+        amber: ramp("ochre", SHADES_10),
+        yellow: ramp("ochre", SHADES_10),
+        orange: ramp("ochre", SHADES_10),
+        purple: ramp("violet", SHADES_10),
+        violet: ramp("violet", SHADES_10),
+        white: "rgb(var(--white) / <alpha-value>)",
+        black: "rgb(var(--black) / <alpha-value>)",
       },
       borderRadius: {
         none: "0",
