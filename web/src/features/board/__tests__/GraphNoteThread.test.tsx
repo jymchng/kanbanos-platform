@@ -54,6 +54,9 @@ describe("GraphNoteThread", () => {
 
     expect(onReply).toHaveBeenCalledWith("Looks good");
     expect((input as HTMLInputElement).value).toBe("");
+    // The thread opens so the reply is visible, and it is announced.
+    expect(screen.getByRole("button", { name: "2 replies" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByRole("status").textContent).toBe("Reply added.");
   });
 
   it("does not submit an empty reply", () => {

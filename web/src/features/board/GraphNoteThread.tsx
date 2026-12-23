@@ -22,6 +22,7 @@ export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onT
   const [draft, setDraft] = useState("");
   const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
   const [editingText, setEditingText] = useState("");
+  const [status, setStatus] = useState("");
   const count = note.replies.length;
 
   const submit = (event: React.FormEvent) => {
@@ -30,10 +31,16 @@ export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onT
     if (!text) return;
     onReply(text);
     setDraft("");
+    // Show the new reply and tell screen readers it landed.
+    setExpanded(true);
+    setStatus("Reply added.");
   };
 
   return (
     <div className="mt-1 basis-full space-y-1">
+      <p role="status" aria-live="polite" className="sr-only">
+        {status}
+      </p>
       <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
         {note.resolved ? (
           <Badge variant="green" className="normal-case">
