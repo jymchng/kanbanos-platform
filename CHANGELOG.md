@@ -17,6 +17,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the strings, removing the per-resolution byte-slice allocations.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
+- Performance: the feature-flag admin listing seeds the resolver cache, so a
+  following board/page flag check does not re-read each flag.
 - Performance: the automation digest flusher loads only alert states with
   pending digest notices instead of walking every alerting automation.
 - Performance: the shared date/time display helpers reuse cached
