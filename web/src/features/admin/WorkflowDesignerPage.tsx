@@ -524,6 +524,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
               <div className="mt-0.5 font-mono text-xs text-slate-400">{s.key}</div>
               <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
                 <Select
+                  aria-label={`Category for state ${s.label}`}
                   className="h-6 w-28 py-0 text-xs"
                   value={s.category}
                   onChange={(e) => patchState(i, { category: e.target.value as StateCategory })}
@@ -534,6 +535,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                 </Select>
                 <input
                   type="color"
+                  aria-label={`Color for state ${s.label}`}
                   className="h-6 w-8 cursor-pointer rounded border border-slate-700 bg-transparent"
                   value={s.color}
                   onChange={(e) => patchState(i, { color: e.target.value })}
@@ -616,6 +618,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                 <tr key={`${t.from}-${t.to}-${i}`} className="border-b border-slate-900 align-top">
                   <td className="py-1.5 pr-3">
                     <Select
+                      aria-label={`Transition ${i + 1} from state`}
                       className="w-32"
                       value={t.from}
                       onChange={(e) => patchTransition(i, { from: e.target.value })}
@@ -627,6 +630,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                   </td>
                   <td className="py-1.5 pr-3">
                     <Select
+                      aria-label={`Transition ${i + 1} to state`}
                       className="w-32"
                       value={t.to}
                       onChange={(e) => patchTransition(i, { to: e.target.value })}
@@ -638,6 +642,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                   </td>
                   <td className="py-1.5 pr-3">
                     <Input
+                      aria-label={`Transition ${i + 1} label`}
                       className="w-40"
                       value={t.label}
                       onChange={(e) => patchTransition(i, { label: e.target.value })}
@@ -645,7 +650,7 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
                   </td>
                   <td className="py-1.5 pr-3 font-mono text-xs text-slate-400">{t.key}</td>
                   <td className="py-1.5">
-                    <GuardsEditor guards={t.guards} onChange={(guards) => patchTransition(i, { guards })} />
+                    <GuardsEditor guards={t.guards} prefix={`Transition ${i + 1}`} onChange={(guards) => patchTransition(i, { guards })} />
                     <button
                       type="button"
                       className="ml-2 inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
@@ -689,13 +694,14 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
   );
 }
 
-function GuardsEditor(props: { guards: WfGuard[]; onChange: (g: WfGuard[]) => void }) {
-  const { guards = [], onChange } = props;
+export function GuardsEditor(props: { guards: WfGuard[]; prefix: string; onChange: (g: WfGuard[]) => void }) {
+  const { guards = [], onChange, prefix } = props;
   return (
     <div className="space-y-1">
       {guards.map((g, i) => (
         <div key={i} className="flex items-center gap-1">
           <Select
+            aria-label={`${prefix} guard ${i + 1} type`}
             className="h-6 w-40 py-0 text-xs"
             value={g.type}
             onChange={(e) => {
@@ -709,6 +715,7 @@ function GuardsEditor(props: { guards: WfGuard[]; onChange: (g: WfGuard[]) => vo
             ))}
           </Select>
           <Input
+            aria-label={`${prefix} guard ${i + 1} field`}
             className="h-6 w-32 py-0 text-xs"
             placeholder="field"
             value={g.field ?? ""}
@@ -720,6 +727,7 @@ function GuardsEditor(props: { guards: WfGuard[]; onChange: (g: WfGuard[]) => vo
           />
           <button
             type="button"
+            aria-label={`Remove ${prefix} guard ${i + 1}`}
             className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
             onClick={() => onChange(guards.filter((_, idx) => idx !== i))}
           >
