@@ -47,6 +47,17 @@ describe("prefetchSettings", () => {
     expect(listener).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the same object for an unchanged value", () => {
+    const { result, rerender } = renderHook(() => usePrefetchSettings());
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+
+    act(() => writePrefetchSettings({ budget: 4 }));
+    expect(result.current).not.toBe(first);
+    expect(result.current.budget).toBe(4);
+  });
+
   it("re-renders the hook when settings change", () => {
     const { result } = renderHook(() => usePrefetchSettings());
     expect(result.current).toEqual(DEFAULT_PREFETCH_SETTINGS);
