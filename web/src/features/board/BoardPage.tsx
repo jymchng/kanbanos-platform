@@ -14,6 +14,7 @@ import {
   getTaskTransitions,
   isAbortError,
   listIdentitiesByIds,
+  listMilestones,
   listTaskTypes,
   listViews,
   restoreTask,
@@ -244,6 +245,11 @@ export default function BoardPage() {
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
     queryFn: ({ signal }) => listTaskTypes(signal),
+  });
+  const milestonesQuery = useQuery({
+    queryKey: ["milestones", workspaceId],
+    queryFn: ({ signal }) => listMilestones(workspaceId, signal),
+    enabled: workspaceId !== "",
   });
   const savedViews = useBoardSavedViews(boardId);
 
@@ -1055,6 +1061,7 @@ export default function BoardPage() {
         filters={filters}
         onChangeFilters={changeFilters}
         typeOptions={typeOptions}
+        milestoneOptions={(milestonesQuery.data ?? []).map((milestone) => ({ id: milestone.id, name: milestone.name }))}
         priorityOptions={priorityOptions}
         assigneeOptions={assigneeOptions}
         tagOptions={tagOptions}

@@ -21,6 +21,7 @@ export interface BoardToolbarProps {
   priorityOptions: string[];
   assigneeOptions: Array<{ id: string; name: string }>;
   tagOptions: string[];
+  milestoneOptions: Array<{ id: string; name: string }>;
   panelOpen: boolean;
   onTogglePanel: () => void;
   /** Saved-view switcher; owned by the board page so it can sync URL state. */
@@ -122,6 +123,7 @@ export function BoardToolbar({
   priorityOptions,
   assigneeOptions,
   tagOptions,
+  milestoneOptions,
   panelOpen,
   onTogglePanel,
   viewsMenu,
@@ -349,6 +351,27 @@ export function BoardToolbar({
                     onClick={() => onChangeFilters({ ...filters, tags: toggleValue(filters.tags, tag) })}
                   >
                     {tag}
+                  </FilterChip>
+                ))
+              )}
+            </FilterGroup>
+
+            <FilterGroup label="Milestone">
+              {milestoneOptions.length === 0 ? (
+                <EmptyOptions />
+              ) : (
+                milestoneOptions.map((milestone) => (
+                  <FilterChip
+                    key={milestone.id}
+                    active={(filters.milestoneIds ?? []).includes(milestone.id)}
+                    onClick={() =>
+                      onChangeFilters({
+                        ...filters,
+                        milestoneIds: toggleValue(filters.milestoneIds ?? [], milestone.id),
+                      })
+                    }
+                  >
+                    {milestone.name}
                   </FilterChip>
                 ))
               )}

@@ -60,11 +60,11 @@ const blockedTaskExpr = `(
 	)
 )`
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, ` + blockedTaskExpr + ` AS blocked`
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, ` + blockedTaskExpr + ` AS blocked`
 
 func scanTask(row pgxRow) (*dtask.Task, error) {
 	var t dtask.Task
-	var boardID, nodeID, parentID, duplicateOf *string
+	var boardID, nodeID, parentID, duplicateOf, milestoneID *string
 	var startDate, dueDate, triagedAt *time.Time
 	var estimate, actual *int
 	var assignees, tags []byte
@@ -73,7 +73,7 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
 		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
-		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &t.Blocked); err != nil {
+		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &t.Blocked); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
 	t.BoardID = boardID
@@ -90,6 +90,7 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	t.CancelledAt = cancelledAt
 	t.TriagedAt = triagedAt
 	t.DuplicateOfTaskID = duplicateOf
+	t.MilestoneID = milestoneID
 	return &t, nil
 }
 
@@ -115,14 +116,14 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
                 INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version,
                         state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date,
                         estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at,
-                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)`,
+                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
 		t.ID, t.TenantID, t.WorkspaceID, t.Number, t.TypeKey, t.Title, t.Description, t.WorkflowKey, t.WorkflowVersion,
 		t.StateKey, t.Priority, jsonArray(mustJSON(t.AssigneeIDs)), t.ReporterID, t.CreatorID,
 		interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID), timePtr(t.StartDate), timePtr(t.DueDate),
 		intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes), jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)),
 		t.Version, t.CreatedAt, t.UpdatedAt,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID))
 	if uniqueViolation(err) {
 		return apperrors.Conflict("task conflicts with an existing record")
 	}
@@ -143,14 +144,15 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
                         estimate_minutes=$13, actual_minutes=$14, attributes=$15, tags=$16,
                         version=$17, updated_at=$18,
                         cancelled_at=$20, cancelled_by=$21, cancel_reason=$22, cancelled_from_state=$23,
-                        triage_state=$24, triaged_at=$25, triaged_by=$26, triage_note=$27, duplicate_of_task_id=$28
+                        triage_state=$24, triaged_at=$25, triaged_by=$26, triage_note=$27, duplicate_of_task_id=$28,
+                        milestone_id=$29
                 WHERE tenant_id=$1 AND id=$2 AND version=$19`,
 		t.TenantID, t.ID, t.Title, t.Description, t.StateKey, t.Priority,
 		jsonArray(mustJSON(t.AssigneeIDs)), interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID),
 		timePtr(t.StartDate), timePtr(t.DueDate), intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes),
 		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion,
 		timePtr(t.CancelledAt), t.CancelledBy, t.CancelReason, t.CancelledFromState,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID))
 	if err != nil {
 		return wrapQuery(err, "update task")
 	}

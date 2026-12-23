@@ -26,6 +26,9 @@ type fakeTaskRepo struct {
 	reviews     []dtask.ReviewRequest
 	comments    []dtask.Comment
 	attachments []dtask.Attachment
+	// Milestones (card #165).
+	milestones             []*dtask.Milestone
+	closedMilestoneTaskIDs []string
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -33,7 +36,13 @@ func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
 	f.created = append(f.created, &cp)
 	return nil
 }
-func (f *fakeTaskRepo) Get(_ context.Context, _, _ string) (*dtask.Task, error) {
+func (f *fakeTaskRepo) Get(_ context.Context, _, id string) (*dtask.Task, error) {
+	for _, t := range f.created {
+		if t.ID == id {
+			cp := *t
+			return &cp, nil
+		}
+	}
 	if len(f.created) == 0 {
 		return nil, apperrors.NotFound("no task stored")
 	}
