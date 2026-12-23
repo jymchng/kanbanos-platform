@@ -550,3 +550,50 @@ type UpdateInput struct {
 	Tags            *[]string       `json:"tags,omitempty"`
 	ExpectedVersion int             `json:"expected_version"`
 }
+
+// Reaction is one identity's emoji on a task or one of its comments.
+type Reaction struct {
+	ID         string    `json:"id"`
+	TenantID   string    `json:"tenant_id"`
+	TaskID     string    `json:"task_id"`
+	TargetType string    `json:"target_type"` // task | comment
+	TargetID   string    `json:"target_id"`
+	Emoji      string    `json:"emoji"`
+	IdentityID string    `json:"identity_id"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Unified card timeline kinds.
+const (
+	TimelineState      = "state"
+	TimelineAssignee   = "assignee"
+	TimelineComment    = "comment"
+	TimelineLink       = "link"
+	TimelineAttachment = "attachment"
+	TimelineReview     = "review"
+	TimelineAutomation = "automation"
+)
+
+var TimelineKinds = []string{
+	TimelineState, TimelineAssignee, TimelineComment, TimelineLink,
+	TimelineAttachment, TimelineReview, TimelineAutomation,
+}
+
+// TimelineEntry is one normalized event from any card subsystem.
+type TimelineEntry struct {
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	At        time.Time       `json:"at"`
+	ActorID   string          `json:"actor_id,omitempty"`
+	ActorType string          `json:"actor_type,omitempty"`
+	Title     string          `json:"title"`
+	Detail    string          `json:"detail,omitempty"`
+	Meta      json.RawMessage `json:"meta,omitempty"`
+}
+
+// TimelineFilter narrows a card timeline.
+type TimelineFilter struct {
+	Kinds []string   `json:"kinds,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	Until *time.Time `json:"until,omitempty"`
+}
