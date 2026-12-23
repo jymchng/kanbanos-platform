@@ -53,11 +53,11 @@ export function Toast({ message, kind = "info", onDismiss, durationMs = 6000 }: 
       onFocus={() => setPaused(true)}
       onBlur={() => setPaused(false)}
       className={cn(
-        "fixed bottom-4 right-4 z-[60] flex max-w-sm items-start gap-3 rounded-lg border px-3 py-2.5 text-xs shadow-xl",
+        "fixed bottom-4 left-4 right-4 z-[60] flex items-start gap-3 rounded-lg border px-3 py-2.5 text-xs shadow-xl sm:left-auto sm:max-w-sm",
         kindClasses[kind],
       )}
     >
-      <span className="flex-1">{message}</span>
+      <span className="min-w-0 flex-1 break-words">{message}</span>
       <button
         type="button"
         onClick={onDismiss}
