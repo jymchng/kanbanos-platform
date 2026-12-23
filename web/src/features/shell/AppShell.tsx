@@ -29,19 +29,25 @@ import { Button } from "@/components/ui/Button";
 import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
-import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+const CreateBoardDialog = lazy(() =>
+  import("@/features/board/CreateBoardDialog").then((m) => ({ default: m.CreateBoardDialog })),
+);
 const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
-import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+import { useCommandPaletteHotkey } from "./useCommandPaletteHotkey";
 import { PrefetchSettingsDialog } from "./PrefetchSettingsDialog";
 import { MAIN_CONTENT_ID, SkipToContent } from "./SkipToContent";
 import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
 import { TourOverlay } from "./TourOverlay";
 import { useTour } from "./useTour";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
+import { useRouteAnnouncement } from "./useRouteAnnouncement";
 import type { CommandItem } from "./commandPalette";
 import { OfflineBanner } from "./OfflineBanner";
 import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
@@ -131,6 +137,7 @@ export default function AppShell() {
   const params = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const routeAnnouncement = useRouteAnnouncement(location.pathname);
   const queryClient = useQueryClient();
   const terms = useTerminology();
   const workspaceId = params.workspaceId ?? null;
@@ -437,6 +444,9 @@ export default function AppShell() {
   return (
     <div className="flex h-screen overflow-hidden bg-slate-950 text-slate-100">
       <SkipToContent />
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {routeAnnouncement}
+      </p>
       {mobileNavOpen ? (
         <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setMobileNavOpen(false)} />
       ) : null}
@@ -717,11 +727,13 @@ export default function AppShell() {
       </div>
 
       {createBoardOpen && workspaceId ? (
-        <CreateBoardDialog
-          workspaceId={workspaceId}
-          onClose={() => setCreateBoardOpen(false)}
-          onCreated={handleBoardCreated}
-        />
+        <Suspense fallback={null}>
+          <CreateBoardDialog
+            workspaceId={workspaceId}
+            onClose={() => setCreateBoardOpen(false)}
+            onCreated={handleBoardCreated}
+          />
+        </Suspense>
       ) : null}
       {workspaceId && createTaskOpen ? (
         <Suspense fallback={null}>
@@ -735,7 +747,11 @@ export default function AppShell() {
           />
         </Suspense>
       ) : null}
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette open onClose={() => setPaletteOpen(false)} items={commandItems} />
+        </Suspense>
+      ) : null}
       <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
       <TourOverlay open={tour.open} onClose={tour.close} />
       <PrefetchSettingsDialog open={prefetchSettingsOpen} onClose={() => setPrefetchSettingsOpen(false)} />
