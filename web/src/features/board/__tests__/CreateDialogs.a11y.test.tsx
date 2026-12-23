@@ -8,6 +8,7 @@ import { CreateTaskDialog } from "../CreateTaskDialog";
 const mocks = vi.hoisted(() => ({
   listWorkflows: vi.fn(),
   listTaskTypes: vi.fn(),
+  listCardTemplates: vi.fn(),
   listBoards: vi.fn(),
   searchHierarchy: vi.fn(),
   createBoard: vi.fn(),
@@ -32,6 +33,7 @@ describe("create dialogs announce validation errors", () => {
   beforeEach(() => {
     mocks.listWorkflows.mockReset().mockResolvedValue(page([]));
     mocks.listTaskTypes.mockReset().mockResolvedValue(page([{ key: "task", name: "Task", workflow_key: "software_dev", attribute_schema: [] }]));
+    mocks.listCardTemplates.mockReset().mockResolvedValue([]);
     mocks.listBoards.mockReset().mockResolvedValue(page([]));
     mocks.searchHierarchy.mockReset().mockResolvedValue(page([]));
     mocks.createBoard.mockReset();

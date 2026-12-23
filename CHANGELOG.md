@@ -46,6 +46,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   components on a card, board and task-list filters, and task-list grouping by
   component or fix version.
 
+- Configurable card templates: tenant/workspace-scoped issue forms with a task type, required attribute fields, checklist items and default labels/assignees/priority/board. CRUD lives at `/card-templates`; `POST /tasks` accepts `template_id`, validates the merged attributes, seeds the checklist into the description and applies the defaults. The web create-task dialog lists active templates and prefills the form. Migration `000037_card_templates`.
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

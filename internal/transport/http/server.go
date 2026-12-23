@@ -241,6 +241,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /milestones/{id}/tasks/{taskId}", s.handleUnassignMilestone)
 	api.HandleFunc("GET /milestones/{id}/release-notes", s.handleMilestoneReleaseNotes)
 
+	api.HandleFunc("GET /card-templates", s.handleListCardTemplates)
+	api.HandleFunc("POST /card-templates", s.handleCreateCardTemplate)
+	api.HandleFunc("GET /card-templates/{id}", s.handleGetCardTemplate)
+	api.HandleFunc("PUT /card-templates/{id}", s.handleUpdateCardTemplate)
+	api.HandleFunc("DELETE /card-templates/{id}", s.handleDeleteCardTemplate)
 	api.HandleFunc("GET /tasks", s.handleListTasks)
 	api.HandleFunc("POST /tasks", s.handleCreateTask)
 	// Triage inbox: new cards wait here until accepted, assigned,
