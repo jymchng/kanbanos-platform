@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getAnalytics } from "@/lib/api";
 import { Skeleton } from "@/components/ui/Skeleton";
+import { ScrollRegion } from "@/components/ui/ScrollRegion";
 import { defaultRange, formatDuration } from "./analyticsHelpers";
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
@@ -87,7 +88,7 @@ export function AnalyticsPanel() {
               {report.cards.length === 0 ? (
                 <p className="px-3 py-3 text-xs text-slate-500">No cards completed in this range.</p>
               ) : (
-                <div className="max-h-64 overflow-y-auto">
+                <ScrollRegion label="Completed cards" className="max-h-64 overflow-y-auto">
                   <table className="w-full text-left text-xs">
                     <thead className="sticky top-0 bg-slate-900 font-mono text-[10px] uppercase tracking-wide text-slate-500">
                       <tr>
@@ -112,7 +113,7 @@ export function AnalyticsPanel() {
                       ))}
                     </tbody>
                   </table>
-                </div>
+                </ScrollRegion>
               )}
             </div>
 
@@ -120,7 +121,7 @@ export function AnalyticsPanel() {
               <div className="border-b border-slate-800 px-3 py-2 font-mono text-[10px] uppercase tracking-label text-slate-500">
                 Cumulative flow
               </div>
-              <div className="max-h-64 overflow-auto">
+              <ScrollRegion label="Cumulative flow table" className="max-h-64 overflow-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-900 font-mono text-[10px] uppercase tracking-wide text-slate-500">
                     <tr>
@@ -147,7 +148,7 @@ export function AnalyticsPanel() {
                     ))}
                   </tbody>
                 </table>
-              </div>
+              </ScrollRegion>
             </div>
           </div>
         </>
