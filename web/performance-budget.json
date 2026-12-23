@@ -1,28 +1,28 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 1024359,
-      "gzip": 317880
+      "raw": 1024394,
+      "gzip": 317845
     },
-    "_BoardPage-CrqP5FjK.js": {
+    "_BoardPage-DYQfPOaP.js": {
       "raw": 121188,
-      "gzip": 35356
+      "gzip": 35349
     },
-    "_TaskDrawer-CAudZ5GT.js": {
-      "raw": 53631,
-      "gzip": 14985
+    "_TaskDrawer-BaXqOOJJ.js": {
+      "raw": 53638,
+      "gzip": 14981
     },
     "index.html": {
       "raw": 305768,
-      "gzip": 95411
+      "gzip": 95421
     },
     "src/features/admin/AgentsAdminPage.tsx": {
       "raw": 15156,
-      "gzip": 4838
+      "gzip": 4837
     },
     "src/features/admin/AutomationsPage.tsx": {
       "raw": 111836,
-      "gzip": 26963
+      "gzip": 26960
     },
     "src/features/admin/BoardDesignerPage.tsx": {
       "raw": 51243,
@@ -30,19 +30,19 @@
     },
     "src/features/admin/EntityDesignerPage.tsx": {
       "raw": 17351,
-      "gzip": 5245
+      "gzip": 5246
     },
     "src/features/admin/FeatureFlagsPage.tsx": {
       "raw": 3977,
-      "gzip": 1509
+      "gzip": 1512
     },
     "src/features/admin/HierarchyDesignerPage.tsx": {
       "raw": 17050,
-      "gzip": 4891
+      "gzip": 4890
     },
     "src/features/admin/SettingsPage.tsx": {
       "raw": 14916,
-      "gzip": 4414
+      "gzip": 4412
     },
     "src/features/admin/WorkflowDesignerPage.tsx": {
       "raw": 20433,
@@ -50,67 +50,67 @@
     },
     "src/features/agent/AgentConsolePage.tsx": {
       "raw": 15530,
-      "gzip": 4459
+      "gzip": 4460
     },
     "src/features/agent/AgentEventsPage.tsx": {
       "raw": 11464,
-      "gzip": 4143
+      "gzip": 4144
     },
     "src/features/agents/AgentDashboardPage.tsx": {
-      "raw": 33442,
-      "gzip": 10303
+      "raw": 33449,
+      "gzip": 10299
     },
     "src/features/agents/PresenceActivityPage.tsx": {
       "raw": 16213,
-      "gzip": 5214
+      "gzip": 5212
     },
     "src/features/auth/LoginPage.tsx": {
       "raw": 5197,
-      "gzip": 1825
+      "gzip": 1824
     },
     "src/features/board/BoardListView.tsx": {
       "raw": 3462,
-      "gzip": 1470
+      "gzip": 1469
     },
     "src/features/board/CreateBoardDialog.tsx": {
-      "raw": 7424,
-      "gzip": 2982
+      "raw": 7431,
+      "gzip": 2985
     },
     "src/features/board/CreateTaskDialog.tsx": {
-      "raw": 5621,
-      "gzip": 1982
+      "raw": 5628,
+      "gzip": 1985
     },
     "src/features/board/DashboardPage.tsx": {
       "raw": 13268,
-      "gzip": 3492
+      "gzip": 3488
     },
     "src/features/board/DependencyGraphView.tsx": {
       "raw": 37809,
-      "gzip": 12368
+      "gzip": 12369
     },
     "src/features/board/SwimlaneBoard.tsx": {
       "raw": 4260,
-      "gzip": 1750
+      "gzip": 1749
     },
     "src/features/board/TaskListPage.tsx": {
       "raw": 6923,
-      "gzip": 2644
+      "gzip": 2643
     },
     "src/features/board/WorkloadView.tsx": {
       "raw": 4366,
-      "gzip": 1826
+      "gzip": 1823
     },
     "src/features/calendar/CalendarView.tsx": {
       "raw": 14496,
-      "gzip": 5045
+      "gzip": 5044
     },
     "src/features/hierarchy/HierarchyPage.tsx": {
       "raw": 16982,
-      "gzip": 5509
+      "gzip": 5507
     },
     "src/features/messaging/MessagingPage.tsx": {
       "raw": 32761,
-      "gzip": 9468
+      "gzip": 9469
     },
     "src/features/notifications/NotificationSettingsPage.tsx": {
       "raw": 4831,
@@ -126,15 +126,15 @@
     },
     "src/features/shell/PrefetchSettingsDialog.tsx": {
       "raw": 2096,
-      "gzip": 861
+      "gzip": 860
     },
     "src/features/shell/ShortcutCheatSheet.tsx": {
       "raw": 2474,
-      "gzip": 1040
+      "gzip": 1038
     },
     "src/features/shell/TourOverlay.tsx": {
       "raw": 4468,
-      "gzip": 1967
+      "gzip": 1964
     },
     "src/features/task/TaskActivity.tsx": {
       "raw": 2897,
@@ -142,7 +142,7 @@
     },
     "src/features/triage/TriagePage.tsx": {
       "raw": 7110,
-      "gzip": 2770
+      "gzip": 2769
     }
   },
   "render": {
