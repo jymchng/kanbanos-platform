@@ -18,6 +18,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Ergonomics: `kanbanos-migrate` supports `-dry-run` and `-dir status`, so an
   operator can see pending/applied migrations or preview the next apply/revert
   without changing the database.
+- Ergonomics: a shared `AsyncButton` announces in-flight actions with
+  `aria-busy`, shows a spinner and blocks a second click; the feature-flag
+  admin save action uses it.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a

@@ -10,7 +10,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { deleteFeatureFlag, setFeatureFlag } from "@/lib/api";
 import type { FeatureFlag } from "@/lib/api";
 import { featureFlagsKey, useFeatureFlags } from "@/lib/featureFlags";
-import { Badge, Button, Card, Input, Select, Spinner } from "@/components/ui";
+import { AsyncButton, Badge, Button, Card, Input, Select, Spinner } from "@/components/ui";
 
 function FlagRow({ flag }: { flag: FeatureFlag }) {
   const queryClient = useQueryClient();
@@ -89,9 +89,15 @@ function FlagRow({ flag }: { flag: FeatureFlag }) {
       </td>
       <td className="py-2">
         <div className="flex gap-1">
-          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void save()}>
+          <AsyncButton
+            size="sm"
+            variant="secondary"
+            loading={busy}
+            loadingLabel="Saving…"
+            onClick={() => void save()}
+          >
             Save
-          </Button>
+          </AsyncButton>
           <Button
             size="sm"
             variant="ghost"
