@@ -39,6 +39,7 @@ import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
 import { TourOverlay } from "./TourOverlay";
 import { useTour } from "./useTour";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
+import { useRouteAnnouncement } from "./useRouteAnnouncement";
 import type { CommandItem } from "./commandPalette";
 import { OfflineBanner } from "./OfflineBanner";
 import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
@@ -128,6 +129,7 @@ export default function AppShell() {
   const params = useParams();
   const navigate = useNavigate();
   const location = useLocation();
+  const routeAnnouncement = useRouteAnnouncement(location.pathname);
   const queryClient = useQueryClient();
   const terms = useTerminology();
   const workspaceId = params.workspaceId ?? null;
@@ -439,6 +441,9 @@ export default function AppShell() {
       >
         Skip to main content
       </a>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {routeAnnouncement}
+      </p>
       {mobileNavOpen ? (
         <div className="fixed inset-0 z-30 bg-black/50 md:hidden" onClick={() => setMobileNavOpen(false)} />
       ) : null}
