@@ -231,7 +231,7 @@ export default function EntityDesignerPage() {
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Loading...
+              <Spinner label="" /> Loading...
             </div>
           ) : types.length === 0 ? (
             <EmptyState title="No entity types" description="Create the first entity type." />
@@ -529,7 +529,7 @@ function InstancesBrowser(props: {
 
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner /> Loading instances...
+          <Spinner label="" /> Loading instances...
         </div>
       ) : entities.length === 0 ? (
         <EmptyState

@@ -318,7 +318,7 @@ export default function HierarchyPage() {
           <div className="max-h-[70vh] overflow-auto">
             {loading ? (
               <div className="flex items-center gap-2 p-3 text-slate-400">
-                <Spinner /> Loading hierarchy...
+                <Spinner label="" /> Loading hierarchy...
               </div>
             ) : filteredIds ? (
               filteredIds.length === 0 ? (
@@ -603,7 +603,7 @@ function NodeDetail(props: {
     <Card className="p-4">
       {detailLoading && ancestors.length === 0 && descendants.length === 0 && entities.length === 0 ? (
         <div className="mb-3 flex items-center gap-2 text-sm text-slate-400">
-          <Spinner /> Loading detail...
+          <Spinner label="" /> Loading detail...
         </div>
       ) : null}
       {detailError ? <Banner kind="error" text={detailError} /> : null}
@@ -848,7 +848,7 @@ function MoveNodeDialog(props: {
         <div className="max-h-56 space-y-1 overflow-auto rounded border border-slate-800 p-1">
           {searching ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Searching...
+              <Spinner label="" /> Searching...
             </div>
           ) : results.length === 0 ? (
             <p className="p-2 text-sm text-slate-500">No candidate nodes.</p>

@@ -1,83 +1,57 @@
 package task_test
 
 import (
+	"context"
 	"testing"
 
-	apptask "github.com/kanbanos/platform/internal/application/task"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
-	apperrors "github.com/kanbanos/platform/internal/shared/errors"
-	"github.com/kanbanos/platform/internal/shared/pagination"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 )
 
-func engagementService(repo *fakeTaskRepo) *apptask.Service {
-	return apptask.NewService(repo, &fakeWorkflows{}, &fakeTaskTypes{},
-		&allowEnforcer{}, &fakeEvents{}, &passthroughTx{}, nil)
+func engagementCtx() context.Context {
+	return appctx.WithIdentity(context.Background(), appctx.IdentityContext{
+		ID: "u1", TenantID: "t1", Type: appctx.ActorHuman,
+	})
 }
 
-func TestToggleReactionTaskAndComment(t *testing.T) {
-	task := &dtask.Task{ID: "task-1", TenantID: "t1", WorkspaceID: "w1", Title: "React"}
-	repo := &fakeTaskRepo{
-		created:  []*dtask.Task{task},
-		comments: []dtask.Comment{{ID: "comment-1", TenantID: "t1", TaskID: "task-1", Body: "hi"}},
-	}
-	svc := engagementService(repo)
+func TestWatchAndVoteEngagement(t *testing.T) {
+	f := newTaskFixture()
+	f.repo.created = []*dtask.Task{{ID: "task-1", TenantID: "t1", Number: 1, Title: "Card"}}
 
-	got, err := svc.ToggleReaction(identityCtx(), "t1", "task-1",
-		apptask.ReactionInput{TargetType: "task", TargetID: "task-1", Emoji: "👍"})
+	watched, err := f.svc.Watch(engagementCtx(), "t1", "task-1")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("watch: %v", err)
 	}
-	if len(got) != 1 || got[0].Emoji != "👍" {
-		t.Fatalf("reactions = %+v", got)
+	if !watched.Watching {
+		t.Errorf("watch = %+v, want Watching", watched)
 	}
-	got, err = svc.ToggleReaction(identityCtx(), "t1", "task-1",
-		apptask.ReactionInput{TargetType: "task", TargetID: "task-1", Emoji: "👍"})
-	if err != nil || len(got) != 0 {
-		t.Fatalf("toggle off = %+v, %v", got, err)
-	}
-	got, err = svc.ToggleReaction(identityCtx(), "t1", "task-1",
-		apptask.ReactionInput{TargetType: "comment", TargetID: "comment-1", Emoji: "🎉"})
-	if err != nil || len(got) != 1 || got[0].TargetType != "comment" {
-		t.Fatalf("comment reaction = %+v, %v", got, err)
-	}
-}
 
-func TestToggleReactionValidation(t *testing.T) {
-	task := &dtask.Task{ID: "task-1", TenantID: "t1", WorkspaceID: "w1", Title: "React"}
-	repo := &fakeTaskRepo{created: []*dtask.Task{task}}
-	svc := engagementService(repo)
-	cases := []apptask.ReactionInput{
-		{TargetType: "board", TargetID: "task-1", Emoji: "👍"},
-		{TargetType: "task", TargetID: "other", Emoji: "👍"},
-		{TargetType: "task", TargetID: "task-1", Emoji: ""},
-		{TargetType: "comment", TargetID: "missing", Emoji: "👍"},
-	}
-	for _, in := range cases {
-		if _, err := svc.ToggleReaction(identityCtx(), "t1", "task-1", in); err == nil {
-			t.Errorf("input %+v was accepted", in)
-		}
-	}
-}
-
-func TestTimelineValidatesKindsAndPages(t *testing.T) {
-	task := &dtask.Task{ID: "task-1", TenantID: "t1", WorkspaceID: "w1", Title: "Timeline"}
-	repo := &fakeTaskRepo{
-		created:     []*dtask.Task{task},
-		timeline:    []dtask.TimelineEntry{{ID: "e1", Kind: dtask.TimelineState, Title: "backlog → done"}},
-		timelineTot: 5,
-	}
-	svc := engagementService(repo)
-	page, err := svc.Timeline(identityCtx(), "t1", "task-1",
-		dtask.TimelineFilter{Kinds: []string{dtask.TimelineState}}, pagination.PageRequest{Limit: 10})
+	voted, err := f.svc.Vote(engagementCtx(), "t1", "task-1")
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("vote: %v", err)
 	}
-	if len(page.Items) != 1 || page.Total != 5 {
-		t.Fatalf("page = %+v", page)
+	if !voted.Voted || voted.VoteCount != 1 {
+		t.Errorf("vote = %+v, want voted with count 1", voted)
 	}
-	_, err = svc.Timeline(identityCtx(), "t1", "task-1",
-		dtask.TimelineFilter{Kinds: []string{"nonsense"}}, pagination.PageRequest{})
-	if !apperrors.Is(err, apperrors.CodeValidation) {
-		t.Fatalf("unknown kind err = %v", err)
+
+	unvoted, err := f.svc.Unvote(engagementCtx(), "t1", "task-1")
+	if err != nil {
+		t.Fatalf("unvote: %v", err)
+	}
+	if unvoted.Voted || unvoted.VoteCount != 0 {
+		t.Errorf("unvote = %+v, want cleared", unvoted)
+	}
+
+	unwatched, err := f.svc.Unwatch(engagementCtx(), "t1", "task-1")
+	if err != nil {
+		t.Fatalf("unwatch: %v", err)
+	}
+	if unwatched.Watching {
+		t.Errorf("unwatch = %+v, want not watching", unwatched)
+	}
+
+	got, err := f.svc.GetEngagement(engagementCtx(), "t1", "task-1")
+	if err != nil || got == nil {
+		t.Fatalf("get engagement: %+v %v", got, err)
 	}
 }

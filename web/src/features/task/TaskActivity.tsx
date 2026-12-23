@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo } from "react";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
@@ -21,6 +22,7 @@ export interface TaskActivityProps {
   onLoadMore: () => void;
   reactions?: TaskReaction[];
   onToggleReaction?: (targetType: "task" | "comment", targetId: string, emoji: string) => void;
+  onRevert?: (entry: TimelineEntry) => void;
 }
 
 function errorMessage(error: unknown): string {
@@ -44,6 +46,7 @@ export function TaskActivity({
   onLoadMore,
   reactions = [],
   onToggleReaction,
+  onRevert,
 }: TaskActivityProps) {
   const entries = useMemo(() => buildTimeline(history, comments), [history, comments]);
   const getKey = useCallback((entry: TimelineEntry) => entry.id, []);
@@ -55,9 +58,10 @@ export function TaskActivity({
         nameOf={nameOf}
         reactions={reactions}
         onToggleReaction={onToggleReaction}
+        onRevert={onRevert}
       />
     ),
-    [entries.length, nameOf, reactions, onToggleReaction],
+    [entries.length, nameOf, reactions, onToggleReaction, onRevert],
   );
 
   if (isLoading) return <SkeletonList rows={4} />;
@@ -94,9 +98,10 @@ interface TimelineRowProps {
   nameOf: (identityId: string) => string;
   reactions?: TaskReaction[];
   onToggleReaction?: (targetType: "task" | "comment", targetId: string, emoji: string) => void;
+  onRevert?: (entry: TimelineEntry) => void;
 }
 
-function TimelineRowInner({ entry, isLast, nameOf, reactions = [], onToggleReaction }: TimelineRowProps) {
+function TimelineRowInner({ entry, isLast, nameOf, reactions = [], onToggleReaction, onRevert }: TimelineRowProps) {
   const actor = entry.actorId ? nameOf(entry.actorId) : "system";
   return (
     <div className="relative flex gap-3 pb-4">
@@ -126,6 +131,16 @@ function TimelineRowInner({ entry, isLast, nameOf, reactions = [], onToggleReact
               onToggle={onToggleReaction}
             />
           </div>
+        ) : null}
+        {entry.kind === "transition" && entry.historyId && entry.fromState ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-1 h-6 px-1.5 text-[10px]"
+            onClick={() => onRevert?.(entry)}
+          >
+            Revert to {entry.fromState}
+          </Button>
         ) : null}
         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
           <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-[8px] font-semibold text-slate-300">
