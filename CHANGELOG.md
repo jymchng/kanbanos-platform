@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Accessibility: `readableChip` now guarantees an AA-contrast text/background
+  pair for every tenant colour, falling back to black/paper when a hue cannot
+  reach 4.5:1 either way. A sampled property test covers the full RGB grid.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
