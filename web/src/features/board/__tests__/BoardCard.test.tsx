@@ -94,6 +94,32 @@ describe("BoardCard", () => {
     expect(screen.getByText("blocked")).toBeTruthy();
   });
 
+  it("passes the card id to intent prefetch", () => {
+    const prefetch = vi.fn();
+    render(
+      <BoardCard
+        card={makeCard("a")}
+        nameById={nameById}
+        dragging={false}
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+        onQuickEdit={noop}
+        onIntentPrefetch={prefetch}
+      />,
+    );
+    vi.useFakeTimers();
+    try {
+      fireEvent.mouseEnter(screen.getByRole("button", { name: /Task #1/ }));
+      vi.advanceTimersByTime(200);
+      expect(prefetch).toHaveBeenCalledWith("a");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps keyboard moves working and opens quick edit on Enter", () => {
     const onOpen = vi.fn();
     const onKeyboardMove = vi.fn();

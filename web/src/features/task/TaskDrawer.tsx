@@ -5,7 +5,7 @@ import {
   cancelTask,
   getTask,
   getTaskTransitions,
-  listIdentities,
+  listIdentitiesByIds,
   listTaskComments,
   listTaskHistory,
   reopenTask,
@@ -34,7 +34,7 @@ import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { VersionConflictDialog } from "./VersionConflictDialog";
 import { HandoffTimeline } from "./HandoffTimeline";
 import { useTaskHandoffs, useTaskReviews } from "./useTaskCollaboration";
-import { verdictVariant, flattenCommentPages } from "./taskDetailHelpers";
+import { verdictVariant, flattenCommentPages, referencedIdentityIds } from "./taskDetailHelpers";
 
 // The activity timeline is only rendered on its tab, so keep it out of the
 // drawer's initial chunk as well.
@@ -113,11 +113,6 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     // The timeline is lazy-mounted on its tab; do not fetch history until then.
     enabled: !!taskId && tab === "activity",
   });
-  const identitiesQuery = useQuery({
-    queryKey: ["identities"],
-    queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
-  });
-
   // Review and handoff data are lazy: reviews load with the Details tab, the
   // handoff timeline only when its own tab opens.
   const reviewsQuery = useTaskReviews(taskId, tab === "details");
@@ -129,6 +124,25 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     () => historyQuery.data?.pages.flatMap((page) => page.items) ?? [],
     [historyQuery.data?.pages],
   );
+
+  // Only the identities this drawer can actually name are resolved; the full
+  // directory is never downloaded here.
+  const identityIds = useMemo(
+    () =>
+      referencedIdentityIds({
+        task,
+        comments,
+        reviews: reviewsQuery.data,
+        handoffs: handoffsQuery.data,
+      }),
+    [task, comments, reviewsQuery.data, handoffsQuery.data],
+  );
+  const identitiesQuery = useQuery({
+    queryKey: ["identities-by-ids", identityIds],
+    queryFn: ({ signal }) => listIdentitiesByIds(identityIds, signal),
+    enabled: identityIds.length > 0,
+    staleTime: 5 * 60_000,
+  });
 
   const loadMoreComments = useCallback(() => {
     if (commentsQuery.hasNextPage && !commentsQuery.isFetchingNextPage) void commentsQuery.fetchNextPage();

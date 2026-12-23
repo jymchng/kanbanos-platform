@@ -339,3 +339,97 @@
   --stamp: #c05a4a;
   --filed: #7fb88f;
 }
+
+/*
+ * Print: the reading room on paper. Navigation chrome and interactive
+ * controls are screen affordances; content should flow across pages at full
+ * width, in ink on white, with long text and tables wrapping instead of
+ * clipping inside the viewport-height shell.
+ */
+@media print {
+  html,
+  body,
+  #root,
+  #root > div {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+
+  aside,
+  header,
+  [data-tour],
+  [role="dialog"],
+  .fixed {
+    display: none !important;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    display: none !important;
+  }
+
+  main {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
+
+  main * {
+    overflow: visible !important;
+    background: transparent !important;
+    color: #000 !important;
+    border-color: #999 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  a {
+    color: #000 !important;
+    text-decoration: underline;
+  }
+
+  table {
+    width: 100% !important;
+    min-width: 0 !important;
+    table-layout: auto !important;
+  }
+
+  th,
+  td,
+  th *,
+  td * {
+    white-space: normal !important;
+    min-width: 0 !important;
+  }
+
+  thead {
+    display: table-header-group;
+  }
+
+  tr,
+  img,
+  svg {
+    break-inside: avoid;
+  }
+
+  th,
+  td,
+  p,
+  pre,
+  code,
+  h1,
+  h2,
+  h3 {
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+  }
+
+  h1,
+  h2,
+  h3 {
+    break-after: avoid;
+  }
+}
