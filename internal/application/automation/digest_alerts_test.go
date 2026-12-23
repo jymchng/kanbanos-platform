@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -146,14 +147,22 @@ func TestFlushDigestsLoadsOnlyPendingStates(t *testing.T) {
 	due.ID, due.Key = "auto-due", "due"
 	notDue := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
 	notDue.ID, notDue.Key = "auto-not-due", "not-due"
+	disabled := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	disabled.ID, disabled.Key, disabled.Enabled = "auto-disabled", "disabled", false
+	noChannels := alertDef(dautomation.ExecutionPolicy{AlertDigest: "hourly"})
+	noChannels.ID, noChannels.Key = "auto-no-channels", "no-channels"
 
 	repo := &fakeAutoRepo{
-		enabled:     []dautomation.Definition{due, notDue},
-		digestOK:    true,
-		digestCount: 3,
+		enabled:          []dautomation.Definition{due, notDue, disabled, noChannels},
+		digestOK:         true,
+		digestCount:      3,
+		getDefinitionErr: errors.New("definition store unavailable"),
 		pendingDigests: []dautomation.AlertState{
 			{AutomationID: "auto-due", TenantID: "t1", Status: "open", PendingAlerts: 3},
 			{AutomationID: "auto-not-due", TenantID: "t1", Status: "open", PendingAlerts: 1, LastDigestAt: &last},
+			{AutomationID: "auto-disabled", TenantID: "t1", Status: "open", PendingAlerts: 2},
+			{AutomationID: "auto-no-channels", TenantID: "t1", Status: "open", PendingAlerts: 2},
+			{AutomationID: "auto-error", TenantID: "t1", Status: "open", PendingAlerts: 2},
 		},
 	}
 	dispatcher := &fakeAlertDispatcher{}
@@ -174,5 +183,10 @@ func TestFlushDigestsLoadsOnlyPendingStates(t *testing.T) {
 	}
 	if repo.digestCalls != 1 {
 		t.Errorf("digest claims = %d, want only the due state", repo.digestCalls)
+	}
+	// One definition load per pending state, including the ones skipped for
+	// being disabled, channel-less or unreadable.
+	if repo.getDefinitionCalls != len(repo.pendingDigests) {
+		t.Errorf("definition loads = %d, want %d", repo.getDefinitionCalls, len(repo.pendingDigests))
 	}
 }

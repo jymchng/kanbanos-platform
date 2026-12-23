@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -58,7 +59,6 @@ type Repository interface {
 	IncrementPendingAlert(ctx context.Context, automationID string) (int, error)
 	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time) (int, bool, error)
 	ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error)
-	ListAlerting(ctx context.Context) ([]dautomation.Definition, error)
 	// ListPendingDigestStates returns only alert states with batched notices,
 	// so the digest flusher does not walk every automation.
 	ListPendingDigestStates(ctx context.Context) ([]dautomation.AlertState, error)
@@ -494,7 +494,14 @@ func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) 
 	for i := range states {
 		state := &states[i]
 		def, err := s.repo.GetDefinition(ctx, state.TenantID, state.AutomationID)
-		if err != nil || !def.Enabled {
+		if err != nil {
+			// A definition can disappear between the state query and this
+			// load. Keep flushing the other states instead of failing the tick.
+			slog.Warn("digest flush: load automation failed",
+				"tenant_id", state.TenantID, "automation_id", state.AutomationID, "error", err)
+			continue
+		}
+		if def == nil || !def.Enabled || len(def.Policy.AlertChannels) == 0 {
 			continue
 		}
 		digest := def.Policy.AlertDigest

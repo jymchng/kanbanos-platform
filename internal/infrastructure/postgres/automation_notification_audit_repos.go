@@ -628,28 +628,6 @@ func (r *AutomationRepo) ClaimEscalation(ctx context.Context, automationID strin
 	return ct.RowsAffected() > 0, nil
 }
 
-// ListAlerting returns enabled automations with at least one alert channel.
-func (r *AutomationRepo) ListAlerting(ctx context.Context) ([]dautomation.Definition, error) {
-	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT `+autoCols+` FROM automation_definitions
-		WHERE enabled=TRUE
-		  AND jsonb_array_length(COALESCE(execution_policy->'alert_channels', '[]'::jsonb)) > 0
-		ORDER BY created_at`)
-	if err != nil {
-		return nil, wrapQuery(err, "list alerting automations")
-	}
-	defer rows.Close()
-	out := []dautomation.Definition{}
-	for rows.Next() {
-		a, err := scanAutomation(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *a)
-	}
-	return out, rows.Err()
-}
-
 // TaskAlertContext loads the task attributes used by alert routing.
 func (r *AutomationRepo) TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error) {
 	var task dautomation.AlertTaskContext
