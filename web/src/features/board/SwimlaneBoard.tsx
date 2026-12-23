@@ -1,4 +1,4 @@
-import { DragEvent, ReactNode, useState } from "react";
+import { DragEvent, ReactNode, useMemo, useState } from "react";
 import type { Card, ColumnWithCards } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
 import { BOARD_COLUMN_WIDTH_CLASS } from "./BoardColumn";
@@ -58,12 +58,16 @@ export function SwimlaneBoard({
   wipThresholds = DEFAULT_WIP_THRESHOLDS,
 }: SwimlaneBoardProps) {
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const lanes = buildSwimlanes(columns, group, {
-    assigneeName,
-    selectedAssigneeIds,
-    selectedPriorities,
-    selectedTypeKeys,
-  });
+  const lanes = useMemo(
+    () =>
+      buildSwimlanes(columns, group, {
+        assigneeName,
+        selectedAssigneeIds,
+        selectedPriorities,
+        selectedTypeKeys,
+      }),
+    [columns, group, assigneeName, selectedAssigneeIds, selectedPriorities, selectedTypeKeys],
+  );
 
   const toggle = (key: string) =>
     setCollapsed((current) => {

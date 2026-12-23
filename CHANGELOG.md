@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: swimlane grouping is memoized and the board passes a stable
+  assignee-name resolver, so ordinary board re-renders no longer rebuild every
+  lane.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
