@@ -373,9 +373,11 @@ func BuildTools(d ToolDeps) []Tool {
 			Name:        "transition_task",
 			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Declarative guards are validated by the backend; errors explain failing guards (e.g. missing pr_url).",
 			InputSchema: schema(map[string]any{
-				"task_id":        strProp("task id"),
-				"transition_key": strProp("transition key from get_available_transitions"),
-				"note":           strProp("optional transition note"),
+				"task_id":              strProp("task id"),
+				"transition_key":       strProp("transition key from get_available_transitions"),
+				"note":                 strProp("optional transition note"),
+				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
+				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
 				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link)",
 					"items": map[string]any{"type": "object", "additionalProperties": true}},
 			}, "task_id", "transition_key"),
@@ -402,7 +404,11 @@ func BuildTools(d ToolDeps) []Tool {
 					}
 				}
 				return d.Tasks.Transition(ctx, idn.TenantID, taskID, apptask.TransitionInput{
-					TransitionKey: key, Note: argStringOr(a, "note", ""), Actions: actions,
+					TransitionKey:     key,
+					Note:              argStringOr(a, "note", ""),
+					Resolution:        argStringOr(a, "resolution", ""),
+					DuplicateOfTaskID: argStringOr(a, "duplicate_of_task_id", ""),
+					Actions:           actions,
 				})
 			},
 		},
@@ -792,7 +798,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "create_task_relationship",
-			Description: "Link two tasks with a typed relationship: parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references.",
+			Description: "Link two tasks with a typed relationship: parent_child, blocks, depends_on, related_to, duplicates, clones, caused_by, implements, tests, references. The response and list tools expose both ends, so clients can show the forward or inverse label.",
 			InputSchema: schema(map[string]any{
 				"from_task_id": strProp("source task id"),
 				"to_task_id":   strProp("target task id"),

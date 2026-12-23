@@ -16,6 +16,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Task resolution: terminal workflow transitions record a resolution
+  (completed, duplicate, won't do, cancelled) and, for duplicates, the original
+  card. The task drawer asks before closing, shows the resolution and reciprocal
+  duplicate links, and the task list filters and reports by resolution.
+
 - Card engagement: emoji reactions on a card or its comments (`GET/POST /tasks/{id}/reactions`, toggled per identity) and a unified filterable card timeline (`GET /tasks/{id}/timeline`) merging workflow state, assignee changes, comments, links, attachments, reviews and automation events with offset pagination. The task drawer shows reaction chips and a Timeline tab with kind filters and load-more.
 - Card watchers and votes: `watch`/`unwatch` subscribes an identity to a card's
   notifications, `vote`/`unvote` keeps a per-card count, the engagement

@@ -53,18 +53,21 @@ type Guard struct {
 }
 
 type Transition struct {
-	Key                 string          `json:"key"`
-	FromKey             string          `json:"from"`
-	ToKey               string          `json:"to"`
-	Label               string          `json:"label"`
-	Description         string          `json:"description,omitempty"`
-	RequiredPermissions []string        `json:"required_permissions,omitempty"`
-	RequiredFields      []string        `json:"required_fields,omitempty"`
-	Guards              []Guard         `json:"guards,omitempty"`
-	AssignOnEnter       AssignmentSpec  `json:"assign_on_enter,omitempty"`
-	NotifyOnEnter       []string        `json:"notify_on_enter,omitempty"`
-	AutomaticActions    json.RawMessage `json:"automatic_actions,omitempty"`
-	AuditNote           string          `json:"audit_note,omitempty"`
+	Key                 string   `json:"key"`
+	FromKey             string   `json:"from"`
+	ToKey               string   `json:"to"`
+	Label               string   `json:"label"`
+	Description         string   `json:"description,omitempty"`
+	RequiredPermissions []string `json:"required_permissions,omitempty"`
+	RequiredFields      []string `json:"required_fields,omitempty"`
+	// Resolution metadata a terminal transition asks for (card #175).
+	RequireResolution  bool            `json:"require_resolution,omitempty"`
+	RequireDuplicateOf bool            `json:"require_duplicate_of,omitempty"`
+	Guards             []Guard         `json:"guards,omitempty"`
+	AssignOnEnter      AssignmentSpec  `json:"assign_on_enter,omitempty"`
+	NotifyOnEnter      []string        `json:"notify_on_enter,omitempty"`
+	AutomaticActions   json.RawMessage `json:"automatic_actions,omitempty"`
+	AuditNote          string          `json:"audit_note,omitempty"`
 }
 
 // AssignmentSpec describes automatic assignment performed when a task

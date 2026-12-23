@@ -412,9 +412,12 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		return nil, err
 	}
 	for _, rel := range rels {
-		snapshot.Dependencies = append(snapshot.Dependencies, dboard.TaskDependency{
-			FromTaskID: rel.FromTaskID, ToTaskID: rel.ToTaskID, TypeKey: rel.TypeKey,
-		})
+		link := dboard.TaskDependency{FromTaskID: rel.FromTaskID, ToTaskID: rel.ToTaskID, TypeKey: rel.TypeKey}
+		if rel.TypeKey == dtask.RelBlocks || rel.TypeKey == dtask.RelDependsOn {
+			snapshot.Dependencies = append(snapshot.Dependencies, link)
+		} else {
+			snapshot.Links = append(snapshot.Links, link)
+		}
 	}
 	return snapshot, nil
 }
