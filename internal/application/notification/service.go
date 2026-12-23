@@ -74,6 +74,29 @@ func NewService(repo Repository, enforcer apppolicy.Enforcer, opts ...Option) *S
 	return s
 }
 
+// NotifyTask writes an in-app notification for each recipient. It is the
+// system path used by workflow post-transition notify actions (no policy
+// check: the action already ran under the transition's authorization).
+func (s *Service) NotifyTask(ctx context.Context, tenantID string, recipientIDs []string,
+	title, body, resourceType, resourceID string) error {
+	now := clock.Now()
+	for _, recipient := range recipientIDs {
+		if recipient == "" {
+			continue
+		}
+		n := &dnotification.Notification{
+			ID: appid.NewID(), TenantID: tenantID, RecipientID: recipient,
+			Channel: dnotification.ChannelInApp, Type: "task.action",
+			Title: title, Body: body, ResourceType: resourceType,
+			ResourceID: resourceID, CreatedAt: now,
+		}
+		if err := s.repo.CreateNotification(ctx, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // DispatchEvent routes one domain event to recipients according to their
 // notification rules (PRD 23). Only the well-known recipient-derivable
 // events are dispatched; other events are ignored.

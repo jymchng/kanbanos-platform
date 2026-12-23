@@ -217,6 +217,7 @@ func main() {
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc,
 		appnotification.WithEmailConfig(cfg.Email),
 		appnotification.WithEmailResolver(emailResolver))
+	taskSvc.SetNotifier(notificationSvc) // post-transition notify actions
 	searchSvc := appsearch.NewService(searchAdapters{
 		tasks:    taskSvc,
 		entities: entitySvc,

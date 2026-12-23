@@ -573,6 +573,18 @@ export interface WorkflowState {
   sort_order?: number;
 }
 
+export interface PostTransitionAction {
+  type: string;
+  assignee_ids?: string[];
+  fields?: Record<string, unknown>;
+  tags?: string[];
+  body?: string;
+  recipients?: string[];
+  title?: string;
+  to_task_id?: string;
+  link_type?: string;
+}
+
 export interface WorkflowTransition {
   key: string;
   from: string;
@@ -581,6 +593,8 @@ export interface WorkflowTransition {
   description?: string;
   required_permissions?: string[];
   required_fields?: string[];
+  /** Ordered actions the backend runs atomically after the transition. */
+  automatic_actions?: PostTransitionAction[];
 }
 
 export interface WorkflowDefinition {
@@ -1408,10 +1422,19 @@ export async function triageTasks(input: TriageTasksInput): Promise<TriageBatch>
   return request<TriageBatch>("/triage/actions", { method: "POST", body: input });
 }
 
-export async function transitionTask(taskId: string, transitionKey: string, note?: string): Promise<Task> {
+export async function transitionTask(
+  taskId: string,
+  transitionKey: string,
+  note?: string,
+  actions?: PostTransitionAction[],
+): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
-    body: { transition_key: transitionKey, note: note ?? "" },
+    body: {
+      transition_key: transitionKey,
+      note: note ?? "",
+      ...(actions && actions.length > 0 ? { actions } : {}),
+    },
   });
 }
 

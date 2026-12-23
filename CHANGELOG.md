@@ -16,6 +16,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Post-transition actions: a workflow transition can run an ordered list of
+  actions (assign, set fields, add/remove tags, comment, notify, create link)
+  in the transition's transaction. The first failure rolls back the state
+  change, history, events and earlier actions; each applied action publishes a
+  `task.post_action` audit event. Actions come from the transition's
+  `automatic_actions` plus an optional `actions` array on
+  `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
+  and the board move menu shows configured actions.
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

@@ -22,10 +22,12 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
-	created     []*dtask.Task
-	reviews     []dtask.ReviewRequest
-	comments    []dtask.Comment
-	attachments []dtask.Attachment
+	created         []*dtask.Task
+	reviews         []dtask.ReviewRequest
+	comments        []dtask.Comment
+	attachments     []dtask.Attachment
+	relationships   []dtask.TaskRelationship
+	relationshipErr error
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -58,7 +60,13 @@ func (f *fakeTaskRepo) StateEnteredAt(context.Context, string, []string) (map[st
 func (f *fakeTaskRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
 }
-func (f *fakeTaskRepo) CreateRelationship(context.Context, *dtask.TaskRelationship) error { return nil }
+func (f *fakeTaskRepo) CreateRelationship(_ context.Context, r *dtask.TaskRelationship) error {
+	if f.relationshipErr != nil {
+		return f.relationshipErr
+	}
+	f.relationships = append(f.relationships, *r)
+	return nil
+}
 func (f *fakeTaskRepo) ListRelationships(context.Context, string, string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
