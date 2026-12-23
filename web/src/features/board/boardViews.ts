@@ -46,3 +46,37 @@ export function resolveViewMode(
   if (mapped && (modes as string[]).includes(mapped)) return mapped as BoardViewMode;
   return modes[0];
 }
+
+// Remembering the last presentation per board and identity keeps the board
+// opening in the view the user left it in when the URL has no ?presentation.
+const PRESENTATION_STORAGE_PREFIX = "kanbanos_board_presentation:";
+
+function presentationKey(boardId: string, identityId: string): string {
+  return `${PRESENTATION_STORAGE_PREFIX}${boardId}:${identityId || "anonymous"}`;
+}
+
+export function readPresentation(
+  boardId: string,
+  identityId: string,
+  storage: Pick<Storage, "getItem"> = window.localStorage,
+): BoardViewMode | null {
+  try {
+    const value = storage.getItem(presentationKey(boardId, identityId));
+    return BOARD_VIEW_ORDER.includes(value as BoardViewMode) ? (value as BoardViewMode) : null;
+  } catch {
+    return null;
+  }
+}
+
+export function writePresentation(
+  boardId: string,
+  identityId: string,
+  view: BoardViewMode,
+  storage: Pick<Storage, "setItem"> = window.localStorage,
+): void {
+  try {
+    storage.setItem(presentationKey(boardId, identityId), view);
+  } catch {
+    // Storage unavailable: the URL still carries the view for this visit.
+  }
+}
