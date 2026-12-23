@@ -51,11 +51,13 @@ export function CancelTaskDialog({
           maxLength={CANCEL_REASON_MAX}
           placeholder="Why is this card being cancelled?"
           aria-label="Cancellation reason"
+          aria-describedby="cancellation-reason-help"
+          aria-invalid={trimmed.length > 0 && !valid ? true : undefined}
           autoFocus
           onChange={(event) => setReason(event.target.value)}
         />
         <div className="flex items-center justify-between gap-3">
-          <span className={trimmed.length > 0 && !valid ? "text-[11px] text-red-400" : "text-[11px] text-slate-500"}>
+          <span id="cancellation-reason-help" className={trimmed.length > 0 && !valid ? "text-[11px] text-red-400" : "text-[11px] text-slate-500"}>
             {trimmed.length}/{CANCEL_REASON_MAX} · at least {CANCEL_REASON_MIN} characters
           </span>
           <div className="flex gap-2">

@@ -82,6 +82,7 @@ export function ComposeMessage({
     setLocalError(null);
     if (!target) {
       setLocalError("Choose who the message is for.");
+      document.getElementById(`${fieldId}-to`)?.focus();
       return;
     }
     if (kind === "reply" && !replyTo) {
@@ -130,7 +131,13 @@ export function ComposeMessage({
           <label htmlFor={`${fieldId}-to`} className="mb-1 block font-mono text-[10px] uppercase tracking-label text-slate-500">
             To
           </label>
-          <Select id={`${fieldId}-to`} value={targetKey} onChange={(event) => setTargetKey(event.target.value)}>
+          <Select
+            id={`${fieldId}-to`}
+            value={targetKey}
+            onChange={(event) => setTargetKey(event.target.value)}
+            aria-invalid={localError === "Choose who the message is for." ? true : undefined}
+            aria-describedby={localError === "Choose who the message is for." ? errorId : undefined}
+          >
             <optgroup label="Agents">
               {targets
                 .filter((entry) => entry.group === "Agents")

@@ -5,6 +5,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Changed
+
+- Documentation refresh after the merge wave: README and COVERAGE counts,
+  the testing matrix and migration range now match the current Go/Vitest
+  suites, and the OpenAPI conventions describe both offset and cursor pages.
+
 ### Added
 
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move

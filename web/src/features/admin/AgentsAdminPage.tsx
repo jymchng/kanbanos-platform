@@ -14,7 +14,7 @@
  * scaffold client (which also has no generic `api` export), so they go
  * through a local rawCall() mirroring the client conventions.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { getToken, listAgents, listIdentities, listMemberships } from "@/lib/api";
 import type { AgentProfile, Identity, Membership } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
@@ -74,9 +74,11 @@ function errText(e: unknown): string {
   return String(e);
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -561,6 +563,7 @@ function RegisterAgentDialog(props: {
   onRegistered: (msg: string) => void | Promise<void>;
 }) {
   const [username, setUsername] = useState("");
+  const errorId = useId();
   const [displayName, setDisplayName] = useState("");
   const [provider, setProvider] = useState("anthropic");
   const [model, setModel] = useState("");
@@ -644,7 +647,7 @@ function RegisterAgentDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="Register agent" widthClassName="max-w-xl">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
             <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />

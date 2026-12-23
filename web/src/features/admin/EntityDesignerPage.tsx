@@ -129,9 +129,11 @@ function normTypes(list: EntityTypeDefinition[]): EntityTypeLocal[] {
   });
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -821,6 +823,7 @@ function CreateTypeDialog(props: {
   onCreated: (key: string, msg: string) => void | Promise<void>;
 }) {
   const [key, setKey] = useState("");
+  const errorId = useId();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [hierarchyBound, setHierarchyBound] = useState(false);
@@ -853,7 +856,7 @@ function CreateTypeDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New entity type">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
           <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
         </Field>

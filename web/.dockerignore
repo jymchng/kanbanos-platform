@@ -1,0 +1,7 @@
+# Web build context (compose builds ./web).
+.git
+node_modules
+dist
+coverage
+*.log
+.DS_Store

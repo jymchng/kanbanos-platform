@@ -15,7 +15,7 @@
  * getMe, listIdentities({type}), listMemberships and revokeMembership use
  * typed helpers.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { api, getMe, listIdentities, listMemberships, revokeMembership } from "@/lib/api";
 import { requestTour } from "@/features/shell/useTour";
 import type { Identity, Membership } from "@/lib/api";
@@ -93,9 +93,11 @@ function errText(e: unknown): string {
   return String(e);
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -669,6 +671,7 @@ function CreateUserDialog(props: {
   onCreated: (msg: string) => void | Promise<void>;
 }) {
   const [username, setUsername] = useState("");
+  const errorId = useId();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -705,7 +708,7 @@ function CreateUserDialog(props: {
       title="Create user"
     >
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
             <Input value={username} onChange={(e) => setUsername(e.target.value)} />
