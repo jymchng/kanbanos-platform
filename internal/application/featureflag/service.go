@@ -163,6 +163,21 @@ func (s *Service) List(ctx context.Context, tenantID string) ([]View, error) {
 	for _, flag := range rows {
 		byKey[flag.Key] = flag
 	}
+	// The listing already paid for these rows; seed the resolver cache so a
+	// subsequent board hook does not re-read each flag.
+	s.mu.Lock()
+	expires := s.now().Add(s.ttl)
+	for _, entry := range Catalog {
+		flag, ok := byKey[entry.Key]
+		if !ok {
+			flag = dff.Flag{TenantID: tenantID, Key: entry.Key, Mode: dff.ModeDefault}
+		}
+		s.cache[cacheKey(tenantID, entry.Key)] = cacheEntry{flag: flag, found: ok, expires: expires}
+	}
+	for key, flag := range byKey {
+		s.cache[cacheKey(tenantID, key)] = cacheEntry{flag: flag, found: true, expires: expires}
+	}
+	s.mu.Unlock()
 	views := []View{}
 	for _, entry := range Catalog {
 		// configured reflects a real tenant override, not catalogue presence.

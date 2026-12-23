@@ -134,4 +134,18 @@ describe("TaskThread optimistic updates", () => {
     expect(await screen.findByText("Saved reply")).toBeTruthy();
     expect(screen.queryByText("Comment failed")).toBeNull();
   });
+  it("cancels a reply with Escape but keeps the draft", async () => {
+    const user = userEvent.setup();
+    renderThread([comment({ author_id: "u2", body: "Parent" })]);
+
+    await user.click(screen.getByRole("button", { name: /^Reply$/ }));
+    const box = screen.getByPlaceholderText(/Reply to u2/);
+    await user.type(box, "half written");
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByText(/Replying to/)).toBeNull();
+    const draft = screen.getByPlaceholderText(/Write a comment/) as HTMLTextAreaElement;
+    expect(draft.value).toBe("half written");
+  });
+
 });

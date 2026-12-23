@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { TaskComment } from "@/lib/api";
+import type { ReviewRequestRecord, Task, TaskComment, TaskHandoff } from "@/lib/api";
 import {
   appendCommentToPages,
   buildCommentThreads,
@@ -7,6 +7,7 @@ import {
   flattenCommentPages,
   flattenCommentTrees,
   flattenThreadRows,
+  referencedIdentityIds,
   updateCommentPages,
 } from "./taskDetailHelpers";
 
@@ -117,5 +118,26 @@ describe("comment page cache helpers", () => {
     const next = appendCommentToPages(undefined, comment({ id: "c" }));
     expect(next.pages).toHaveLength(1);
     expect(next.pages[0].items.map((item) => item.id)).toEqual(["c"]);
+  });
+});
+
+describe("referencedIdentityIds", () => {
+  it("collects task, comment, review and handoff identities once, sorted", () => {
+    const ids = referencedIdentityIds({
+      task: { id: "t1", assignee_ids: ["b", "a"], reporter_id: "c", creator_id: "a" } as Task,
+      comments: [
+        comment({
+          author_id: "d", resolved_by: "e", mentions: ["f"],
+          replies: [comment({ id: "c2", author_id: "g" })],
+        }),
+      ],
+      reviews: [{ reviewer_id: "h", requested_by: "i" } as ReviewRequestRecord],
+      handoffs: [{ from_identity_id: "j", to_identity_id: "k", created_by: "l" } as TaskHandoff],
+    });
+    expect(ids).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"]);
+  });
+
+  it("returns an empty list when nothing references an identity", () => {
+    expect(referencedIdentityIds({})).toEqual([]);
   });
 });
