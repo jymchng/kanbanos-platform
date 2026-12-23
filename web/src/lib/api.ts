@@ -1532,6 +1532,17 @@ export async function transitionTask(
   });
 }
 
+export interface RevertTaskStateInput {
+  history_id: string;
+  expected_version: number;
+  reason: string;
+}
+
+/** Return a card to the state before one history entry (optimistic). */
+export async function revertTaskState(taskId: string, input: RevertTaskStateInput): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/revert`, { method: "POST", body: input });
+}
+
 /** Cancel a card with a mandatory reason (3-2000 characters). */
 export async function cancelTask(taskId: string, reason: string): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/cancel`, {

@@ -294,6 +294,9 @@ func (f *fakeWorkflows) RecordTransition(_ context.Context, _, _ string, _ *dwor
 func (f *fakeWorkflows) CreateInstance(context.Context, string, *dworkflow.Definition, string) error {
 	return nil
 }
+func (f *fakeWorkflows) ListHistory(context.Context, string, string) ([]dworkflow.History, error) {
+	return nil, nil
+}
 
 type fakeTaskTypes struct {
 	types map[string]*dtask.TaskType

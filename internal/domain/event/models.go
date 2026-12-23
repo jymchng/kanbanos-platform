@@ -20,6 +20,7 @@ const (
 	TypeTaskStarted         = "task.started"
 	TypeTaskCompleted       = "task.completed"
 	TypeTaskTransitioned    = "task.transitioned"
+	TypeTaskReverted        = "task.reverted"
 	TypeTaskArchived        = "task.archived"
 	TypeTaskCancelled       = "task.cancelled"
 	TypeTaskRestored        = "task.restored"

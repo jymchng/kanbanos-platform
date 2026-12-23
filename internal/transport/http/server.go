@@ -238,6 +238,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /tasks/{id}", s.handleUpdateTask)
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
 	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
+	api.HandleFunc("POST /tasks/{id}/revert", s.handleRevertTaskState)
 	api.HandleFunc("POST /tasks/{id}/cancel", s.handleCancelTask)
 	api.HandleFunc("POST /tasks/{id}/reopen", s.handleReopenTask)
 	api.HandleFunc("POST /tasks/{id}/restore", s.handleRestoreTask)

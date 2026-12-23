@@ -681,6 +681,37 @@ func (s *Server) handleTaskTransition(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, task)
 }
 
+// handleRevertTaskState returns a card to the state before one history entry.
+// The reason is mandatory and the expected version makes the repair
+// optimistic; the audit entry records both states and the source history id.
+func (s *Server) handleRevertTaskState(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.RevertInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	before, _ := s.tasks.Get(r.Context(), tenantID, pathValue(r, "id"))
+	task, err := s.tasks.RevertState(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	beforeState, beforeVersion := "", 0
+	if before != nil {
+		beforeState, beforeVersion = before.StateKey, before.Version
+	}
+	_ = s.audit.Record(r.Context(), auditEventWithChanges(tenantID, "revert", "task", task.ID,
+		map[string]any{"state_key": beforeState, "version": beforeVersion},
+		map[string]any{"state_key": task.StateKey, "version": task.Version,
+			"history_id": in.HistoryID, "expected_version": in.ExpectedVersion, "reason": in.Reason}))
+	writeJSON(w, http.StatusOK, task)
+}
+
 func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
