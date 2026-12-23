@@ -32,6 +32,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Ergonomics: board-card keyboard help is generated from one shortcut list,
   correcting the stale “Enter opens a card” text and covering Enter/E, P, D,
   O, M and the arrow keys.
+- API ergonomics: 401 responses carry the standard
+  `WWW-Authenticate: Bearer` challenge.
 - Code ergonomics: cursor pagination uses the shared `id.IsUUID` validator
   instead of keeping a second UUID parser.
 - API ergonomics: rate-limited error responses now carry a `Retry-After`
