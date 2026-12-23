@@ -37,6 +37,7 @@ import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
 import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
 import { PrefetchSettingsDialog } from "./PrefetchSettingsDialog";
+import { MAIN_CONTENT_ID, SkipToContent } from "./SkipToContent";
 import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
 import { TourOverlay } from "./TourOverlay";
 import { useTour } from "./useTour";
@@ -437,12 +438,7 @@ export default function AppShell() {
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-950 text-slate-100">
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-[70] focus:rounded focus:border focus:border-slate-700 focus:bg-slate-900 focus:px-3 focus:py-2 focus:text-sm focus:text-slate-100"
-      >
-        Skip to main content
-      </a>
+      <SkipToContent />
       <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
         {routeAnnouncement}
       </p>
@@ -718,7 +714,7 @@ export default function AppShell() {
 
         <OfflineBanner />
 
-        <main id="main-content" tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto" onClick={closeMenus}>
+        <main id={MAIN_CONTENT_ID} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none" onClick={closeMenus}>
           <ErrorBoundary>
             <Outlet />
           </ErrorBoundary>
