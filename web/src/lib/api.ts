@@ -1408,10 +1408,15 @@ export async function triageTasks(input: TriageTasksInput): Promise<TriageBatch>
   return request<TriageBatch>("/triage/actions", { method: "POST", body: input });
 }
 
-export async function transitionTask(taskId: string, transitionKey: string, note?: string): Promise<Task> {
+export async function transitionTask(
+  taskId: string,
+  transitionKey: string,
+  note?: string,
+  attributes?: Record<string, unknown>,
+): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
-    body: { transition_key: transitionKey, note: note ?? "" },
+    body: { transition_key: transitionKey, note: note ?? "", ...(attributes ? { attributes } : {}) },
   });
 }
 

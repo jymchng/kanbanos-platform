@@ -695,8 +695,9 @@ func (s *Service) setParent(ctx context.Context, t *dtask.Task, tt *dtask.TaskTy
 
 // TransitionInput requests a workflow transition.
 type TransitionInput struct {
-	TransitionKey string `json:"transition_key"`
-	Note          string `json:"note"`
+	TransitionKey string         `json:"transition_key"`
+	Note          string         `json:"note"`
+	Attributes    map[string]any `json:"attributes,omitempty"`
 }
 
 // Transition executes a guarded workflow transition atomically: guard
@@ -713,6 +714,21 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	}
 	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
 		return nil, err
+	}
+	// A transition screen may collect attributes the workflow requires.
+	// Merge them into the in-memory task and persist them with the state
+	// change only if the transition succeeds.
+	if len(in.Attributes) > 0 {
+		attrs := map[string]any{}
+		if len(t.Attributes) > 0 {
+			_ = json.Unmarshal(t.Attributes, &attrs)
+		}
+		for k, v := range in.Attributes {
+			attrs[k] = v
+		}
+		if raw, err := json.Marshal(attrs); err == nil {
+			t.Attributes = raw
+		}
 	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
 	if err != nil {
