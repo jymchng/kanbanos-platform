@@ -213,6 +213,12 @@ describe("BoardCard", () => {
     expect(screen.getByText("overdue")).toBeTruthy();
   });
 
+  it("isolates mixed-direction titles with dir=auto", () => {
+    const mixed = "مرحبا ABC-123 שלום";
+    render(<Harness initial={[makeCard("a", { title: mixed })]} />);
+    expect(screen.getByText(mixed).getAttribute("dir")).toBe("auto");
+  });
+
   it("gives the card menu a 24px target", () => {
     render(<Harness initial={[makeCard("a")]} />);
     const menu = screen.getByRole("button", { name: "Card menu for #1" });

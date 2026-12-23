@@ -87,12 +87,12 @@ export function NotificationItem({
             {formatRelative(notification.created_at)}
           </span>
         </div>
-        <p className={cn("mt-1 text-xs", notification.read ? "text-slate-300" : "font-medium text-slate-100")}>
+        <p dir="auto" className={cn("mt-1 text-xs", notification.read ? "text-slate-300" : "font-medium text-slate-100")}>
           {notification.read ? null : <span className="sr-only">Unread: </span>}
           {notification.title}
         </p>
         {notification.body && !compact ? (
-          <p className="mt-0.5 line-clamp-2 text-xs text-slate-400">{notification.body}</p>
+          <p dir="auto" className="mt-0.5 line-clamp-2 text-xs text-slate-400">{notification.body}</p>
         ) : null}
         <div className="mt-1 flex flex-wrap items-center gap-3">
           {link ? (
