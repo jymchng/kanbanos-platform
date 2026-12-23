@@ -1,5 +1,13 @@
 export type AnnotationTarget = "node" | "edge";
 
+export interface GraphAnnotationReply {
+  id: string;
+  text: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+}
+
 export interface GraphAnnotation {
   id: string;
   boardId: string;
@@ -10,12 +18,38 @@ export interface GraphAnnotation {
   authorName: string;
   createdAt: string;
   updatedAt: string;
+  /** A resolved thread is hidden from the notes list unless show-resolved is on. */
+  resolved: boolean;
+  resolvedAt: string;
+  replies: GraphAnnotationReply[];
 }
 
 type AnnotationStorage = Pick<Storage, "getItem" | "setItem">;
 
 export function annotationStorageKey(boardId: string): string {
   return `kanbanos:graph-annotations:${boardId}`;
+}
+
+function sanitizeReplies(value: unknown): GraphAnnotationReply[] {
+  if (!Array.isArray(value)) return [];
+  const out: GraphAnnotationReply[] = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    if (!entry || typeof entry !== "object") continue;
+    const raw = entry as Record<string, unknown>;
+    const text = typeof raw.text === "string" ? raw.text.trim() : "";
+    if (typeof raw.id !== "string" || !raw.id || !text || seen.has(raw.id)) continue;
+    seen.add(raw.id);
+    const createdAt = typeof raw.createdAt === "string" ? raw.createdAt : "";
+    out.push({
+      id: raw.id,
+      text,
+      authorId: typeof raw.authorId === "string" ? raw.authorId : "",
+      authorName: typeof raw.authorName === "string" ? raw.authorName : "",
+      createdAt,
+    });
+  }
+  return out;
 }
 
 export function sanitizeAnnotations(value: unknown): GraphAnnotation[] {
@@ -48,6 +82,9 @@ export function sanitizeAnnotations(value: unknown): GraphAnnotation[] {
       authorName: typeof raw.authorName === "string" ? raw.authorName : "",
       createdAt,
       updatedAt: typeof raw.updatedAt === "string" ? raw.updatedAt : createdAt,
+      resolved: raw.resolved === true,
+      resolvedAt: typeof raw.resolvedAt === "string" ? raw.resolvedAt : "",
+      replies: sanitizeReplies(raw.replies),
     });
   }
   return out;
@@ -93,6 +130,9 @@ export function createGraphAnnotation(
     authorName,
     createdAt: now,
     updatedAt: now,
+    resolved: false,
+    resolvedAt: "",
+    replies: [],
   };
 }
 
@@ -111,6 +151,43 @@ export function deleteGraphAnnotation(annotations: GraphAnnotation[], id: string
   return annotations.filter((note) => note.id !== id);
 }
 
+export function createGraphReply(
+  text: string,
+  now = new Date().toISOString(),
+  id = `reply-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+  authorId = "",
+  authorName = "",
+): GraphAnnotationReply {
+  return { id, text: text.trim(), authorId, authorName, createdAt: now };
+}
+
+export function addGraphReply(
+  annotations: GraphAnnotation[],
+  noteId: string,
+  reply: GraphAnnotationReply,
+  now = new Date().toISOString(),
+): GraphAnnotation[] {
+  if (!reply.text.trim()) return annotations;
+  return annotations.map((note) =>
+    note.id === noteId ? { ...note, replies: [...note.replies, reply], updatedAt: now } : note,
+  );
+}
+
+export function setGraphAnnotationResolved(
+  annotations: GraphAnnotation[],
+  noteId: string,
+  resolved: boolean,
+  now = new Date().toISOString(),
+): GraphAnnotation[] {
+  return annotations.map((note) =>
+    note.id === noteId ? { ...note, resolved, resolvedAt: resolved ? now : "", updatedAt: now } : note,
+  );
+}
+
+export function replyCount(note: GraphAnnotation): number {
+  return note.replies.length;
+}
+
 export function annotationsFor(
   annotations: GraphAnnotation[],
   targetType: AnnotationTarget,
@@ -125,10 +202,12 @@ export interface AnnotationFilters {
   /** Inclusive ISO date (YYYY-MM-DD); empty means any date. */
   since: string;
   targetType: "" | AnnotationTarget;
+  /** Resolved threads are hidden unless this is on. */
+  includeResolved: boolean;
 }
 
 export function emptyAnnotationFilters(): AnnotationFilters {
-  return { search: "", authorId: "", since: "", targetType: "" };
+  return { search: "", authorId: "", since: "", targetType: "", includeResolved: false };
 }
 
 export function filterAnnotations(annotations: GraphAnnotation[], filters: AnnotationFilters): GraphAnnotation[] {
@@ -138,6 +217,7 @@ export function filterAnnotations(annotations: GraphAnnotation[], filters: Annot
     if (filters.authorId && note.authorId !== filters.authorId) return false;
     if (filters.since && note.createdAt.slice(0, 10) < filters.since) return false;
     if (filters.targetType && note.targetType !== filters.targetType) return false;
+    if (note.resolved && !filters.includeResolved) return false;
     return true;
   });
 }

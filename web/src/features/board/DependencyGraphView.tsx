@@ -45,8 +45,11 @@ import {
   readGraphSnapshot,
 } from "./dependencySnapshot";
 import {
+  addGraphReply,
   annotationAuthors,
   annotationsFor,
+  createGraphReply,
+  setGraphAnnotationResolved,
   createGraphAnnotation,
   emptyAnnotationFilters,
   filterAnnotations,
@@ -64,6 +67,7 @@ import {
   svgToPngBlob,
 } from "./dependencyExport";
 import { NoteText } from "./NoteText";
+import { GraphNoteThread } from "./GraphNoteThread";
 import { activeMentionQuery, completeMention, type MentionTarget } from "./noteLinks";
 import {
   loadGraphPresets,
@@ -829,6 +833,21 @@ export function DependencyGraphView({
                   </Button>
                 </>
               )}
+              <GraphNoteThread
+                note={note}
+                onReply={(text) =>
+                  changeAnnotations(
+                    addGraphReply(
+                      annotations,
+                      note.id,
+                      createGraphReply(text, undefined, undefined, authorId, authorName),
+                    ),
+                  )
+                }
+                onToggleResolved={() =>
+                  changeAnnotations(setGraphAnnotationResolved(annotations, note.id, !note.resolved))
+                }
+              />
             </li>
           ))}
         </ul>
@@ -875,6 +894,14 @@ export function DependencyGraphView({
             <option value="node">Nodes only</option>
             <option value="edge">Edges only</option>
           </Select>
+          <label className="flex items-center gap-1 text-[11px] text-slate-400">
+            <input
+              type="checkbox"
+              checked={noteFilters.includeResolved}
+              onChange={(event) => setNoteFilters({ ...noteFilters, includeResolved: event.target.checked })}
+            />
+            Show resolved
+          </label>
           <Button size="sm" variant="ghost" onClick={() => setNoteFilters(emptyAnnotationFilters())}>
             Clear
           </Button>
@@ -899,6 +926,16 @@ export function DependencyGraphView({
                   className="min-w-0 flex-1 truncate text-slate-300"
                 />
                 <Badge variant="slate">{noteTargetLabel(note)}</Badge>
+                {note.resolved ? (
+                  <Badge variant="green" className="normal-case">
+                    resolved
+                  </Badge>
+                ) : null}
+                {note.replies.length > 0 ? (
+                  <span className="text-[10px] text-slate-500">
+                    {note.replies.length} {note.replies.length === 1 ? "reply" : "replies"}
+                  </span>
+                ) : null}
                 <span className="text-[10px] text-slate-500">
                   {note.authorName || note.authorId || "unknown"} · {note.createdAt.slice(0, 10)}
                 </span>
