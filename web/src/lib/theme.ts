@@ -14,6 +14,11 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return typeof value === "string" && (PREFERENCES as string[]).includes(value);
 }
 
+/** Cycles the three-way preference: system -> light -> dark -> system. */
+export function nextThemePreference(current: ThemePreference): ThemePreference {
+  return current === "system" ? "light" : current === "light" ? "dark" : "system";
+}
+
 /** System follows the OS preference; light/dark override it. */
 export function resolveTheme(preference: ThemePreference, systemPrefersDark: boolean): ResolvedTheme {
   if (preference === "system") return systemPrefersDark ? "dark" : "light";

@@ -3,6 +3,7 @@ import { useEffect } from "react";
 export interface GlobalShortcutHandlers {
   onQuickAdd: () => void;
   onShortcutSheet: () => void;
+  onToggleTheme: () => void;
   enabled?: boolean;
 }
 
@@ -32,6 +33,7 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 export function useGlobalShortcuts({
   onQuickAdd,
   onShortcutSheet,
+  onToggleTheme,
   enabled = true,
 }: GlobalShortcutHandlers): void {
   useEffect(() => {
@@ -48,9 +50,14 @@ export function useGlobalShortcuts({
       if (event.key === "c" || event.key === "C") {
         event.preventDefault();
         onQuickAdd();
+        return;
+      }
+      if (event.key === "T") {
+        event.preventDefault();
+        onToggleTheme();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, onQuickAdd, onShortcutSheet]);
+  }, [enabled, onQuickAdd, onShortcutSheet, onToggleTheme]);
 }

@@ -1,12 +1,6 @@
 import { cn } from "@/components/ui/cn";
 import { useThemePreference } from "@/lib/useTheme";
-import type { ThemePreference } from "@/lib/theme";
-
-const NEXT: Record<ThemePreference, ThemePreference> = {
-  system: "light",
-  light: "dark",
-  dark: "system",
-};
+import { nextThemePreference, type ThemePreference } from "@/lib/theme";
 
 const LABELS: Record<ThemePreference, string> = {
   system: "System",
@@ -52,7 +46,7 @@ function iconFor(preference: ThemePreference) {
  */
 export function ThemeToggle() {
   const [preference, setPreference] = useThemePreference();
-  const next = NEXT[preference];
+  const next = nextThemePreference(preference);
   return (
     <button
       type="button"
