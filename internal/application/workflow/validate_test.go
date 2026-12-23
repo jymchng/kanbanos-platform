@@ -2,12 +2,14 @@ package workflow_test
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // softwareDevDocument mirrors the shape of the seeded acme software_dev
@@ -199,10 +201,14 @@ func TestAllowedTransitionsFromState(t *testing.T) {
 func TestValidateTransitionGuardsAndRequiredFields(t *testing.T) {
 	def := &dworkflow.Definition{Key: "software_dev", Version: 1, Document: softwareDevDocument()}
 
-	// Required field missing.
+	// Required field missing: a structured 4xx names every missing field.
 	_, err := appworkflow.ValidateTransition(def, "in_progress", "review", dworkflow.GuardContext{TaskAttributes: map[string]any{}})
-	if err == nil || !strings.Contains(err.Error(), `field "summary" is required`) {
-		t.Fatalf("expected required-field rejection, got %v", err)
+	var appErr *apperrors.AppError
+	if !errors.As(err, &appErr) || appErr.Code != apperrors.CodeInvalidTransition {
+		t.Fatalf("expected invalid-transition rejection, got %v", err)
+	}
+	if strings.Join(appErr.Details["missing_fields"].([]string), ",") != "summary" {
+		t.Fatalf("missing_fields = %v, want [summary]", appErr.Details["missing_fields"])
 	}
 
 	// Guard failure on approve (0 approvals, tag missing).
