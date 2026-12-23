@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: the task drawer resolves only the identity ids it references
+  (task, comments, reviews, handoffs) through the batch directory endpoint,
+  instead of downloading up to 500 identities.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
