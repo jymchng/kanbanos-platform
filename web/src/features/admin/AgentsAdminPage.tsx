@@ -495,7 +495,7 @@ function MembershipEditor(props: {
                 <th className="py-1 pr-3 font-medium">Resource</th>
                 <th className="py-1 pr-3 font-medium">Resource ID</th>
                 <th className="py-1 pr-3 font-medium">Roles</th>
-                <th className="py-1 font-medium" />
+                <th className="py-1 font-medium"><span className="sr-only">Actions</span></th>
               </tr>
             </thead>
             <tbody>
