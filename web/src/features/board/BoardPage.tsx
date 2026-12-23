@@ -1237,7 +1237,7 @@ export default function BoardPage() {
       ) : (
         <div className="min-h-0 flex-1">
           <div className="h-full overflow-x-auto p-4">
-            <div className="flex h-full min-w-max gap-4">
+            <div className="flex h-full min-w-max gap-4 print:h-auto print:min-w-0 print:flex-wrap">
               {filteredColumns.map((column) => (
                 <BoardColumn
                   key={column.column.key}

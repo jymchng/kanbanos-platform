@@ -4,7 +4,7 @@ import { cn } from "@/components/ui/cn";
 import { DEFAULT_WIP_THRESHOLDS, WipThresholds, wipLabel, wipState } from "./wipWarnings";
 
 /** Shared with the loading skeleton so the board never changes width when data arrives. */
-export const BOARD_COLUMN_WIDTH_CLASS = "w-[min(17rem,85vw)] shrink-0 sm:w-72";
+export const BOARD_COLUMN_WIDTH_CLASS = "w-[min(17rem,85vw)] shrink-0 sm:w-72 print:w-full";
 
 export interface ColumnSelection {
   selected: number;
@@ -67,7 +67,7 @@ export function BoardColumn({
         onDrop(column);
       }}
       className={cn(
-        "flex h-full flex-col rounded border bg-slate-900/40 transition-colors",
+        "flex h-full flex-col rounded border bg-slate-900/40 transition-colors print:h-auto",
         BOARD_COLUMN_WIDTH_CLASS,
         dragOver
           ? "border-indigo-500 bg-indigo-500/5"
