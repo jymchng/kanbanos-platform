@@ -115,6 +115,8 @@ describe("board toolbar popovers close on Escape from anywhere", () => {
       </QueryClientProvider>,
     );
     const trigger = screen.getByRole("button", { name: /Filters/ });
+    expect(trigger.getAttribute("aria-keyshortcuts")).toBe("f");
+    expect(trigger.getAttribute("title")).toBe("Filters (f)");
     expect(document.getElementById("board-filter-panel")).toBeTruthy();
 
     fireEvent.keyDown(document.body, { key: "Escape" });
