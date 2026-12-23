@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import type { SessionIdentity } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 
@@ -17,12 +18,32 @@ export function AccountMenu({ identity, onLogout }: { identity: SessionIdentity 
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.preventDefault();
+      event.stopPropagation();
       setOpen(false);
       triggerRef.current?.focus();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
+
+  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = [...(panelRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(index + 1) % items.length].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length].focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    }
+  };
 
   return (
     <div className="relative">
@@ -45,6 +66,7 @@ export function AccountMenu({ identity, onLogout }: { identity: SessionIdentity 
           <button
             type="button"
             aria-label="Close account menu"
+            tabIndex={-1}
             className="fixed inset-0 z-40 cursor-default"
             onClick={() => setOpen(false)}
           />
@@ -52,6 +74,7 @@ export function AccountMenu({ identity, onLogout }: { identity: SessionIdentity 
             ref={panelRef}
             role="menu"
             aria-label="Account"
+            onKeyDown={onMenuKeyDown}
             className="fixed inset-x-2 top-14 z-50 animate-sheet-in rounded border border-slate-700 bg-slate-900 p-3 shadow-xl sm:absolute sm:inset-x-auto sm:end-0 sm:top-9 sm:w-64"
           >
             <p className="text-xs font-semibold text-slate-200">{identity?.display_name}</p>
@@ -63,7 +86,7 @@ export function AccountMenu({ identity, onLogout }: { identity: SessionIdentity 
                 tenant: {identity.tenant_slug}
               </p>
             ) : null}
-            <Button variant="outline" size="sm" className="mt-3 w-full" onClick={onLogout}>
+            <Button role="menuitem" variant="outline" size="sm" className="mt-3 w-full" onClick={onLogout}>
               Sign out
             </Button>
           </div>
