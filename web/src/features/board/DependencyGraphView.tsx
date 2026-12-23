@@ -105,6 +105,21 @@ const EDGE_COLORS = {
   chain: "#f59e0b",
 } as const;
 
+/**
+ * Dash pattern per edge meaning. In forced-colors mode every stroke is painted
+ * with the same system colour, so the pattern is what keeps blocks,
+ * depends-on, blocked-chain and cycle edges distinguishable.
+ */
+export function edgeDashPattern(
+  typeKey: string,
+  state: { cyclic?: boolean; chained?: boolean } = {},
+): string | undefined {
+  if (state.cyclic) return "2 2";
+  if (state.chained) return "8 3";
+  if (typeKey === "depends_on") return "6 3";
+  return undefined;
+}
+
 function clampScale(value: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
 }
@@ -954,6 +969,7 @@ export function DependencyGraphView({
                     d={edge.path}
                     fill="none"
                     stroke={stroke}
+                    strokeDasharray={edgeDashPattern(edge.typeKey, { cyclic, chained })}
                     strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
                     opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
                     markerEnd={`url(#dep-arrow-${arrow})`}
