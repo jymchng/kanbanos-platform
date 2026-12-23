@@ -15,6 +15,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over
   the strings, removing the per-resolution byte-slice allocations.
+- Ergonomics: `kanbanos-migrate` supports `-dry-run` and `-dir status`, so an
+  operator can see pending/applied migrations or preview the next apply/revert
+  without changing the database.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a
