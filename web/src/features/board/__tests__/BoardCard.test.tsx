@@ -112,7 +112,7 @@ describe("BoardCard", () => {
     );
     vi.useFakeTimers();
     try {
-      fireEvent.mouseEnter(screen.getByRole("button", { name: /Task #1/ }));
+      fireEvent.mouseEnter(screen.getByRole("group", { name: /Task #1/ }));
       vi.advanceTimersByTime(200);
       expect(prefetch).toHaveBeenCalledWith("a");
     } finally {
