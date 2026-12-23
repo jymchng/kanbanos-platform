@@ -17,6 +17,15 @@ describe("dependencyMinimap", () => {
     expect(contentToMinimap(500, 250, box)).toEqual({ x: 100, y: 50 });
   });
 
+  it("normalizes a zero-sized container instead of producing negative offsets", () => {
+    const tiny = minimapBox(100, 100, 0, 0);
+    expect(tiny.width).toBe(1);
+    expect(tiny.height).toBe(1);
+    expect(tiny.scale).toBeGreaterThan(0);
+    expect(tiny.offsetX).toBeGreaterThanOrEqual(0);
+    expect(tiny.offsetY).toBeGreaterThanOrEqual(0);
+  });
+
   it("clamps minimap points to the content", () => {
     expect(minimapToContent(-10, 600, box)).toEqual({ x: 0, y: 500 });
     expect(minimapToContent(150, 25, box)).toEqual({ x: 750, y: 125 });
