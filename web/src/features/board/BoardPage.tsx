@@ -1,5 +1,6 @@
 import { DragEvent, MouseEvent as ReactMouseEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
+import { drawerTaskFromParams, withDrawerTask } from "./boardTaskParam";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
@@ -130,7 +131,7 @@ export default function BoardPage() {
   const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [activeViewId, setActiveViewId] = useState<string | null>(() => searchParams.get("view"));
   const [defaultViewId, setDefaultViewId] = useState<string | null>(() => readDefaultView(boardId, identityId));
-  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
+  const [drawerTaskId, setDrawerTaskId] = useState<string | null>(() => drawerTaskFromParams(searchParams));
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
@@ -302,7 +303,7 @@ export default function BoardPage() {
   // Presentation state (calendar month/week, anchor day) lives beside the
   // saved-view and filter params, so keep it when those rewrites happen.
   const withPresentationParams = (base: URLSearchParams): URLSearchParams => {
-    for (const key of ["presentation", "span", "date"] as const) {
+    for (const key of ["presentation", "span", "date", "task"] as const) {
       const value = searchParams.get(key);
       if (value) base.set(key, value);
     }
@@ -318,6 +319,24 @@ export default function BoardPage() {
     }
     return base;
   };
+
+  // The open card is part of the URL so a board link can restore it and the
+  // browser's back button closes it.
+  const openDrawer = useCallback(
+    (taskId: string) => {
+      setDrawerTaskId(taskId);
+      setSearchParams(withDrawerTask(searchParams, taskId), { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+  const closeDrawer = useCallback(() => {
+    setDrawerTaskId(null);
+    setSearchParams(withDrawerTask(searchParams, null), { replace: true });
+  }, [searchParams, setSearchParams]);
+  useEffect(() => {
+    const fromUrl = drawerTaskFromParams(searchParams);
+    setDrawerTaskId((current) => (current === fromUrl ? current : fromUrl));
+  }, [searchParams]);
 
   const writeUrl = (nextFilters: BoardFilters, viewId: string | null) => {
     setSearchParams(withPresentationParams(filtersToSearchParams(nextFilters, viewId)), {
@@ -716,7 +735,7 @@ export default function BoardPage() {
 
   const handleCardOpen = useEvent((cardId: string, event?: ReactMouseEvent<HTMLDivElement>) => {
     if (!event || (!event.shiftKey && !event.ctrlKey && !event.metaKey)) {
-      setDrawerTaskId(cardId);
+      openDrawer(cardId);
       return;
     }
     event.preventDefault();
@@ -880,7 +899,7 @@ export default function BoardPage() {
     },
   });
 
-  const handleCloseDrawer = useCallback(() => setDrawerTaskId(null), []);
+  const handleCloseDrawer = useCallback(() => closeDrawer(), [closeDrawer]);
   const handleCancelCard = useCallback((card: CardData) => setCancelCard(card), []);
   const cardKey = useCallback((card: CardData) => card.id, []);
   const handleIntentPrefetch = useCallback(
@@ -1115,7 +1134,7 @@ export default function BoardPage() {
           entries={historyEntries}
           onClear={clearHistory}
           onRemove={removeHistoryEntry}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+          onOpenCard={(cardId) => openDrawer(cardId)}
         />
       ) : null}
 
@@ -1186,7 +1205,7 @@ export default function BoardPage() {
             columns={filteredColumns}
             assigneeNames={nameById}
             filtersActive={filtersActive}
-            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onOpenCard={(cardId) => openDrawer(cardId)}
             onClearFilters={() => changeFilters(emptyFilters())}
           />
         </Suspense>
@@ -1196,7 +1215,7 @@ export default function BoardPage() {
             cards={allFilteredCards}
             assigneeName={assigneeName}
             filtersActive={filtersActive}
-            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onOpenCard={(cardId) => openDrawer(cardId)}
             onClearFilters={() => changeFilters(emptyFilters())}
           />
         </Suspense>
@@ -1205,7 +1224,7 @@ export default function BoardPage() {
           <DependencyGraphView
             cards={allFilteredCards}
             dependencies={snapshotQuery.data?.dependencies}
-            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onOpenCard={(cardId) => openDrawer(cardId)}
             filtersActive={filtersActive}
             onClearFilters={() => changeFilters(emptyFilters())}
             boardId={boardId}
@@ -1221,7 +1240,7 @@ export default function BoardPage() {
             assigneeNames={nameById}
             filtersActive={filtersActive}
             pendingCardId={rescheduleMutation.isPending ? (rescheduleMutation.variables?.card.id ?? null) : null}
-            onOpenTask={(cardId) => setDrawerTaskId(cardId)}
+            onOpenTask={(cardId) => openDrawer(cardId)}
             onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
             onClearFilters={() => changeFilters(emptyFilters())}
           />
