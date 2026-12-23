@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, waitFor } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/feedback/Toast";
 import { CreateTaskDialog } from "../CreateTaskDialog";
@@ -31,7 +31,8 @@ describe("CreateTaskDialog focus management", () => {
       </QueryClientProvider>,
     );
 
-    await waitFor(() => expect(document.activeElement).not.toBe(opener));
+    const title = screen.getByPlaceholderText("Short summary");
+    await waitFor(() => expect(document.activeElement).toBe(title));
     view.unmount();
     expect(document.activeElement).toBe(opener);
     opener.remove();
