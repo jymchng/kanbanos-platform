@@ -1,6 +1,9 @@
 package featureflag
 
-import "testing"
+import (
+	"hash/fnv"
+	"testing"
+)
 
 func TestBucketIsDeterministic(t *testing.T) {
 	first := Bucket("tenant-1", "board_swimlanes")
@@ -48,5 +51,24 @@ func TestModeResolution(t *testing.T) {
 	}
 	if (Flag{Mode: ModeDefault}).Enabled("t", false) {
 		t.Error("default must inherit a false default")
+	}
+}
+
+func TestBucketMatchesReferenceFNV(t *testing.T) {
+	for _, pair := range [][2]string{{"tenant-1", "board_swimlanes"}, {"", "flag"}, {"t", ""}, {"long-tenant-id", "long.flag.key"}} {
+		h := fnv.New32a()
+		_, _ = h.Write([]byte(pair[0]))
+		_, _ = h.Write([]byte{0})
+		_, _ = h.Write([]byte(pair[1]))
+		want := int(h.Sum32() % 100)
+		if got := Bucket(pair[0], pair[1]); got != want {
+			t.Errorf("Bucket(%q, %q) = %d, want reference %d", pair[0], pair[1], got, want)
+		}
+	}
+}
+
+func TestBucketDoesNotAllocate(t *testing.T) {
+	if allocs := testing.AllocsPerRun(1000, func() { _ = Bucket("tenant-1", "board_swimlanes") }); allocs != 0 {
+		t.Errorf("Bucket allocates %v times per run, want 0", allocs)
 	}
 }

@@ -1,4 +1,4 @@
-import type { TaskComment, TaskHistoryEntry } from "@/lib/api";
+import type { ReviewRequestRecord, Task, TaskComment, TaskHandoff, TaskHistoryEntry } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
 // Comment threading
@@ -206,4 +206,50 @@ export function verdictVariant(verdict?: string): "green" | "red" | "amber" | "s
     default:
       return "slate";
   }
+}
+
+export interface IdentityReferenceSources {
+  task?: Task | null;
+  comments?: TaskComment[];
+  reviews?: ReviewRequestRecord[];
+  handoffs?: TaskHandoff[];
+}
+
+/**
+ * Every identity id the drawer can display a name for. The drawer resolves
+ * just these through the batch directory endpoint instead of downloading the
+ * whole identity directory.
+ */
+export function referencedIdentityIds(sources: IdentityReferenceSources): string[] {
+  const ids = new Set<string>();
+  const add = (value?: string | null) => {
+    if (value) ids.add(value);
+  };
+  const addAll = (values?: string[]) => {
+    for (const value of values ?? []) add(value);
+  };
+
+  addAll(sources.task?.assignee_ids);
+  add(sources.task?.reporter_id);
+  add(sources.task?.creator_id);
+  add(sources.task?.cancelled_by);
+  add(sources.task?.triaged_by);
+
+  const addComment = (comment: TaskComment) => {
+    add(comment.author_id);
+    add(comment.resolved_by);
+    addAll(comment.mentions);
+    for (const reply of comment.replies ?? []) addComment(reply);
+  };
+  for (const comment of sources.comments ?? []) addComment(comment);
+  for (const review of sources.reviews ?? []) {
+    add(review.reviewer_id);
+    add(review.requested_by);
+  }
+  for (const handoff of sources.handoffs ?? []) {
+    add(handoff.from_identity_id);
+    add(handoff.to_identity_id);
+    add(handoff.created_by);
+  }
+  return Array.from(ids).sort();
 }

@@ -2,6 +2,8 @@
 // with comma-separated criteria and serialized back to the API's JSON shape,
 // so the structured tab and the raw JSON tab stay one source of truth.
 
+import { UUID_V4 } from "@/lib/uuid";
+
 export interface RoutingRuleDraft {
   enabled: boolean;
   priorities: string;
@@ -15,9 +17,6 @@ export interface ParsedRoutingRules {
   rules: RoutingRuleDraft[];
   error?: string;
 }
-
-// UUIDv4, matching the server's id.IsValid.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 export function emptyRoutingRule(): RoutingRuleDraft {
   return { enabled: true, priorities: "", typeKeys: "", assigneeIds: "", boardId: "", recipients: "" };
@@ -115,9 +114,9 @@ export function validateRoutingRules(rules: RoutingRuleDraft[]): string[] {
       errors.push(`Rule ${index + 1}: at least one recipient is required.`);
     }
     for (const recipient of splitList(rule.recipients)) {
-      if (!UUID.test(recipient)) errors.push(`Rule ${index + 1}: recipient "${recipient}" is not a UUID.`);
+      if (!UUID_V4.test(recipient)) errors.push(`Rule ${index + 1}: recipient "${recipient}" is not a UUID.`);
     }
-    if (rule.boardId.trim() && !UUID.test(rule.boardId.trim())) {
+    if (rule.boardId.trim() && !UUID_V4.test(rule.boardId.trim())) {
       errors.push(`Rule ${index + 1}: board id "${rule.boardId.trim()}" is not a UUID.`);
     }
   }
@@ -358,8 +357,7 @@ export async function applyRoutingAdd(
 
 // Mirrors internal/shared/id.UUIDPattern: lowercase canonical UUIDv4, the exact
 // set the automation policy validator accepts.
-export const ROUTING_UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const ROUTING_UUID_PATTERN = UUID_V4;
 
 const ROUTE_FIELDS = new Set([
   "enabled", "priorities", "type_keys", "assignee_ids", "board_id", "recipients",

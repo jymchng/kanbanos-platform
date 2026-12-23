@@ -94,7 +94,7 @@ export function SwimlaneBoard({
 
   return (
     <div className="min-h-0 flex-1 overflow-auto p-3" data-testid="swimlane-board">
-      <div className="min-w-max space-y-3">
+      <div className="min-w-max space-y-3 print:min-w-0">
         {lanes.map((lane) => {
           const expanded = !collapsed.has(lane.key);
           return (
