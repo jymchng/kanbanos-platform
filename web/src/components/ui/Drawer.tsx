@@ -13,7 +13,7 @@ export interface DrawerProps {
 }
 
 export function Drawer({ open, onClose, title, children, footer, widthClassName = "max-w-md" }: DrawerProps) {
-  const panelRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   useFocusTrap(open, panelRef);
 
   useEffect(() => {
@@ -49,7 +49,7 @@ export function Drawer({ open, onClose, title, children, footer, widthClassName 
   return createPortal(
     <div className="fixed inset-0 z-40 flex">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <aside
+      <div
         ref={panelRef}
         role="dialog"
         aria-modal="true"
@@ -78,7 +78,7 @@ export function Drawer({ open, onClose, title, children, footer, widthClassName 
         </div>
         <div className="min-w-0 flex-1 overflow-y-auto px-4 py-4">{children}</div>
         {footer ? <div className="border-t border-slate-800 px-4 py-3">{footer}</div> : null}
-      </aside>
+      </div>
     </div>,
     document.body,
   );
