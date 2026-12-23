@@ -69,7 +69,7 @@ export function RoutingPinsPanel({ value, tenantId, rulesetKey }: RoutingPinsPan
     setNotice(null);
   }, [tenantId, rulesetKey]);
 
-  const current = parseRules(value);
+  const current = useMemo(() => parseRules(value), [value]);
   const baselineDiff = useMemo(
     () => (current ? diffFromPinnedBaseline(versions, current, baselineId) : null),
     [versions, current, baselineId],

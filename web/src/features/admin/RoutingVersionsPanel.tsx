@@ -69,7 +69,7 @@ export function RoutingVersionsPanel({ value, onChange, tenantId, rulesetKey }: 
     setNotice(null);
   }, [tenantId, rulesetKey]);
 
-  const current = parseRules(value);
+  const current = useMemo(() => parseRules(value), [value]);
   const selected = versions.find((version) => version.id === selectedId) ?? null;
   const diff = useMemo(
     () => (selected && current ? diffRoutingRules(current, selected.rules) : []),
