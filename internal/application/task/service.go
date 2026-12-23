@@ -237,6 +237,9 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 			return nil, err
 		}
 	}
+	if err := s.validateBoardWorkspace(ctx, idn.TenantID, in.WorkspaceID, in.BoardID); err != nil {
+		return nil, err
+	}
 	if err := validateTitle(in.Title); err != nil {
 		return nil, err
 	}

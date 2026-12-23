@@ -89,7 +89,9 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
     if (template.priority) setPriority(template.priority);
     if (template.description) setDescription(template.description);
     if (template.board_id) setBoardId(template.board_id);
-    setAttributesText(JSON.stringify(template.attributes ?? {}, null, 2));
+    if (template.attributes && Object.keys(template.attributes).length > 0) {
+      setAttributesText(JSON.stringify(template.attributes, null, 2));
+    }
   };
   const attributeKeys = (selectedType?.attribute_schema ?? []).map((attribute) => attribute.key);
 
@@ -179,7 +181,11 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
               aria-invalid={error === "Select a task type" ? true : undefined}
               aria-describedby={error === "Select a task type" ? errorId : undefined}
               value={typeKey}
-              onChange={(event) => setTypeKey(event.target.value)}
+              onChange={(event) => {
+                setTypeKey(event.target.value);
+                // The template was validated against the previous type.
+                setTemplateId("");
+              }}
             >
               {taskTypesQuery.isLoading ? <option value="">Loading...</option> : null}
               {(taskTypesQuery.data ?? []).map((type) => (

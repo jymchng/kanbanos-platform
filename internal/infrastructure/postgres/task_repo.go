@@ -1069,6 +1069,18 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 	return out, total, rows.Err()
 }
 
+// BoardWorkspace returns the workspace that owns a board. Card templates (and
+// task creation) use it to keep board_id and workspace_id consistent.
+func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string) (string, error) {
+	var workspaceID string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT workspace_id FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&workspaceID); err != nil {
+		return "", wrapQuery(err, "board workspace")
+	}
+	return workspaceID, nil
+}
+
 // DeleteAttachment removes one tenant-scoped row and returns its storage key
 // so the caller can decide whether the blob is still referenced.
 func (r *TaskRepo) DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (string, error) {

@@ -122,3 +122,28 @@ func TestCreateTaskFromTemplateEnforcesRequiredField(t *testing.T) {
 		t.Fatalf("err = %v, want required story_points", err)
 	}
 }
+
+func TestCardTemplateBoardMustBelongToWorkspace(t *testing.T) {
+	f := newTaskFixture()
+	f.repo.boardWorkspaces = map[string]string{"board-1": "w1", "board-2": "w2"}
+	in := templateInput()
+	boardID := "board-1"
+	in.BoardID = &boardID
+	if _, err := f.svc.CreateCardTemplate(identityCtx(), "t1", in); err != nil {
+		t.Fatalf("board in the same workspace: %v", err)
+	}
+
+	in.Name = "Wrong workspace"
+	boardID = "board-2"
+	in.BoardID = &boardID
+	if _, err := f.svc.CreateCardTemplate(identityCtx(), "t1", in); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("board from another workspace: err = %v, want validation", err)
+	}
+
+	in.Name = "Unknown board"
+	boardID = "missing"
+	in.BoardID = &boardID
+	if _, err := f.svc.CreateCardTemplate(identityCtx(), "t1", in); !apperrors.Is(err, apperrors.CodeValidation) {
+		t.Fatalf("unknown board: err = %v, want validation", err)
+	}
+}

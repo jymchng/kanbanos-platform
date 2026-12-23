@@ -24,6 +24,31 @@ type templateRepository interface {
 	DeleteTemplate(ctx context.Context, tenantID, templateID string) error
 }
 
+// boardScopeReader is the optional board half of the repository.
+type boardScopeReader interface {
+	BoardWorkspace(ctx context.Context, tenantID, boardID string) (string, error)
+}
+
+// validateBoardWorkspace rejects a board from another workspace. Repositories
+// without board scope support keep the previous behavior.
+func (s *Service) validateBoardWorkspace(ctx context.Context, tenantID, workspaceID string, boardID *string) error {
+	if boardID == nil || *boardID == "" {
+		return nil
+	}
+	reader, ok := s.repo.(boardScopeReader)
+	if !ok {
+		return nil
+	}
+	boardWorkspace, err := reader.BoardWorkspace(ctx, tenantID, *boardID)
+	if err != nil {
+		return apperrors.Validation("board_id does not reference a board in this tenant")
+	}
+	if boardWorkspace != workspaceID {
+		return apperrors.Validation("board_id belongs to another workspace")
+	}
+	return nil
+}
+
 func (s *Service) templateRepo() (templateRepository, error) {
 	repo, ok := s.repo.(templateRepository)
 	if !ok {
@@ -177,7 +202,7 @@ func (s *Service) validateCardTemplate(ctx context.Context, tenantID string, in 
 			return err
 		}
 	}
-	return nil
+	return s.validateBoardWorkspace(ctx, tenantID, in.WorkspaceID, in.BoardID)
 }
 
 func (s *Service) CreateCardTemplate(ctx context.Context, tenantID string, in dtask.CardTemplateInput) (*dtask.CardTemplate, error) {

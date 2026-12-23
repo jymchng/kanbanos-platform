@@ -27,6 +27,8 @@ type fakeTaskRepo struct {
 	comments    []dtask.Comment
 	attachments []dtask.Attachment
 	templates   []dtask.CardTemplate
+	// Board workspace lookup for card-template validation.
+	boardWorkspaces map[string]string
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -41,7 +43,13 @@ func (f *fakeTaskRepo) Get(_ context.Context, _, _ string) (*dtask.Task, error) 
 	cp := *f.created[0]
 	return &cp, nil
 }
-func (f *fakeTaskRepo) Update(_ context.Context, t *dtask.Task, _ int) error     { return nil }
+func (f *fakeTaskRepo) Update(_ context.Context, t *dtask.Task, _ int) error { return nil }
+func (f *fakeTaskRepo) BoardWorkspace(_ context.Context, _, boardID string) (string, error) {
+	if workspaceID, ok := f.boardWorkspaces[boardID]; ok {
+		return workspaceID, nil
+	}
+	return "", apperrors.NotFound("board %q", boardID)
+}
 func (f *fakeTaskRepo) Archive(context.Context, string, string, time.Time) error { return nil }
 func (f *fakeTaskRepo) Restore(context.Context, string, string) error            { return nil }
 func (f *fakeTaskRepo) List(context.Context, string, dtask.Filter, pagination.PageRequest) ([]dtask.Task, int64, error) {
