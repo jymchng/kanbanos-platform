@@ -13,7 +13,7 @@
  * client is used and responses pass through `unwrap()`. listAutomations and
  * listAutomationRuns use typed helpers.
  */
-import { Fragment, useCallback, useEffect, useId, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from "react";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
@@ -1555,7 +1555,8 @@ function RunDiffPanel(props: {
 
 // ---------------------------------------------------------------- create
 
-function CreateAutomationDialog(props: {
+/** Exported for the focused accessibility tests. */
+export function CreateAutomationDialog(props: {
   onClose: () => void;
   onCreated: (msg: string) => void | Promise<void>;
 }) {
@@ -1590,10 +1591,12 @@ function CreateAutomationDialog(props: {
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  const keyRef = useRef<HTMLInputElement>(null);
+  const nameRef = useRef<HTMLInputElement>(null);
   const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
   const [routingChecked, setRoutingChecked] = useState(false);
   const [routingError, setRoutingError] = useState<string | null>(null);
-  const errorId = useId();
   const [routingBusy, setRoutingBusy] = useState(false);
 
   // Every routing edit (textarea or structured panel) goes through here so
@@ -1688,6 +1691,7 @@ function CreateAutomationDialog(props: {
   const submit = async () => {
     if (!key.trim() || !name.trim() || !triggerType) {
       setError("Key, name and trigger type are required.");
+      (!key.trim() ? keyRef.current : !name.trim() ? nameRef.current : null)?.focus();
       return;
     }
     let tConfig: unknown;
@@ -1763,6 +1767,9 @@ function CreateAutomationDialog(props: {
       await props.onCreated(`Automation "${name.trim()}" created and enabled.`);
     } catch (e) {
       setError(errText(e));
+      // The server rejected the rule: send the user to the first field that
+      // still needs input instead of leaving focus on the submit button.
+      (!key.trim() ? keyRef.current : !name.trim() ? nameRef.current : null)?.focus();
     } finally {
       setBusy(false);
     }
@@ -1779,6 +1786,9 @@ function CreateAutomationDialog(props: {
         <div className="grid grid-cols-2 gap-3">
           <Field label="Key (stable identifier)">
             <Input
+              ref={keyRef}
+              aria-invalid={error && !key.trim() ? true : undefined}
+              aria-describedby={error && !key.trim() ? errorId : undefined}
               value={key}
               onChange={(e) => setKey(e.target.value)}
               placeholder="stale_bug_escalation"
@@ -1786,6 +1796,9 @@ function CreateAutomationDialog(props: {
           </Field>
           <Field label="Name">
             <Input
+              ref={nameRef}
+              aria-invalid={error && !name.trim() ? true : undefined}
+              aria-describedby={error && !name.trim() ? errorId : undefined}
               value={name}
               onChange={(e) => setName(e.target.value)}
             />
