@@ -75,7 +75,9 @@ describe("TriagePage", () => {
     await screen.findByText("First incoming");
     await user.click(screen.getByRole("checkbox", { name: "Select First incoming" }));
     await user.click(screen.getByRole("checkbox", { name: "Select Second incoming" }));
-    expect(screen.getByText("2 selected")).toBeTruthy();
+    const count = screen.getByText("2 selected");
+    expect(count.closest('[role="status"]')).toBeTruthy();
+    expect(count.closest('[role="status"]')?.getAttribute("aria-live")).toBe("polite");
 
     // The toolbar's bulk Accept comes before the per-card buttons.
     await user.click(screen.getAllByRole("button", { name: "Accept" })[0]);
