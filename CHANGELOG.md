@@ -13,6 +13,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- API ergonomics: 401 responses carry the standard
+  `WWW-Authenticate: Bearer` challenge.
+- Code ergonomics: cursor pagination uses the shared `id.IsUUID` validator
+  instead of keeping a second UUID parser.
 - API ergonomics: rate-limited error responses now carry a `Retry-After`
   header when the error includes a retry hint (seconds or milliseconds).
 - Accessibility: error toasts are announced assertively (`role="alert"`)

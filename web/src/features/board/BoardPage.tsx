@@ -1,4 +1,4 @@
-import { DragEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, MouseEvent as ReactMouseEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -28,7 +28,7 @@ import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
-import TaskDrawer from "@/features/task/TaskDrawer";
+const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { Button } from "@/components/ui/Button";
@@ -46,8 +46,8 @@ import { useRedoWindow } from "./useRedoWindow";
 import { useActionHistory } from "./useActionHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
-import { BoardListView } from "./BoardListView";
-import { WorkloadView } from "./WorkloadView";
+const BoardListView = lazy(() => import("./BoardListView").then((m) => ({ default: m.BoardListView })));
+const WorkloadView = lazy(() => import("./WorkloadView").then((m) => ({ default: m.WorkloadView })));
 import { DependencyGraphView } from "./DependencyGraphView";
 import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
@@ -84,7 +84,7 @@ import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
 import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
-import { CalendarView } from "@/features/calendar/CalendarView";
+const CalendarView = lazy(() => import("@/features/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
@@ -122,7 +122,11 @@ async function copyText(text: string): Promise<boolean> {
 /** The drawer, and the lazily imported timeline inside it, mount only on demand. */
 function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
   if (!taskId) return null;
-  return <TaskDrawer taskId={taskId} onClose={onClose} />;
+  return (
+    <Suspense fallback={null}>
+      <TaskDrawer taskId={taskId} onClose={onClose} />
+    </Suspense>
+  );
 }
 
 export default function BoardPage() {
@@ -1179,21 +1183,25 @@ export default function BoardPage() {
           />
         </div>
       ) : activeView === "list" ? (
-        <BoardListView
-          columns={filteredColumns}
-          assigneeNames={nameById}
-          filtersActive={filtersActive}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
-          onClearFilters={() => changeFilters(emptyFilters())}
-        />
+        <Suspense fallback={null}>
+          <BoardListView
+            columns={filteredColumns}
+            assigneeNames={nameById}
+            filtersActive={filtersActive}
+            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onClearFilters={() => changeFilters(emptyFilters())}
+          />
+        </Suspense>
       ) : activeView === "workload" ? (
-        <WorkloadView
-          cards={allFilteredCards}
-          assigneeName={assigneeName}
-          filtersActive={filtersActive}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
-          onClearFilters={() => changeFilters(emptyFilters())}
-        />
+        <Suspense fallback={null}>
+          <WorkloadView
+            cards={allFilteredCards}
+            assigneeName={assigneeName}
+            filtersActive={filtersActive}
+            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onClearFilters={() => changeFilters(emptyFilters())}
+          />
+        </Suspense>
       ) : activeView === "graph" ? (
         <DependencyGraphView
           cards={allFilteredCards}
@@ -1207,15 +1215,17 @@ export default function BoardPage() {
           authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
         />
       ) : activeView === "calendar" ? (
-        <CalendarView
-          cards={allFilteredCards}
-          assigneeNames={nameById}
-          filtersActive={filtersActive}
-          pendingCardId={rescheduleMutation.isPending ? (rescheduleMutation.variables?.card.id ?? null) : null}
-          onOpenTask={(cardId) => setDrawerTaskId(cardId)}
-          onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
-          onClearFilters={() => changeFilters(emptyFilters())}
-        />
+        <Suspense fallback={null}>
+          <CalendarView
+            cards={allFilteredCards}
+            assigneeNames={nameById}
+            filtersActive={filtersActive}
+            pendingCardId={rescheduleMutation.isPending ? (rescheduleMutation.variables?.card.id ?? null) : null}
+            onOpenTask={(cardId) => setDrawerTaskId(cardId)}
+            onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
+            onClearFilters={() => changeFilters(emptyFilters())}
+          />
+        </Suspense>
       ) : swimlanesEnabled && swimlaneBy !== "none" ? (
         <SwimlaneBoard
           columns={filteredColumns}
