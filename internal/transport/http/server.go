@@ -220,6 +220,9 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /workflows/{key}", s.handleGetWorkflow)
 	api.HandleFunc("GET /tasks/{id}/transitions", s.handleTaskTransitions)
 	api.HandleFunc("GET /tasks/{id}/history", s.handleTaskHistory)
+	api.HandleFunc("GET /tasks/{id}/timeline", s.handleTaskTimeline)
+	api.HandleFunc("GET /tasks/{id}/reactions", s.handleListTaskReactions)
+	api.HandleFunc("POST /tasks/{id}/reactions", s.handleToggleTaskReaction)
 	api.HandleFunc("GET /tasks/{id}/versions", s.handleTaskVersions)
 
 	// Saved card queries (per user, optionally shared).
