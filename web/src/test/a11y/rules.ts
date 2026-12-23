@@ -54,6 +54,9 @@ function accessibleName(element: Element): string {
   if (aria.trim()) return aria.trim();
   const labelled = labelledBy(element);
   if (labelled) return labelled;
+  // Native <label> association (wrapping or for=) is a real accessible name.
+  const label = labelFor(element);
+  if (label.trim()) return label.trim();
   if (element instanceof HTMLInputElement && element.type === "button") return element.value;
   const text = element.textContent ?? "";
   if (text.trim()) return text.trim();
