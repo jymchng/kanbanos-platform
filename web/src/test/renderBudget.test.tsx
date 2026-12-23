@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import type { ColumnWithCards } from "@/lib/api";
 import { BoardListView } from "@/features/board/BoardListView";
 import { CommandPalette } from "@/features/shell/CommandPalette";
+import { nextRenderBudget } from "./renderBudgetPolicy";
 import type { CommandItem } from "@/features/shell/commandPalette";
 
 const BUDGET_KEY = "boardListView100Cards";
@@ -69,7 +70,7 @@ describe("render-time budget", () => {
       const next = {
         ...budget,
         // 3x headroom keeps this a smoke ceiling on slow CI, not a benchmark.
-        render: { ...(budget.render ?? {}), [BUDGET_KEY]: Math.ceil(measured * 3) },
+        render: { ...(budget.render ?? {}), [BUDGET_KEY]: nextRenderBudget(budget.render?.[BUDGET_KEY], measured) },
       };
       writeFileSync(budgetPath, `${JSON.stringify(next, null, 2)}\n`);
       return;
@@ -106,7 +107,7 @@ describe("render-time budget", () => {
     if (process.env.UPDATE_RENDER_BUDGET === "1") {
       const next = {
         ...budget,
-        render: { ...(budget.render ?? {}), [key]: Math.ceil(measured * 3) },
+        render: { ...(budget.render ?? {}), [key]: nextRenderBudget(budget.render?.[key], measured) },
       };
       writeFileSync(budgetPath, `${JSON.stringify(next, null, 2)}\n`);
       return;
