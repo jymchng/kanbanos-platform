@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: after moving a routing rule with the keyboard or drag, focus
+  follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
   pending digest notices instead of walking every alerting automation.
 - Performance: the shared date/time display helpers reuse cached
