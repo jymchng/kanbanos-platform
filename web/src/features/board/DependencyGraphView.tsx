@@ -47,6 +47,8 @@ import {
 import {
   addGraphReply,
   annotationAuthors,
+  deleteGraphReply,
+  updateGraphReply,
   annotationsFor,
   createGraphReply,
   setGraphAnnotationResolved,
@@ -843,6 +845,12 @@ export function DependencyGraphView({
                       createGraphReply(text, undefined, undefined, authorId, authorName),
                     ),
                   )
+                }
+                onEditReply={(replyId, text) =>
+                  changeAnnotations(updateGraphReply(annotations, note.id, replyId, text))
+                }
+                onDeleteReply={(replyId) =>
+                  changeAnnotations(deleteGraphReply(annotations, note.id, replyId))
                 }
                 onToggleResolved={() =>
                   changeAnnotations(setGraphAnnotationResolved(annotations, note.id, !note.resolved))
