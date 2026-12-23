@@ -82,6 +82,14 @@ describe("theme token mapping", () => {
     }
   });
 
+  it("applies the stored theme before the bundle loads", () => {
+    const html = readFileSync("index.html", "utf8");
+    const inline = html.indexOf("kanbanos_theme");
+    const bundle = html.indexOf("/src/main.tsx");
+    expect(inline).toBeGreaterThan(-1);
+    expect(inline).toBeLessThan(bundle);
+  });
+
   it("actually changes the surface and text tokens between themes", () => {
     const value = (part: string, name: string) => part.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1]?.trim();
     expect(value(lightPart, "--paper-950")).not.toBe(value(darkPart, "--paper-950"));

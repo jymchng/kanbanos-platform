@@ -78,6 +78,7 @@ export function ThemePreferenceField() {
             key={option}
             className={cn(
               "inline-flex min-h-6 cursor-pointer items-center gap-1 rounded px-2 text-xs transition-colors",
+              "focus-within:ring-2 focus-within:ring-indigo-500 focus-within:ring-offset-1 focus-within:ring-offset-slate-950",
               preference === option
                 ? "bg-slate-800 text-indigo-300"
                 : "text-slate-400 hover:text-slate-200",

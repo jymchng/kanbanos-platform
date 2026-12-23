@@ -631,7 +631,7 @@ export default function AppShell() {
               <circle cx="9" cy="9" r="5.5" />
               <path d="M13.5 13.5 17 17" strokeLinecap="round" />
             </svg>
-            <kbd className="hidden font-mono text-[10px] uppercase tracking-label md:inline">{paletteShortcut}</kbd>
+            <kbd className="hidden font-mono text-[10px] uppercase tracking-label lg:inline">{paletteShortcut}</kbd>
           </button>
 
           {workspaceId ? (

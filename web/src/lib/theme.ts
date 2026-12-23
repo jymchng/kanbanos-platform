@@ -45,7 +45,7 @@ export function applyTheme(theme: ResolvedTheme, root: HTMLElement): void {
 }
 
 export function systemPrefersDark(): boolean {
-  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+  return typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
 }
 
 /**
