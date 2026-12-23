@@ -28,6 +28,8 @@ import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
+import { BOARD_CARD_HELP } from "./boardCardShortcuts";
+import { copyText } from "@/lib/clipboard";
 const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
@@ -93,31 +95,6 @@ interface MoveMenuState {
   options: WorkflowTransition[];
 }
 
-/** Clipboard with a fallback for browsers without the async clipboard API. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to the legacy path
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const copied = document.execCommand("copy");
-    area.remove();
-    return copied;
-  } catch {
-    return false;
-  }
-}
 
 /** The drawer, and the lazily imported timeline inside it, mount only on demand. */
 function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
@@ -127,6 +104,10 @@ function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: 
       <TaskDrawer taskId={taskId} onClose={onClose} />
     </Suspense>
   );
+}
+
+function BoardViewFallback() {
+  return <div className="flex flex-1 items-center justify-center p-6 text-xs text-slate-500">Loading view…</div>;
 }
 
 export default function BoardPage() {
@@ -888,6 +869,15 @@ export default function BoardPage() {
   const handleCloseDrawer = useCallback(() => setDrawerTaskId(null), []);
   const handleCancelCard = useCallback((card: CardData) => setCancelCard(card), []);
   const cardKey = useCallback((card: CardData) => card.id, []);
+  const handleIntentPrefetch = useCallback(
+    (cardId: string) => {
+      void queryClient.prefetchQuery({
+        queryKey: ["task", cardId],
+        queryFn: ({ signal }) => getTask(cardId, signal),
+      });
+    },
+    [queryClient],
+  );
 
   const renderCard = useCallback(
     (card: CardData) => (
@@ -902,16 +892,11 @@ export default function BoardPage() {
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
-        onIntentPrefetch={() => {
-          void queryClient.prefetchQuery({
-            queryKey: ["task", card.id],
-            queryFn: ({ signal }) => getTask(card.id, signal),
-          });
-        }}
+        onIntentPrefetch={handleIntentPrefetch}
         agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds, queryClient],
+    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, handleIntentPrefetch, agingThresholds],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -1027,8 +1012,7 @@ export default function BoardPage() {
     >
       {activeView === "kanban" ? (
         <p id="board-card-help" className="sr-only">
-          Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
-          columns.
+          Press {BOARD_CARD_HELP}
         </p>
       ) : null}
       <BoardToolbar
@@ -1193,7 +1177,7 @@ export default function BoardPage() {
           />
         </Suspense>
       ) : activeView === "workload" ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<BoardViewFallback />}>
           <WorkloadView
             cards={allFilteredCards}
             assigneeName={assigneeName}
@@ -1203,7 +1187,7 @@ export default function BoardPage() {
           />
         </Suspense>
       ) : activeView === "graph" ? (
-        <Suspense fallback={null}>
+        <Suspense fallback={<BoardViewFallback />}>
           <DependencyGraphView
             cards={allFilteredCards}
             dependencies={snapshotQuery.data?.dependencies}
@@ -1251,7 +1235,7 @@ export default function BoardPage() {
       ) : (
         <div className="min-h-0 flex-1">
           <div className="h-full overflow-x-auto p-4">
-            <div className="flex h-full min-w-max gap-4">
+            <div className="flex h-full min-w-max gap-4 print:h-auto print:min-w-0 print:flex-wrap">
               {filteredColumns.map((column) => (
                 <BoardColumn
                   key={column.column.key}
