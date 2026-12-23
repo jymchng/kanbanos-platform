@@ -73,7 +73,7 @@ describe("board drag and drop", () => {
     const onDrop = vi.fn();
     render(<DragHarness onDrop={onDrop} />);
     const dataTransfer = createDataTransfer();
-    const cardElement = screen.getByRole("button", { name: /Task #7/ });
+    const cardElement = screen.getByRole("group", { name: /Task #7/ });
     const columnElement = screen.getByRole("region", { name: /Implementation column/ });
 
     fireEvent.dragStart(cardElement, { dataTransfer });
