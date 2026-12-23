@@ -307,9 +307,9 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	if f.LinkedTaskID != nil && *f.LinkedTaskID != "" {
 		args = append(args, *f.LinkedTaskID)
 		n := itoaArg(len(args))
-		where += ` AND EXISTS (SELECT 1 FROM task_relationships tr WHERE ` +
+		where += ` AND EXISTS (SELECT 1 FROM task_relationships tr WHERE tr.tenant_id = tasks.tenant_id AND (` +
 			`(tr.from_task_id = tasks.id AND tr.to_task_id = $` + n + `) OR ` +
-			`(tr.to_task_id = tasks.id AND tr.from_task_id = $` + n + `))`
+			`(tr.to_task_id = tasks.id AND tr.from_task_id = $` + n + `)))`
 	}
 	return where, args
 }

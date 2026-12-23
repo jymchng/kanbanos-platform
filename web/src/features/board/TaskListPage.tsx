@@ -188,7 +188,16 @@ export default function TaskListPage() {
         <div className="ml-auto grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Input
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSearch(value);
+              // Editing the text means the applied saved search no longer
+              // describes the query.
+              if (activeSavedId) {
+                setActiveSavedId("");
+                syncUrl(value, "");
+              }
+            }}
             placeholder="Search tasks..."
             aria-label="Search tasks"
             className="col-span-2 w-full sm:w-52"
@@ -250,6 +259,14 @@ export default function TaskListPage() {
 
       <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/40 px-3 py-2">
         <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Saved searches</span>
+        {savedSearchesQuery.isError ? (
+          <span role="status" className="text-[11px] text-red-400">
+            Could not load saved searches.{" "}
+            <button type="button" className="underline" onClick={() => void savedSearchesQuery.refetch()}>
+              Retry
+            </button>
+          </span>
+        ) : null}
         <Select
           aria-label="Saved searches"
           className="w-full sm:w-52"
@@ -281,7 +298,9 @@ export default function TaskListPage() {
         {activeSaved && activeSaved.owner_id === identityId ? (
           <Button size="sm" variant="ghost" onClick={() => void removeActiveSaved()}>Delete</Button>
         ) : null}
-        {savedNotice ? <span className="text-[11px] text-slate-400">{savedNotice}</span> : null}
+        <span role="status" aria-live="polite" className="text-[11px] text-slate-400">
+          {savedNotice}
+        </span>
       </div>
 
       {tasksQuery.isLoading ? (

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/kanbanos/platform/internal/shared/id"
 )
 
 // QueryError is a validation error with the byte offset in the query.
@@ -173,6 +175,9 @@ func canonicalField(name string) (string, bool) {
 //	field = value | field != value | field IN (a, b) | field NOT IN (a, b)
 //	text ~ "words" | due > 2026-01-01 | blocked = true | parent = <id>
 //	... AND ...   [ORDER BY number|created|priority [ASC|DESC]]
+//
+// Date fields are day-granular: > and >= (and < and <=) resolve to the same
+// bound, matching the repository's strict comparisons.
 //
 // OR is deliberately not part of the v1 grammar: the repository filter is a
 // conjunction, and rejecting it is better than silently misreading it.
@@ -366,12 +371,15 @@ func (p *queryParser) apply(field, op string, values []string, at token) error {
 		p.q.Filter.Search = value
 		p.q.Text = value
 	case "blocked":
+		if op != "=" && op != "!=" {
+			return p.fail(at, "blocked only supports = and !=")
+		}
 		switch strings.ToLower(value) {
 		case "true", "yes", "1":
-			v := true
+			v := op != "!="
 			p.q.Filter.Blocked = &v
 		case "false", "no", "0":
-			v := false
+			v := op == "!="
 			p.q.Filter.Blocked = &v
 		default:
 			return p.fail(at, "blocked must be true or false")
@@ -380,11 +388,17 @@ func (p *queryParser) apply(field, op string, values []string, at token) error {
 		if op != "=" {
 			return p.fail(at, "parent only supports =")
 		}
+		if !id.IsUUID(value) {
+			return p.fail(at, "parent must be a task UUID")
+		}
 		v := value
 		p.q.Filter.ParentID = &v
 	case "link":
 		if op != "=" {
 			return p.fail(at, "link only supports =")
+		}
+		if !id.IsUUID(value) {
+			return p.fail(at, "link must be a task UUID")
 		}
 		v := value
 		p.q.Filter.LinkedTaskID = &v

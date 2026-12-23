@@ -40,17 +40,17 @@ func TestParseQueryListsAndDates(t *testing.T) {
 }
 
 func TestParseQueryRelationshipsTextAndSort(t *testing.T) {
-	q, err := ParseQuery(`blocked = true AND parent = p1 AND link = l1 AND text ~ "login bug" ORDER BY priority ASC`)
+	q, err := ParseQuery(`blocked = true AND parent = a1000000-0000-4000-8000-000000000001 AND link = a1000000-0000-4000-8000-000000000002 AND text ~ "login bug" ORDER BY priority ASC`)
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
 	if q.Filter.Blocked == nil || !*q.Filter.Blocked {
 		t.Error("blocked not set")
 	}
-	if q.Filter.ParentID == nil || *q.Filter.ParentID != "p1" {
+	if q.Filter.ParentID == nil || *q.Filter.ParentID != "a1000000-0000-4000-8000-000000000001" {
 		t.Errorf("parent = %v", q.Filter.ParentID)
 	}
-	if q.Filter.LinkedTaskID == nil || *q.Filter.LinkedTaskID != "l1" {
+	if q.Filter.LinkedTaskID == nil || *q.Filter.LinkedTaskID != "a1000000-0000-4000-8000-000000000002" {
 		t.Errorf("link = %v", q.Filter.LinkedTaskID)
 	}
 	if q.Filter.Search != "login bug" {
@@ -90,5 +90,41 @@ func TestParseQueryErrors(t *testing.T) {
 				t.Errorf("%q error is not a QueryError: %v", input, err)
 			}
 		}
+	}
+}
+
+func TestParseQueryRejectsNonUUIDRelationshipTargets(t *testing.T) {
+	for _, input := range []string{"parent = p1", "link = l1"} {
+		if _, err := ParseQuery(input); err == nil {
+			t.Fatalf("%q should be rejected", input)
+		}
+	}
+}
+
+func TestParseQueryBlockedOperators(t *testing.T) {
+	q, err := ParseQuery("blocked != true")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if q.Filter.Blocked == nil || *q.Filter.Blocked {
+		t.Fatalf("blocked != true = %v, want false", q.Filter.Blocked)
+	}
+	if _, err := ParseQuery("blocked > true"); err == nil {
+		t.Fatal("blocked > true should be rejected")
+	}
+}
+
+func TestParseQueryDateOperatorsShareTheSameBound(t *testing.T) {
+	// Documented behavior: dates are day-granular and > / >= resolve alike.
+	strict, err := ParseQuery("due > 2026-01-01")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	inclusive, err := ParseQuery("due >= 2026-01-01")
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if !strict.Filter.DueAfter.Equal(*inclusive.Filter.DueAfter) {
+		t.Fatalf("due > and due >= differ: %v vs %v", strict.Filter.DueAfter, inclusive.Filter.DueAfter)
 	}
 }
