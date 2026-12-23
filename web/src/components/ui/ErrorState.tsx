@@ -32,7 +32,7 @@ export function ErrorState({
           <circle cx="10" cy="10" r="7.5" />
         </svg>
       </span>
-      <p className="mt-2 text-sm font-medium text-red-200">{title}</p>
+      <h2 className="mt-2 text-sm font-medium text-red-200">{title}</h2>
       {description ? <p className="mt-1 max-w-sm text-xs text-red-300/80">{description}</p> : null}
       {onRetry ? (
         <button
