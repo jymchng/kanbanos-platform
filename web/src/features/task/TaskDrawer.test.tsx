@@ -215,6 +215,24 @@ describe("TaskDrawer data loading", () => {
     fireEvent.keyDown(window, { key: "Enter" });
     expect(onClose).not.toHaveBeenCalled();
     fireEvent.keyDown(window, { key: "Escape" });
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not close while an input is being edited", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderDrawer();
+    await user.click(await screen.findByRole("button", { name: "Drawer performance" }));
+    const input = screen.getByDisplayValue("Drawer performance");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not close while a nested dialog is open", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderDrawer();
+    await user.click(await screen.findByRole("button", { name: "Cancel card" }));
+    expect((await screen.findAllByRole("dialog")).length).toBeGreaterThan(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
