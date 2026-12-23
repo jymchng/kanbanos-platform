@@ -26,6 +26,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the layering and editable-field rules.
 - Ergonomics: the notification panel focuses its dialog on open, closes on
   Escape and returns focus to the bell.
+- Ergonomics: the command palette supports PageUp/PageDown in addition to the
+  arrow, Home and End keys.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
