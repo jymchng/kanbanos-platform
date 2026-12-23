@@ -15,6 +15,7 @@ import {
   setGraphAnnotationResolved,
   updateGraphAnnotation,
   updateGraphReply,
+  visibleAnnotationThreads,
 } from "../dependencyAnnotations";
 
 describe("dependencyAnnotations", () => {
@@ -140,6 +141,19 @@ describe("graph note replies", () => {
     expect(
       filterAnnotations([open, resolved], { ...filters, includeResolved: true }).map((note) => note.id),
     ).toEqual(["n1", "n2"]);
+  });
+});
+
+describe("visibleAnnotationThreads", () => {
+  it("hides resolved threads unless they are requested", () => {
+    const open = createGraphAnnotation("b1", "node", "t1", "open", "2026-01-01T00:00:00Z", "n1");
+    const resolved = setGraphAnnotationResolved(
+      [createGraphAnnotation("b1", "node", "t1", "done", "2026-01-01T00:00:00Z", "n2")],
+      "n2",
+      true,
+    )[0];
+    expect(visibleAnnotationThreads([open, resolved], false)).toEqual([open]);
+    expect(visibleAnnotationThreads([open, resolved], true)).toEqual([open, resolved]);
   });
 });
 
