@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { cn } from "@/components/ui/cn";
-import { CalendarChip, priorityDotClass } from "./CalendarChip";
+import { CalendarChip, priorityDotClass, priorityShapeClass } from "./CalendarChip";
 import {
   addDays,
   addMonths,
@@ -306,9 +306,15 @@ export function CalendarView({
         </div>
 
         {compact && !weekLayout ? (
-          <div className="flex flex-wrap items-center gap-0.5" aria-hidden="true">
+          <div className="flex flex-wrap items-center gap-0.5">
             {dayCards.slice(0, 3).map((card) => (
-              <span key={card.id} className={cn("h-1.5 w-1.5 rounded-full", priorityDotClass(card.priority))} />
+              <span
+                key={card.id}
+                role="img"
+                title={`Priority: ${card.priority ?? "none"}`}
+                aria-label={`Priority ${card.priority ?? "none"}`}
+                className={cn("h-1.5 w-1.5", priorityDotClass(card.priority), priorityShapeClass(card.priority))}
+              />
             ))}
             {dayCards.length > 3 ? (
               <span className="text-[9px] text-slate-500">+{dayCards.length - 3}</span>

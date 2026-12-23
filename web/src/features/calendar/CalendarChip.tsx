@@ -21,6 +21,22 @@ export function priorityDotClass(priority?: string): string {
   return PRIORITY_DOT[(priority ?? "").toLowerCase()] ?? "bg-indigo-500";
 }
 
+/**
+ * Shape cue for the compact month dots. In grayscale the medium (sky) and low
+ * (slate) dots have nearly identical luminance, so colour alone cannot tell
+ * them apart; circle / square / diamond / ringed circle can.
+ */
+const PRIORITY_SHAPE: Record<string, string> = {
+  critical: "rounded-full",
+  high: "rounded-none",
+  medium: "rotate-45",
+  low: "rounded-full ring-1 ring-slate-950",
+};
+
+export function priorityShapeClass(priority?: string): string {
+  return PRIORITY_SHAPE[(priority ?? "").toLowerCase()] ?? "rounded-full";
+}
+
 export interface CalendarChipProps {
   card: Card;
   assigneeName?: string;
