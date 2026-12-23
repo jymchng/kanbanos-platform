@@ -188,6 +188,14 @@ export function replyCount(note: GraphAnnotation): number {
   return note.replies.length;
 }
 
+/** Drops resolved threads unless the caller asked to see them. */
+export function visibleAnnotationThreads(
+  annotations: GraphAnnotation[],
+  includeResolved: boolean,
+): GraphAnnotation[] {
+  return includeResolved ? annotations : annotations.filter((note) => !note.resolved);
+}
+
 export function annotationsFor(
   annotations: GraphAnnotation[],
   targetType: AnnotationTarget,
@@ -212,12 +220,11 @@ export function emptyAnnotationFilters(): AnnotationFilters {
 
 export function filterAnnotations(annotations: GraphAnnotation[], filters: AnnotationFilters): GraphAnnotation[] {
   const query = filters.search.trim().toLowerCase();
-  return annotations.filter((note) => {
+  return visibleAnnotationThreads(annotations, filters.includeResolved).filter((note) => {
     if (query && !note.text.toLowerCase().includes(query)) return false;
     if (filters.authorId && note.authorId !== filters.authorId) return false;
     if (filters.since && note.createdAt.slice(0, 10) < filters.since) return false;
     if (filters.targetType && note.targetType !== filters.targetType) return false;
-    if (note.resolved && !filters.includeResolved) return false;
     return true;
   });
 }

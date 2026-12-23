@@ -50,6 +50,7 @@ import {
   annotationsFor,
   createGraphReply,
   setGraphAnnotationResolved,
+  visibleAnnotationThreads,
   createGraphAnnotation,
   emptyAnnotationFilters,
   filterAnnotations,
@@ -271,7 +272,10 @@ export function DependencyGraphView({
       ? { type: "node" as const, id: selectedId }
       : null;
   const targetAnnotations = annotationTarget
-    ? annotationsFor(annotations, annotationTarget.type, annotationTarget.id)
+    ? visibleAnnotationThreads(
+        annotationsFor(annotations, annotationTarget.type, annotationTarget.id),
+        noteFilters.includeResolved,
+      )
     : [];
   const filteredNotes = useMemo(() => filterAnnotations(annotations, noteFilters), [annotations, noteFilters]);
   const noteAuthors = useMemo(() => annotationAuthors(annotations), [annotations]);
