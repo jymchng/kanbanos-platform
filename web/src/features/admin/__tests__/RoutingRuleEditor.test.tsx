@@ -25,6 +25,18 @@ describe("RoutingRuleEditor", () => {
     expect((screen.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(1));
   });
 
+  it("keeps focus on the moved rule's control", async () => {
+    render(<Harness initial={`[${rule(id(1))},${rule(id(2))},${rule(id(3))},${rule(id(4))}]`} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Move rule 2 down" }));
+    expect((screen.getByLabelText("Rule 3 recipients") as HTMLInputElement).value).toBe(id(2));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move rule 3 down" }));
+
+    // Enter on the still-focused control moves the same rule again.
+    await userEvent.keyboard("{Enter}");
+    expect((screen.getByLabelText("Rule 4 recipients") as HTMLInputElement).value).toBe(id(2));
+  });
+
   it("reorders with drag and drop", () => {
     render(<Harness initial={`[${rule(id(1))},${rule(id(2))}]`} />);
 
