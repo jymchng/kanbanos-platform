@@ -280,6 +280,11 @@ export function TaskThread({
           maxLength={10000}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
+            if (event.key === "Escape" && replyTo) {
+              event.preventDefault();
+              setReplyTo(null);
+              return;
+            }
             if ((event.metaKey || event.ctrlKey) && event.key === "Enter") submit();
           }}
           onPaste={(event) =>
