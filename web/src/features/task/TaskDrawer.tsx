@@ -18,6 +18,7 @@ import {
   updateTask,
   versionConflictDetails,
   VersionConflictDetails,
+  WorkflowTransition,
 } from "@/lib/api";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { Drawer } from "@/components/ui/Drawer";
@@ -36,6 +37,7 @@ const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default
 import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
+import { TransitionDialog } from "./TransitionDialog";
 import { VersionConflictDialog } from "./VersionConflictDialog";
 const HandoffTimeline = lazy(() =>
   import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
@@ -67,6 +69,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const toast = useToast();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const [transitionDialog, setTransitionDialog] = useState<WorkflowTransition | null>(null);
+  const [transitionError, setTransitionError] = useState<string | null>(null);
   const [tab, setTab] = useState("details");
   const [cancelOpen, setCancelOpen] = useState(false);
   const screenshotUploads = useScreenshotUploads(taskId);
@@ -282,18 +286,21 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   }, [queryClient, taskId, toast]);
 
   const transitionMutation = useMutation({
-    mutationFn: (key: string) => {
+    mutationFn: (input: { key: string; attributes?: Record<string, unknown> }) => {
       if (!task) throw new Error("Task is not loaded");
-      return transitionTask(task.id, key);
+      return transitionTask(task.id, input.key, undefined, input.attributes);
     },
     onSuccess: (updated: Task) => {
       queryClient.setQueryData(["task", taskId], updated);
       toast({ variant: "success", title: `Moved to ${updated.state_key}` });
+      setTransitionDialog(null);
+      setTransitionError(null);
       invalidateTaskCore();
       invalidateHistory();
       invalidateBoard();
     },
     onError: (error: unknown) => {
+      setTransitionError(errorText(error, "Transition failed"));
       toast({ variant: "error", title: "Transition failed", description: errorText(error, "Transition failed") });
     },
   });
@@ -611,11 +618,13 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                         size="sm"
                         variant="outline"
                         disabled={isSaving}
-                        onClick={() =>
-                          transition.key === "reopen"
-                            ? setReopenOpen(true)
-                            : transitionMutation.mutate(transition.key)
-                        }
+                        onClick={() => {
+                          if (transition.key === "reopen") setReopenOpen(true);
+                          else if ((transition.required_fields ?? []).length > 0) {
+                            setTransitionError(null);
+                            setTransitionDialog(transition);
+                          } else transitionMutation.mutate({ key: transition.key });
+                        }}
                         title={transition.description || `Move to ${transition.to}`}
                       >
                         {transition.label || transition.key}
@@ -743,7 +752,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 onConfirm={(note) => reopenMutation.mutate(note)}
               />
 
-              <VersionConflictDialog
+                    <TransitionDialog
+        task={task ?? null}
+        transition={transitionDialog}
+        pending={transitionMutation.isPending}
+        error={transitionError}
+        onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
+        onSubmit={(attributes) =>
+          transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
+        }
+      />
+<VersionConflictDialog
                 open={conflictOpen}
                 details={conflict}
                 cardLabel={`#${task.number} ${task.title}`}
