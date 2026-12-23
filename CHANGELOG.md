@@ -40,6 +40,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   header when the error includes a retry hint (seconds or milliseconds).
 - Code ergonomics: the clipboard-with-fallback logic is one tested
   `lib/clipboard` helper shared by the board and the template diff viewer.
+- Performance: board cards, the task list and the list view use the shared
+  cached date formatter instead of three local `toLocaleDateString` copies.
 - Accessibility: error toasts are announced assertively (`role="alert"`)
   while informational and success toasts stay polite.
 - Web/API ergonomics: CORS responses expose `ETag`, `Retry-After`,
