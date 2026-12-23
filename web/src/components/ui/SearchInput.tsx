@@ -22,6 +22,13 @@ export function SearchInput({ value, onChange, onClear, className, ...rest }: Se
         type="search"
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          rest.onKeyDown?.(event);
+          if (event.key !== "Escape" || event.defaultPrevented || !value) return;
+          event.preventDefault();
+          onChange("");
+          onClear?.();
+        }}
         className={cn("pe-7 [&::-webkit-search-cancel-button]:hidden", className)}
       />
       {value ? (
