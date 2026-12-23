@@ -330,7 +330,7 @@ function BoardCardComponent({
       draggable
       tabIndex={0}
       data-card-id={card.id}
-      role="button"
+      role="group"
       aria-roledescription="draggable card"
       aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
       aria-describedby="board-card-help"
