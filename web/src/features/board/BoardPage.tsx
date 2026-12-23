@@ -1,4 +1,4 @@
-import { DragEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, MouseEvent as ReactMouseEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -47,8 +47,10 @@ import { useActionHistory } from "./useActionHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
 import { BoardListView } from "./BoardListView";
-import { WorkloadView } from "./WorkloadView";
-import { DependencyGraphView } from "./DependencyGraphView";
+const WorkloadView = lazy(() => import("./WorkloadView").then((module) => ({ default: module.WorkloadView })));
+const DependencyGraphView = lazy(() =>
+  import("./DependencyGraphView").then((module) => ({ default: module.DependencyGraphView })),
+);
 import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
 import { BoardSkeleton } from "./BoardSkeleton";
@@ -123,6 +125,10 @@ async function copyText(text: string): Promise<boolean> {
 function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
   if (!taskId) return null;
   return <TaskDrawer taskId={taskId} onClose={onClose} />;
+}
+
+function BoardViewFallback() {
+  return <div className="flex flex-1 items-center justify-center p-6 text-xs text-slate-500">Loading view…</div>;
 }
 
 export default function BoardPage() {
@@ -884,6 +890,15 @@ export default function BoardPage() {
   const handleCloseDrawer = useCallback(() => setDrawerTaskId(null), []);
   const handleCancelCard = useCallback((card: CardData) => setCancelCard(card), []);
   const cardKey = useCallback((card: CardData) => card.id, []);
+  const handleIntentPrefetch = useCallback(
+    (cardId: string) => {
+      void queryClient.prefetchQuery({
+        queryKey: ["task", cardId],
+        queryFn: ({ signal }) => getTask(cardId, signal),
+      });
+    },
+    [queryClient],
+  );
 
   const renderCard = useCallback(
     (card: CardData) => (
@@ -898,16 +913,11 @@ export default function BoardPage() {
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
         onQuickEdit={handleQuickEdit}
-        onIntentPrefetch={() => {
-          void queryClient.prefetchQuery({
-            queryKey: ["task", card.id],
-            queryFn: ({ signal }) => getTask(card.id, signal),
-          });
-        }}
+        onIntentPrefetch={handleIntentPrefetch}
         agingThresholds={agingThresholds}
       />
     ),
-    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, agingThresholds, queryClient],
+    [nameById, draggingCardId, selectedCardIds, handleCardOpen, handleDragStart, handleDragEnd, handleKeyboardMove, handleCancelCard, handleQuickEdit, handleIntentPrefetch, agingThresholds],
   );
 
   const changeFilters = (next: BoardFilters) => {
@@ -1187,25 +1197,29 @@ export default function BoardPage() {
           onClearFilters={() => changeFilters(emptyFilters())}
         />
       ) : activeView === "workload" ? (
-        <WorkloadView
-          cards={allFilteredCards}
-          assigneeName={assigneeName}
-          filtersActive={filtersActive}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
-          onClearFilters={() => changeFilters(emptyFilters())}
-        />
+        <Suspense fallback={<BoardViewFallback />}>
+          <WorkloadView
+            cards={allFilteredCards}
+            assigneeName={assigneeName}
+            filtersActive={filtersActive}
+            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onClearFilters={() => changeFilters(emptyFilters())}
+          />
+        </Suspense>
       ) : activeView === "graph" ? (
-        <DependencyGraphView
-          cards={allFilteredCards}
-          dependencies={snapshotQuery.data?.dependencies}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
-          filtersActive={filtersActive}
-          onClearFilters={() => changeFilters(emptyFilters())}
-          boardId={boardId}
-          assigneeName={assigneeName}
-          authorId={identityId}
-          authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
-        />
+        <Suspense fallback={<BoardViewFallback />}>
+          <DependencyGraphView
+            cards={allFilteredCards}
+            dependencies={snapshotQuery.data?.dependencies}
+            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            filtersActive={filtersActive}
+            onClearFilters={() => changeFilters(emptyFilters())}
+            boardId={boardId}
+            assigneeName={assigneeName}
+            authorId={identityId}
+            authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
+          />
+        </Suspense>
       ) : activeView === "calendar" ? (
         <CalendarView
           cards={allFilteredCards}

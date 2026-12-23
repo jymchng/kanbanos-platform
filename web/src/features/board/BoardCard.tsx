@@ -5,6 +5,7 @@ import {
   KeyboardEvent,
   MouseEvent as ReactMouseEvent,
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -20,7 +21,6 @@ import { agingInfo, AgingThresholds, DEFAULT_AGING_THRESHOLDS } from "./aging";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
-const noop = () => {};
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
@@ -88,7 +88,7 @@ export interface BoardCardProps {
   onCancel: (card: Card) => void;
   onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
   /** Warm the task drawer's data when the card is hovered or focused. */
-  onIntentPrefetch?: () => void;
+  onIntentPrefetch?: (cardId: string) => void;
   agingThresholds?: AgingThresholds;
 }
 
@@ -106,7 +106,8 @@ function BoardCardComponent({
   onIntentPrefetch,
   agingThresholds = DEFAULT_AGING_THRESHOLDS,
 }: BoardCardProps) {
-  const intent = usePrefetchOnIntent(onIntentPrefetch ?? noop, { enabled: Boolean(onIntentPrefetch) });
+  const prefetch = useCallback(() => onIntentPrefetch?.(card.id), [onIntentPrefetch, card.id]);
+  const intent = usePrefetchOnIntent(prefetch, { enabled: Boolean(onIntentPrefetch) });
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState<{ title: string; priority: string; dueDate: string } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
