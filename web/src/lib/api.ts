@@ -385,6 +385,9 @@ export interface Task {
   actual_minutes?: number | null;
   attributes?: Record<string, unknown>;
   tags?: string[];
+  component_ids?: string[];
+  affects_version_ids?: string[];
+  fix_version_ids?: string[];
   version: number;
   created_at: string;
   updated_at: string;
@@ -399,6 +402,7 @@ export interface Task {
   triaged_by?: string;
   triage_note?: string;
   duplicate_of_task_id?: string | null;
+  milestone_id?: string | null;
   /** An unfinished blocker still points at this task. */
   blocked?: boolean;
   /** Aggregate review counts, present on the single-task payload. */
@@ -436,6 +440,10 @@ export interface Card {
   cancelled_at?: string | null;
   cancel_reason?: string;
   blocked?: boolean;
+  milestone_id?: string | null;
+  component_ids?: string[];
+  affects_version_ids?: string[];
+  fix_version_ids?: string[];
 }
 
 /** A directed typed link between two tasks (blocks, depends_on, ...). */
@@ -573,6 +581,18 @@ export interface WorkflowState {
   sort_order?: number;
 }
 
+export interface PostTransitionAction {
+  type: string;
+  assignee_ids?: string[];
+  fields?: Record<string, unknown>;
+  tags?: string[];
+  body?: string;
+  recipients?: string[];
+  title?: string;
+  to_task_id?: string;
+  link_type?: string;
+}
+
 export interface WorkflowTransition {
   key: string;
   from: string;
@@ -581,6 +601,8 @@ export interface WorkflowTransition {
   description?: string;
   required_permissions?: string[];
   required_fields?: string[];
+  /** Ordered actions the backend runs atomically after the transition. */
+  automatic_actions?: PostTransitionAction[];
 }
 
 export interface WorkflowDefinition {
@@ -1294,15 +1316,90 @@ export type TaskListParams = {
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
   blocked?: boolean;
+  component_id?: string;
+  affects_version_id?: string;
+  fix_version_id?: string;
   triage_state?: string[];
+  milestone?: string[];
   due_before?: string;
   due_after?: string;
+  voted_by?: string;
+  min_votes?: number;
+  sort?: "number" | "created_at" | "priority" | "votes";
+  order?: "asc" | "desc";
   limit?: number;
   offset?: number;
 }
 
 export async function listTasks(params: TaskListParams = {}, signal?: AbortSignal): Promise<Page<Task>> {
   return list<Task>("/tasks", { query: params, signal });
+}
+
+// ------------------------------------------------------------ milestones
+
+export interface Milestone {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  due_date?: string | null;
+  closed_at?: string | null;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+  total: number;
+  open: number;
+  closed: number;
+  overdue: boolean;
+}
+
+export interface ReleaseNotes {
+  milestone: Milestone;
+  closed: Task[];
+  open: Task[];
+}
+
+export interface MilestoneInput {
+  workspace_id?: string;
+  name: string;
+  version?: string;
+  description?: string;
+  due_date?: string | null;
+  closed?: boolean;
+}
+
+export async function listMilestones(workspaceId: string, signal?: AbortSignal): Promise<Milestone[]> {
+  return request<Milestone[]>("/milestones", { query: { workspace_id: workspaceId }, signal });
+}
+
+export async function getMilestone(milestoneId: string, signal?: AbortSignal): Promise<Milestone> {
+  return request<Milestone>(`/milestones/${milestoneId}`, { signal });
+}
+
+export async function createMilestone(input: MilestoneInput): Promise<Milestone> {
+  return request<Milestone>("/milestones", { method: "POST", body: input });
+}
+
+export async function updateMilestone(milestoneId: string, input: MilestoneInput): Promise<Milestone> {
+  return request<Milestone>(`/milestones/${milestoneId}`, { method: "PUT", body: input });
+}
+
+export async function deleteMilestone(milestoneId: string): Promise<void> {
+  await request<void>(`/milestones/${milestoneId}`, { method: "DELETE" });
+}
+
+export async function assignTaskMilestone(milestoneId: string, taskId: string): Promise<Task> {
+  return request<Task>(`/milestones/${milestoneId}/tasks/${taskId}`, { method: "PUT" });
+}
+
+export async function unassignTaskMilestone(milestoneId: string, taskId: string): Promise<Task> {
+  return request<Task>(`/milestones/${milestoneId}/tasks/${taskId}`, { method: "DELETE" });
+}
+
+export async function getMilestoneReleaseNotes(milestoneId: string, signal?: AbortSignal): Promise<ReleaseNotes> {
+  return request<ReleaseNotes>(`/milestones/${milestoneId}/release-notes`, { signal });
 }
 
 export interface SavedSearch {
@@ -1356,8 +1453,33 @@ export async function deleteTaskRelationship(relationshipId: string): Promise<vo
   await request<{ deleted: boolean }>(`/task-relationships/${relationshipId}`, { method: "DELETE" });
 }
 
+export interface CardTemplate {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  board_id?: string | null;
+  name: string;
+  description?: string;
+  type_key: string;
+  priority?: string;
+  required_fields?: string[];
+  checklist?: string[];
+  default_labels?: string[];
+  default_assignee_ids?: string[];
+  attributes?: Record<string, unknown>;
+  active: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listCardTemplates(workspaceId: string, signal?: AbortSignal): Promise<CardTemplate[]> {
+  return request<CardTemplate[]>("/card-templates", { query: { workspace_id: workspaceId }, signal });
+}
+
 export interface CreateTaskInput {
   workspace_id: string;
+  template_id?: string;
   type_key: string;
   title: string;
   description?: string;
@@ -1375,6 +1497,178 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
 export async function getTask(taskId: string, signal?: AbortSignal): Promise<Task> {
   return request<Task>(`/tasks/${taskId}`, { signal });
+}
+
+export interface TaskEngagement {
+  watching: boolean;
+  voted: boolean;
+  watcher_ids: string[];
+  vote_count: number;
+}
+
+export async function getTaskEngagement(taskId: string, signal?: AbortSignal): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/engagement`, { signal });
+}
+
+export async function watchTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/watch`, { method: "POST" });
+}
+
+export async function unwatchTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/watch`, { method: "DELETE" });
+}
+
+export async function voteTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/vote`, { method: "POST" });
+}
+
+export async function unvoteTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/vote`, { method: "DELETE" });
+}
+
+export interface Worklog {
+  id: string;
+  tenant_id: string;
+  task_id: string;
+  author_id: string;
+  work_date: string;
+  minutes: number;
+  note?: string;
+}
+
+export interface Component {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  key: string;
+  name: string;
+  owner_id?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorklogDay {
+  date: string;
+  minutes: number;
+}
+
+export interface WorklogSummary {
+  estimate_minutes: number;
+  spent_minutes: number;
+  remaining_minutes: number;
+  by_day: WorklogDay[];
+}
+
+export interface WorklogPage {
+  items: Worklog[];
+  summary: WorklogSummary;
+}
+
+export interface WorklogInput {
+  work_date: string;
+  minutes: number;
+  note?: string;
+}
+
+export interface WorklogParams {
+  from?: string;
+  to?: string;
+  author_id?: string;
+}
+
+export interface WorklogBucket {
+  id: string;
+  label: string;
+  minutes: number;
+}
+
+export interface WorklogRollup {
+  total_minutes: number;
+  by_board: WorklogBucket[];
+  by_parent: WorklogBucket[];
+}
+
+export async function listWorklogs(
+  taskId: string,
+  params: WorklogParams = {},
+  signal?: AbortSignal,
+): Promise<WorklogPage> {
+  return request<WorklogPage>(`/tasks/${taskId}/worklogs`, {
+    query: { from: params.from, to: params.to, author_id: params.author_id },
+    signal,
+  });
+}
+
+export async function createWorklog(taskId: string, input: WorklogInput): Promise<Worklog> {
+  return request<Worklog>(`/tasks/${taskId}/worklogs`, { method: "POST", body: input });
+}
+
+export async function updateWorklog(taskId: string, worklogId: string, input: WorklogInput): Promise<Worklog> {
+  return request<Worklog>(`/tasks/${taskId}/worklogs/${worklogId}`, { method: "PUT", body: input });
+}
+
+export async function deleteWorklog(taskId: string, worklogId: string): Promise<void> {
+  await request<unknown>(`/tasks/${taskId}/worklogs/${worklogId}`, { method: "DELETE" });
+}
+
+export async function getWorklogRollup(
+  params: { workspace_id?: string; board_id?: string; from?: string; to?: string } = {},
+  signal?: AbortSignal,
+): Promise<WorklogRollup> {
+  return request<WorklogRollup>("/worklogs/rollup", { query: params, signal });
+}
+
+export interface ReleaseVersion {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  name: string;
+  released: boolean;
+  release_date?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Classification {
+  component_ids: string[];
+  affects_version_ids: string[];
+  fix_version_ids: string[];
+}
+
+export async function listComponents(workspaceId: string, signal?: AbortSignal): Promise<Component[]> {
+  return request<Component[]>("/components", { query: { workspace_id: workspaceId }, signal });
+}
+
+export async function createComponent(input: Partial<Component> & { workspace_id: string; key: string; name: string }): Promise<Component> {
+  return request<Component>("/components", { method: "POST", body: input });
+}
+
+export async function updateComponent(id: string, input: Partial<Component>): Promise<Component> {
+  return request<Component>(`/components/${id}`, { method: "PUT", body: input });
+}
+
+export async function deleteComponent(id: string): Promise<void> {
+  await request<unknown>(`/components/${id}`, { method: "DELETE" });
+}
+
+export async function listReleaseVersions(workspaceId: string, signal?: AbortSignal): Promise<ReleaseVersion[]> {
+  return request<ReleaseVersion[]>("/versions", { query: { workspace_id: workspaceId }, signal });
+}
+
+export async function createReleaseVersion(input: Partial<ReleaseVersion> & { workspace_id: string; name: string }): Promise<ReleaseVersion> {
+  return request<ReleaseVersion>("/versions", { method: "POST", body: input });
+}
+
+export async function updateReleaseVersion(id: string, input: Partial<ReleaseVersion>): Promise<ReleaseVersion> {
+  return request<ReleaseVersion>(`/versions/${id}`, { method: "PUT", body: input });
+}
+
+export async function deleteReleaseVersion(id: string): Promise<void> {
+  await request<unknown>(`/versions/${id}`, { method: "DELETE" });
+}
+
+export async function setTaskClassification(taskId: string, input: Classification): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/classification`, { method: "PUT", body: input });
 }
 
 export interface UpdateTaskInput {
@@ -1446,11 +1740,28 @@ export async function transitionTask(
   transitionKey: string,
   note?: string,
   attributes?: Record<string, unknown>,
+  actions?: PostTransitionAction[],
 ): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
-    body: { transition_key: transitionKey, note: note ?? "", ...(attributes ? { attributes } : {}) },
+    body: {
+      transition_key: transitionKey,
+      note: note ?? "",
+      ...(attributes ? { attributes } : {}),
+      ...(actions && actions.length > 0 ? { actions } : {}),
+    },
   });
+}
+
+export interface RevertTaskStateInput {
+  history_id: string;
+  expected_version: number;
+  reason: string;
+}
+
+/** Return a card to the state before one history entry (optimistic). */
+export async function revertTaskState(taskId: string, input: RevertTaskStateInput): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/revert`, { method: "POST", body: input });
 }
 
 /** Cancel a card with a mandatory reason (3-2000 characters). */
@@ -1986,6 +2297,48 @@ export async function listTaskHistory(
     query: { limit: params.limit, cursor: params.cursor ?? undefined },
     signal,
   });
+}
+
+export interface TaskReaction {
+  id: string;
+  task_id: string;
+  target_type: "task" | "comment" | string;
+  target_id: string;
+  emoji: string;
+  identity_id: string;
+  created_at: string;
+}
+
+/** Add or remove the caller's emoji; returns every reaction on the card. */
+export async function toggleTaskReaction(
+  taskId: string,
+  input: { target_type: "task" | "comment"; target_id: string; emoji: string },
+): Promise<TaskReaction[]> {
+  return request<TaskReaction[]>(`/tasks/${taskId}/reactions`, { method: "POST", body: input });
+}
+
+export async function listTaskReactions(taskId: string): Promise<TaskReaction[]> {
+  return request<TaskReaction[]>(`/tasks/${taskId}/reactions`);
+}
+
+export type TaskTimelineKind = "state" | "assignee" | "comment" | "link" | "attachment" | "review" | "automation";
+
+export interface TaskTimelineEntry {
+  id: string;
+  kind: TaskTimelineKind;
+  at: string;
+  actor_id?: string;
+  actor_type?: string;
+  title: string;
+  detail?: string;
+  meta?: Record<string, unknown>;
+}
+
+export async function listTaskTimeline(
+  taskId: string,
+  params: { kind?: string[]; since?: string; until?: string; limit?: number; offset?: number } = {},
+): Promise<Page<TaskTimelineEntry>> {
+  return list<TaskTimelineEntry>(`/tasks/${taskId}/timeline`, { query: params });
 }
 
 /** Version timeline projected from the task's transactional events, newest first. */

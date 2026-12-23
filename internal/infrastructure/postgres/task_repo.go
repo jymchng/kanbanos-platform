@@ -60,20 +60,25 @@ const blockedTaskExpr = `(
 	)
 )`
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, ` + blockedTaskExpr + ` AS blocked`
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, ` + blockedTaskExpr + ` AS blocked,
+	(SELECT COALESCE(array_agg(component_id::text ORDER BY component_id), '{}') FROM task_components tc WHERE tc.task_id = tasks.id) AS component_ids,
+	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_affects_versions av WHERE av.task_id = tasks.id) AS affects_version_ids,
+	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_fix_versions fv WHERE fv.task_id = tasks.id) AS fix_version_ids`
 
 func scanTask(row pgxRow) (*dtask.Task, error) {
 	var t dtask.Task
-	var boardID, nodeID, parentID, duplicateOf *string
+	var boardID, nodeID, parentID, duplicateOf, milestoneID *string
 	var startDate, dueDate, triagedAt *time.Time
 	var estimate, actual *int
 	var assignees, tags []byte
 	var archivedAt, cancelledAt *time.Time
+	var componentIDs, affectsVersionIDs, fixVersionIDs []string
 	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &t.Number, &t.TypeKey, &t.Title, &t.Description,
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
 		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
-		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &t.Blocked); err != nil {
+		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &t.Blocked,
+		&componentIDs, &affectsVersionIDs, &fixVersionIDs); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
 	t.BoardID = boardID
@@ -90,6 +95,10 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	t.CancelledAt = cancelledAt
 	t.TriagedAt = triagedAt
 	t.DuplicateOfTaskID = duplicateOf
+	t.MilestoneID = milestoneID
+	t.ComponentIDs = componentIDs
+	t.AffectsVersionIDs = affectsVersionIDs
+	t.FixVersionIDs = fixVersionIDs
 	return &t, nil
 }
 
@@ -115,14 +124,14 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
                 INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version,
                         state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date,
                         estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at,
-                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31)`,
+                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
 		t.ID, t.TenantID, t.WorkspaceID, t.Number, t.TypeKey, t.Title, t.Description, t.WorkflowKey, t.WorkflowVersion,
 		t.StateKey, t.Priority, jsonArray(mustJSON(t.AssigneeIDs)), t.ReporterID, t.CreatorID,
 		interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID), timePtr(t.StartDate), timePtr(t.DueDate),
 		intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes), jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)),
 		t.Version, t.CreatedAt, t.UpdatedAt,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID))
 	if uniqueViolation(err) {
 		return apperrors.Conflict("task conflicts with an existing record")
 	}
@@ -143,14 +152,15 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
                         estimate_minutes=$13, actual_minutes=$14, attributes=$15, tags=$16,
                         version=$17, updated_at=$18,
                         cancelled_at=$20, cancelled_by=$21, cancel_reason=$22, cancelled_from_state=$23,
-                        triage_state=$24, triaged_at=$25, triaged_by=$26, triage_note=$27, duplicate_of_task_id=$28
+                        triage_state=$24, triaged_at=$25, triaged_by=$26, triage_note=$27, duplicate_of_task_id=$28,
+                        milestone_id=$29
                 WHERE tenant_id=$1 AND id=$2 AND version=$19`,
 		t.TenantID, t.ID, t.Title, t.Description, t.StateKey, t.Priority,
 		jsonArray(mustJSON(t.AssigneeIDs)), interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID),
 		timePtr(t.StartDate), timePtr(t.DueDate), intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes),
 		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion,
 		timePtr(t.CancelledAt), t.CancelledBy, t.CancelReason, t.CancelledFromState,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID))
 	if err != nil {
 		return wrapQuery(err, "update task")
 	}
@@ -242,6 +252,26 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		args = append(args, "%"+f.Search+"%")
 		n := itoaArg(len(args))
 		where += ` AND (title ILIKE $` + n + ` OR description ILIKE $` + n + `)`
+	}
+	if f.VotedBy != "" {
+		args = append(args, f.VotedBy)
+		where += ` AND EXISTS (SELECT 1 FROM task_votes tv WHERE tv.task_id = tasks.id AND tv.identity_id = $` + itoaArg(len(args)) + `)`
+	}
+	if f.MinVotes > 0 {
+		args = append(args, f.MinVotes)
+		where += ` AND (SELECT count(*) FROM task_votes tv WHERE tv.task_id = tasks.id) >= $` + itoaArg(len(args))
+	}
+	if f.ComponentID != "" {
+		args = append(args, f.ComponentID)
+		where += ` AND EXISTS (SELECT 1 FROM task_components tc WHERE tc.task_id = tasks.id AND tc.component_id = $` + itoaArg(len(args)) + `::uuid)`
+	}
+	if f.AffectsVersionID != "" {
+		args = append(args, f.AffectsVersionID)
+		where += ` AND EXISTS (SELECT 1 FROM task_affects_versions av WHERE av.task_id = tasks.id AND av.version_id = $` + itoaArg(len(args)) + `::uuid)`
+	}
+	if f.FixVersionID != "" {
+		args = append(args, f.FixVersionID)
+		where += ` AND EXISTS (SELECT 1 FROM task_fix_versions fv WHERE fv.task_id = tasks.id AND fv.version_id = $` + itoaArg(len(args)) + `::uuid)`
 	}
 	if f.DueBefore != nil {
 		args = append(args, *f.DueBefore)
@@ -470,6 +500,9 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 	case dtask.SortPriority:
 		keyExpr = `CASE priority WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
 		cast = "int"
+	case dtask.SortVotes:
+		keyExpr = `(SELECT count(*) FROM task_votes v WHERE v.task_id = tasks.id)`
+		cast = "bigint"
 	default:
 		keyExpr, cast = "number", "bigint"
 	}
@@ -1120,6 +1153,18 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 	return out, total, rows.Err()
 }
 
+// BoardWorkspace returns the workspace that owns a board. Card templates (and
+// task creation) use it to keep board_id and workspace_id consistent.
+func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string) (string, error) {
+	var workspaceID string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT workspace_id FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&workspaceID); err != nil {
+		return "", wrapQuery(err, "board workspace")
+	}
+	return workspaceID, nil
+}
+
 // DeleteAttachment removes one tenant-scoped row and returns its storage key
 // so the caller can decide whether the blob is still referenced.
 func (r *TaskRepo) DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (string, error) {
@@ -1268,6 +1313,224 @@ func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *s
 			return nil, 0, err
 		}
 		out = append(out, *t)
+	}
+	return out, total, rows.Err()
+}
+
+const cardTemplateCols = `id, tenant_id, workspace_id, board_id, name, description, type_key, priority,
+	required_fields, checklist, default_labels, default_assignee_ids, attributes, active,
+	created_by, created_at, updated_at`
+
+func scanCardTemplate(row pgxRow) (*dtask.CardTemplate, error) {
+	var t dtask.CardTemplate
+	var boardID *string
+	var required, checklist, labels, assignees, attrs []byte
+	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &boardID, &t.Name, &t.Description,
+		&t.TypeKey, &t.Priority, &required, &checklist, &labels, &assignees, &attrs,
+		&t.Active, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "card template")
+	}
+	t.BoardID = boardID
+	t.RequiredFields = scanStrings(required)
+	t.Checklist = scanStrings(checklist)
+	t.DefaultLabels = scanStrings(labels)
+	t.DefaultAssigneeIDs = scanStrings(assignees)
+	t.Attributes = json.RawMessage(orDefaultJSON(attrs))
+	return &t, nil
+}
+
+func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		INSERT INTO card_templates (id, tenant_id, workspace_id, board_id, name, description, type_key,
+			priority, required_fields, checklist, default_labels, default_assignee_ids, attributes,
+			active, created_by, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		t.ID, t.TenantID, t.WorkspaceID, interfaceOrNil(t.BoardID), t.Name, t.Description, t.TypeKey,
+		t.Priority, jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
+		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
+		jsonOrObject(t.Attributes), t.Active, t.CreatedBy, t.CreatedAt, t.UpdatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("a template with this name already exists in the workspace")
+	}
+	return wrapQuery(err, "create card template")
+}
+
+func (r *TaskRepo) GetTemplate(ctx context.Context, tenantID, templateID string) (*dtask.CardTemplate, error) {
+	return scanCardTemplate(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+cardTemplateCols+` FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID))
+}
+
+func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string) ([]dtask.CardTemplate, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT `+cardTemplateCols+` FROM card_templates
+		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)
+		ORDER BY active DESC, name`, tenantID, workspaceID)
+	if err != nil {
+		return nil, wrapQuery(err, "list card templates")
+	}
+	defer rows.Close()
+	out := []dtask.CardTemplate{}
+	for rows.Next() {
+		t, err := scanCardTemplate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE card_templates SET board_id=$3, name=$4, description=$5, type_key=$6, priority=$7,
+			required_fields=$8, checklist=$9, default_labels=$10, default_assignee_ids=$11,
+			attributes=$12, active=$13, updated_at=$14
+		WHERE tenant_id=$1 AND id=$2`,
+		t.TenantID, t.ID, interfaceOrNil(t.BoardID), t.Name, t.Description, t.TypeKey, t.Priority,
+		jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
+		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
+		jsonOrObject(t.Attributes), t.Active, t.UpdatedAt)
+	if err != nil {
+		return wrapQuery(err, "update card template")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("card template")
+	}
+	return nil
+}
+
+func (r *TaskRepo) DeleteTemplate(ctx context.Context, tenantID, templateID string) error {
+	ct, err := r.store.db(ctx).Exec(ctx,
+		`DELETE FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID)
+	if err != nil {
+		return wrapQuery(err, "delete card template")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("card template")
+	}
+	return nil
+}
+
+func (r *TaskRepo) ToggleReaction(ctx context.Context, reaction *dtask.Reaction) (bool, error) {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+		INSERT INTO task_reactions (id, tenant_id, task_id, target_type, target_id, emoji, identity_id, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (target_type, target_id, emoji, identity_id) DO NOTHING`,
+		reaction.ID, reaction.TenantID, reaction.TaskID, reaction.TargetType, reaction.TargetID,
+		reaction.Emoji, reaction.IdentityID, reaction.CreatedAt)
+	if err != nil {
+		return false, wrapQuery(err, "add reaction")
+	}
+	if ct.RowsAffected() > 0 {
+		return true, nil
+	}
+	_, err = db.Exec(ctx, `
+		DELETE FROM task_reactions
+		WHERE tenant_id=$1 AND target_type=$2 AND target_id=$3 AND emoji=$4 AND identity_id=$5`,
+		reaction.TenantID, reaction.TargetType, reaction.TargetID, reaction.Emoji, reaction.IdentityID)
+	return false, wrapQuery(err, "remove reaction")
+}
+
+func (r *TaskRepo) ListReactions(ctx context.Context, tenantID, taskID string) ([]dtask.Reaction, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, task_id, target_type, target_id, emoji, identity_id, created_at
+		FROM task_reactions WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at, id`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list reactions")
+	}
+	defer rows.Close()
+	out := []dtask.Reaction{}
+	for rows.Next() {
+		var rr dtask.Reaction
+		if err := rows.Scan(&rr.ID, &rr.TenantID, &rr.TaskID, &rr.TargetType, &rr.TargetID,
+			&rr.Emoji, &rr.IdentityID, &rr.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "reaction row")
+		}
+		out = append(out, rr)
+	}
+	return out, rows.Err()
+}
+
+// Timeline unions the card's subsystems into one normalized event stream.
+func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtask.TimelineFilter,
+	page pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
+	page = page.Normalize()
+	var kinds any
+	if len(f.Kinds) > 0 {
+		kinds = f.Kinds
+	}
+	var since, until any
+	if f.Since != nil {
+		since = *f.Since
+	}
+	if f.Until != nil {
+		until = *f.Until
+	}
+	query := `
+		WITH events AS (
+			SELECT 'state'::text AS kind, h.id::text AS id, h.at AS at, h.actor_id, h.actor_type,
+			       h.from_state || ' → ' || h.to_state AS title, COALESCE(h.note, '') AS detail,
+			       jsonb_build_object('from_state', h.from_state, 'to_state', h.to_state,
+			                          'transition_key', h.transition_key) AS meta
+			FROM workflow_transition_history h
+			WHERE h.tenant_id=$1 AND h.task_id=$2
+			UNION ALL
+			SELECT 'comment', cm.id::text, cm.created_at, cm.author_id, cm.author_type,
+			       CASE WHEN cm.parent_id IS NULL THEN 'Comment' ELSE 'Reply' END,
+			       left(cm.body, 500),
+			       jsonb_build_object('comment_id', cm.id, 'parent_id', cm.parent_id, 'internal', cm.internal)
+			FROM task_comments cm WHERE cm.tenant_id=$1 AND cm.task_id=$2
+			UNION ALL
+			SELECT 'link', tr.id::text, tr.created_at, tr.created_by, 'identity',
+			       tr.type_key || ' link', tr.to_task_id::text,
+			       jsonb_build_object('type_key', tr.type_key, 'to_task_id', tr.to_task_id)
+			FROM task_relationships tr WHERE tr.tenant_id=$1 AND tr.from_task_id=$2
+			UNION ALL
+			SELECT 'attachment', at.id::text, at.created_at, at.uploaded_by, 'identity',
+			       'Attachment ' || at.file_name, at.content_type,
+			       jsonb_build_object('file_name', at.file_name, 'size_bytes', at.size_bytes)
+			FROM task_attachments at WHERE at.tenant_id=$1 AND at.task_id=$2
+			UNION ALL
+			SELECT 'review', rv.id::text, COALESCE(rv.decided_at, rv.requested_at), rv.reviewer_id, rv.reviewer_type,
+			       'Review ' || rv.status, COALESCE(NULLIF(rv.summary, ''), rv.note),
+			       jsonb_build_object('status', rv.status, 'verdict', rv.verdict)
+			FROM task_reviews rv WHERE rv.tenant_id=$1 AND rv.task_id=$2
+			UNION ALL
+			SELECT 'automation', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
+			       'Automation event', ev.type, ev.payload
+			FROM domain_events ev
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.type LIKE 'automation.%'
+			UNION ALL
+			SELECT 'assignee', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
+			       'Assignee changed', '', ev.payload
+			FROM domain_events ev
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.aggregate_type='task'
+			  AND (ev.type='task.assigned'
+			       OR (ev.type='task.updated' AND ev.payload->'changed_fields' ? 'assignee_ids'))
+		)
+		SELECT kind, id, at, actor_id, actor_type, title, detail, meta, count(*) OVER() AS total
+		FROM events
+		WHERE ($3::text[] IS NULL OR kind = ANY($3))
+		  AND ($4::timestamptz IS NULL OR at >= $4)
+		  AND ($5::timestamptz IS NULL OR at <= $5)
+		ORDER BY at DESC, id DESC LIMIT $6 OFFSET $7`
+	rows, err := r.store.db(ctx).Query(ctx, query, tenantID, taskID, kinds, since, until, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "card timeline")
+	}
+	defer rows.Close()
+	out := []dtask.TimelineEntry{}
+	var total int64
+	for rows.Next() {
+		var entry dtask.TimelineEntry
+		var meta []byte
+		if err := rows.Scan(&entry.Kind, &entry.ID, &entry.At, &entry.ActorID, &entry.ActorType,
+			&entry.Title, &entry.Detail, &meta, &total); err != nil {
+			return nil, 0, wrapQuery(err, "timeline row")
+		}
+		entry.Meta = json.RawMessage(meta)
+		out = append(out, entry)
 	}
 	return out, total, rows.Err()
 }

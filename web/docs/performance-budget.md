@@ -28,3 +28,21 @@ make an unrelated failure pass.
 
 A new lazy route has no budget line until the update command runs; that is
 intentional, so a new route cannot silently grow the bundle.
+
+## Monotonic render budgets
+
+Render budgets are smoke ceilings, not benchmarks. Regenerating them only
+ever **raises** a recorded value: a run on faster hardware must not tighten a
+ceiling recorded on slow CI and make the gate flake later. The policy lives in
+`src/test/renderBudgetPolicy.ts` and is covered by its unit test.
+
+To deliberately recalibrate downward, edit `performance-budget.json` by hand:
+delete (or lower) the `render.<key>` entry, then run
+
+```sh
+npm run budget:render:update
+```
+
+on the machine class you want to be the reference. That re-records the
+ceiling from the current measurement; the normal update path will not lower
+it. Bundle budgets are separate and are updated with `npm run budget:web:update`.

@@ -327,6 +327,10 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cursor != nil {
+		if f.Sort.Field == dtask.SortVotes {
+			writeError(w, apperrors.Validation("cursor paging is not supported for votes sort"))
+			return
+		}
 		cursorSort, cursorOrder := cursor.Sort, cursor.Order
 		if cursorSort == "" {
 			cursorSort = string(dtask.SortNumber)
@@ -357,7 +361,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	// paging for deep pages without guessing the opaque token. Only when the
 	// page is full and the total says something follows it.
 	var next string
-	if items := result.Items; len(items) == page.Limit &&
+	if items := result.Items; f.Sort.Field != dtask.SortVotes && len(items) == page.Limit &&
 		int64(page.Offset+len(items)) < result.Total {
 		last := items[len(items)-1]
 		next = pagination.NumberCursor{
@@ -443,6 +447,14 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	if q.Get("unassigned") == "true" {
 		f.Unassigned = true
 	}
+	f.VotedBy = q.Get("voted_by")
+	if v := q.Get("min_votes"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return f, apperrors.Validation("min_votes must be a non-negative integer")
+		}
+		f.MinVotes = n
+	}
 	if v := q.Get("cancelled"); v != "" {
 		include := v == "true" || v == "1"
 		f.Cancelled = &include
@@ -473,7 +485,7 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 		Order: dtask.SortOrder(q.Get("order")),
 	}.Normalize()
 	if !f.Sort.Field.Valid() {
-		return f, apperrors.Validation("sort must be number, created_at or priority")
+		return f, apperrors.Validation("sort must be number, created_at, priority or votes")
 	}
 	if !f.Sort.Order.Valid() {
 		return f, apperrors.Validation("order must be asc or desc")
@@ -504,6 +516,85 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 		f.ApproximateTotal = true
 	}
 	return f, nil
+}
+
+func (s *Server) handleListCardTemplates(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	items, err := s.tasks.ListCardTemplates(r.Context(), tenantID, r.URL.Query().Get("workspace_id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, items)
+}
+
+func (s *Server) handleCreateCardTemplate(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in dtask.CardTemplateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	t, err := s.tasks.CreateCardTemplate(r.Context(), tenantID, in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeCreated(w, t)
+}
+
+func (s *Server) handleGetCardTemplate(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	t, err := s.tasks.GetCardTemplate(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) handleUpdateCardTemplate(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in dtask.CardTemplateInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	t, err := s.tasks.UpdateCardTemplate(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, t)
+}
+
+func (s *Server) handleDeleteCardTemplate(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.tasks.DeleteCardTemplate(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
 func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
@@ -681,6 +772,37 @@ func (s *Server) handleTaskTransition(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, task)
 }
 
+// handleRevertTaskState returns a card to the state before one history entry.
+// The reason is mandatory and the expected version makes the repair
+// optimistic; the audit entry records both states and the source history id.
+func (s *Server) handleRevertTaskState(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.RevertInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	before, _ := s.tasks.Get(r.Context(), tenantID, pathValue(r, "id"))
+	task, err := s.tasks.RevertState(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	beforeState, beforeVersion := "", 0
+	if before != nil {
+		beforeState, beforeVersion = before.StateKey, before.Version
+	}
+	_ = s.audit.Record(r.Context(), auditEventWithChanges(tenantID, "revert", "task", task.ID,
+		map[string]any{"state_key": beforeState, "version": beforeVersion},
+		map[string]any{"state_key": task.StateKey, "version": task.Version,
+			"history_id": in.HistoryID, "expected_version": in.ExpectedVersion, "reason": in.Reason}))
+	writeJSON(w, http.StatusOK, task)
+}
+
 func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -698,6 +820,71 @@ func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, apptask.AvailableTransitions(wf, task))
+}
+
+func (s *Server) handleListTaskReactions(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	reactions, err := s.tasks.ListReactions(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, reactions)
+}
+
+func (s *Server) handleToggleTaskReaction(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.ReactionInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	reactions, err := s.tasks.ToggleReaction(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, reactions)
+}
+
+func (s *Server) handleTaskTimeline(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	f := dtask.TimelineFilter{Kinds: q["kind"]}
+	if v := q.Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, apperrors.Validation("since must be RFC3339"))
+			return
+		}
+		f.Since = &t
+	}
+	if v := q.Get("until"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, apperrors.Validation("until must be RFC3339"))
+			return
+		}
+		f.Until = &t
+	}
+	page, err := s.tasks.Timeline(r.Context(), tenantID, pathValue(r, "id"), f, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
 }
 
 func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {

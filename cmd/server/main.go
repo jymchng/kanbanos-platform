@@ -216,7 +216,9 @@ func main() {
 	automationSvc := appautomation.NewService(automationRepo, policySvc, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc,
 		appnotification.WithEmailConfig(cfg.Email),
-		appnotification.WithEmailResolver(emailResolver))
+		appnotification.WithEmailResolver(emailResolver),
+		appnotification.WithTaskWatchers(taskRepo))
+	taskSvc.SetNotifier(notificationSvc) // post-transition notify actions
 	searchSvc := appsearch.NewService(searchAdapters{
 		tasks:    taskSvc,
 		entities: entitySvc,

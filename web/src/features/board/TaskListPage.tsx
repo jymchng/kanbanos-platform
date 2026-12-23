@@ -8,7 +8,10 @@ import {
   deleteSavedSearch,
   getSessionIdentity,
   listBoards,
+  listMilestones,
+  listComponents,
   listIdentities,
+  listReleaseVersions,
   listSavedSearches,
   listTaskTypes,
   listTasks,
@@ -21,6 +24,7 @@ const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
@@ -59,6 +63,14 @@ export default function TaskListPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [blockedFilter, setBlockedFilter] = useState("");
+  const [sortBy, setSortBy] = useState("");
+  const [votedOnly, setVotedOnly] = useState(false);
+  const [milestoneFilter, setMilestoneFilter] = useState("");
+  const [componentFilter, setComponentFilter] = useState("");
+  const [affectsFilter, setAffectsFilter] = useState("");
+  const [fixFilter, setFixFilter] = useState("");
+  const [groupBy, setGroupBy] = useState<TaskGroupBy>("none");
+  const identity = getSessionIdentity();
   const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
   const [activeSavedId, setActiveSavedId] = useState(() => searchParams.get("saved") ?? "");
   const [savedName, setSavedName] = useState("");
@@ -81,7 +93,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, sortBy, votedOnly, milestoneFilter, componentFilter, affectsFilter, fixFilter, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -89,6 +101,12 @@ export default function TaskListPage() {
         state: stateFilter ? [stateFilter] : undefined,
         priority: priorityFilter ? [priorityFilter] : undefined,
         blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
+        voted_by: votedOnly && identity ? identity.id : undefined,
+        sort: sortBy === "" ? undefined : (sortBy as "priority" | "votes" | "created_at"),
+        milestone: milestoneFilter ? [milestoneFilter] : undefined,
+        component_id: componentFilter || undefined,
+        affects_version_id: affectsFilter || undefined,
+        fix_version_id: fixFilter || undefined,
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -98,6 +116,16 @@ export default function TaskListPage() {
     queryKey: ["task-types"],
     queryFn: ({ signal }) => listTaskTypes(signal),
   });
+  const componentsQuery = useQuery({
+    queryKey: ["components", workspaceId],
+    queryFn: ({ signal }) => listComponents(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
+  const versionsQuery = useQuery({
+    queryKey: ["release-versions", workspaceId],
+    queryFn: ({ signal }) => listReleaseVersions(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
   const identitiesQuery = useQuery({
     queryKey: ["identities"],
     queryFn: ({ signal }) => listIdentities({ limit: 500 }, signal),
@@ -105,6 +133,11 @@ export default function TaskListPage() {
   const boardsQuery = useQuery({
     queryKey: ["boards", workspaceId],
     queryFn: ({ signal }) => listBoards(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
+  const milestonesQuery = useQuery({
+    queryKey: ["milestones", workspaceId],
+    queryFn: ({ signal }) => listMilestones(workspaceId, signal),
     enabled: workspaceId !== "",
   });
   const savedSearchesQuery = useQuery({
@@ -121,6 +154,18 @@ export default function TaskListPage() {
   }, [identitiesQuery.data]);
 
   const tasks = tasksQuery.data ?? [];
+  const componentNames = useMemo(
+    () => new Map((componentsQuery.data ?? []).map((component) => [component.id, component.name])),
+    [componentsQuery.data],
+  );
+  const versionNames = useMemo(
+    () => new Map((versionsQuery.data ?? []).map((version) => [version.id, version.name])),
+    [versionsQuery.data],
+  );
+  const groups = useMemo(
+    () => groupTasks(tasks, groupBy, componentNames, versionNames),
+    [tasks, groupBy, componentNames, versionNames],
+  );
 
   const stateOptions = useMemo(() => {
     const states = new Set<string>();
@@ -242,6 +287,19 @@ export default function TaskListPage() {
             ))}
           </Select>
           <Select
+            value={milestoneFilter}
+            onChange={(event) => setMilestoneFilter(event.target.value)}
+            className="w-full sm:w-40"
+            aria-label="Filter by milestone"
+          >
+            <option value="">All milestones</option>
+            {(milestonesQuery.data ?? []).map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
+              </option>
+            ))}
+          </Select>
+          <Select
             value={blockedFilter}
             onChange={(event) => setBlockedFilter(event.target.value)}
             className="w-full sm:w-32"
@@ -250,6 +308,67 @@ export default function TaskListPage() {
             <option value="">All cards</option>
             <option value="true">Blocked</option>
             <option value="false">Unblocked</option>
+          </Select>
+          <Select
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Sort tasks"
+          >
+            <option value="">Newest first</option>
+            <option value="priority">Priority</option>
+            <option value="votes">Most votes</option>
+            <option value="created_at">Created date</option>
+          </Select>
+          <Button
+            variant={votedOnly ? "primary" : "secondary"}
+            aria-pressed={votedOnly}
+            onClick={() => setVotedOnly((current) => !current)}
+          >
+            Voted by me
+          </Button>
+          <Select
+            value={componentFilter}
+            onChange={(event) => setComponentFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by component"
+          >
+            <option value="">All components</option>
+            {(componentsQuery.data ?? []).map((component) => (
+              <option key={component.id} value={component.id}>{component.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={affectsFilter}
+            onChange={(event) => setAffectsFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by affects version"
+          >
+            <option value="">All affects versions</option>
+            {(versionsQuery.data ?? []).map((version) => (
+              <option key={version.id} value={version.id}>{version.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={fixFilter}
+            onChange={(event) => setFixFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by fix version"
+          >
+            <option value="">All fix versions</option>
+            {(versionsQuery.data ?? []).map((version) => (
+              <option key={version.id} value={version.id}>{version.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={groupBy}
+            onChange={(event) => setGroupBy(event.target.value as TaskGroupBy)}
+            className="w-full sm:w-40"
+            aria-label="Group tasks"
+          >
+            {TASK_GROUP_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
           </Select>
           <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
             New {terms.task}
@@ -333,8 +452,16 @@ export default function TaskListPage() {
               <TableHead className="w-28">Due</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {tasks.map((task) => (
+          {groups.map((group) => (
+          <TableBody key={group.key}>
+            {groupBy !== "none" ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={7} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                  {group.label} · {group.tasks.length}
+                </TableCell>
+              </TableRow>
+            ) : null}
+            {group.tasks.map((task) => (
               <TableRow key={task.id} className="cursor-pointer" onClick={() => openDrawer(task)}>
                 <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
                 <TableCell>
@@ -397,6 +524,7 @@ export default function TaskListPage() {
               </TableRow>
             ))}
           </TableBody>
+          ))}
         </Table>
       )}
 

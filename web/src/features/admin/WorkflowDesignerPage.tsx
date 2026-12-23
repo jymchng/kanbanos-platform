@@ -299,7 +299,7 @@ export default function WorkflowDesignerPage() {
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Loading...
+              <Spinner label="" /> Loading...
             </div>
           ) : configs.length === 0 ? (
             <EmptyState title="No workflows" description="Create the first workflow definition." />
@@ -335,7 +335,7 @@ export default function WorkflowDesignerPage() {
             <EmptyState title="Select a workflow" description="Pick a workflow on the left, or create a new one." />
           ) : busy && !doc ? (
             <div className="flex items-center gap-2 p-4 text-sm text-slate-400">
-              <Spinner /> Loading document...
+              <Spinner label="" /> Loading document...
             </div>
           ) : (
             <>
