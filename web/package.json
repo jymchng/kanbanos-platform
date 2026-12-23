@@ -14,7 +14,9 @@
     "budget:web:update": "UPDATE_WEB_BUDGET=1 node scripts/check-web-budget.mjs",
     "budget:render:update": "UPDATE_RENDER_BUDGET=1 vitest run src/test/renderBudget.test.tsx",
     "bench:board": "vitest run src/features/board/__tests__/boardPerformance.test.tsx",
-    "bench:drawer": "vitest run src/features/task/__tests__/drawerPerformance.test.tsx"
+    "bench:drawer": "vitest run src/features/task/__tests__/drawerPerformance.test.tsx",
+    "test:a11y": "vitest run src/test/a11y/a11yRegression.test.tsx",
+    "test:a11y:update": "UPDATE_A11Y_BASELINE=1 vitest run src/test/a11y/a11yRegression.test.tsx"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.59.0",

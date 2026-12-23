@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { contrastRatio, parseHexColor, readableChip, readableTextColor, relativeLuminance } from "./color";
+import { contrastRatio, parseHexColor, readableChip, readableTextColor, relativeLuminance, rgbToHex } from "./color";
 
 describe("parseHexColor", () => {
   it("accepts #rgb and #rrggbb", () => {
@@ -57,5 +57,22 @@ describe("readableChip", () => {
 
   it("falls back to the default oxblood for unknown values", () => {
     expect(readableChip(undefined)).toEqual({ backgroundColor: "#8E2A22", color: "#FFFDF6" });
+  });
+});
+
+describe("readableChip contrast guarantee", () => {
+  it("returns an AA pair for every sampled tenant colour", () => {
+    const failures: string[] = [];
+    for (let r = 0; r <= 255; r += 17) {
+      for (let g = 0; g <= 255; g += 17) {
+        for (let b = 0; b <= 255; b += 17) {
+          const background = rgbToHex({ r, g, b });
+          const chip = readableChip(background);
+          const ratio = contrastRatio(parseHexColor(chip.backgroundColor)!, parseHexColor(chip.color)!);
+          if (ratio < 4.5) failures.push(`${background} -> ${chip.backgroundColor}/${chip.color} = ${ratio.toFixed(2)}`);
+        }
+      }
+    }
+    expect(failures.slice(0, 10)).toEqual([]);
   });
 });

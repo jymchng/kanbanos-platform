@@ -16,16 +16,63 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: feature-flag rollout bucketing computes FNV-1a directly over
+  the strings, removing the per-resolution byte-slice allocations.
+- Ergonomics: `kanbanos-migrate` supports `-dry-run` and `-dir status`, so an
+  operator can see pending/applied migrations or preview the next apply/revert
+  without changing the database.
+- Ergonomics: a shared `AsyncButton` announces in-flight actions with
+  `aria-busy`, shows a spinner and blocks a second click; the feature-flag
+  admin save action uses it.
+- Ergonomics: Escape cancels a comment reply in the task thread while keeping
+  the typed draft.
+- Web performance audit: board-route views are code-split (dependency graph and
+  workload), and card intent prefetch now uses a stable callback instead of a
+  per-card closure. The audit records bundle, render and read-path baselines in
+  `docs/development/web-performance-audit.md`.
+- Ergonomics: the board search box is a reusable `SearchInput` with a
+  keyboard-reachable one-click clear button.
+- Ergonomics: board-card keyboard help is generated from one shortcut list,
+  correcting the stale “Enter opens a card” text and covering Enter/E, P, D,
+  O, M and the arrow keys.
 - API ergonomics: 401 responses carry the standard
   `WWW-Authenticate: Bearer` challenge.
 - Code ergonomics: cursor pagination uses the shared `id.IsUUID` validator
   instead of keeping a second UUID parser.
 - API ergonomics: rate-limited error responses now carry a `Retry-After`
   header when the error includes a retry hint (seconds or milliseconds).
+- Code ergonomics: the clipboard-with-fallback logic is one tested
+  `lib/clipboard` helper shared by the board and the template diff viewer.
+- Performance: board cards, the task list and the list view use the shared
+  cached date formatter instead of three local `toLocaleDateString` copies.
+- Web client robustness: idempotent requests retry on 503 (honoring `Retry-After` or backoff); the rate-limit notice remains 429-only.
+
 - Accessibility: error toasts are announced assertively (`role="alert"`)
   while informational and success toasts stay polite.
+- Web/API ergonomics: CORS responses expose `ETag`, `Retry-After`,
+  `X-Request-ID` and `Content-Disposition`, which the SPA reads for conditional
+  requests, rate-limit backoff, support correlation and attachment downloads.
+- API ergonomics: API responses default to `Cache-Control: no-store`, while
+  explicit policies (immutable attachments, ETag-revalidated snapshots) are
+  preserved.
+- Code ergonomics: the web UUID checks now live in one `lib/uuid` module with
+  explicit shape vs v4 predicates; routing and messaging use it instead of
+  three private regexes.
+- Accessibility: `readableChip` now guarantees an AA-contrast text/background
+  pair for every tenant colour, falling back to black/paper when a hue cannot
+  reach 4.5:1 either way. A sampled property test covers the full RGB grid.
+- Performance: the task drawer resolves only the identity ids it references
+  (task, comments, reviews, handoffs) through the batch directory endpoint,
+  instead of downloading up to 500 identities.
+- Accessibility regression harness for the web app: renders every route and
+  the shared dialog/drawer primitives in jsdom, checks landmarks, accessible
+  names, form labels, duplicate ids and declared theme-token contrast, and
+  compares against a committed baseline so only new violations fail. The
+  baseline updates intentionally with `npm run test:a11y:update`.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
+- Performance: the feature-flag admin listing seeds the resolver cache, so a
+  following board/page flag check does not re-read each flag.
 - Performance: the automation digest flusher loads only alert states with
   pending digest notices instead of walking every alerting automation.
 - Performance: the shared date/time display helpers reuse cached
