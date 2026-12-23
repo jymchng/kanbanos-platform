@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: board cards support `E`, `P` and `D` shortcuts to quick-edit the
+  title, priority and due date, alongside Enter for the title.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
   open or focus is inside an editable control.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
