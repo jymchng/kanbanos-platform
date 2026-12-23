@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -22,6 +23,7 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
+	"github.com/kanbanos/platform/internal/shared/validate"
 )
 
 // Repository abstracts task persistence.
@@ -32,6 +34,31 @@ type Repository interface {
 	Archive(ctx context.Context, tenantID, taskID string, at time.Time) error
 	Restore(ctx context.Context, tenantID, taskID string) error
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error)
+	// Engagement reads one identity's watch/vote state plus the card counts.
+	Engagement(ctx context.Context, tenantID, taskID, identityID string) (dtask.Engagement, error)
+	Watch(ctx context.Context, tenantID, taskID, identityID string) error
+	Unwatch(ctx context.Context, tenantID, taskID, identityID string) error
+	Vote(ctx context.Context, tenantID, taskID, identityID string) error
+	Unvote(ctx context.Context, tenantID, taskID, identityID string) error
+	// Worklogs: per-card time entries and the board/parent rollup.
+	ListWorklogs(ctx context.Context, tenantID, taskID string, filter dtask.WorklogFilter) ([]dtask.Worklog, error)
+	GetWorklog(ctx context.Context, tenantID, taskID, worklogID string) (*dtask.Worklog, error)
+	CreateWorklog(ctx context.Context, entry *dtask.Worklog) error
+	UpdateWorklog(ctx context.Context, entry *dtask.Worklog) error
+	DeleteWorklog(ctx context.Context, tenantID, taskID, worklogID string) error
+	WorklogRollup(ctx context.Context, tenantID, workspaceID, boardID string, from, to *time.Time) (dtask.WorklogRollup, error)
+	// Components/versions catalogue and a card's classification links.
+	ListComponents(ctx context.Context, tenantID, workspaceID string) ([]dtask.Component, error)
+	GetComponent(ctx context.Context, tenantID, componentID string) (*dtask.Component, error)
+	CreateComponent(ctx context.Context, component *dtask.Component) error
+	UpdateComponent(ctx context.Context, component *dtask.Component) error
+	DeleteComponent(ctx context.Context, tenantID, componentID string) error
+	ListReleaseVersions(ctx context.Context, tenantID, workspaceID string) ([]dtask.Version, error)
+	GetReleaseVersion(ctx context.Context, tenantID, versionID string) (*dtask.Version, error)
+	CreateReleaseVersion(ctx context.Context, version *dtask.Version) error
+	UpdateReleaseVersion(ctx context.Context, version *dtask.Version) error
+	DeleteReleaseVersion(ctx context.Context, tenantID, versionID string) error
+	SetClassification(ctx context.Context, tenantID, taskID string, classification dtask.Classification) error
 	// ListCursor returns a keyset page in the filter's requested order. The
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
@@ -41,6 +68,17 @@ type Repository interface {
 	// StateEnteredAt reports when each task entered its current workflow
 	// state, for board aging badges.
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
+
+	// Milestones / releases (card #165).
+	CreateMilestone(ctx context.Context, m *dtask.Milestone) error
+	GetMilestone(ctx context.Context, tenantID, milestoneID string) (*dtask.Milestone, error)
+	ListMilestones(ctx context.Context, tenantID, workspaceID string) ([]dtask.Milestone, error)
+	UpdateMilestone(ctx context.Context, m *dtask.Milestone) error
+	DeleteMilestone(ctx context.Context, tenantID, milestoneID string) error
+	AssignMilestone(ctx context.Context, tenantID, milestoneID, taskID string) error
+	UnassignMilestone(ctx context.Context, tenantID, taskID string) error
+	MilestoneTasks(ctx context.Context, tenantID, milestoneID string) ([]dtask.Task, error)
+	MilestoneClosedTaskIDs(ctx context.Context, tenantID, milestoneID string) ([]string, error)
 
 	CreateRelationship(ctx context.Context, r *dtask.TaskRelationship) error
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
@@ -81,6 +119,7 @@ type WorkflowCoordinator interface {
 	ValidateTransition(def *dworkflow.Definition, currentState, transitionKey string, gc dworkflow.GuardContext) (*dworkflow.Transition, error)
 	RecordTransition(ctx context.Context, tenantID, taskID string, def *dworkflow.Definition, from, to, transitionKey, actorType, actorID, note string) error
 	CreateInstance(ctx context.Context, tenantID string, def *dworkflow.Definition, taskID string) error
+	ListHistory(ctx context.Context, tenantID, taskID string) ([]dworkflow.History, error)
 }
 
 // TaskTypeReader resolves task types (implemented by application/task
@@ -97,6 +136,13 @@ type Enforcer interface {
 // Events publishes domain events (transactional outbox).
 type Events interface {
 	Publish(ctx context.Context, evt devent.Event) error
+}
+
+// Notifier writes in-app notifications for post-transition notify actions
+// (implemented by application/notification.Service).
+type Notifier interface {
+	NotifyTask(ctx context.Context, tenantID string, recipientIDs []string,
+		title, body, resourceType, resourceID string) error
 }
 
 // TxRunner runs fn in a database transaction.
@@ -177,6 +223,7 @@ type Service struct {
 	types            TaskTypeReader
 	enforcer         Enforcer
 	events           Events
+	notifier         Notifier
 	tx               TxRunner
 	mentions         MentionResolver
 	blobs            BlobStore
@@ -193,6 +240,10 @@ func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeRe
 	return s
 }
 
+// SetNotifier wires the notification sink after both services are built (the
+// composition root constructs the task service first).
+func (s *Service) SetNotifier(n Notifier) { s.notifier = n }
+
 // require converts an authorization decision into an application error.
 // The enforcer returns explainable decisions (PRD 17.4); a denial becomes
 // a Forbidden error carrying its reason.
@@ -207,6 +258,7 @@ func (s *Service) require(ctx context.Context, action string, res dpolicy.Resour
 // CreateInput is the validated input for task creation.
 type CreateInput struct {
 	WorkspaceID string          `json:"workspace_id"`
+	TemplateID  string          `json:"template_id"`
 	TypeKey     string          `json:"type_key"`
 	Title       string          `json:"title"`
 	Description string          `json:"description"`
@@ -230,6 +282,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if in.TemplateID != "" {
+		if err := s.applyCardTemplate(ctx, idn.TenantID, &in); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.validateBoardWorkspace(ctx, idn.TenantID, in.WorkspaceID, in.BoardID); err != nil {
+		return nil, err
 	}
 	if err := validateTitle(in.Title); err != nil {
 		return nil, err
@@ -349,6 +409,65 @@ func (s *Service) RequireView(ctx context.Context, tenantID, taskID string) erro
 	return s.require(ctx, dpolicy.ActionView, taskResource(t))
 }
 
+// GetEngagement returns the caller's watch/vote state, the watcher ids and
+// the vote count. Viewing the card is the permission for all of it.
+func (s *Service) GetEngagement(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.RequireView(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
+	engagement, err := s.repo.Engagement(ctx, tenantID, taskID, idn.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &engagement, nil
+}
+
+// Watch subscribes the caller to the card's notifications.
+func (s *Service) Watch(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Watch)
+}
+
+// Unwatch removes the caller's subscription.
+func (s *Service) Unwatch(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Unwatch)
+}
+
+// Vote adds the caller's vote to the card.
+func (s *Service) Vote(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Vote)
+}
+
+// Unvote removes the caller's vote.
+func (s *Service) Unvote(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Unvote)
+}
+
+func (s *Service) setEngagement(
+	ctx context.Context,
+	tenantID, taskID string,
+	write func(context.Context, string, string, string) error,
+) (*dtask.Engagement, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.RequireView(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
+	if err := write(ctx, tenantID, taskID, idn.ID); err != nil {
+		return nil, err
+	}
+	engagement, err := s.repo.Engagement(ctx, tenantID, taskID, idn.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &engagement, nil
+}
+
 // ListVersions returns one page of a task's version timeline. It is
 // authorized like a read of the task itself and uses the transactional event
 // log as the source of truth, so every entry carries the actor and the fields
@@ -393,6 +512,317 @@ func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filte
 // StateEnteredAt reports when each task entered its current workflow state.
 func (s *Service) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
 	return s.repo.StateEnteredAt(ctx, tenantID, taskIDs)
+}
+
+// WorklogInput is one time entry write.
+type WorklogInput struct {
+	WorkDate string `json:"work_date"` // YYYY-MM-DD
+	Minutes  int    `json:"minutes"`
+	Note     string `json:"note"`
+}
+
+func (in WorklogInput) validate() (time.Time, error) {
+	date, err := time.Parse("2006-01-02", in.WorkDate)
+	if err != nil {
+		return time.Time{}, apperrors.Validation("work_date must be YYYY-MM-DD")
+	}
+	if in.Minutes <= 0 || in.Minutes > 24*60 {
+		return time.Time{}, apperrors.Validation("minutes must be between 1 and 1440")
+	}
+	if len(in.Note) > 2000 {
+		return time.Time{}, apperrors.Validation("note must be at most 2000 characters")
+	}
+	return date, nil
+}
+
+// ListWorklogs returns a card's entries plus estimate/spent totals and the
+// per-day breakdown.
+func (s *Service) ListWorklogs(ctx context.Context, tenantID, taskID string, filter dtask.WorklogFilter) (*dtask.WorklogPage, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return nil, err
+	}
+	entries, err := s.repo.ListWorklogs(ctx, tenantID, taskID, filter)
+	if err != nil {
+		return nil, err
+	}
+	summary := dtask.WorklogSummary{ByDay: []dtask.WorklogDay{}}
+	if t.EstimateMinutes != nil {
+		summary.EstimateMinutes = *t.EstimateMinutes
+	}
+	byDay := map[string]int{}
+	for _, entry := range entries {
+		summary.SpentMinutes += entry.Minutes
+		byDay[entry.WorkDate] += entry.Minutes
+	}
+	days := make([]string, 0, len(byDay))
+	for day := range byDay {
+		days = append(days, day)
+	}
+	sort.Strings(days)
+	for _, day := range days {
+		summary.ByDay = append(summary.ByDay, dtask.WorklogDay{Date: day, Minutes: byDay[day]})
+	}
+	summary.RemainingMinutes = summary.EstimateMinutes - summary.SpentMinutes
+	return &dtask.WorklogPage{Items: entries, Summary: summary}, nil
+}
+
+// CreateWorklog logs time for the caller on a card they can view.
+func (s *Service) CreateWorklog(ctx context.Context, tenantID, taskID string, in WorklogInput) (*dtask.Worklog, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return nil, err
+	}
+	date, err := in.validate()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	entry := &dtask.Worklog{
+		ID: id.NewID(), TenantID: tenantID, TaskID: taskID, AuthorID: idn.ID,
+		WorkDate: date.Format("2006-01-02"), Minutes: in.Minutes, Note: in.Note,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateWorklog(ctx, entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// UpdateWorklog edits an entry. Authors edit their own; others need update
+// permission on the card.
+func (s *Service) UpdateWorklog(ctx context.Context, tenantID, taskID, worklogID string, in WorklogInput) (*dtask.Worklog, error) {
+	idn, entry, err := s.editableWorklog(ctx, tenantID, taskID, worklogID)
+	if err != nil {
+		return nil, err
+	}
+	_ = idn
+	date, err := in.validate()
+	if err != nil {
+		return nil, err
+	}
+	entry.WorkDate = date.Format("2006-01-02")
+	entry.Minutes = in.Minutes
+	entry.Note = in.Note
+	entry.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateWorklog(ctx, entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// DeleteWorklog removes an entry with the same rules as UpdateWorklog.
+func (s *Service) DeleteWorklog(ctx context.Context, tenantID, taskID, worklogID string) error {
+	_, _, err := s.editableWorklog(ctx, tenantID, taskID, worklogID)
+	if err != nil {
+		return err
+	}
+	return s.repo.DeleteWorklog(ctx, tenantID, taskID, worklogID)
+}
+
+func (s *Service) editableWorklog(ctx context.Context, tenantID, taskID, worklogID string) (appctx.IdentityContext, *dtask.Worklog, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return idn, nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return idn, nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return idn, nil, err
+	}
+	entry, err := s.repo.GetWorklog(ctx, tenantID, taskID, worklogID)
+	if err != nil {
+		return idn, nil, err
+	}
+	if entry.AuthorID != idn.ID {
+		if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+			return idn, nil, apperrors.Forbidden("only the author can edit this worklog")
+		}
+	}
+	return idn, entry, nil
+}
+
+// RollupWorklogs aggregates spent time for a workspace/board and its parent
+// cards. It is tenant-scoped and needs view on the tenant.
+func (s *Service) RollupWorklogs(ctx context.Context, tenantID, workspaceID, boardID string, from, to *time.Time) (*dtask.WorklogRollup, error) {
+	decision := s.enforcer.Authorize(ctx, dpolicy.ActionView, "tenant", dpolicy.Resource{Type: "tenant", TenantID: tenantID})
+	if !decision.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", decision.Reason)
+	}
+	rollup, err := s.repo.WorklogRollup(ctx, tenantID, workspaceID, boardID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return &rollup, nil
+}
+
+func (s *Service) authorizeTenant(ctx context.Context, tenantID, action string) error {
+	decision := s.enforcer.Authorize(ctx, action, "tenant", dpolicy.Resource{Type: "tenant", TenantID: tenantID})
+	if !decision.Allowed {
+		return apperrors.Forbidden("forbidden: %s", decision.Reason)
+	}
+	return nil
+}
+
+// ListComponents returns the workspace's component catalogue.
+func (s *Service) ListComponents(ctx context.Context, tenantID, workspaceID string) ([]dtask.Component, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionView); err != nil {
+		return nil, err
+	}
+	return s.repo.ListComponents(ctx, tenantID, workspaceID)
+}
+
+// CreateComponent adds a module with an optional owner.
+func (s *Service) CreateComponent(ctx context.Context, tenantID, workspaceID string, in dtask.Component) (*dtask.Component, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	if err := validate.StableKey("key", in.Key); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if in.OwnerID != "" && !id.IsValid(in.OwnerID) {
+		return nil, apperrors.Validation("owner_id must be a UUID")
+	}
+	now := time.Now().UTC()
+	component := &dtask.Component{
+		ID: id.NewID(), TenantID: tenantID, WorkspaceID: workspaceID,
+		Key: in.Key, Name: in.Name, OwnerID: in.OwnerID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateComponent(ctx, component); err != nil {
+		return nil, err
+	}
+	return component, nil
+}
+
+// UpdateComponent edits the name/owner of an existing module.
+func (s *Service) UpdateComponent(ctx context.Context, tenantID, componentID string, in dtask.Component) (*dtask.Component, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	component, err := s.repo.GetComponent(ctx, tenantID, componentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if in.OwnerID != "" && !id.IsValid(in.OwnerID) {
+		return nil, apperrors.Validation("owner_id must be a UUID")
+	}
+	component.Name = in.Name
+	component.OwnerID = in.OwnerID
+	component.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateComponent(ctx, component); err != nil {
+		return nil, err
+	}
+	return component, nil
+}
+
+// DeleteComponent archives the catalogue row and its card links.
+func (s *Service) DeleteComponent(ctx context.Context, tenantID, componentID string) error {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return err
+	}
+	return s.repo.DeleteComponent(ctx, tenantID, componentID)
+}
+
+// ListReleaseVersions returns the workspace's version catalogue.
+func (s *Service) ListReleaseVersions(ctx context.Context, tenantID, workspaceID string) ([]dtask.Version, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionView); err != nil {
+		return nil, err
+	}
+	return s.repo.ListReleaseVersions(ctx, tenantID, workspaceID)
+}
+
+// CreateReleaseVersion adds a release train.
+func (s *Service) CreateReleaseVersion(ctx context.Context, tenantID, workspaceID string, in dtask.Version) (*dtask.Version, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 80); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	version := &dtask.Version{
+		ID: id.NewID(), TenantID: tenantID, WorkspaceID: workspaceID,
+		Name: in.Name, Released: in.Released, ReleaseDate: in.ReleaseDate,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateReleaseVersion(ctx, version); err != nil {
+		return nil, err
+	}
+	return version, nil
+}
+
+// UpdateReleaseVersion edits a release train.
+func (s *Service) UpdateReleaseVersion(ctx context.Context, tenantID, versionID string, in dtask.Version) (*dtask.Version, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	version, err := s.repo.GetReleaseVersion(ctx, tenantID, versionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 80); err != nil {
+		return nil, err
+	}
+	version.Name = in.Name
+	version.Released = in.Released
+	version.ReleaseDate = in.ReleaseDate
+	version.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateReleaseVersion(ctx, version); err != nil {
+		return nil, err
+	}
+	return version, nil
+}
+
+// DeleteReleaseVersion removes a release train and its card links.
+func (s *Service) DeleteReleaseVersion(ctx context.Context, tenantID, versionID string) error {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return err
+	}
+	return s.repo.DeleteReleaseVersion(ctx, tenantID, versionID)
+}
+
+// SetClassification replaces a card's components/affects/fix versions after
+// checking every id belongs to the tenant.
+func (s *Service) SetClassification(ctx context.Context, tenantID, taskID string, in dtask.Classification) (*dtask.Task, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+		return nil, err
+	}
+	for _, componentID := range in.ComponentIDs {
+		if _, err := s.repo.GetComponent(ctx, tenantID, componentID); err != nil {
+			return nil, err
+		}
+	}
+	for _, versionID := range append(append([]string{}, in.AffectsVersionIDs...), in.FixVersionIDs...) {
+		if _, err := s.repo.GetReleaseVersion(ctx, tenantID, versionID); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.repo.SetClassification(ctx, tenantID, taskID, in); err != nil {
+		return nil, err
+	}
+	return s.repo.Get(ctx, tenantID, taskID)
 }
 
 // Update applies an optimistic-concurrency update (PRD 20.4). The write and
@@ -697,6 +1127,9 @@ type TransitionInput struct {
 	TransitionKey string         `json:"transition_key"`
 	Note          string         `json:"note"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
+	// Actions run in order after the state change, in the same transaction
+	// as the transition. Workflow-configured automatic_actions run first.
+	Actions []dworkflow.PostTransitionAction `json:"actions,omitempty"`
 }
 
 // Transition executes a guarded workflow transition atomically: guard
@@ -746,6 +1179,17 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if err != nil {
 		return nil, err
 	}
+	// Workflow-configured actions run first, then the caller's ordered list.
+	actions, err := dworkflow.ParsePostTransitionActions(tr.AutomaticActions)
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("%v", err)
+	}
+	for i, action := range in.Actions {
+		if err := action.Validate(); err != nil {
+			return nil, apperrors.Validation("actions[%d]: %v", i, err)
+		}
+	}
+	actions = append(actions, in.Actions...)
 	// A blocked card may not start active work. Terminal moves (done,
 	// cancelled) and moves back to an open state stay available.
 	if t.Blocked {
@@ -769,6 +1213,9 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
 			return err
 		}
+		if err := s.runPostTransitionActions(tx, tenantID, t, idn, actions); err != nil {
+			return err
+		}
 		terminal := isTerminal(wf, tr.ToKey)
 		// Entering a state whose exits need approval turns into a review
 		// request for the current assignees (delivered by the notification
@@ -790,6 +1237,323 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		return nil, err
 	}
 	return t, nil
+}
+
+// RevertInput asks to undo one history entry's state change.
+type RevertInput struct {
+	HistoryID       string `json:"history_id"`
+	ExpectedVersion int    `json:"expected_version"`
+	Reason          string `json:"reason"`
+}
+
+// RevertState returns a card to the state it had before a recorded
+// transition. It is optimistic (expected_version), authorized like a
+// transition, requires a reason and writes history plus an event. Normal
+// transition guards are intentionally bypassed: this is an explicit repair
+// path, not a workflow move.
+func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in RevertInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if utf8.RuneCountInString(reason) < 3 || utf8.RuneCountInString(reason) > 2000 {
+		return nil, apperrors.Validation("a revert reason of 3-2000 characters is required")
+	}
+	if in.HistoryID == "" {
+		return nil, apperrors.Validation("history_id is required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if in.ExpectedVersion <= 0 || t.Version != in.ExpectedVersion {
+		return nil, apperrors.ConcurrencyConflict(
+			"task was modified concurrently (expected version %d, current version %d)", in.ExpectedVersion, t.Version,
+		).WithDetails(map[string]any{"expected_version": in.ExpectedVersion, "current_version": t.Version, "timestamp": t.UpdatedAt})
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.workflows.ListHistory(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	var source *dworkflow.History
+	for i := range entries {
+		if entries[i].ID == in.HistoryID {
+			source = &entries[i]
+			break
+		}
+	}
+	if source == nil {
+		return nil, apperrors.NotFound("history entry not found")
+	}
+	target := source.FromState
+	if target == "" {
+		return nil, apperrors.InvalidTransition("the first history entry has no previous state")
+	}
+	if target == t.StateKey {
+		return nil, apperrors.Conflict("task is already in state %q", target)
+	}
+	if findWorkflowState(wf, target) == nil {
+		return nil, apperrors.InvalidTransition("state %q is not in workflow %q", target, wf.Key)
+	}
+	if t.Blocked {
+		if st := findWorkflowState(wf, target); st != nil && st.Category == dworkflow.CategoryActive {
+			return nil, apperrors.Conflict("task is blocked by an unfinished dependency")
+		}
+	}
+	from := t.StateKey
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		t.StateKey = target
+		t.Version++
+		t.UpdatedAt = clock.Now()
+		if t.IsCancelled() {
+			t.CancelledAt, t.CancelledBy, t.CancelReason, t.CancelledFromState = nil, "", "", ""
+		}
+		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
+			return err
+		}
+		if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, from, target, "revert",
+			string(idn.Type), idn.ID, reason); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskReverted, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"from_state": from, "to_state": target, "history_id": in.HistoryID,
+				"reason": reason, "version": t.Version,
+			})))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func containsString(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// runPostTransitionActions applies the ordered actions inside the transition
+// transaction. Each applied action publishes an audit event; the first error
+// aborts the transaction, so the state change, history, events and every
+// earlier action roll back together.
+func (s *Service) runPostTransitionActions(ctx context.Context, tenantID string,
+	t *dtask.Task, idn appctx.IdentityContext, actions []dworkflow.PostTransitionAction) error {
+	if len(actions) == 0 {
+		return nil
+	}
+	changed := false
+	for i, action := range actions {
+		mutated, details, err := s.runPostTransitionAction(ctx, tenantID, t, idn, action)
+		if err != nil {
+			return apperrors.Validation("post-transition action %d (%s): %v", i+1, action.Type, err)
+		}
+		changed = changed || mutated
+		audit := map[string]any{
+			"index": i + 1, "action": string(action.Type),
+			"status": "applied", "details": details,
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskPostAction,
+			"task", t.ID, string(idn.Type), idn.ID, mustJSON(audit))); err != nil {
+			return err
+		}
+	}
+	if !changed {
+		return nil
+	}
+	t.Version++
+	t.UpdatedAt = clock.Now()
+	if err := s.repo.Update(ctx, t, t.Version-1); err != nil {
+		return err
+	}
+	return s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskUpdated, "task", t.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"post_actions": len(actions)})))
+}
+
+// runPostTransitionAction executes one action. mutated reports whether the
+// task itself changed (and therefore needs a second Update).
+func (s *Service) runPostTransitionAction(ctx context.Context, tenantID string,
+	t *dtask.Task, idn appctx.IdentityContext, action dworkflow.PostTransitionAction) (mutated bool, details map[string]any, err error) {
+	switch action.Type {
+	case dworkflow.PostActionAssign:
+		added := []string{}
+		for _, assignee := range action.AssigneeIDs {
+			if assignee == "" || containsString(t.AssigneeIDs, assignee) {
+				continue
+			}
+			t.AssigneeIDs = append(t.AssigneeIDs, assignee)
+			added = append(added, assignee)
+		}
+		if len(added) > 0 {
+			if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": added}))); err != nil {
+				return false, nil, err
+			}
+		}
+		return len(added) > 0, map[string]any{"assignee_ids": added}, nil
+
+	case dworkflow.PostActionSetFields:
+		attrs := map[string]any{}
+		if len(t.Attributes) > 0 {
+			_ = json.Unmarshal(t.Attributes, &attrs)
+		}
+		keys := make([]string, 0, len(action.Fields))
+		for key := range action.Fields {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		changed, attrsChanged := false, false
+		for _, key := range keys {
+			value := action.Fields[key]
+			switch key {
+			case "title":
+				text, ok := value.(string)
+				if !ok || strings.TrimSpace(text) == "" {
+					return false, nil, apperrors.Validation("title must be a non-empty string")
+				}
+				t.Title = text
+			case "description":
+				text, ok := value.(string)
+				if !ok {
+					return false, nil, apperrors.Validation("description must be a string")
+				}
+				t.Description = text
+			case "priority":
+				text, ok := value.(string)
+				if !ok || !dtask.Priority(text).Valid() {
+					return false, nil, apperrors.Validation("invalid priority %v", value)
+				}
+				t.Priority = dtask.Priority(text)
+			case "due_date":
+				text, ok := value.(string)
+				if !ok {
+					return false, nil, apperrors.Validation("due_date must be an RFC3339 string or empty")
+				}
+				if text == "" {
+					t.DueDate = nil
+				} else {
+					at, parseErr := time.Parse(time.RFC3339, text)
+					if parseErr != nil {
+						return false, nil, apperrors.Validation("due_date: %v", parseErr)
+					}
+					t.DueDate = &at
+				}
+			default:
+				attrs[key] = value
+				attrsChanged = true
+			}
+			changed = true
+		}
+		if attrsChanged {
+			raw, marshalErr := json.Marshal(attrs)
+			if marshalErr != nil {
+				return false, nil, marshalErr
+			}
+			t.Attributes = raw
+		}
+		return changed, map[string]any{"fields": keys}, nil
+
+	case dworkflow.PostActionAddTags:
+		added := []string{}
+		for _, tag := range action.Tags {
+			if tag == "" || containsString(t.Tags, tag) {
+				continue
+			}
+			t.Tags = append(t.Tags, tag)
+			added = append(added, tag)
+		}
+		return len(added) > 0, map[string]any{"tags_added": added}, nil
+
+	case dworkflow.PostActionRemoveTags:
+		removed := []string{}
+		kept := t.Tags[:0]
+		for _, tag := range t.Tags {
+			if containsString(action.Tags, tag) {
+				removed = append(removed, tag)
+				continue
+			}
+			kept = append(kept, tag)
+		}
+		t.Tags = kept
+		return len(removed) > 0, map[string]any{"tags_removed": removed}, nil
+
+	case dworkflow.PostActionComment:
+		now := clock.Now()
+		c := &dtask.Comment{
+			ID: id.NewID(), TenantID: tenantID, TaskID: t.ID,
+			AuthorID: idn.ID, AuthorType: string(idn.Type),
+			Body: action.Body, CreatedAt: now, UpdatedAt: now,
+		}
+		if usernames := dtask.ParseMentions(action.Body); len(usernames) > 0 && s.mentions != nil {
+			ids, resolveErr := s.mentions.ResolveUsernames(ctx, tenantID, usernames)
+			if resolveErr != nil {
+				return false, nil, resolveErr
+			}
+			c.Mentions = dtask.MergeMentions(nil, ids, idn.ID)
+		}
+		if err := s.repo.AddComment(ctx, c); err != nil {
+			return false, nil, err
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"comment_id": c.ID, "mentions": c.Mentions, "body": c.Body,
+			}))); err != nil {
+			return false, nil, err
+		}
+		return false, map[string]any{"comment_id": c.ID}, nil
+
+	case dworkflow.PostActionNotify:
+		if s.notifier != nil {
+			if err := s.notifier.NotifyTask(ctx, tenantID, action.Recipients,
+				action.Title, action.Body, "task", t.ID); err != nil {
+				return false, nil, err
+			}
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeNotificationCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"recipients": action.Recipients, "title": action.Title, "body": action.Body,
+			}))); err != nil {
+			return false, nil, err
+		}
+		return false, map[string]any{"recipients": action.Recipients}, nil
+
+	case dworkflow.PostActionCreateLink:
+		if action.ToTaskID == t.ID {
+			return false, nil, apperrors.Validation("a task cannot link to itself")
+		}
+		linkType := action.LinkType
+		if linkType == "" {
+			linkType = dtask.RelRelated
+		}
+		rel := &dtask.TaskRelationship{
+			ID: id.NewID(), TenantID: tenantID, FromTaskID: t.ID,
+			ToTaskID: action.ToTaskID, TypeKey: linkType,
+			CreatedBy: idn.ID, CreatedAt: clock.Now(),
+		}
+		if err := s.repo.CreateRelationship(ctx, rel); err != nil {
+			return false, nil, err
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskLinkCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"relationship_id": rel.ID, "to_task_id": rel.ToTaskID, "type_key": rel.TypeKey,
+			}))); err != nil {
+			return false, nil, err
+		}
+		return false, map[string]any{"relationship_id": rel.ID, "to_task_id": rel.ToTaskID}, nil
+	}
+	return false, nil, apperrors.Validation("unknown action %q", action.Type)
+
 }
 
 func isTerminal(wf *dworkflow.Definition, stateKey string) bool {

@@ -4,24 +4,37 @@ import {
   ApiError,
   cancelTask,
   getTask,
+  getTaskEngagement,
   getTaskTransitions,
   listIdentitiesByIds,
   listTaskComments,
   listTaskHistory,
   reopenTask,
+  revertTaskState,
+  Milestone,
   Task,
   transitionTask,
+  assignTaskMilestone,
+  listMilestones,
+  unassignTaskMilestone,
+  unwatchTask,
+  unvoteTask,
   updateTask,
+  voteTask,
+  watchTask,
   versionConflictDetails,
   VersionConflictDetails,
   WorkflowTransition,
 } from "@/lib/api";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
+import { TaskWorklogs } from "./TaskWorklogs";
+import { TaskClassification } from "./TaskClassification";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
@@ -33,6 +46,8 @@ import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { TransitionDialog } from "./TransitionDialog";
+import { RevertTaskDialog } from "./RevertTaskDialog";
+import type { TimelineEntry } from "./taskDetailHelpers";
 import { VersionConflictDialog } from "./VersionConflictDialog";
 const HandoffTimeline = lazy(() =>
   import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
@@ -70,6 +85,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const screenshotUploads = useScreenshotUploads(taskId);
   const [reopenOpen, setReopenOpen] = useState(false);
+  const [revertTarget, setRevertTarget] = useState<TimelineEntry | null>(null);
   const [conflict, setConflict] = useState<VersionConflictDetails | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
 
@@ -89,6 +105,26 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       stateKey: openedTask.state_key,
     });
   }, [openedTask]);
+  const engagementQuery = useQuery({
+    queryKey: ["task-engagement", taskId],
+    queryFn: ({ signal }) => getTaskEngagement(taskId as string, signal),
+    enabled: !!taskId,
+  });
+  const engagement = engagementQuery.data;
+  const watchMutation = useMutation({
+    mutationFn: (watching: boolean) =>
+      watching ? unwatchTask(taskId as string) : watchTask(taskId as string),
+    onSuccess: (data) => queryClient.setQueryData(["task-engagement", taskId], data),
+    onError: (error: unknown) =>
+      toast({ variant: "error", title: "Could not change watching", description: errorText(error, "Watch failed") }),
+  });
+  const voteMutation = useMutation({
+    mutationFn: (voted: boolean) => (voted ? unvoteTask(taskId as string) : voteTask(taskId as string)),
+    onSuccess: (data) => queryClient.setQueryData(["task-engagement", taskId], data),
+    onError: (error: unknown) =>
+      toast({ variant: "error", title: "Could not change vote", description: errorText(error, "Vote failed") }),
+  });
+
   const transitionsQuery = useQuery({
     queryKey: ["task-transitions", taskId],
     queryFn: ({ signal }) => getTaskTransitions(taskId as string, signal),
@@ -125,6 +161,11 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const handoffsQuery = useTaskHandoffs(taskId, tab === "handoffs");
 
   const task = taskQuery.data;
+  const milestonesQuery = useQuery({
+    queryKey: ["milestones", task?.workspace_id],
+    queryFn: ({ signal }) => listMilestones(task!.workspace_id, signal),
+    enabled: Boolean(task?.workspace_id),
+  });
   const comments = useMemo(() => flattenCommentPages(commentsQuery.data?.pages), [commentsQuery.data?.pages]);
   const history = useMemo(
     () => historyQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -198,6 +239,19 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const invalidateHistory = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["task-history", taskId] });
   }, [queryClient, taskId]);
+
+  const revertMutation = useMutation({
+    mutationFn: (input: { history_id: string; expected_version: number; reason: string }) =>
+      revertTaskState(taskId as string, input),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      invalidateTaskCore();
+      invalidateHistory();
+      invalidateBoard();
+      setRevertTarget(null);
+      toast({ variant: "success", title: "Card reverted" });
+    },
+  });
 
   const saveMutation = useMutation({
     mutationFn: (input: { title?: string; description?: string }) => {
@@ -295,6 +349,23 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     },
   });
 
+  const milestoneMutation = useMutation({
+    mutationFn: (milestoneId: string) => {
+      if (!task) throw new Error("Task is not loaded");
+      return milestoneId
+        ? assignTaskMilestone(milestoneId, task.id)
+        : unassignTaskMilestone(task.milestone_id ?? "", task.id);
+    },
+    onSuccess: (updated: Task) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      void queryClient.invalidateQueries({ queryKey: ["milestones"] });
+      toast({ variant: "success", title: updated.milestone_id ? "Milestone assigned" : "Milestone removed" });
+    },
+    onError: (error: unknown) => {
+      toast({ variant: "error", title: "Could not change the milestone", description: errorText(error, "Milestone update failed") });
+    },
+  });
+
   const cancelMutation = useMutation({
     mutationFn: (reason: string) => {
       if (!task) throw new Error("Task is not loaded");
@@ -386,6 +457,26 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
             {task.priority ? <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge> : null}
             {task.blocked ? <Badge variant="amber">blocked</Badge> : null}
             <span className="text-[10px] text-slate-500">v{task.version}</span>
+            {engagement ? (
+              <>
+                <Button
+                  size="sm"
+                  variant={engagement.watching ? "secondary" : "ghost"}
+                  disabled={watchMutation.isPending}
+                  onClick={() => watchMutation.mutate(engagement.watching)}
+                >
+                  {engagement.watching ? "Watching" : "Watch"} · {engagement.watcher_ids.length}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={engagement.voted ? "secondary" : "ghost"}
+                  disabled={voteMutation.isPending}
+                  onClick={() => voteMutation.mutate(engagement.voted)}
+                >
+                  {engagement.voted ? "Voted" : "Vote"} · {engagement.vote_count}
+                </Button>
+              </>
+            ) : null}
             <span className="ml-auto text-[10px] text-slate-500">updated {formatRelative(task.updated_at)}</span>
           </div>
 
@@ -536,6 +627,23 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 </div>
               </div>
 
+              <div>
+                <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
+                  Watchers
+                </p>
+                {engagement && engagement.watcher_ids.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {engagement.watcher_ids.map((id) => (
+                      <Badge key={id} variant="slate">
+                        {nameOf(id)}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs text-slate-500">Nobody is watching this card.</span>
+                )}
+              </div>
+
               {attributes.length > 0 ? (
                 <div>
                   <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
@@ -553,6 +661,28 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </div>
                 </div>
               ) : null}
+
+              <TaskWorklogs taskId={task.id} />
+
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-slate-500">Milestone</p>
+                <Select
+                  aria-label="Milestone"
+                  className="mt-1 w-full sm:w-64"
+                  value={task.milestone_id ?? ""}
+                  disabled={milestoneMutation.isPending}
+                  onChange={(event) => milestoneMutation.mutate(event.target.value)}
+                >
+                  <option value="">No milestone</option>
+                  {(milestonesQuery.data ?? []).map((milestone: Milestone) => (
+                    <option key={milestone.id} value={milestone.id}>
+                      {milestone.name}
+                      {milestone.version ? ` (${milestone.version})` : ""}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+              <TaskClassification task={task} />
 
               <AttachmentPanel taskId={task.id} uploads={screenshotUploads} />
 
@@ -716,7 +846,38 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
         }
       />
-<VersionConflictDialog
+
+<RevertTaskDialog
+                open={revertTarget !== null}
+                cardLabel={`#${task.number} ${task.title}`}
+                fromState={task.state_key}
+                toState={revertTarget?.fromState ?? ""}
+                expectedVersion={task.version}
+                pending={revertMutation.isPending}
+                error={
+                  revertMutation.error instanceof ApiError
+                    ? revertMutation.error.message
+                    : revertMutation.error
+                      ? "Could not revert the card"
+                      : null
+                }
+                onClose={() => {
+                  if (!revertMutation.isPending) {
+                    setRevertTarget(null);
+                    revertMutation.reset();
+                  }
+                }}
+                onConfirm={(reason) =>
+                  revertTarget?.historyId &&
+                  revertMutation.mutate({
+                    history_id: revertTarget.historyId,
+                    expected_version: task.version,
+                    reason,
+                  })
+                }
+              />
+
+              <VersionConflictDialog
                 open={conflictOpen}
                 details={conflict}
                 cardLabel={`#${task.number} ${task.title}`}
@@ -779,6 +940,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 hasMore={!!historyQuery.hasNextPage || !!commentsQuery.hasNextPage}
                 isLoadingMore={historyQuery.isFetchingNextPage || commentsQuery.isFetchingNextPage}
                 onLoadMore={loadMoreActivity}
+                onRevert={(entry) => setRevertTarget(entry)}
               />
             </Suspense>
           ) : null}

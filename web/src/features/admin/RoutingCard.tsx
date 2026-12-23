@@ -236,7 +236,7 @@ export function RoutingCard({
         </div>
 
         {loading ? (
-          <div className="mt-2 flex items-center gap-2 text-sm text-slate-400"><Spinner /> Loading audit…</div>
+          <div className="mt-2 flex items-center gap-2 text-sm text-slate-400"><Spinner label="" /> Loading audit…</div>
         ) : audit.length === 0 ? (
           <p className="mt-2 text-xs text-slate-500">No routing changes recorded for these filters.</p>
         ) : (
