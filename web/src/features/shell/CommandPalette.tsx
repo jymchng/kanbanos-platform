@@ -73,6 +73,12 @@ export function CommandPalette({
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
       setActiveIndex((index) => (visible.length === 0 ? 0 : (index - 1 + visible.length) % visible.length));
+    } else if (event.key === "PageDown") {
+      event.preventDefault();
+      setActiveIndex((index) => Math.min(index + 5, Math.max(visible.length - 1, 0)));
+    } else if (event.key === "PageUp") {
+      event.preventDefault();
+      setActiveIndex((index) => Math.max(index - 5, 0));
     } else if (event.key === "Home") {
       event.preventDefault();
       setActiveIndex(0);
