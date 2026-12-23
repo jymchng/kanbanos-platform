@@ -186,7 +186,7 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 }
 
 /**
- * Fetches once, then waits and retries only on 429 for idempotent requests.
+ * Fetches once, then waits and retries on 429 or 503 for idempotent requests.
  * A 429 for POST/PATCH is returned to the caller untouched: the write may
  * already have been applied, so repeating it is not safe. Every 429 is
  * reported so the UI can explain the wait.
@@ -196,11 +196,14 @@ async function fetchWithRateLimitRetry(url: string, init: RequestInit, path: str
   let attempt = 0;
   for (;;) {
     const response = await fetch(url, init);
-    if (response.status !== 429) return response;
+    // 503 is transient like 429; both may carry Retry-After.
+    if (response.status !== 429 && response.status !== 503) return response;
     const retryAfter = response.headers.get("Retry-After");
     const delay = rateLimitDelayMs(retryAfter, attempt + 1);
     const canRetry = isIdempotentMethod(method) && attempt < MAX_RATE_LIMIT_RETRIES && delay <= MAX_AUTO_RETRY_WAIT_MS;
-    notifyRateLimit({ path, method, attempt: attempt + 1, retryAfterMs: delay, retried: canRetry });
+    if (response.status === 429) {
+      notifyRateLimit({ path, method, attempt: attempt + 1, retryAfterMs: delay, retried: canRetry });
+    }
     if (!canRetry) return response;
     attempt += 1;
     await sleep(delay, init.signal ?? undefined);

@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Web client robustness: idempotent requests retry on 503 (honoring `Retry-After` or backoff); the rate-limit notice remains 429-only.
+
 - Accessibility: error toasts are announced assertively (`role="alert"`)
   while informational and success toasts stay polite.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus

@@ -74,6 +74,11 @@ describe("rate limiting", () => {
       headers: { "Retry-After": retryAfter },
     });
   const ok = () => new Response(JSON.stringify({ data: { value: 1 } }), { status: 200 });
+  const unavailable = () =>
+    new Response(JSON.stringify({ error: { code: "unavailable", message: "maintenance" } }), {
+      status: 503,
+      headers: { "Retry-After": "0" },
+    });
 
   function collectNotices(): { notices: RateLimitNotice[]; stop: () => void } {
     const notices: RateLimitNotice[] = [];
@@ -89,6 +94,25 @@ describe("rate limiting", () => {
     await expect(api.get("/thing")).resolves.toEqual({ data: { value: 1 } });
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "GET" });
+  });
+
+  it("retries an idempotent request after 503 without a rate-limit notice", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(unavailable()).mockResolvedValueOnce(ok());
+    vi.stubGlobal("fetch", fetchMock);
+    const { notices, stop } = collectNotices();
+
+    await expect(api.get("/thing")).resolves.toEqual({ data: { value: 1 } });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(notices).toEqual([]);
+    stop();
+  });
+
+  it("does not retry a non-idempotent request on 503", async () => {
+    const fetchMock = vi.fn(async () => unavailable());
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(api.post("/thing", { a: 1 })).rejects.toMatchObject({ status: 503 });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it("gives up after the retry budget and reports the 429", async () => {
