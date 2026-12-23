@@ -1220,3 +1220,128 @@ func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *s
 	}
 	return out, total, rows.Err()
 }
+
+// ToggleReaction inserts the reaction or removes the caller's identical one.
+func (r *TaskRepo) ToggleReaction(ctx context.Context, reaction *dtask.Reaction) (bool, error) {
+	db := r.store.db(ctx)
+	ct, err := db.Exec(ctx, `
+		INSERT INTO task_reactions (id, tenant_id, task_id, target_type, target_id, emoji, identity_id, created_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+		ON CONFLICT (target_type, target_id, emoji, identity_id) DO NOTHING`,
+		reaction.ID, reaction.TenantID, reaction.TaskID, reaction.TargetType, reaction.TargetID,
+		reaction.Emoji, reaction.IdentityID, reaction.CreatedAt)
+	if err != nil {
+		return false, wrapQuery(err, "add reaction")
+	}
+	if ct.RowsAffected() > 0 {
+		return true, nil
+	}
+	_, err = db.Exec(ctx, `
+		DELETE FROM task_reactions
+		WHERE tenant_id=$1 AND target_type=$2 AND target_id=$3 AND emoji=$4 AND identity_id=$5`,
+		reaction.TenantID, reaction.TargetType, reaction.TargetID, reaction.Emoji, reaction.IdentityID)
+	return false, wrapQuery(err, "remove reaction")
+}
+
+func (r *TaskRepo) ListReactions(ctx context.Context, tenantID, taskID string) ([]dtask.Reaction, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT id, tenant_id, task_id, target_type, target_id, emoji, identity_id, created_at
+		FROM task_reactions WHERE tenant_id=$1 AND task_id=$2 ORDER BY created_at, id`, tenantID, taskID)
+	if err != nil {
+		return nil, wrapQuery(err, "list reactions")
+	}
+	defer rows.Close()
+	out := []dtask.Reaction{}
+	for rows.Next() {
+		var rr dtask.Reaction
+		if err := rows.Scan(&rr.ID, &rr.TenantID, &rr.TaskID, &rr.TargetType, &rr.TargetID,
+			&rr.Emoji, &rr.IdentityID, &rr.CreatedAt); err != nil {
+			return nil, wrapQuery(err, "reaction row")
+		}
+		out = append(out, rr)
+	}
+	return out, rows.Err()
+}
+
+// Timeline unions the card's subsystems into one normalized event stream.
+func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtask.TimelineFilter,
+	page pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
+	page = page.Normalize()
+	var kinds any
+	if len(f.Kinds) > 0 {
+		kinds = f.Kinds
+	}
+	var since, until any
+	if f.Since != nil {
+		since = *f.Since
+	}
+	if f.Until != nil {
+		until = *f.Until
+	}
+	query := `
+		WITH events AS (
+			SELECT 'state'::text AS kind, h.id::text AS id, h.at AS at, h.actor_id, h.actor_type,
+			       h.from_state || ' → ' || h.to_state AS title, COALESCE(h.note, '') AS detail,
+			       jsonb_build_object('from_state', h.from_state, 'to_state', h.to_state,
+			                          'transition_key', h.transition_key) AS meta
+			FROM workflow_transition_history h
+			WHERE h.tenant_id=$1 AND h.task_id=$2
+			UNION ALL
+			SELECT 'comment', cm.id::text, cm.created_at, cm.author_id, cm.author_type,
+			       CASE WHEN cm.parent_id IS NULL THEN 'Comment' ELSE 'Reply' END,
+			       left(cm.body, 500),
+			       jsonb_build_object('comment_id', cm.id, 'parent_id', cm.parent_id, 'internal', cm.internal)
+			FROM task_comments cm WHERE cm.tenant_id=$1 AND cm.task_id=$2
+			UNION ALL
+			SELECT 'link', tr.id::text, tr.created_at, tr.created_by, 'identity',
+			       tr.type_key || ' link', tr.to_task_id::text,
+			       jsonb_build_object('type_key', tr.type_key, 'to_task_id', tr.to_task_id)
+			FROM task_relationships tr WHERE tr.tenant_id=$1 AND tr.from_task_id=$2
+			UNION ALL
+			SELECT 'attachment', at.id::text, at.created_at, at.uploaded_by, 'identity',
+			       'Attachment ' || at.file_name, at.content_type,
+			       jsonb_build_object('file_name', at.file_name, 'size_bytes', at.size_bytes)
+			FROM task_attachments at WHERE at.tenant_id=$1 AND at.task_id=$2
+			UNION ALL
+			SELECT 'review', rv.id::text, COALESCE(rv.decided_at, rv.requested_at), rv.reviewer_id, rv.reviewer_type,
+			       'Review ' || rv.status, COALESCE(NULLIF(rv.summary, ''), rv.note),
+			       jsonb_build_object('status', rv.status, 'verdict', rv.verdict)
+			FROM task_reviews rv WHERE rv.tenant_id=$1 AND rv.task_id=$2
+			UNION ALL
+			SELECT 'automation', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
+			       'Automation event', ev.type, ev.payload
+			FROM domain_events ev
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.type LIKE 'automation.%'
+			UNION ALL
+			SELECT 'assignee', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
+			       'Assignee changed', '', ev.payload
+			FROM domain_events ev
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.aggregate_type='task'
+			  AND (ev.type='task.assigned'
+			       OR (ev.type='task.updated' AND ev.payload->'changed_fields' ? 'assignee_ids'))
+		)
+		SELECT kind, id, at, actor_id, actor_type, title, detail, meta, count(*) OVER() AS total
+		FROM events
+		WHERE ($3::text[] IS NULL OR kind = ANY($3))
+		  AND ($4::timestamptz IS NULL OR at >= $4)
+		  AND ($5::timestamptz IS NULL OR at <= $5)
+		ORDER BY at DESC, id DESC LIMIT $6 OFFSET $7`
+	rows, err := r.store.db(ctx).Query(ctx, query, tenantID, taskID, kinds, since, until, page.Limit, page.Offset)
+	if err != nil {
+		return nil, 0, wrapQuery(err, "card timeline")
+	}
+	defer rows.Close()
+	out := []dtask.TimelineEntry{}
+	var total int64
+	for rows.Next() {
+		var entry dtask.TimelineEntry
+		var meta []byte
+		if err := rows.Scan(&entry.Kind, &entry.ID, &entry.At, &entry.ActorID, &entry.ActorType,
+			&entry.Title, &entry.Detail, &meta, &total); err != nil {
+			return nil, 0, wrapQuery(err, "timeline row")
+		}
+		entry.Meta = json.RawMessage(meta)
+		out = append(out, entry)
+	}
+	return out, total, rows.Err()
+}

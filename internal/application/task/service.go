@@ -74,6 +74,16 @@ type Repository interface {
 	ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error)
 }
 
+// engagementRepository is the optional reactions/timeline half of the
+// repository. Keeping it separate means existing test doubles and alternate
+// stores stay valid; the PostgreSQL TaskRepo implements it.
+type engagementRepository interface {
+	ToggleReaction(ctx context.Context, reaction *dtask.Reaction) (bool, error)
+	ListReactions(ctx context.Context, tenantID, taskID string) ([]dtask.Reaction, error)
+	Timeline(ctx context.Context, tenantID, taskID string, filter dtask.TimelineFilter,
+		page pagination.PageRequest) ([]dtask.TimelineEntry, int64, error)
+}
+
 // WorkflowCoordinator is the subset of the workflow engine the task engine
 // needs (implemented by application/workflow.Service).
 type WorkflowCoordinator interface {
@@ -774,6 +784,100 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		return nil, err
 	}
 	return t, nil
+}
+
+// ReactionInput toggles one emoji on a task or comment.
+type ReactionInput struct {
+	TargetType string `json:"target_type"`
+	TargetID   string `json:"target_id"`
+	Emoji      string `json:"emoji"`
+}
+
+// ToggleReaction adds the caller's emoji or removes it again, then returns
+// every reaction on the card so the UI can refresh in one round trip.
+func (s *Service) ToggleReaction(ctx context.Context, tenantID, taskID string, in ReactionInput) ([]dtask.Reaction, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if in.TargetType != "task" && in.TargetType != "comment" {
+		return nil, apperrors.Validation("target_type must be task or comment")
+	}
+	if utf8.RuneCountInString(in.Emoji) < 1 || utf8.RuneCountInString(in.Emoji) > 8 || strings.ContainsAny(in.Emoji, "\r\n") {
+		return nil, apperrors.Validation("emoji must be 1-8 characters on one line")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return nil, err
+	}
+	repo, ok := s.repo.(engagementRepository)
+	if !ok {
+		return nil, apperrors.Internal("reactions are not configured")
+	}
+	if in.TargetType == "task" {
+		if in.TargetID != taskID {
+			return nil, apperrors.Validation("a task reaction must target this task")
+		}
+	} else if _, err := s.repo.GetComment(ctx, tenantID, taskID, in.TargetID); err != nil {
+		return nil, err
+	}
+	reaction := &dtask.Reaction{
+		ID: id.NewID(), TenantID: tenantID, TaskID: taskID,
+		TargetType: in.TargetType, TargetID: in.TargetID, Emoji: in.Emoji,
+		IdentityID: idn.ID, CreatedAt: clock.Now(),
+	}
+	if _, err := repo.ToggleReaction(ctx, reaction); err != nil {
+		return nil, err
+	}
+	return repo.ListReactions(ctx, tenantID, taskID)
+}
+
+func (s *Service) ListReactions(ctx context.Context, tenantID, taskID string) ([]dtask.Reaction, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return nil, err
+	}
+	repo, ok := s.repo.(engagementRepository)
+	if !ok {
+		return nil, apperrors.Internal("reactions are not configured")
+	}
+	return repo.ListReactions(ctx, tenantID, taskID)
+}
+
+// Timeline returns the unified, filterable card timeline.
+func (s *Service) Timeline(ctx context.Context, tenantID, taskID string, f dtask.TimelineFilter,
+	page pagination.PageRequest) (pagination.Page[dtask.TimelineEntry], error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return pagination.Page[dtask.TimelineEntry]{}, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return pagination.Page[dtask.TimelineEntry]{}, err
+	}
+	allowed := map[string]bool{}
+	for _, k := range dtask.TimelineKinds {
+		allowed[k] = true
+	}
+	for _, k := range f.Kinds {
+		if !allowed[k] {
+			return pagination.Page[dtask.TimelineEntry]{}, apperrors.Validation("unknown timeline kind %q", k)
+		}
+	}
+	repo, ok := s.repo.(engagementRepository)
+	if !ok {
+		return pagination.Page[dtask.TimelineEntry]{}, apperrors.Internal("timeline is not configured")
+	}
+	items, total, err := repo.Timeline(ctx, tenantID, taskID, f, page.Normalize())
+	if err != nil {
+		return pagination.Page[dtask.TimelineEntry]{}, err
+	}
+	return pagination.NewPage(items, total, page), nil
 }
 
 func isTerminal(wf *dworkflow.Definition, stateKey string) bool {

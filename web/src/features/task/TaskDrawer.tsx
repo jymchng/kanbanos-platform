@@ -7,10 +7,12 @@ import {
   getTaskTransitions,
   listIdentitiesByIds,
   listTaskComments,
+  listTaskReactions,
   listTaskHistory,
   reopenTask,
   Task,
   transitionTask,
+  toggleTaskReaction,
   updateTask,
   versionConflictDetails,
   VersionConflictDetails,
@@ -31,6 +33,7 @@ const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default
 import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
+import { ReactionBar } from "./ReactionBar";
 import { VersionConflictDialog } from "./VersionConflictDialog";
 const HandoffTimeline = lazy(() =>
   import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
@@ -41,6 +44,7 @@ import { verdictVariant, flattenCommentPages, referencedIdentityIds } from "./ta
 // The activity timeline is only rendered on its tab, so keep it out of the
 // drawer's initial chunk as well.
 const TaskActivity = lazy(() => import("./TaskActivity").then((module) => ({ default: module.TaskActivity })));
+const TaskTimeline = lazy(() => import("./TaskTimeline").then((module) => ({ default: module.TaskTimeline })));
 
 /** Page size for the thread and timeline; bounded regardless of history size. */
 const THREAD_PAGE_SIZE = 20;
@@ -119,6 +123,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   // handoff timeline only when its own tab opens.
   const reviewsQuery = useTaskReviews(taskId, tab === "details");
   const handoffsQuery = useTaskHandoffs(taskId, tab === "handoffs");
+  const reactionsQuery = useQuery({
+    queryKey: ["task-reactions", taskId],
+    queryFn: () => listTaskReactions(taskId as string),
+    enabled: !!taskId,
+  });
+  const reactionMutation = useMutation({
+    mutationFn: (input: { target_type: "task" | "comment"; target_id: string; emoji: string }) =>
+      toggleTaskReaction(taskId as string, input),
+    onSuccess: (data) => queryClient.setQueryData(["task-reactions", taskId], data),
+    onError: () => toast({ variant: "error", title: "Could not update the reaction" }),
+  });
 
   const task = taskQuery.data;
   const comments = useMemo(() => flattenCommentPages(commentsQuery.data?.pages), [commentsQuery.data?.pages]);
@@ -344,6 +359,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     { key: "handoffs", label: `Handoffs${handoffCount}` },
     { key: "thread", label: `Thread${threadCount}` },
     { key: "activity", label: `Activity${activityCount}` },
+    { key: "timeline", label: "Timeline" },
   ];
 
   return (
@@ -527,6 +543,20 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     )}
                   </div>
                 </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
+                  Reactions
+                </p>
+                <ReactionBar
+                  reactions={reactionsQuery.data ?? []}
+                  targetType="task"
+                  targetId={task.id}
+                  onToggle={(target_type, target_id, emoji) =>
+                    reactionMutation.mutate({ target_type, target_id, emoji })
+                  }
+                />
               </div>
 
               {attributes.length > 0 ? (
@@ -760,7 +790,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 hasMore={!!historyQuery.hasNextPage || !!commentsQuery.hasNextPage}
                 isLoadingMore={historyQuery.isFetchingNextPage || commentsQuery.isFetchingNextPage}
                 onLoadMore={loadMoreActivity}
+                reactions={reactionsQuery.data ?? []}
+                onToggleReaction={(target_type, target_id, emoji) =>
+                  reactionMutation.mutate({ target_type, target_id, emoji })
+                }
               />
+            </Suspense>
+          ) : null}
+
+          {tab === "timeline" ? (
+            <Suspense fallback={<SkeletonList rows={4} />}>
+              <TaskTimeline taskId={taskId as string} enabled={tab === "timeline"} nameOf={nameOf} />
             </Suspense>
           ) : null}
 

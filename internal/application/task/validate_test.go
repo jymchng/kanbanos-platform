@@ -26,6 +26,9 @@ type fakeTaskRepo struct {
 	reviews     []dtask.ReviewRequest
 	comments    []dtask.Comment
 	attachments []dtask.Attachment
+	reactions   []dtask.Reaction
+	timeline    []dtask.TimelineEntry
+	timelineTot int64
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -57,6 +60,23 @@ func (f *fakeTaskRepo) StateEnteredAt(context.Context, string, []string) (map[st
 }
 func (f *fakeTaskRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
+}
+func (f *fakeTaskRepo) ToggleReaction(_ context.Context, r *dtask.Reaction) (bool, error) {
+	for i := range f.reactions {
+		if f.reactions[i].TargetType == r.TargetType && f.reactions[i].TargetID == r.TargetID &&
+			f.reactions[i].Emoji == r.Emoji && f.reactions[i].IdentityID == r.IdentityID {
+			f.reactions = append(f.reactions[:i], f.reactions[i+1:]...)
+			return false, nil
+		}
+	}
+	f.reactions = append(f.reactions, *r)
+	return true, nil
+}
+func (f *fakeTaskRepo) ListReactions(context.Context, string, string) ([]dtask.Reaction, error) {
+	return f.reactions, nil
+}
+func (f *fakeTaskRepo) Timeline(context.Context, string, string, dtask.TimelineFilter, pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
+	return f.timeline, f.timelineTot, nil
 }
 func (f *fakeTaskRepo) CreateRelationship(context.Context, *dtask.TaskRelationship) error { return nil }
 func (f *fakeTaskRepo) ListRelationships(context.Context, string, string) ([]dtask.TaskRelationship, error) {

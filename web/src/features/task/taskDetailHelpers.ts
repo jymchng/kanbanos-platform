@@ -153,6 +153,7 @@ export interface TimelineEntry {
   title: string;
   detail?: string;
   badge?: string;
+  commentId?: string;
 }
 
 export function buildTimeline(history: TaskHistoryEntry[], comments: TaskComment[]): TimelineEntry[] {
@@ -179,6 +180,7 @@ export function buildTimeline(history: TaskHistoryEntry[], comments: TaskComment
       title: comment.internal ? "Internal note" : "Comment",
       detail: comment.body.length > 200 ? `${comment.body.slice(0, 200)}…` : comment.body,
       badge: comment.parent_id ? "reply" : undefined,
+      commentId: comment.id,
     });
   }
   return entries.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());

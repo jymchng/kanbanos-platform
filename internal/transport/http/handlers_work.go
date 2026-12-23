@@ -688,6 +688,71 @@ func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, apptask.AvailableTransitions(wf, task))
 }
 
+func (s *Server) handleListTaskReactions(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	reactions, err := s.tasks.ListReactions(r.Context(), tenantID, pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, reactions)
+}
+
+func (s *Server) handleToggleTaskReaction(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	var in apptask.ReactionInput
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	reactions, err := s.tasks.ToggleReaction(r.Context(), tenantID, pathValue(r, "id"), in)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, reactions)
+}
+
+func (s *Server) handleTaskTimeline(w http.ResponseWriter, r *http.Request) {
+	tenantID, err := tenantIDFrom(r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	q := r.URL.Query()
+	f := dtask.TimelineFilter{Kinds: q["kind"]}
+	if v := q.Get("since"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, apperrors.Validation("since must be RFC3339"))
+			return
+		}
+		f.Since = &t
+	}
+	if v := q.Get("until"); v != "" {
+		t, err := time.Parse(time.RFC3339, v)
+		if err != nil {
+			writeError(w, apperrors.Validation("until must be RFC3339"))
+			return
+		}
+		f.Until = &t
+	}
+	page, err := s.tasks.Timeline(r.Context(), tenantID, pathValue(r, "id"), f, pageFromRequest(r))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writePage(w, page)
+}
+
 func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {

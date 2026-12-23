@@ -207,6 +207,8 @@ Snapshot:
 ```
 GET /workflows                  GET /workflows/{key}
 GET /tasks/{id}/transitions     GET /tasks/{id}/history
+GET /tasks/{id}/timeline?kind=&since=&until=&limit=&offset=
+GET|POST /tasks/{id}/reactions  # POST {target_type: task|comment, target_id, emoji}
 GET|POST /task-types
 ```
 

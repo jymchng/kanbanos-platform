@@ -16,6 +16,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card engagement: emoji reactions on a card or its comments (`GET/POST /tasks/{id}/reactions`, toggled per identity) and a unified filterable card timeline (`GET /tasks/{id}/timeline`) merging workflow state, assignee changes, comments, links, attachments, reviews and automation events with offset pagination. The task drawer shows reaction chips and a Timeline tab with kind filters and load-more.
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over
