@@ -36,6 +36,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `automatic_actions` plus an optional `actions` array on
   `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
   and the board move menu shows configured actions.
+- Milestones and release versions: a milestone belongs to a workspace, has an
+  optional version and due date, and groups cards. It rolls up open vs closed
+  cards, shows overdue state, and provides a release-notes view. Cards are
+  assigned or removed from the task drawer, and both the board filter panel
+  and the task list filter by milestone.
+
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

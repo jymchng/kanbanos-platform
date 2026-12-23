@@ -30,6 +30,13 @@ type fakeTaskRepo struct {
 	attachments     []dtask.Attachment
 	relationships   []dtask.TaskRelationship
 	relationshipErr error
+	created         []*dtask.Task
+	reviews         []dtask.ReviewRequest
+	comments        []dtask.Comment
+	attachments     []dtask.Attachment
+	// Milestones (card #165).
+	milestones             []*dtask.Milestone
+	closedMilestoneTaskIDs []string
 }
 
 func (f *fakeTaskRepo) Engagement(context.Context, string, string, string) (dtask.Engagement, error) {
@@ -97,6 +104,7 @@ func (f *fakeTaskRepo) DeleteWorklog(_ context.Context, _, _, worklogID string) 
 }
 func (f *fakeTaskRepo) WorklogRollup(context.Context, string, string, string, *time.Time, *time.Time) (dtask.WorklogRollup, error) {
 	return dtask.WorklogRollup{}, nil
+
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -104,7 +112,13 @@ func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
 	f.created = append(f.created, &cp)
 	return nil
 }
-func (f *fakeTaskRepo) Get(_ context.Context, _, _ string) (*dtask.Task, error) {
+func (f *fakeTaskRepo) Get(_ context.Context, _, id string) (*dtask.Task, error) {
+	for _, t := range f.created {
+		if t.ID == id {
+			cp := *t
+			return &cp, nil
+		}
+	}
 	if len(f.created) == 0 {
 		return nil, apperrors.NotFound("no task stored")
 	}

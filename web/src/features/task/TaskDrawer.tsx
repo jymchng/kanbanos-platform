@@ -11,8 +11,12 @@ import {
   listTaskHistory,
   reopenTask,
   revertTaskState,
+  Milestone,
   Task,
   transitionTask,
+  assignTaskMilestone,
+  listMilestones,
+  unassignTaskMilestone,
   unwatchTask,
   unvoteTask,
   updateTask,
@@ -29,6 +33,7 @@ import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
@@ -155,6 +160,11 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const handoffsQuery = useTaskHandoffs(taskId, tab === "handoffs");
 
   const task = taskQuery.data;
+  const milestonesQuery = useQuery({
+    queryKey: ["milestones", task?.workspace_id],
+    queryFn: ({ signal }) => listMilestones(task!.workspace_id, signal),
+    enabled: Boolean(task?.workspace_id),
+  });
   const comments = useMemo(() => flattenCommentPages(commentsQuery.data?.pages), [commentsQuery.data?.pages]);
   const history = useMemo(
     () => historyQuery.data?.pages.flatMap((page) => page.items) ?? [],
@@ -335,6 +345,23 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     onError: (error: unknown) => {
       setTransitionError(errorText(error, "Transition failed"));
       toast({ variant: "error", title: "Transition failed", description: errorText(error, "Transition failed") });
+    },
+  });
+
+  const milestoneMutation = useMutation({
+    mutationFn: (milestoneId: string) => {
+      if (!task) throw new Error("Task is not loaded");
+      return milestoneId
+        ? assignTaskMilestone(milestoneId, task.id)
+        : unassignTaskMilestone(task.milestone_id ?? "", task.id);
+    },
+    onSuccess: (updated: Task) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      void queryClient.invalidateQueries({ queryKey: ["milestones"] });
+      toast({ variant: "success", title: updated.milestone_id ? "Milestone assigned" : "Milestone removed" });
+    },
+    onError: (error: unknown) => {
+      toast({ variant: "error", title: "Could not change the milestone", description: errorText(error, "Milestone update failed") });
     },
   });
 
@@ -635,6 +662,25 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               ) : null}
 
               <TaskWorklogs taskId={task.id} />
+
+              <div>
+                <p className="text-[10px] uppercase tracking-wide text-slate-500">Milestone</p>
+                <Select
+                  aria-label="Milestone"
+                  className="mt-1 w-full sm:w-64"
+                  value={task.milestone_id ?? ""}
+                  disabled={milestoneMutation.isPending}
+                  onChange={(event) => milestoneMutation.mutate(event.target.value)}
+                >
+                  <option value="">No milestone</option>
+                  {(milestonesQuery.data ?? []).map((milestone: Milestone) => (
+                    <option key={milestone.id} value={milestone.id}>
+                      {milestone.name}
+                      {milestone.version ? ` (${milestone.version})` : ""}
+                    </option>
+                  ))}
+                </Select>
+              </div>
 
               <AttachmentPanel taskId={task.id} uploads={screenshotUploads} />
 

@@ -223,6 +223,15 @@ func (s *Server) Handler() http.Handler {
 	// Task types and tasks.
 	api.HandleFunc("GET /task-types", s.handleListTaskTypes)
 	api.HandleFunc("POST /task-types", s.handleCreateTaskType)
+	api.HandleFunc("GET /milestones", s.handleListMilestones)
+	api.HandleFunc("POST /milestones", s.handleCreateMilestone)
+	api.HandleFunc("GET /milestones/{id}", s.handleGetMilestone)
+	api.HandleFunc("PUT /milestones/{id}", s.handleUpdateMilestone)
+	api.HandleFunc("DELETE /milestones/{id}", s.handleDeleteMilestone)
+	api.HandleFunc("PUT /milestones/{id}/tasks/{taskId}", s.handleAssignMilestone)
+	api.HandleFunc("DELETE /milestones/{id}/tasks/{taskId}", s.handleUnassignMilestone)
+	api.HandleFunc("GET /milestones/{id}/release-notes", s.handleMilestoneReleaseNotes)
+
 	api.HandleFunc("GET /tasks", s.handleListTasks)
 	api.HandleFunc("POST /tasks", s.handleCreateTask)
 	// Triage inbox: new cards wait here until accepted, assigned,

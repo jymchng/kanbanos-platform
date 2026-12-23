@@ -399,6 +399,7 @@ export interface Task {
   triaged_by?: string;
   triage_note?: string;
   duplicate_of_task_id?: string | null;
+  milestone_id?: string | null;
   /** An unfinished blocker still points at this task. */
   blocked?: boolean;
   /** Aggregate review counts, present on the single-task payload. */
@@ -436,6 +437,7 @@ export interface Card {
   cancelled_at?: string | null;
   cancel_reason?: string;
   blocked?: boolean;
+  milestone_id?: string | null;
 }
 
 /** A directed typed link between two tasks (blocks, depends_on, ...). */
@@ -1309,6 +1311,7 @@ export type TaskListParams = {
   include_cancelled_archived?: boolean;
   blocked?: boolean;
   triage_state?: string[];
+  milestone?: string[];
   due_before?: string;
   due_after?: string;
   voted_by?: string;
@@ -1321,6 +1324,73 @@ export type TaskListParams = {
 
 export async function listTasks(params: TaskListParams = {}, signal?: AbortSignal): Promise<Page<Task>> {
   return list<Task>("/tasks", { query: params, signal });
+}
+
+// ------------------------------------------------------------ milestones
+
+export interface Milestone {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  due_date?: string | null;
+  closed_at?: string | null;
+  created_by?: string;
+  created_at: string;
+  updated_at: string;
+  total: number;
+  open: number;
+  closed: number;
+  overdue: boolean;
+}
+
+export interface ReleaseNotes {
+  milestone: Milestone;
+  closed: Task[];
+  open: Task[];
+}
+
+export interface MilestoneInput {
+  workspace_id?: string;
+  name: string;
+  version?: string;
+  description?: string;
+  due_date?: string | null;
+  closed?: boolean;
+}
+
+export async function listMilestones(workspaceId: string, signal?: AbortSignal): Promise<Milestone[]> {
+  return request<Milestone[]>("/milestones", { query: { workspace_id: workspaceId }, signal });
+}
+
+export async function getMilestone(milestoneId: string, signal?: AbortSignal): Promise<Milestone> {
+  return request<Milestone>(`/milestones/${milestoneId}`, { signal });
+}
+
+export async function createMilestone(input: MilestoneInput): Promise<Milestone> {
+  return request<Milestone>("/milestones", { method: "POST", body: input });
+}
+
+export async function updateMilestone(milestoneId: string, input: MilestoneInput): Promise<Milestone> {
+  return request<Milestone>(`/milestones/${milestoneId}`, { method: "PUT", body: input });
+}
+
+export async function deleteMilestone(milestoneId: string): Promise<void> {
+  await request<void>(`/milestones/${milestoneId}`, { method: "DELETE" });
+}
+
+export async function assignTaskMilestone(milestoneId: string, taskId: string): Promise<Task> {
+  return request<Task>(`/milestones/${milestoneId}/tasks/${taskId}`, { method: "PUT" });
+}
+
+export async function unassignTaskMilestone(milestoneId: string, taskId: string): Promise<Task> {
+  return request<Task>(`/milestones/${milestoneId}/tasks/${taskId}`, { method: "DELETE" });
+}
+
+export async function getMilestoneReleaseNotes(milestoneId: string, signal?: AbortSignal): Promise<ReleaseNotes> {
+  return request<ReleaseNotes>(`/milestones/${milestoneId}/release-notes`, { signal });
 }
 
 /** Relationships touching a task, in both directions. */

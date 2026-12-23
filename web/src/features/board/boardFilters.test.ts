@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Card } from "@/lib/api";
 import {
+  emptyFilters,
   filtersFromSearchParams,
   filtersToSearchParams,
   matchesFilters,
@@ -31,6 +32,7 @@ function filters(overrides: Partial<BoardFilters> = {}): BoardFilters {
     assigneeIds: [],
     tags: [],
     cancelled: "any",
+    milestoneIds: [],
     ...overrides,
   };
 }
@@ -100,5 +102,21 @@ describe("saved view persistence", () => {
     const params = filtersToSearchParams(original, "preset-9");
     expect(filtersFromSearchParams(params)).toEqual(original);
     expect(params.get("view")).toBe("preset-9");
+  });
+});
+
+describe("milestone board filter", () => {
+  it("matches only cards in the selected milestones", () => {
+    const filters: BoardFilters = { ...emptyFilters(), milestoneIds: ["m1"] };
+    expect(matchesFilters(card({ milestone_id: "m1" }), filters)).toBe(true);
+    expect(matchesFilters(card({ milestone_id: "m2" }), filters)).toBe(false);
+    expect(matchesFilters(card(), filters)).toBe(false);
+  });
+
+  it("round-trips through saved views and the shareable URL", () => {
+    const filters: BoardFilters = { ...emptyFilters(), milestoneIds: ["m1", "m2"] };
+    expect(parseViewConfig(serializeViewConfig(filters))?.milestoneIds).toEqual(["m1", "m2"]);
+    const params = filtersToSearchParams(filters, null);
+    expect(filtersFromSearchParams(params).milestoneIds).toEqual(["m1", "m2"]);
   });
 });

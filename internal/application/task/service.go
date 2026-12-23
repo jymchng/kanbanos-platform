@@ -56,6 +56,17 @@ type Repository interface {
 	// state, for board aging badges.
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
 
+	// Milestones / releases (card #165).
+	CreateMilestone(ctx context.Context, m *dtask.Milestone) error
+	GetMilestone(ctx context.Context, tenantID, milestoneID string) (*dtask.Milestone, error)
+	ListMilestones(ctx context.Context, tenantID, workspaceID string) ([]dtask.Milestone, error)
+	UpdateMilestone(ctx context.Context, m *dtask.Milestone) error
+	DeleteMilestone(ctx context.Context, tenantID, milestoneID string) error
+	AssignMilestone(ctx context.Context, tenantID, milestoneID, taskID string) error
+	UnassignMilestone(ctx context.Context, tenantID, taskID string) error
+	MilestoneTasks(ctx context.Context, tenantID, milestoneID string) ([]dtask.Task, error)
+	MilestoneClosedTaskIDs(ctx context.Context, tenantID, milestoneID string) ([]string, error)
+
 	CreateRelationship(ctx context.Context, r *dtask.TaskRelationship) error
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
 	GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error)

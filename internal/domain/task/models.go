@@ -123,6 +123,8 @@ type Task struct {
 	TriagedBy         string      `json:"triaged_by,omitempty"`
 	TriageNote        string      `json:"triage_note,omitempty"`
 	DuplicateOfTaskID *string     `json:"duplicate_of_task_id,omitempty"`
+	// MilestoneID groups the card into a release (card #165).
+	MilestoneID *string `json:"milestone_id,omitempty"`
 
 	// Blocked is true when an unfinished blocker task still points at this
 	// task (an incoming blocks edge or an outgoing depends_on edge). It is

@@ -6,6 +6,7 @@ import {
   ApiError,
   getSessionIdentity,
   listBoards,
+  listMilestones,
   listIdentities,
   listTaskTypes,
   listTasks,
@@ -57,6 +58,7 @@ export default function TaskListPage() {
   const [blockedFilter, setBlockedFilter] = useState("");
   const [sortBy, setSortBy] = useState("");
   const [votedOnly, setVotedOnly] = useState(false);
+  const [milestoneFilter, setMilestoneFilter] = useState("");
   const [search, setSearch] = useState("");
   const identity = getSessionIdentity();
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
@@ -77,7 +79,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, sortBy, votedOnly, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, sortBy, votedOnly, milestoneFilter, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -87,6 +89,7 @@ export default function TaskListPage() {
         blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
         voted_by: votedOnly && identity ? identity.id : undefined,
         sort: sortBy === "" ? undefined : (sortBy as "priority" | "votes" | "created_at"),
+        milestone: milestoneFilter ? [milestoneFilter] : undefined,
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -103,6 +106,11 @@ export default function TaskListPage() {
   const boardsQuery = useQuery({
     queryKey: ["boards", workspaceId],
     queryFn: ({ signal }) => listBoards(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
+  const milestonesQuery = useQuery({
+    queryKey: ["milestones", workspaceId],
+    queryFn: ({ signal }) => listMilestones(workspaceId, signal),
     enabled: workspaceId !== "",
   });
 
@@ -173,6 +181,19 @@ export default function TaskListPage() {
             {PRIORITY_OPTIONS.map((priority) => (
               <option key={priority} value={priority}>
                 {priority}
+              </option>
+            ))}
+          </Select>
+          <Select
+            value={milestoneFilter}
+            onChange={(event) => setMilestoneFilter(event.target.value)}
+            className="w-full sm:w-40"
+            aria-label="Filter by milestone"
+          >
+            <option value="">All milestones</option>
+            {(milestonesQuery.data ?? []).map((milestone) => (
+              <option key={milestone.id} value={milestone.id}>
+                {milestone.name}
               </option>
             ))}
           </Select>
