@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -11,7 +11,9 @@ import {
 } from "@/lib/api";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
-import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
+const CreateTaskDialog = lazy(() =>
+  import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
+);
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -292,7 +294,11 @@ export default function TaskListPage() {
       ) : null}
 
       <TaskDrawer taskId={drawerTaskId} onClose={closeDrawer} />
-      <CreateTaskDialog open={createOpen} onClose={() => setCreateOpen(false)} workspaceId={workspaceId} />
+      {createOpen ? (
+        <Suspense fallback={null}>
+          <CreateTaskDialog open onClose={() => setCreateOpen(false)} workspaceId={workspaceId} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }
