@@ -10,7 +10,7 @@
  * typed helpers for board writes and no generic `api` export). A live
  * preview strip renders each column with its color.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   getBoardSnapshot,
@@ -31,7 +31,9 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
-import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+const CreateBoardDialog = lazy(() =>
+  import("@/features/board/CreateBoardDialog").then((m) => ({ default: m.CreateBoardDialog })),
+);
 import { BoardTemplateGallery } from "@/features/board/BoardTemplateGallery";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 
@@ -612,6 +614,7 @@ export default function BoardDesignerPage() {
         />
       ) : null}
       {showCreate && workspaceId ? (
+        <Suspense fallback={null}>
         <CreateBoardDialog
           workspaceId={workspaceId}
           onClose={() => setShowCreate(false)}
@@ -622,6 +625,7 @@ export default function BoardDesignerPage() {
             setSelectedId(created.id);
           }}
         />
+        </Suspense>
       ) : null}
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
