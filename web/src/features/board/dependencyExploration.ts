@@ -95,13 +95,26 @@ export function visibleClosure(
   const nodeIds = new Set([rootId]);
   const queue: Array<{ id: string; hops: number }> = [{ id: rootId, hops: 0 }];
   const maxDepth = Math.max(0, depth);
+  // Build both adjacency lists once; scanning every edge for every visited
+  // node made a wide expansion quadratic in edges.
+  const incoming = new Map<string, DependencyGraphEdge[]>();
+  const outgoing = new Map<string, DependencyGraphEdge[]>();
+  for (const edge of graph.edges) {
+    const inList = incoming.get(edge.to) ?? [];
+    inList.push(edge);
+    incoming.set(edge.to, inList);
+    const outList = outgoing.get(edge.from) ?? [];
+    outList.push(edge);
+    outgoing.set(edge.from, outList);
+  }
   let capped = false;
   while (queue.length > 0) {
     const { id, hops } = queue.shift()!;
     if (hops >= maxDepth) continue;
     for (const direction of ["upstream", "downstream"] as const) {
       if (!isExpanded(expansions, id, direction)) continue;
-      for (const edge of directionEdges(graph, id, direction)) {
+      const adjacent = direction === "upstream" ? incoming.get(id) : outgoing.get(id);
+      for (const edge of adjacent ?? []) {
         const next = direction === "upstream" ? edge.from : edge.to;
         if (nodeIds.has(next)) continue;
         if (nodeIds.size >= limit) {

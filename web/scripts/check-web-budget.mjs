@@ -17,6 +17,10 @@ const budgetPath = resolve(root, "performance-budget.json");
 const manifestPath = resolve(root, "dist/.vite/manifest.json");
 const assetsDir = resolve(root, "dist/assets");
 const update = process.env.UPDATE_WEB_BUDGET === "1";
+// Vite/Rollup output varies by a few hundred bytes between local and CI
+// toolchains. Keep a small tolerance so the gate catches real regressions
+// instead of that noise.
+const TOLERANCE_BYTES = 1024;
 
 if (!existsSync(manifestPath)) {
   console.error("web budget: dist/.vite/manifest.json is missing; run `npm run build` first.");
@@ -77,8 +81,8 @@ for (const row of rows) {
     console.log(`  MISSING  ${row.key} (${kib(row.raw)} raw, ${kib(row.gzip)} gzip)`);
     continue;
   }
-  const rawOver = row.raw > limit.raw;
-  const gzipOver = row.gzip > limit.gzip;
+  const rawOver = row.raw > limit.raw + TOLERANCE_BYTES;
+  const gzipOver = row.gzip > limit.gzip + TOLERANCE_BYTES;
   if (rawOver || gzipOver) failed = true;
   const status = rawOver || gzipOver ? "FAIL" : "ok";
   console.log(

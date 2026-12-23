@@ -444,8 +444,8 @@ export default function AppShell() {
       <aside
         ref={mobileNavRef}
         className={cn(
-          "z-40 flex w-[min(18rem,86vw)] shrink-0 flex-col border-r border-slate-800 bg-slate-900 md:w-64",
-          mobileNavOpen ? "fixed inset-y-0 left-0 animate-drawer-in" : "hidden md:flex",
+          "z-40 flex w-[min(18rem,86vw)] shrink-0 flex-col border-e border-slate-800 bg-slate-900 md:w-64",
+          mobileNavOpen ? "fixed inset-y-0 start-0 animate-drawer-in" : "hidden md:flex",
         )}
       >
         <div className="border-b border-slate-800 px-3 py-3">
@@ -574,7 +574,7 @@ export default function AppShell() {
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="relative flex h-14 shrink-0 items-center gap-2 border-b border-slate-800 bg-slate-900 px-3 md:gap-3 md:px-4">
+        <header className="relative flex min-h-14 shrink-0 flex-wrap items-center gap-2 border-b border-slate-800 bg-slate-900 px-3 py-1 md:gap-3 md:px-4">
           <button
             ref={navToggleRef}
             type="button"
@@ -686,7 +686,7 @@ export default function AppShell() {
                   className="fixed inset-0 z-40 cursor-default"
                   onClick={() => setUserMenuOpen(false)}
                 />
-                <div className="fixed inset-x-2 top-14 z-50 animate-sheet-in rounded border border-slate-700 bg-slate-900 p-3 shadow-xl sm:absolute sm:inset-x-auto sm:right-0 sm:top-9 sm:w-64">
+                <div className="fixed inset-x-2 top-14 z-50 animate-sheet-in rounded border border-slate-700 bg-slate-900 p-3 shadow-xl sm:absolute sm:inset-x-auto sm:end-0 sm:top-9 sm:w-64">
                   <p className="text-xs font-semibold text-slate-200">{identity?.display_name}</p>
                   <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-500">
                     {identity?.username ? `@${identity.username}` : identity?.type}

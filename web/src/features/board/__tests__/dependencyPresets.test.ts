@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   loadGraphPresets,
   makeGraphPreset,
+  MAX_GRAPH_PRESETS,
   parseGraphPresets,
   persistGraphPresets,
   presetState,
@@ -58,6 +59,16 @@ describe("dependencyPresets", () => {
     expect(presets.map((preset) => preset.name)).toEqual(["Renamed", "Second"]);
     expect(presets[0].selectedId).toBeNull();
     expect(removeGraphPreset(presets, "p1").map((preset) => preset.id)).toEqual(["p2"]);
+  });
+
+  it("caps saved presets and keeps the newest", () => {
+    let presets = [makeGraphPreset("p0", "Preset 0", state)];
+    for (let i = 1; i < MAX_GRAPH_PRESETS + 2; i += 1) {
+      presets = upsertGraphPreset(presets, makeGraphPreset(`p${i}`, `Preset ${i}`, state));
+    }
+    expect(presets).toHaveLength(MAX_GRAPH_PRESETS);
+    expect(presets[0].id).toBe("p2");
+    expect(presets[presets.length - 1].id).toBe(`p${MAX_GRAPH_PRESETS + 1}`);
   });
 
   it("normalizes depth and drops malformed stored data", () => {

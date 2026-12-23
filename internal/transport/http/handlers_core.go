@@ -2,6 +2,7 @@ package http
 
 import (
 	"net/http"
+	"strings"
 	"time"
 
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
@@ -10,6 +11,8 @@ import (
 	dtenant "github.com/kanbanos/platform/internal/domain/tenant"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	appid "github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
 // Login issues an HS256 session token bound to a credential (PRD 29.1).
@@ -171,6 +174,21 @@ func (s *Server) handleListIdentities(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	// `ids` resolves a bounded set in one request (the board's assignee names).
+	if values, ok := r.URL.Query()["ids"]; ok {
+		ids, err := parseIdentityIDs(values)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		items, err := s.identities.ListIdentitiesByIDs(r.Context(), tenantID, ids)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writePage(w, pagination.NewPage(items, int64(len(items)), pagination.PageRequest{Limit: len(items)}))
+		return
+	}
 	var identityType *string
 	if t := r.URL.Query().Get("type"); t != "" {
 		identityType = &t
@@ -198,6 +216,32 @@ func (s *Server) handleListIdentities(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writePage(w, page)
+}
+
+const maxIdentityIDs = 200
+
+// parseIdentityIDs accepts repeated and/or comma-separated `ids` values,
+// rejects non-UUIDs and caps the set so one request cannot become a directory dump.
+func parseIdentityIDs(values []string) ([]string, error) {
+	ids := []string{}
+	seen := map[string]bool{}
+	for _, value := range values {
+		for _, part := range strings.Split(value, ",") {
+			part = strings.TrimSpace(part)
+			if part == "" || seen[part] {
+				continue
+			}
+			if !appid.IsValid(part) {
+				return nil, apperrors.Validation("ids contains %q, which is not a UUID", part)
+			}
+			seen[part] = true
+			ids = append(ids, part)
+		}
+	}
+	if len(ids) > maxIdentityIDs {
+		return nil, apperrors.Validation("ids accepts at most %d identities", maxIdentityIDs)
+	}
+	return ids, nil
 }
 
 func (s *Server) handleCreateIdentity(w http.ResponseWriter, r *http.Request) {

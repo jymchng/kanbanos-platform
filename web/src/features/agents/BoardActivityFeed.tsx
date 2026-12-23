@@ -86,7 +86,7 @@ export function BoardActivityFeed({
             {total} total
           </Badge>
         ) : null}
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           <label className="flex items-center gap-1.5 text-[10px] uppercase tracking-label text-slate-500">
             Board
             <Select
@@ -232,7 +232,7 @@ export function BoardActivityFeed({
           Showing {filtered.length} of {entries.length} loaded · {total} total
           {filtersActive ? " · filters apply to loaded entries" : ""}
         </p>
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
           {feedQuery.hasNextPage ? (
             <Button
               size="sm"

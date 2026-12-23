@@ -148,3 +148,42 @@ export function writeSwimlane(boardId: string, viewId: string, group: SwimlaneGr
     // storage unavailable; the choice lasts for this session only
   }
 }
+
+// ---------------------------------------------------------------------------
+// Collapsed lanes: remembered per board, saved view and grouping so a lane
+// stays folded when the board remounts or the user switches views.
+// ---------------------------------------------------------------------------
+
+const COLLAPSED_KEY_PREFIX = "kanbanos_board_swimlane_collapsed:";
+
+function collapsedKey(boardId: string, viewId: string, group: SwimlaneGroup): string {
+  return `${COLLAPSED_KEY_PREFIX}${boardId}:${viewId || "default"}:${group}`;
+}
+
+export function readCollapsedLanes(boardId: string, viewId: string, group: SwimlaneGroup): Set<string> {
+  if (!boardId || typeof window === "undefined") return new Set();
+  try {
+    const raw = window.localStorage.getItem(collapsedKey(boardId, viewId, group));
+    if (!raw) return new Set();
+    const parsed: unknown = JSON.parse(raw);
+    return new Set(Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+export function writeCollapsedLanes(
+  boardId: string,
+  viewId: string,
+  group: SwimlaneGroup,
+  lanes: Set<string>,
+): void {
+  if (!boardId || typeof window === "undefined") return;
+  try {
+    const key = collapsedKey(boardId, viewId, group);
+    if (lanes.size === 0) window.localStorage.removeItem(key);
+    else window.localStorage.setItem(key, JSON.stringify(Array.from(lanes).sort()));
+  } catch {
+    // storage unavailable; the choice lasts for this session only
+  }
+}

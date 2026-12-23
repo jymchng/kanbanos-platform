@@ -74,7 +74,7 @@ export function BoardListView({
         className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 bg-slate-900/40 px-3 py-2 text-left transition-colors hover:bg-slate-800/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-indigo-500 sm:flex-nowrap"
       >
         <span className="w-10 shrink-0 text-[11px] text-slate-500">#{card.number}</span>
-        <span className="min-w-0 flex-1 basis-full truncate text-sm text-slate-100 sm:basis-0">
+        <span dir="auto" className="min-w-0 flex-1 basis-full truncate text-sm text-slate-100 sm:basis-0">
           {card.title}
         </span>
         <span className="flex items-center gap-1">

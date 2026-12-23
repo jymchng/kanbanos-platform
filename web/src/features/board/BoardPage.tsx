@@ -1,6 +1,6 @@
 import { DragEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   archiveTask,
@@ -8,11 +8,11 @@ import {
   Card as CardData,
   cancelTask,
   ColumnWithCards,
-  getIdentity,
   getSessionIdentity,
   getTask,
   getTaskTransitions,
   isAbortError,
+  listIdentitiesByIds,
   listTaskTypes,
   listViews,
   restoreTask,
@@ -483,22 +483,19 @@ export default function BoardPage() {
     return Array.from(ids).sort();
   }, [allCards, filters.assigneeIds]);
 
-  const nameById = useQueries({
-    queries: assigneeIds.map((identityId) => ({
-      queryKey: ["identity", identityId],
-      queryFn: ({ signal }) => getIdentity(identityId, signal),
-      staleTime: 5 * 60_000,
-      retry: false,
-    })),
-    combine: (results) => {
-      const names = new Map<string, string>();
-      for (const result of results) {
-        const identity = result.data;
-        if (identity) names.set(identity.id, identity.display_name || identity.username || identity.id);
-      }
-      return names;
-    },
+  const identitiesQuery = useQuery({
+    queryKey: ["identities-by-ids", assigneeIds],
+    queryFn: ({ signal }) => listIdentitiesByIds(assigneeIds, signal),
+    enabled: assigneeIds.length > 0,
+    staleTime: 5 * 60_000,
   });
+  const nameById = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const identity of identitiesQuery.data ?? []) {
+      names.set(identity.id, identity.display_name || identity.username || identity.id);
+    }
+    return names;
+  }, [identitiesQuery.data]);
 
   const priorityOptions = useMemo(() => {
     const values = new Set<string>(PRIORITIES);
@@ -1196,6 +1193,8 @@ export default function BoardPage() {
         <SwimlaneBoard
           columns={filteredColumns}
           group={swimlaneBy}
+          boardId={boardId}
+          viewId={swimlaneViewKey}
           assigneeName={(id) => nameById.get(id) ?? id}
           selectedAssigneeIds={filters.assigneeIds}
           selectedPriorities={filters.priorities}

@@ -72,6 +72,18 @@ describe("SwimlaneBoard", () => {
     expect(screen.getByText(/No cards match the current filters in this lane/)).toBeTruthy();
   });
 
+  it("restores a collapsed lane after remount", async () => {
+    window.localStorage.clear();
+    const first = renderBoard({ boardId: "b1", viewId: "v1" });
+    await userEvent.click(screen.getByRole("button", { name: /Alice/ }));
+    expect(screen.queryByText("Alpha card")).toBeNull();
+    first.unmount();
+
+    renderBoard({ boardId: "b1", viewId: "v1" });
+    expect(screen.getByRole("button", { name: /Alice/ }).getAttribute("aria-expanded")).toBe("false");
+    window.localStorage.clear();
+  });
+
   it("forwards drag-over and drop to the underlying workflow column", () => {
     const onDragOver = vi.fn();
     const onDrop = vi.fn();

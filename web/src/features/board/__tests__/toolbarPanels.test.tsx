@@ -34,7 +34,7 @@ describe("board toolbar panels stay inside the viewport on narrow screens", () =
     fireEvent.click(document.querySelector('button[aria-controls="column-preferences-panel"]') as HTMLElement);
     const panel = document.getElementById("column-preferences-panel");
     expect(panel).toBeTruthy();
-    for (const cls of ["fixed", "inset-x-3", "bottom-3", "overflow-y-auto", "sm:absolute", "sm:right-0", "sm:w-72"]) {
+    for (const cls of ["fixed", "inset-x-3", "bottom-3", "overflow-y-auto", "sm:absolute", "sm:end-0", "sm:w-72"]) {
       expect(panel?.className).toContain(cls);
     }
   });
@@ -76,7 +76,7 @@ describe("board toolbar panels stay inside the viewport on narrow screens", () =
     fireEvent.click(document.querySelector('button[aria-controls="saved-views-panel"]') as HTMLElement);
     const panel = document.getElementById("saved-views-panel");
     expect(panel).toBeTruthy();
-    for (const cls of ["fixed", "inset-x-3", "bottom-3", "overflow-y-auto", "sm:absolute", "sm:right-0", "sm:w-80"]) {
+    for (const cls of ["fixed", "inset-x-3", "bottom-3", "overflow-y-auto", "sm:absolute", "sm:end-0", "sm:w-80"]) {
       expect(panel?.className).toContain(cls);
     }
   });

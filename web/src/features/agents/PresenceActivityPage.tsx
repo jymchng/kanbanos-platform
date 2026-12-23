@@ -99,7 +99,7 @@ export default function PresenceActivityPage() {
         />
       ) : null}
 
-      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+      <div className="grid min-w-0 grid-cols-1 gap-4 xl:grid-cols-[minmax(0,min(22rem,50%))_minmax(0,1fr)]">
         <AgentPresencePanel onOpenTask={setDrawerTaskId} />
         <BoardActivityFeed
           boards={boards}

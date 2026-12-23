@@ -13,6 +13,7 @@ import {
   blockedChainHighlight,
   buildDependencyGraph,
   findCycleHighlight,
+  graphEdgeLabel,
   graphNodeLabel,
   layoutDependencyGraph,
   shortGraphTitle,
@@ -104,6 +105,21 @@ const EDGE_COLORS = {
   cycle: "#ef4444",
   chain: "#f59e0b",
 } as const;
+
+/**
+ * Dash pattern per edge meaning. In forced-colors mode every stroke is painted
+ * with the same system colour, so the pattern is what keeps blocks,
+ * depends-on, blocked-chain and cycle edges distinguishable.
+ */
+export function edgeDashPattern(
+  typeKey: string,
+  state: { cyclic?: boolean; chained?: boolean } = {},
+): string | undefined {
+  if (state.cyclic) return "2 2";
+  if (state.chained) return "8 3";
+  if (typeKey === "depends_on") return "6 3";
+  return undefined;
+}
 
 function clampScale(value: number): number {
   return Math.min(MAX_SCALE, Math.max(MIN_SCALE, value));
@@ -954,14 +970,22 @@ export function DependencyGraphView({
                     d={edge.path}
                     fill="none"
                     stroke={stroke}
+                    strokeDasharray={edgeDashPattern(edge.typeKey, { cyclic, chained })}
                     strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
                     opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
                     markerEnd={`url(#dep-arrow-${arrow})`}
                     data-edge-id={edge.id}
+                    role="button"
+                    aria-label={graphEdgeLabel(edge, displayGraph.nodes)}
                     tabIndex={0}
-                    className="cursor-pointer"
+                    className="cursor-pointer outline-none focus-visible:stroke-indigo-400"
                     onClick={(event) => {
                       event.stopPropagation();
+                      setSelectedEdgeId(edge.id);
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter" && event.key !== " ") return;
+                      event.preventDefault();
                       setSelectedEdgeId(edge.id);
                     }}
                   />

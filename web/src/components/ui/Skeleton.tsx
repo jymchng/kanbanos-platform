@@ -6,7 +6,7 @@ export interface SkeletonProps {
 
 /** Pulsing placeholder block used while a query is loading. */
 export function Skeleton({ className }: SkeletonProps) {
-  return <div aria-hidden="true" className={cn("animate-pulse rounded bg-slate-800/80", className)} />;
+  return <div aria-hidden="true" className={cn("animate-pulse rounded bg-slate-800/80 forced-colors:border", className)} />;
 }
 
 export interface SkeletonTextProps {
