@@ -494,7 +494,7 @@ function EditorTab(props: { doc: SchemaDocument; onChange: (d: SchemaDocument) =
               <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
                 <th className="py-1 pr-3 font-medium">Parent</th>
                 <th className="py-1 pr-3 font-medium">Child</th>
-                <th className="py-1 font-medium" />
+                <th className="py-1 font-medium"><span className="sr-only">Remove</span></th>
               </tr>
             </thead>
             <tbody>
