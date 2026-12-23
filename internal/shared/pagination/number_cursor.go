@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	appid "github.com/kanbanos/platform/internal/shared/id"
 )
 
 // NumberCursor is an opaque keyset position for a sorted listing with an ID
@@ -60,13 +61,13 @@ func DecodeNumberCursor(token string) (*NumberCursor, error) {
 	switch len(parts) {
 	case 2: // legacy number|id, implicitly number DESC
 		number, err := strconv.ParseInt(parts[0], 10, 64)
-		if err != nil || !isUUID(parts[1]) {
+		if err != nil || !appid.IsUUID(parts[1]) {
 			return nil, apperrors.Validation("invalid cursor")
 		}
 		return &NumberCursor{Number: number, ID: parts[1], Sort: "number", Order: "desc", Key: parts[0]}, nil
 	case 4:
 		sort, order, key, id := parts[0], parts[1], parts[2], parts[3]
-		if sort == "" || (order != "asc" && order != "desc") || key == "" || !isUUID(id) {
+		if sort == "" || (order != "asc" && order != "desc") || key == "" || !appid.IsUUID(id) {
 			return nil, apperrors.Validation("invalid cursor")
 		}
 		c := &NumberCursor{ID: id, Sort: sort, Order: order, Key: key}
@@ -81,29 +82,6 @@ func DecodeNumberCursor(token string) (*NumberCursor, error) {
 	default:
 		return nil, apperrors.Validation("invalid cursor")
 	}
-}
-
-// isUUID reports whether s is a canonical 8-4-4-4-12 hexadecimal UUID. Task ids
-// are UUIDs, so a cursor carrying anything else can never match a row; reject
-// it here so the request fails before any query (or count) runs.
-func isUUID(s string) bool {
-	if len(s) != 36 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch i {
-		case 8, 13, 18, 23:
-			if c != '-' {
-				return false
-			}
-		default:
-			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // NumberCursorRequest describes a single keyset-paginated request over a
