@@ -25,6 +25,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ScrollRegion } from "@/components/ui/ScrollRegion";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
@@ -363,7 +364,7 @@ function TypeEditor(props: {
       <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
         Attributes ({draft.attributes.length})
       </h3>
-      <div className="overflow-x-auto">
+      <ScrollRegion label="Attribute schema" className="overflow-x-auto">
         <table className="w-full min-w-[900px] text-sm">
           <thead>
             <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -439,7 +440,7 @@ function TypeEditor(props: {
             ))}
           </tbody>
         </table>
-      </div>
+      </ScrollRegion>
       <Button size="sm" variant="outline" onClick={addAttr}>+ Add attribute</Button>
     </div>
   );
@@ -536,7 +537,7 @@ function InstancesBrowser(props: {
           description={`No entities of type "${entityType.key}" in this workspace yet.`}
         />
       ) : (
-        <div className="overflow-x-auto">
+        <ScrollRegion label="Entity instances" className="overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
               <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -561,7 +562,7 @@ function InstancesBrowser(props: {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       )}
 
       {showCreate ? (
