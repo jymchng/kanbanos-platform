@@ -372,9 +372,11 @@ func BuildTools(d ToolDeps) []Tool {
 			Name:        "transition_task",
 			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Declarative guards are validated by the backend; errors explain failing guards (e.g. missing pr_url).",
 			InputSchema: schema(map[string]any{
-				"task_id":        strProp("task id"),
-				"transition_key": strProp("transition key from get_available_transitions"),
-				"note":           strProp("optional transition note"),
+				"task_id":              strProp("task id"),
+				"transition_key":       strProp("transition key from get_available_transitions"),
+				"note":                 strProp("optional transition note"),
+				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
+				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
 			}, "task_id", "transition_key"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -392,7 +394,10 @@ func BuildTools(d ToolDeps) []Tool {
 					return nil, err
 				}
 				return d.Tasks.Transition(ctx, idn.TenantID, taskID, apptask.TransitionInput{
-					TransitionKey: key, Note: argStringOr(a, "note", ""),
+					TransitionKey:     key,
+					Note:              argStringOr(a, "note", ""),
+					Resolution:        argStringOr(a, "resolution", ""),
+					DuplicateOfTaskID: argStringOr(a, "duplicate_of_task_id", ""),
 				})
 			},
 		},

@@ -19,6 +19,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
     listTaskHandoffs: vi.fn(),
     createTaskHandoff: vi.fn(),
     updateTask: vi.fn(),
+    listTasks: vi.fn(),
+    transitionTask: vi.fn(),
     api: { get: vi.fn() },
   };
 });
@@ -33,6 +35,8 @@ import {
   listTaskHandoffs,
   listTaskHistory,
   listTaskReviews,
+  listTasks,
+  transitionTask,
   updateTask,
 } from "@/lib/api";
 
@@ -79,6 +83,8 @@ describe("TaskDrawer data loading", () => {
     vi.clearAllMocks();
     vi.mocked(getTask).mockResolvedValue(task);
     vi.mocked(getTaskTransitions).mockResolvedValue([]);
+    vi.mocked(listTasks).mockResolvedValue(Object.assign([], { total: 0, items: [], limit: 5, offset: 0 }) as never);
+    vi.mocked(transitionTask).mockResolvedValue(task);
     vi.mocked(listIdentitiesByIds).mockResolvedValue([] as never);
     vi.mocked(listTaskReviews).mockResolvedValue([]);
     vi.mocked(listTaskHandoffs).mockResolvedValue([]);
@@ -234,5 +240,29 @@ describe("TaskDrawer data loading", () => {
     expect((await screen.findAllByRole("dialog")).length).toBeGreaterThan(1);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("collects a resolution before a terminal transition", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getTaskTransitions).mockResolvedValue([
+      { key: "finish", from: "ready", to: "done", label: "Finish", to_terminal: true, require_resolution: true },
+    ]);
+    renderDrawer();
+
+    await user.click(await screen.findByRole("button", { name: "Finish" }));
+
+    const confirm = screen.getByRole("button", { name: "Confirm" }) as HTMLButtonElement;
+    expect(confirm.disabled).toBe(true);
+    await user.selectOptions(screen.getByLabelText("Resolution"), "duplicate");
+    await user.type(screen.getByLabelText("Duplicate of task id"), "task-2");
+    expect(confirm.disabled).toBe(false);
+    await user.click(confirm);
+
+    await waitFor(() =>
+      expect(transitionTask).toHaveBeenCalledWith("task-1", "finish", undefined, {
+        resolution: "duplicate",
+        duplicateOfTaskId: "task-2",
+      }),
+    );
   });
 });

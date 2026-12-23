@@ -16,6 +16,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Task resolution: terminal workflow transitions record a resolution
+  (completed, duplicate, won't do, cancelled) and, for duplicates, the original
+  card. The task drawer asks before closing, shows the resolution and reciprocal
+  duplicate links, and the task list filters and reports by resolution.
+
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

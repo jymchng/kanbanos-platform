@@ -399,6 +399,9 @@ export interface Task {
   triaged_by?: string;
   triage_note?: string;
   duplicate_of_task_id?: string | null;
+  /** Why the card closed on a terminal transition (completed/duplicate/wont_do/cancelled). */
+  resolution?: string;
+  resolved_at?: string | null;
   /** An unfinished blocker still points at this task. */
   blocked?: boolean;
   /** Aggregate review counts, present on the single-task payload. */
@@ -581,6 +584,10 @@ export interface WorkflowTransition {
   description?: string;
   required_permissions?: string[];
   required_fields?: string[];
+  /** The target state is terminal, so a resolution can be recorded. */
+  to_terminal?: boolean;
+  require_resolution?: boolean;
+  require_duplicate_of?: boolean;
 }
 
 export interface WorkflowDefinition {
@@ -1295,6 +1302,8 @@ export type TaskListParams = {
   include_cancelled_archived?: boolean;
   blocked?: boolean;
   triage_state?: string[];
+  resolution?: string[];
+  duplicate_of?: string;
   due_before?: string;
   due_after?: string;
   limit?: number;
@@ -1408,10 +1417,20 @@ export async function triageTasks(input: TriageTasksInput): Promise<TriageBatch>
   return request<TriageBatch>("/triage/actions", { method: "POST", body: input });
 }
 
-export async function transitionTask(taskId: string, transitionKey: string, note?: string): Promise<Task> {
+export async function transitionTask(
+  taskId: string,
+  transitionKey: string,
+  note?: string,
+  options: { resolution?: string; duplicateOfTaskId?: string } = {},
+): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
-    body: { transition_key: transitionKey, note: note ?? "" },
+    body: {
+      transition_key: transitionKey,
+      note: note ?? "",
+      resolution: options.resolution ?? "",
+      duplicate_of_task_id: options.duplicateOfTaskId ?? "",
+    },
   });
 }
 

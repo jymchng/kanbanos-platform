@@ -432,6 +432,10 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	f.AssigneeIDs = q["assignee"]
 	f.Tags = q["tag"]
 	f.TriageStates = q["triage_state"]
+	f.Resolutions = q["resolution"]
+	if v := q.Get("duplicate_of"); v != "" {
+		f.DuplicateOf = &v
+	}
 	if v := q.Get("board_id"); v != "" {
 		f.BoardID = &v
 	}

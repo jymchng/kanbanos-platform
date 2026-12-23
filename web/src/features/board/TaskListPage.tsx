@@ -54,6 +54,7 @@ export default function TaskListPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [blockedFilter, setBlockedFilter] = useState("");
+  const [resolutionFilter, setResolutionFilter] = useState("");
   const [search, setSearch] = useState("");
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
@@ -73,7 +74,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, resolutionFilter, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -81,6 +82,7 @@ export default function TaskListPage() {
         state: stateFilter ? [stateFilter] : undefined,
         priority: priorityFilter ? [priorityFilter] : undefined,
         blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
+        resolution: resolutionFilter ? [resolutionFilter] : undefined,
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -171,6 +173,18 @@ export default function TaskListPage() {
             ))}
           </Select>
           <Select
+            value={resolutionFilter}
+            onChange={(event) => setResolutionFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by resolution"
+          >
+            <option value="">All resolutions</option>
+            <option value="completed">Completed</option>
+            <option value="duplicate">Duplicate</option>
+            <option value="wont_do">Won’t do</option>
+            <option value="cancelled">Cancelled</option>
+          </Select>
+          <Select
             value={blockedFilter}
             onChange={(event) => setBlockedFilter(event.target.value)}
             className="w-full sm:w-32"
@@ -213,6 +227,7 @@ export default function TaskListPage() {
               <TableHead className="w-32">State</TableHead>
               <TableHead className="w-28">Priority</TableHead>
               <TableHead className="w-48">Assignees</TableHead>
+              <TableHead className="w-28">Resolution</TableHead>
               <TableHead className="w-28">Due</TableHead>
             </TableRow>
           </TableHeader>
@@ -270,6 +285,34 @@ export default function TaskListPage() {
                       <span className="text-xs text-slate-400">Unassigned</span>
                     ) : null}
                   </div>
+                </TableCell>
+                <TableCell className="text-xs text-slate-400">
+                  {task.resolution ? (
+                    <Badge variant={task.resolution === "completed" ? "green" : task.resolution === "duplicate" ? "blue" : task.resolution === "cancelled" ? "red" : "amber"}>
+                      {task.resolution.replace("_", " ")}
+                    </Badge>
+                  ) : (
+                    "-"
+                  )}
+                </TableCell>
+                <TableCell className="text-xs text-slate-400">
+                  {task.resolution ? (
+                    <Badge
+                      variant={
+                        task.resolution === "completed"
+                          ? "green"
+                          : task.resolution === "duplicate"
+                            ? "blue"
+                            : task.resolution === "cancelled"
+                              ? "red"
+                              : "amber"
+                      }
+                    >
+                      {task.resolution.replace("_", " ")}
+                    </Badge>
+                  ) : (
+                    "-"
+                  )}
                 </TableCell>
                 <TableCell className={isOverdue(task.due_date) ? "text-xs text-red-400" : "text-xs text-slate-500"}>
                   {isOverdue(task.due_date) ? (

@@ -1,4 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
@@ -6,10 +7,12 @@ import {
   getTask,
   getTaskTransitions,
   listIdentitiesByIds,
+  listTasks,
   listTaskComments,
   listTaskHistory,
   reopenTask,
   Task,
+  WorkflowTransition,
   transitionTask,
   updateTask,
   versionConflictDetails,
@@ -21,6 +24,7 @@ import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
@@ -88,6 +92,12 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const transitionsQuery = useQuery({
     queryKey: ["task-transitions", taskId],
     queryFn: ({ signal }) => getTaskTransitions(taskId as string, signal),
+    enabled: !!taskId,
+  });
+  // Reciprocal side of a duplicate link: cards folded into this one.
+  const duplicatesQuery = useQuery({
+    queryKey: ["task-duplicates", taskId],
+    queryFn: ({ signal }) => listTasks({ duplicate_of: taskId as string, limit: 5 }, signal),
     enabled: !!taskId,
   });
   // The thread and timeline are lazy and cursor-paginated: opening the drawer
@@ -271,12 +281,20 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     }
   }, [queryClient, taskId, toast]);
 
+  const [resolutionFor, setResolutionFor] = useState<WorkflowTransition | null>(null);
+  const [resolution, setResolution] = useState("completed");
+  const [duplicateOf, setDuplicateOf] = useState("");
   const transitionMutation = useMutation({
-    mutationFn: (key: string) => {
+    mutationFn: (input: { key: string; resolution?: string; duplicateOfTaskId?: string }) => {
       if (!task) throw new Error("Task is not loaded");
-      return transitionTask(task.id, key);
+      return transitionTask(task.id, input.key, undefined, {
+        resolution: input.resolution,
+        duplicateOfTaskId: input.duplicateOfTaskId,
+      });
     },
     onSuccess: (updated: Task) => {
+      setResolutionFor(null);
+      setDuplicateOf("");
       queryClient.setQueryData(["task", taskId], updated);
       toast({ variant: "success", title: `Moved to ${updated.state_key}` });
       invalidateTaskCore();
@@ -491,6 +509,39 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 <Fact label="Updated" value={formatDateTime(task.updated_at)} />
               </dl>
 
+              {task.resolution || task.duplicate_of_task_id ? (
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  {task.resolution ? (
+                    <Badge variant="green" className="normal-case">
+                      Closed: {task.resolution.replace("_", " ")}
+                    </Badge>
+                  ) : null}
+                  {task.duplicate_of_task_id ? (
+                    <Link
+                      className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
+                      to={`/workspaces/${task.workspace_id}/tasks?task=${task.duplicate_of_task_id}`}
+                    >
+                      Duplicate of {shortId(task.duplicate_of_task_id)}
+                    </Link>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {(duplicatesQuery.data?.items ?? []).length > 0 ? (
+                <div className="flex flex-wrap items-center gap-1 text-xs text-slate-400">
+                  Duplicates:
+                  {(duplicatesQuery.data?.items ?? []).map((duplicate) => (
+                    <Link
+                      key={duplicate.id}
+                      className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
+                      to={`/workspaces/${duplicate.workspace_id}/tasks?task=${duplicate.id}`}
+                    >
+                      #{duplicate.number}
+                    </Link>
+                  ))}
+                </div>
+              ) : null}
+
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <p className="text-[10px] uppercase tracking-wide text-slate-500">Assignees</p>
@@ -565,11 +616,18 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                         size="sm"
                         variant="outline"
                         disabled={isSaving}
-                        onClick={() =>
-                          transition.key === "reopen"
-                            ? setReopenOpen(true)
-                            : transitionMutation.mutate(transition.key)
-                        }
+                        onClick={() => {
+                          if (transition.key === "reopen") {
+                            setReopenOpen(true);
+                            return;
+                          }
+                          if (transition.to_terminal) {
+                            setResolutionFor(transition);
+                            setResolution(transition.require_resolution ? "" : "completed");
+                            return;
+                          }
+                          transitionMutation.mutate({ key: transition.key });
+                        }}
                         title={transition.description || `Move to ${transition.to}`}
                       >
                         {transition.label || transition.key}
@@ -577,6 +635,54 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     ))}
                     {(transitionsQuery.data ?? []).length === 0 ? (
                       <p className="text-xs text-slate-500">No transitions available from this state.</p>
+                    ) : null}
+                    {resolutionFor ? (
+                      <div className="basis-full space-y-2 rounded border border-slate-800 bg-slate-950/60 p-2">
+                        <p className="text-[11px] text-slate-400">
+                          Closing this card with “{resolutionFor.label || resolutionFor.key}”.
+                        </p>
+                        <Select
+                          aria-label="Resolution"
+                          value={resolution}
+                          onChange={(event) => setResolution(event.target.value)}
+                        >
+                          <option value="">Choose a resolution…</option>
+                          <option value="completed">Completed</option>
+                          <option value="duplicate">Duplicate</option>
+                          <option value="wont_do">Won’t do</option>
+                          <option value="cancelled">Cancelled</option>
+                        </Select>
+                        {resolution === "duplicate" || resolutionFor.require_duplicate_of ? (
+                          <Input
+                            aria-label="Duplicate of task id"
+                            placeholder="Original task id"
+                            value={duplicateOf}
+                            onChange={(event) => setDuplicateOf(event.target.value)}
+                          />
+                        ) : null}
+                        <div className="flex gap-2">
+                          <Button
+                            size="sm"
+                            disabled={
+                              transitionMutation.isPending ||
+                              (resolutionFor.require_resolution && !resolution) ||
+                              ((resolution === "duplicate" || resolutionFor.require_duplicate_of) && !duplicateOf.trim())
+                            }
+                            onClick={() =>
+                              transitionMutation.mutate({
+                                key: resolutionFor.key,
+                                resolution,
+                                duplicateOfTaskId: duplicateOf.trim() || undefined,
+                              })
+                            }
+                          >
+                            Confirm
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => setResolutionFor(null)}>
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
                     ) : null}
                     {!task.cancelled_at ? (
                       <Button
