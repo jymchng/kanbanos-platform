@@ -32,6 +32,12 @@ type Repository interface {
 	Archive(ctx context.Context, tenantID, taskID string, at time.Time) error
 	Restore(ctx context.Context, tenantID, taskID string) error
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error)
+	// Engagement reads one identity's watch/vote state plus the card counts.
+	Engagement(ctx context.Context, tenantID, taskID, identityID string) (dtask.Engagement, error)
+	Watch(ctx context.Context, tenantID, taskID, identityID string) error
+	Unwatch(ctx context.Context, tenantID, taskID, identityID string) error
+	Vote(ctx context.Context, tenantID, taskID, identityID string) error
+	Unvote(ctx context.Context, tenantID, taskID, identityID string) error
 	// ListCursor returns a keyset page in the filter's requested order. The
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
@@ -347,6 +353,65 @@ func (s *Service) RequireView(ctx context.Context, tenantID, taskID string) erro
 		return err
 	}
 	return s.require(ctx, dpolicy.ActionView, taskResource(t))
+}
+
+// GetEngagement returns the caller's watch/vote state, the watcher ids and
+// the vote count. Viewing the card is the permission for all of it.
+func (s *Service) GetEngagement(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.RequireView(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
+	engagement, err := s.repo.Engagement(ctx, tenantID, taskID, idn.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &engagement, nil
+}
+
+// Watch subscribes the caller to the card's notifications.
+func (s *Service) Watch(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Watch)
+}
+
+// Unwatch removes the caller's subscription.
+func (s *Service) Unwatch(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Unwatch)
+}
+
+// Vote adds the caller's vote to the card.
+func (s *Service) Vote(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Vote)
+}
+
+// Unvote removes the caller's vote.
+func (s *Service) Unvote(ctx context.Context, tenantID, taskID string) (*dtask.Engagement, error) {
+	return s.setEngagement(ctx, tenantID, taskID, s.repo.Unvote)
+}
+
+func (s *Service) setEngagement(
+	ctx context.Context,
+	tenantID, taskID string,
+	write func(context.Context, string, string, string) error,
+) (*dtask.Engagement, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if err := s.RequireView(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
+	if err := write(ctx, tenantID, taskID, idn.ID); err != nil {
+		return nil, err
+	}
+	engagement, err := s.repo.Engagement(ctx, tenantID, taskID, idn.ID)
+	if err != nil {
+		return nil, err
+	}
+	return &engagement, nil
 }
 
 // ListVersions returns one page of a task's version timeline. It is

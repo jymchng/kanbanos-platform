@@ -17,7 +17,7 @@ Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 workspace context. List endpoints accept `limit`/`offset` (default limit 50,
 max 200) and return `meta: {total, limit, offset}`. `GET /tasks` also accepts
 an opaque `cursor`: when present, `offset` is ignored and the page is
-keyset-paginated over the selected order (`sort=number|created_at|priority`,
+keyset-paginated over the selected order (`sort=number|created_at|priority` (or `votes` offset-only),
 `order=asc|desc`, default number descending) with an id tiebreaker in the same
 direction, returning `meta: {total, limit, has_more, next_cursor}`. A cursor
 is bound to the sort/order that produced it. Offset task pages include
@@ -219,11 +219,14 @@ Workflow definition document shape: see
 ```
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&blocked=&include_cancelled_archived=&
-         triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=
+         triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=&
+         voted_by=&min_votes=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states.
-         # sort=number|created_at|priority, order=asc|desc (default number desc).
+         # sort=number|created_at|priority|votes, order=asc|desc (default number desc).
+         # votes is offset-only (rejected with a cursor); voted_by=<identity id>
+         # and min_votes=<n> filter by card votes.
 GET  /triage                  # pending cards, newest first
 POST /triage/actions          {action: accept|assign|duplicate|decline,
                                task_ids[], assignee_ids[], duplicate_of_task_id,
@@ -236,6 +239,9 @@ POST /tasks/{id}/transitions    {transition_key, note}
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
 POST /tasks/{id}/reopen         {note}     # note-required reopen, keeps the record
 POST /tasks/{id}/restore                    # undo a cancellation / archive
+GET  /tasks/{id}/engagement                 # {watching, voted, watcher_ids, vote_count}
+POST|DELETE /tasks/{id}/watch               # subscribe/unsubscribe to card notifications
+POST|DELETE /tasks/{id}/vote                # add/remove this identity's vote
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
                               # blocks/depends_on edges reject cycles; blocked

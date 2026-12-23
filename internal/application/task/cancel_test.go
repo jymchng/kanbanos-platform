@@ -31,6 +31,14 @@ type cancelRepo struct {
 }
 
 func (r *cancelRepo) Create(context.Context, *dtask.Task) error { return nil }
+func (r *cancelRepo) Engagement(context.Context, string, string, string) (dtask.Engagement, error) {
+	return dtask.Engagement{}, nil
+}
+func (r *cancelRepo) Watch(context.Context, string, string, string) error   { return nil }
+func (r *cancelRepo) Unwatch(context.Context, string, string, string) error { return nil }
+func (r *cancelRepo) Vote(context.Context, string, string, string) error    { return nil }
+func (r *cancelRepo) Unvote(context.Context, string, string, string) error  { return nil }
+
 func (r *cancelRepo) Get(_ context.Context, _, _ string) (*dtask.Task, error) {
 	if r.task == nil {
 		return nil, apperrors.NotFound("task not found")

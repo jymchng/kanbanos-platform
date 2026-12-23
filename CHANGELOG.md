@@ -16,6 +16,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card watchers and votes: `watch`/`unwatch` subscribes an identity to a card's
+  notifications, `vote`/`unvote` keeps a per-card count, the engagement
+  endpoint returns both plus the watcher list to anyone who can view the card,
+  and task lists can sort by votes or filter by `voted_by`/`min_votes`. The task
+  drawer exposes both controls and the watcher list.
+
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over
