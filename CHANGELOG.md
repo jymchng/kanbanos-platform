@@ -30,6 +30,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   arrow, Home and End keys.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
+- Ergonomics: board cards support `E`, `P` and `D` shortcuts to quick-edit the
+  title, priority and due date, alongside Enter for the title.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
   open or focus is inside an editable control.
 - Ergonomics: collapsed swimlanes are remembered per board, saved view and

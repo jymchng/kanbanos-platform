@@ -238,8 +238,20 @@ function BoardCardComponent({
     if (event.target !== event.currentTarget || editing) return;
     switch (event.key) {
       case "Enter":
+      case "e":
+      case "E":
         event.preventDefault();
         startEdit("title");
+        break;
+      case "p":
+      case "P":
+        event.preventDefault();
+        startEdit("priority");
+        break;
+      case "d":
+      case "D":
+        event.preventDefault();
+        startEdit("due");
         break;
       case "o":
       case "O":
@@ -273,8 +285,8 @@ function BoardCardComponent({
       aria-roledescription="draggable card"
       aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
       aria-describedby="board-card-help"
-      aria-keyshortcuts="Enter O M ArrowLeft ArrowRight"
-      title="Drag to move, Enter to quick-edit, O to open, M for the move menu"
+      aria-keyshortcuts="Enter E P D O M ArrowLeft ArrowRight"
+      title="Drag to move, Enter/E to edit title, P priority, D due date, O to open, M for the move menu"
       onKeyDown={handleKeyDown}
       {...intent}
       onDragStart={(event) => onDragStart(event, card.id)}
