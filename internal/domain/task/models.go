@@ -130,6 +130,105 @@ type Task struct {
 	// task (an incoming blocks edge or an outgoing depends_on edge). It is
 	// computed by the repository and is not persisted on the task row.
 	Blocked bool `json:"blocked,omitempty"`
+
+	// Classification catalogs (card #166).
+	ComponentIDs      []string `json:"component_ids,omitempty"`
+	AffectsVersionIDs []string `json:"affects_version_ids,omitempty"`
+	FixVersionIDs     []string `json:"fix_version_ids,omitempty"`
+}
+
+// Component is a configurable module with an owner.
+type Component struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	OwnerID     string    `json:"owner_id,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Version is a release train for affects/fix classification.
+type Version struct {
+	ID          string     `json:"id"`
+	TenantID    string     `json:"tenant_id"`
+	WorkspaceID string     `json:"workspace_id"`
+	Name        string     `json:"name"`
+	Released    bool       `json:"released"`
+	ReleaseDate *time.Time `json:"release_date,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Classification is the multi-select set attached to one card.
+type Classification struct {
+	ComponentIDs      []string `json:"component_ids"`
+	AffectsVersionIDs []string `json:"affects_version_ids"`
+	FixVersionIDs     []string `json:"fix_version_ids"`
+}
+
+// Engagement is one identity's relationship with a card plus the aggregate
+// counts the card shows.
+type Engagement struct {
+	Watching   bool     `json:"watching"`
+	Voted      bool     `json:"voted"`
+	WatcherIDs []string `json:"watcher_ids"`
+	VoteCount  int      `json:"vote_count"`
+}
+
+// Worklog is one time entry on a card.
+type Worklog struct {
+	ID        string    `json:"id"`
+	TenantID  string    `json:"tenant_id"`
+	TaskID    string    `json:"task_id"`
+	AuthorID  string    `json:"author_id"`
+	WorkDate  string    `json:"work_date"` // YYYY-MM-DD
+	Minutes   int       `json:"minutes"`
+	Note      string    `json:"note,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// WorklogDay is the per-day spent total.
+type WorklogDay struct {
+	Date    string `json:"date"`
+	Minutes int    `json:"minutes"`
+}
+
+// WorklogSummary compares the card estimate with logged time.
+type WorklogSummary struct {
+	EstimateMinutes  int          `json:"estimate_minutes"`
+	SpentMinutes     int          `json:"spent_minutes"`
+	RemainingMinutes int          `json:"remaining_minutes"`
+	ByDay            []WorklogDay `json:"by_day"`
+}
+
+// WorklogPage is one card's entries plus its totals.
+type WorklogPage struct {
+	Items   []Worklog      `json:"items"`
+	Summary WorklogSummary `json:"summary"`
+}
+
+// WorklogFilter narrows entries by date range and author.
+type WorklogFilter struct {
+	From     *time.Time
+	To       *time.Time
+	AuthorID string
+}
+
+// WorklogBucket is one rollup group (board or parent card).
+type WorklogBucket struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Minutes int    `json:"minutes"`
+}
+
+// WorklogRollup aggregates spent time for a board and its parent cards.
+type WorklogRollup struct {
+	TotalMinutes int             `json:"total_minutes"`
+	ByBoard      []WorklogBucket `json:"by_board"`
+	ByParent     []WorklogBucket `json:"by_parent"`
 }
 
 // IsCancelled reports whether the task carries cancellation metadata.
@@ -292,11 +391,14 @@ const (
 	SortNumber    SortField = "number"
 	SortCreatedAt SortField = "created_at"
 	SortPriority  SortField = "priority"
+	// SortVotes is offset-only: the keyset cursor cannot carry a computed
+	// aggregate, so the HTTP layer rejects a cursor with this sort.
+	SortVotes SortField = "votes"
 )
 
 func (f SortField) Valid() bool {
 	switch f {
-	case SortNumber, SortCreatedAt, SortPriority:
+	case SortNumber, SortCreatedAt, SortPriority, SortVotes:
 		return true
 	}
 	return false
@@ -345,23 +447,46 @@ func (t Task) SortKey(sort ListSort) string {
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
 type Filter struct {
-	WorkspaceID  string          `json:"workspace_id,omitempty"`
-	BoardID      *string         `json:"board_id,omitempty"`
-	NodeID       *string         `json:"node_id,omitempty"`
-	NodeIDs      []string        `json:"node_ids,omitempty"` // scope-restricted node set
-	TypeKeys     []string        `json:"type_keys,omitempty"`
-	StateKeys    []string        `json:"state_keys,omitempty"`
-	Priorities   []string        `json:"priorities,omitempty"`
-	AssigneeIDs  []string        `json:"assignee_ids,omitempty"`
-	Unassigned   bool            `json:"unassigned,omitempty"`
-	CreatorID    string          `json:"creator_id,omitempty"`
-	ParentID     *string         `json:"parent_id,omitempty"`
-	Tags         []string        `json:"tags,omitempty"`
-	Search       string          `json:"search,omitempty"`
-	DueBefore    *time.Time      `json:"due_before,omitempty"`
-	DueAfter     *time.Time      `json:"due_after,omitempty"`
+	WorkspaceID string   `json:"workspace_id,omitempty"`
+	BoardID     *string  `json:"board_id,omitempty"`
+	NodeID      *string  `json:"node_id,omitempty"`
+	NodeIDs     []string `json:"node_ids,omitempty"` // scope-restricted node set
+	TypeKeys    []string `json:"type_keys,omitempty"`
+	StateKeys   []string `json:"state_keys,omitempty"`
+	Priorities  []string `json:"priorities,omitempty"`
+	AssigneeIDs []string `json:"assignee_ids,omitempty"`
+	Unassigned  bool     `json:"unassigned,omitempty"`
+	CreatorID   string   `json:"creator_id,omitempty"`
+	ParentID    *string  `json:"parent_id,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	Search      string   `json:"search,omitempty"`
+	// VotedBy keeps cards the identity voted on; MinVotes keeps cards with at
+	// least that many votes. Both are web-set, not client-serialized.
+	VotedBy   string     `json:"-"`
+	MinVotes  int        `json:"-"`
+	DueBefore *time.Time `json:"due_before,omitempty"`
+	DueAfter  *time.Time `json:"due_after,omitempty"`
+
+	// Negated predicates from the query language. They are kept separate so
+	// `state = x AND state != y` stays a conjunction instead of collapsing
+	// into one ANY list.
+	ExcludeTypeKeys    []string   `json:"exclude_type_keys,omitempty"`
+	ExcludeStateKeys   []string   `json:"exclude_state_keys,omitempty"`
+	ExcludePriorities  []string   `json:"exclude_priorities,omitempty"`
+	ExcludeAssigneeIDs []string   `json:"exclude_assignee_ids,omitempty"`
+	ExcludeTags        []string   `json:"exclude_tags,omitempty"`
+	CreatedBefore      *time.Time `json:"created_before,omitempty"`
+	CreatedAfter       *time.Time `json:"created_after,omitempty"`
+	UpdatedBefore      *time.Time `json:"updated_before,omitempty"`
+	UpdatedAfter       *time.Time `json:"updated_after,omitempty"`
+	// LinkedTaskID matches cards related to this task in either direction.
+	LinkedTaskID *string         `json:"linked_task_id,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
 	TriageStates []string        `json:"triage_states,omitempty"`
+	// Classification filters (card #166).
+	ComponentID      string `json:"-"`
+	AffectsVersionID string `json:"-"`
+	FixVersionID     string `json:"-"`
 
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".
@@ -424,4 +549,51 @@ type UpdateInput struct {
 	ParentID        *string         `json:"parent_id,omitempty"`
 	Tags            *[]string       `json:"tags,omitempty"`
 	ExpectedVersion int             `json:"expected_version"`
+}
+
+// Reaction is one identity's emoji on a task or one of its comments.
+type Reaction struct {
+	ID         string    `json:"id"`
+	TenantID   string    `json:"tenant_id"`
+	TaskID     string    `json:"task_id"`
+	TargetType string    `json:"target_type"` // task | comment
+	TargetID   string    `json:"target_id"`
+	Emoji      string    `json:"emoji"`
+	IdentityID string    `json:"identity_id"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+// Unified card timeline kinds.
+const (
+	TimelineState      = "state"
+	TimelineAssignee   = "assignee"
+	TimelineComment    = "comment"
+	TimelineLink       = "link"
+	TimelineAttachment = "attachment"
+	TimelineReview     = "review"
+	TimelineAutomation = "automation"
+)
+
+var TimelineKinds = []string{
+	TimelineState, TimelineAssignee, TimelineComment, TimelineLink,
+	TimelineAttachment, TimelineReview, TimelineAutomation,
+}
+
+// TimelineEntry is one normalized event from any card subsystem.
+type TimelineEntry struct {
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	At        time.Time       `json:"at"`
+	ActorID   string          `json:"actor_id,omitempty"`
+	ActorType string          `json:"actor_type,omitempty"`
+	Title     string          `json:"title"`
+	Detail    string          `json:"detail,omitempty"`
+	Meta      json.RawMessage `json:"meta,omitempty"`
+}
+
+// TimelineFilter narrows a card timeline.
+type TimelineFilter struct {
+	Kinds []string   `json:"kinds,omitempty"`
+	Since *time.Time `json:"since,omitempty"`
+	Until *time.Time `json:"until,omitempty"`
 }

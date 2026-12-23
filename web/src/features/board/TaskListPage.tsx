@@ -4,11 +4,18 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
+  createSavedSearch,
+  deleteSavedSearch,
+  getSessionIdentity,
   listBoards,
   listMilestones,
+  listComponents,
   listIdentities,
+  listReleaseVersions,
+  listSavedSearches,
   listTaskTypes,
   listTasks,
+  SavedSearch,
   Task,
 } from "@/lib/api";
 import { useTerminology } from "@/lib/terminology";
@@ -17,6 +24,7 @@ const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
@@ -55,8 +63,18 @@ export default function TaskListPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [blockedFilter, setBlockedFilter] = useState("");
+  const [sortBy, setSortBy] = useState("");
+  const [votedOnly, setVotedOnly] = useState(false);
   const [milestoneFilter, setMilestoneFilter] = useState("");
-  const [search, setSearch] = useState("");
+  const [componentFilter, setComponentFilter] = useState("");
+  const [affectsFilter, setAffectsFilter] = useState("");
+  const [fixFilter, setFixFilter] = useState("");
+  const [groupBy, setGroupBy] = useState<TaskGroupBy>("none");
+  const identity = getSessionIdentity();
+  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
+  const [activeSavedId, setActiveSavedId] = useState(() => searchParams.get("saved") ?? "");
+  const [savedName, setSavedName] = useState("");
+  const [savedNotice, setSavedNotice] = useState("");
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -75,7 +93,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, milestoneFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, sortBy, votedOnly, milestoneFilter, componentFilter, affectsFilter, fixFilter, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -83,7 +101,12 @@ export default function TaskListPage() {
         state: stateFilter ? [stateFilter] : undefined,
         priority: priorityFilter ? [priorityFilter] : undefined,
         blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
+        voted_by: votedOnly && identity ? identity.id : undefined,
+        sort: sortBy === "" ? undefined : (sortBy as "priority" | "votes" | "created_at"),
         milestone: milestoneFilter ? [milestoneFilter] : undefined,
+        component_id: componentFilter || undefined,
+        affects_version_id: affectsFilter || undefined,
+        fix_version_id: fixFilter || undefined,
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -92,6 +115,16 @@ export default function TaskListPage() {
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
     queryFn: ({ signal }) => listTaskTypes(signal),
+  });
+  const componentsQuery = useQuery({
+    queryKey: ["components", workspaceId],
+    queryFn: ({ signal }) => listComponents(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
+  const versionsQuery = useQuery({
+    queryKey: ["release-versions", workspaceId],
+    queryFn: ({ signal }) => listReleaseVersions(workspaceId, signal),
+    enabled: workspaceId !== "",
   });
   const identitiesQuery = useQuery({
     queryKey: ["identities"],
@@ -107,6 +140,10 @@ export default function TaskListPage() {
     queryFn: ({ signal }) => listMilestones(workspaceId, signal),
     enabled: workspaceId !== "",
   });
+  const savedSearchesQuery = useQuery({
+    queryKey: ["saved-searches"],
+    queryFn: ({ signal }) => listSavedSearches(signal),
+  });
 
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -117,6 +154,18 @@ export default function TaskListPage() {
   }, [identitiesQuery.data]);
 
   const tasks = tasksQuery.data ?? [];
+  const componentNames = useMemo(
+    () => new Map((componentsQuery.data ?? []).map((component) => [component.id, component.name])),
+    [componentsQuery.data],
+  );
+  const versionNames = useMemo(
+    () => new Map((versionsQuery.data ?? []).map((version) => [version.id, version.name])),
+    [versionsQuery.data],
+  );
+  const groups = useMemo(
+    () => groupTasks(tasks, groupBy, componentNames, versionNames),
+    [tasks, groupBy, componentNames, versionNames],
+  );
 
   const stateOptions = useMemo(() => {
     const states = new Set<string>();
@@ -126,6 +175,56 @@ export default function TaskListPage() {
 
   const openDrawer = (task: Task) => setDrawerTaskId(task.id);
 
+  const savedSearches = savedSearchesQuery.data?.items ?? [];
+  const activeSaved = savedSearches.find((saved) => saved.id === activeSavedId) ?? null;
+  const identityId = getSessionIdentity()?.id ?? "";
+
+  const syncUrl = (query: string, savedId: string) => {
+    const next = new URLSearchParams(searchParams);
+    if (query) next.set("q", query); else next.delete("q");
+    if (savedId) next.set("saved", savedId); else next.delete("saved");
+    setSearchParams(next, { replace: true });
+  };
+  const applySaved = (saved: SavedSearch) => {
+    setSearch(saved.query);
+    setActiveSavedId(saved.id);
+    syncUrl(saved.query, saved.id);
+  };
+  const saveCurrent = async () => {
+    if (!savedName.trim() || !search.trim()) return;
+    try {
+      const created = await createSavedSearch({ name: savedName.trim(), query: search.trim() });
+      setSavedName("");
+      setActiveSavedId(created.id);
+      setSavedNotice(`Saved "${created.name}".`);
+      await savedSearchesQuery.refetch();
+    } catch (e) {
+      setSavedNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const removeActiveSaved = async () => {
+    if (!activeSaved) return;
+    try {
+      await deleteSavedSearch(activeSaved.id);
+      setActiveSavedId("");
+      setSavedNotice(`Deleted "${activeSaved.name}".`);
+      await savedSearchesQuery.refetch();
+    } catch (e) {
+      setSavedNotice(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const copySavedLink = async () => {
+    const url = new URL(window.location.href);
+    if (search.trim()) url.searchParams.set("q", search.trim()); else url.searchParams.delete("q");
+    if (activeSavedId) url.searchParams.set("saved", activeSavedId); else url.searchParams.delete("saved");
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setSavedNotice("Link copied.");
+    } catch {
+      setSavedNotice(url.toString());
+    }
+  };
+
   return (
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-6 md:px-6">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
@@ -134,7 +233,16 @@ export default function TaskListPage() {
         <div className="ml-auto grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Input
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setSearch(value);
+              // Editing the text means the applied saved search no longer
+              // describes the query.
+              if (activeSavedId) {
+                setActiveSavedId("");
+                syncUrl(value, "");
+              }
+            }}
             placeholder="Search tasks..."
             aria-label="Search tasks"
             className="col-span-2 w-full sm:w-52"
@@ -201,10 +309,117 @@ export default function TaskListPage() {
             <option value="true">Blocked</option>
             <option value="false">Unblocked</option>
           </Select>
+          <Select
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Sort tasks"
+          >
+            <option value="">Newest first</option>
+            <option value="priority">Priority</option>
+            <option value="votes">Most votes</option>
+            <option value="created_at">Created date</option>
+          </Select>
+          <Button
+            variant={votedOnly ? "primary" : "secondary"}
+            aria-pressed={votedOnly}
+            onClick={() => setVotedOnly((current) => !current)}
+          >
+            Voted by me
+          </Button>
+          <Select
+            value={componentFilter}
+            onChange={(event) => setComponentFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by component"
+          >
+            <option value="">All components</option>
+            {(componentsQuery.data ?? []).map((component) => (
+              <option key={component.id} value={component.id}>{component.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={affectsFilter}
+            onChange={(event) => setAffectsFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by affects version"
+          >
+            <option value="">All affects versions</option>
+            {(versionsQuery.data ?? []).map((version) => (
+              <option key={version.id} value={version.id}>{version.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={fixFilter}
+            onChange={(event) => setFixFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by fix version"
+          >
+            <option value="">All fix versions</option>
+            {(versionsQuery.data ?? []).map((version) => (
+              <option key={version.id} value={version.id}>{version.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={groupBy}
+            onChange={(event) => setGroupBy(event.target.value as TaskGroupBy)}
+            className="w-full sm:w-40"
+            aria-label="Group tasks"
+          >
+            {TASK_GROUP_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </Select>
           <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
             New {terms.task}
           </Button>
         </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2 rounded border border-slate-800 bg-slate-900/40 px-3 py-2">
+        <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Saved searches</span>
+        {savedSearchesQuery.isError ? (
+          <span role="status" className="text-[11px] text-red-400">
+            Could not load saved searches.{" "}
+            <button type="button" className="underline" onClick={() => void savedSearchesQuery.refetch()}>
+              Retry
+            </button>
+          </span>
+        ) : null}
+        <Select
+          aria-label="Saved searches"
+          className="w-full sm:w-52"
+          value={activeSavedId}
+          onChange={(event) => {
+            const saved = savedSearches.find((item) => item.id === event.target.value);
+            if (saved) applySaved(saved);
+            else { setActiveSavedId(""); syncUrl(search, ""); }
+          }}
+        >
+          <option value="">Choose a saved search…</option>
+          {savedSearches.map((saved) => (
+            <option key={saved.id} value={saved.id}>
+              {saved.name}{saved.shared ? " (shared)" : ""}
+            </option>
+          ))}
+        </Select>
+        <Input
+          aria-label="Saved search name"
+          className="w-full sm:w-48"
+          placeholder="Name this query…"
+          value={savedName}
+          onChange={(event) => setSavedName(event.target.value)}
+        />
+        <Button size="sm" variant="outline" onClick={() => void saveCurrent()} disabled={!savedName.trim() || !search.trim()}>
+          Save search
+        </Button>
+        <Button size="sm" variant="ghost" onClick={() => void copySavedLink()}>Copy link</Button>
+        {activeSaved && activeSaved.owner_id === identityId ? (
+          <Button size="sm" variant="ghost" onClick={() => void removeActiveSaved()}>Delete</Button>
+        ) : null}
+        <span role="status" aria-live="polite" className="text-[11px] text-slate-400">
+          {savedNotice}
+        </span>
       </div>
 
       {tasksQuery.isLoading ? (
@@ -237,8 +452,16 @@ export default function TaskListPage() {
               <TableHead className="w-28">Due</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {tasks.map((task) => (
+          {groups.map((group) => (
+          <TableBody key={group.key}>
+            {groupBy !== "none" ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={7} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                  {group.label} · {group.tasks.length}
+                </TableCell>
+              </TableRow>
+            ) : null}
+            {group.tasks.map((task) => (
               <TableRow key={task.id} className="cursor-pointer" onClick={() => openDrawer(task)}>
                 <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
                 <TableCell>
@@ -301,6 +524,7 @@ export default function TaskListPage() {
               </TableRow>
             ))}
           </TableBody>
+          ))}
         </Table>
       )}
 

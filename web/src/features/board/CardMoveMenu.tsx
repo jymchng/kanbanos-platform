@@ -73,7 +73,14 @@ export function CardMoveMenu({ card, options, columnLabel, pending, onChoose, on
               }}
               onClick={() => onChoose(transition)}
             >
-              <span>{transition.label || transition.key}</span>
+              <span className="flex min-w-0 flex-col text-left">
+                <span>{transition.label || transition.key}</span>
+                {transition.automatic_actions && transition.automatic_actions.length > 0 ? (
+                  <span className="text-[10px] font-normal normal-case tracking-normal text-slate-500">
+                    after: {transition.automatic_actions.map((action) => action.type).join(" → ")}
+                  </span>
+                ) : null}
+              </span>
               <span className="text-[10px] uppercase tracking-wide text-slate-500">
                 {columnLabel(transition.to) ?? transition.to}
               </span>

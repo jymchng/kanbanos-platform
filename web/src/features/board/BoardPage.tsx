@@ -13,8 +13,10 @@ import {
   getTask,
   getTaskTransitions,
   isAbortError,
+  listComponents,
   listIdentitiesByIds,
   listMilestones,
+  listReleaseVersions,
   listTaskTypes,
   listViews,
   restoreTask,
@@ -224,6 +226,16 @@ export default function BoardPage() {
     queryKey: snapshotKey(boardId),
     queryFn: ({ client, signal }) => fetchBoardSnapshot(client, boardId, signal),
     enabled: boardId !== "",
+  });
+  const componentsQuery = useQuery({
+    queryKey: ["components", workspaceId],
+    queryFn: ({ signal }) => listComponents(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
+  const releaseVersionsQuery = useQuery({
+    queryKey: ["release-versions", workspaceId],
+    queryFn: ({ signal }) => listReleaseVersions(workspaceId, signal),
+    enabled: workspaceId !== "",
   });
   // Idle warmup for the queries a user is most likely to open next: the
   // drawer data of the first visible cards. Opt-in via prefetch settings.
@@ -553,6 +565,8 @@ export default function BoardPage() {
     typeKeys: filterTypeKeys,
     priorities: filterPriorities,
     assigneeIds: filterAssigneeIds,
+    componentIds: filterComponentIds,
+    fixVersionIds: filterFixVersionIds,
     tags: filterTags,
     cancelled: filterCancelled,
   } = filters;
@@ -562,10 +576,12 @@ export default function BoardPage() {
       typeKeys: filterTypeKeys,
       priorities: filterPriorities,
       assigneeIds: filterAssigneeIds,
+      componentIds: filterComponentIds,
+      fixVersionIds: filterFixVersionIds,
       tags: filterTags,
       cancelled: filterCancelled,
     }),
-    [deferredText, filterTypeKeys, filterPriorities, filterAssigneeIds, filterTags, filterCancelled],
+    [deferredText, filterTypeKeys, filterPriorities, filterAssigneeIds, filterComponentIds, filterFixVersionIds, filterTags, filterCancelled],
   );
 
   const filteredColumns = useMemo(() => {
@@ -1064,6 +1080,8 @@ export default function BoardPage() {
         milestoneOptions={(milestonesQuery.data ?? []).map((milestone) => ({ id: milestone.id, name: milestone.name }))}
         priorityOptions={priorityOptions}
         assigneeOptions={assigneeOptions}
+        componentOptions={(componentsQuery.data ?? []).map((component) => ({ id: component.id, name: component.name }))}
+        fixVersionOptions={(releaseVersionsQuery.data ?? []).map((version) => ({ id: version.id, name: version.name }))}
         tagOptions={tagOptions}
         panelOpen={filterPanelOpen}
         onTogglePanel={() => setFilterPanelOpen((open) => !open)}

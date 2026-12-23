@@ -224,7 +224,7 @@ export default function AgentsAdminPage() {
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Loading...
+              <Spinner label="" /> Loading...
             </div>
           ) : identities.length === 0 ? (
             <EmptyState title="No agents" description="Register the first agent identity." />
@@ -483,7 +483,7 @@ function MembershipEditor(props: {
       </h2>
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner /> Loading memberships...
+          <Spinner label="" /> Loading memberships...
         </div>
       ) : memberships.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No memberships. Grant one below.</p>
