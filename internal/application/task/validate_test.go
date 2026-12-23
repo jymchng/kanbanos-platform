@@ -22,6 +22,9 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
+	reactions       []dtask.Reaction
+	timeline        []dtask.TimelineEntry
+	timelineTot     int64
 	engagement      dtask.Engagement
 	worklogs        []dtask.Worklog
 	created         []*dtask.Task
@@ -817,4 +820,24 @@ type denyEnforcer struct{}
 
 func (d *denyEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
 	return dpolicy.Decision{Allowed: false, Reason: "test deny"}
+}
+
+func (f *fakeTaskRepo) ToggleReaction(_ context.Context, r *dtask.Reaction) (bool, error) {
+	for i := range f.reactions {
+		if f.reactions[i].TargetType == r.TargetType && f.reactions[i].TargetID == r.TargetID &&
+			f.reactions[i].Emoji == r.Emoji && f.reactions[i].IdentityID == r.IdentityID {
+			f.reactions = append(f.reactions[:i], f.reactions[i+1:]...)
+			return false, nil
+		}
+	}
+	f.reactions = append(f.reactions, *r)
+	return true, nil
+}
+
+func (f *fakeTaskRepo) ListReactions(context.Context, string, string) ([]dtask.Reaction, error) {
+	return f.reactions, nil
+}
+
+func (f *fakeTaskRepo) Timeline(context.Context, string, string, dtask.TimelineFilter, pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
+	return f.timeline, f.timelineTot, nil
 }

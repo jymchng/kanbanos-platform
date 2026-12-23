@@ -2311,6 +2311,48 @@ export async function listTaskHistory(
   });
 }
 
+export interface TaskReaction {
+  id: string;
+  task_id: string;
+  target_type: "task" | "comment" | string;
+  target_id: string;
+  emoji: string;
+  identity_id: string;
+  created_at: string;
+}
+
+/** Add or remove the caller's emoji; returns every reaction on the card. */
+export async function toggleTaskReaction(
+  taskId: string,
+  input: { target_type: "task" | "comment"; target_id: string; emoji: string },
+): Promise<TaskReaction[]> {
+  return request<TaskReaction[]>(`/tasks/${taskId}/reactions`, { method: "POST", body: input });
+}
+
+export async function listTaskReactions(taskId: string): Promise<TaskReaction[]> {
+  return request<TaskReaction[]>(`/tasks/${taskId}/reactions`);
+}
+
+export type TaskTimelineKind = "state" | "assignee" | "comment" | "link" | "attachment" | "review" | "automation";
+
+export interface TaskTimelineEntry {
+  id: string;
+  kind: TaskTimelineKind;
+  at: string;
+  actor_id?: string;
+  actor_type?: string;
+  title: string;
+  detail?: string;
+  meta?: Record<string, unknown>;
+}
+
+export async function listTaskTimeline(
+  taskId: string,
+  params: { kind?: string[]; since?: string; until?: string; limit?: number; offset?: number } = {},
+): Promise<Page<TaskTimelineEntry>> {
+  return list<TaskTimelineEntry>(`/tasks/${taskId}/timeline`, { query: params });
+}
+
 /** Version timeline projected from the task's transactional events, newest first. */
 export async function listTaskVersions(
   taskId: string,
