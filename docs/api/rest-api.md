@@ -233,6 +233,8 @@ POST /tasks   {workspace_id, type_key, title, description, priority,
                assignee_ids, node_id, board_id, attributes, due_date}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
 POST /tasks/{id}/transitions    {transition_key, note}
+POST /tasks/{id}/revert         {history_id, expected_version, reason}
+                               # undo one history entry's state change
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
 POST /tasks/{id}/reopen         {note}     # note-required reopen, keeps the record
 POST /tasks/{id}/restore                    # undo a cancellation / archive

@@ -81,6 +81,7 @@ type WorkflowCoordinator interface {
 	ValidateTransition(def *dworkflow.Definition, currentState, transitionKey string, gc dworkflow.GuardContext) (*dworkflow.Transition, error)
 	RecordTransition(ctx context.Context, tenantID, taskID string, def *dworkflow.Definition, from, to, transitionKey, actorType, actorID, note string) error
 	CreateInstance(ctx context.Context, tenantID string, def *dworkflow.Definition, taskID string) error
+	ListHistory(ctx context.Context, tenantID, taskID string) ([]dworkflow.History, error)
 }
 
 // TaskTypeReader resolves task types (implemented by application/task
@@ -769,6 +770,102 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 				string(idn.Type), idn.ID, mustJSON(map[string]any{"state_key": tr.ToKey})))
 		}
 		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+// RevertInput asks to undo one history entry's state change.
+type RevertInput struct {
+	HistoryID       string `json:"history_id"`
+	ExpectedVersion int    `json:"expected_version"`
+	Reason          string `json:"reason"`
+}
+
+// RevertState returns a card to the state it had before a recorded
+// transition. It is optimistic (expected_version), authorized like a
+// transition, requires a reason and writes history plus an event. Normal
+// transition guards are intentionally bypassed: this is an explicit repair
+// path, not a workflow move.
+func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in RevertInput) (*dtask.Task, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	reason := strings.TrimSpace(in.Reason)
+	if utf8.RuneCountInString(reason) < 3 || utf8.RuneCountInString(reason) > 2000 {
+		return nil, apperrors.Validation("a revert reason of 3-2000 characters is required")
+	}
+	if in.HistoryID == "" {
+		return nil, apperrors.Validation("history_id is required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
+		return nil, err
+	}
+	if in.ExpectedVersion <= 0 || t.Version != in.ExpectedVersion {
+		return nil, apperrors.ConcurrencyConflict(
+			"task was modified concurrently (expected version %d, current version %d)", in.ExpectedVersion, t.Version,
+		).WithDetails(map[string]any{"expected_version": in.ExpectedVersion, "current_version": t.Version, "timestamp": t.UpdatedAt})
+	}
+	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := s.workflows.ListHistory(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	var source *dworkflow.History
+	for i := range entries {
+		if entries[i].ID == in.HistoryID {
+			source = &entries[i]
+			break
+		}
+	}
+	if source == nil {
+		return nil, apperrors.NotFound("history entry not found")
+	}
+	target := source.FromState
+	if target == "" {
+		return nil, apperrors.InvalidTransition("the first history entry has no previous state")
+	}
+	if target == t.StateKey {
+		return nil, apperrors.Conflict("task is already in state %q", target)
+	}
+	if findWorkflowState(wf, target) == nil {
+		return nil, apperrors.InvalidTransition("state %q is not in workflow %q", target, wf.Key)
+	}
+	if t.Blocked {
+		if st := findWorkflowState(wf, target); st != nil && st.Category == dworkflow.CategoryActive {
+			return nil, apperrors.Conflict("task is blocked by an unfinished dependency")
+		}
+	}
+	from := t.StateKey
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		t.StateKey = target
+		t.Version++
+		t.UpdatedAt = clock.Now()
+		if t.IsCancelled() {
+			t.CancelledAt, t.CancelledBy, t.CancelReason, t.CancelledFromState = nil, "", "", ""
+		}
+		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
+			return err
+		}
+		if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, from, target, "revert",
+			string(idn.Type), idn.ID, reason); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskReverted, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"from_state": from, "to_state": target, "history_id": in.HistoryID,
+				"reason": reason, "version": t.Version,
+			})))
 	})
 	if err != nil {
 		return nil, err

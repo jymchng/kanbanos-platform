@@ -16,6 +16,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Version-safe transition revert: `POST /tasks/{id}/revert` returns a card to the state before one history entry. It requires `transition` permission, a 3-2000 character reason and the card's current `expected_version`; a stale version is refused with a concurrency conflict. The change writes workflow history, a `task.reverted` event and an audit entry with both states, the source history id and the reason. The task drawer's Activity tab offers “Revert to …” with a reason dialog.
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

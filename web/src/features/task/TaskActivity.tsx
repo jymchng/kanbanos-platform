@@ -1,5 +1,6 @@
 import { memo, useCallback, useMemo } from "react";
 import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
@@ -18,6 +19,7 @@ export interface TaskActivityProps {
   hasMore: boolean;
   isLoadingMore: boolean;
   onLoadMore: () => void;
+  onRevert?: (entry: TimelineEntry) => void;
 }
 
 function errorMessage(error: unknown): string {
@@ -39,14 +41,15 @@ export function TaskActivity({
   hasMore,
   isLoadingMore,
   onLoadMore,
+  onRevert,
 }: TaskActivityProps) {
   const entries = useMemo(() => buildTimeline(history, comments), [history, comments]);
   const getKey = useCallback((entry: TimelineEntry) => entry.id, []);
   const renderEntry = useCallback(
     (entry: TimelineEntry, index: number) => (
-      <TimelineRow entry={entry} isLast={index === entries.length - 1} nameOf={nameOf} />
+      <TimelineRow entry={entry} isLast={index === entries.length - 1} nameOf={nameOf} onRevert={onRevert} />
     ),
-    [entries.length, nameOf],
+    [entries.length, nameOf, onRevert],
   );
 
   if (isLoading) return <SkeletonList rows={4} />;
@@ -81,9 +84,10 @@ interface TimelineRowProps {
   entry: TimelineEntry;
   isLast: boolean;
   nameOf: (identityId: string) => string;
+  onRevert?: (entry: TimelineEntry) => void;
 }
 
-function TimelineRowInner({ entry, isLast, nameOf }: TimelineRowProps) {
+function TimelineRowInner({ entry, isLast, nameOf, onRevert }: TimelineRowProps) {
   const actor = entry.actorId ? nameOf(entry.actorId) : "system";
   return (
     <div className="relative flex gap-3 pb-4">
@@ -103,6 +107,16 @@ function TimelineRowInner({ entry, isLast, nameOf }: TimelineRowProps) {
         </div>
         {entry.detail ? (
           <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-400 [overflow-wrap:anywhere]">{entry.detail}</p>
+        ) : null}
+        {entry.kind === "transition" && entry.historyId && entry.fromState ? (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="mt-1 h-6 px-1.5 text-[10px]"
+            onClick={() => onRevert?.(entry)}
+          >
+            Revert to {entry.fromState}
+          </Button>
         ) : null}
         <div className="mt-1 flex items-center gap-1.5 text-[10px] text-slate-500">
           <span className="flex h-4 w-4 items-center justify-center rounded-full bg-slate-800 text-[8px] font-semibold text-slate-300">

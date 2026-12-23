@@ -9,6 +9,7 @@ import {
   listTaskComments,
   listTaskHistory,
   reopenTask,
+  revertTaskState,
   Task,
   transitionTask,
   updateTask,
@@ -31,6 +32,8 @@ const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default
 import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
+import { RevertTaskDialog } from "./RevertTaskDialog";
+import type { TimelineEntry } from "./taskDetailHelpers";
 import { VersionConflictDialog } from "./VersionConflictDialog";
 const HandoffTimeline = lazy(() =>
   import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
@@ -66,6 +69,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [cancelOpen, setCancelOpen] = useState(false);
   const screenshotUploads = useScreenshotUploads(taskId);
   const [reopenOpen, setReopenOpen] = useState(false);
+  const [revertTarget, setRevertTarget] = useState<TimelineEntry | null>(null);
   const [conflict, setConflict] = useState<VersionConflictDetails | null>(null);
   const [conflictOpen, setConflictOpen] = useState(false);
 
@@ -194,6 +198,19 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const invalidateHistory = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["task-history", taskId] });
   }, [queryClient, taskId]);
+
+  const revertMutation = useMutation({
+    mutationFn: (input: { history_id: string; expected_version: number; reason: string }) =>
+      revertTaskState(taskId as string, input),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["task", taskId], updated);
+      invalidateTaskCore();
+      invalidateHistory();
+      invalidateBoard();
+      setRevertTarget(null);
+      toast({ variant: "success", title: "Card reverted" });
+    },
+  });
 
   const saveMutation = useMutation({
     mutationFn: (input: { title?: string; description?: string }) => {
@@ -697,6 +714,36 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 onConfirm={(note) => reopenMutation.mutate(note)}
               />
 
+              <RevertTaskDialog
+                open={revertTarget !== null}
+                cardLabel={`#${task.number} ${task.title}`}
+                fromState={task.state_key}
+                toState={revertTarget?.fromState ?? ""}
+                expectedVersion={task.version}
+                pending={revertMutation.isPending}
+                error={
+                  revertMutation.error instanceof ApiError
+                    ? revertMutation.error.message
+                    : revertMutation.error
+                      ? "Could not revert the card"
+                      : null
+                }
+                onClose={() => {
+                  if (!revertMutation.isPending) {
+                    setRevertTarget(null);
+                    revertMutation.reset();
+                  }
+                }}
+                onConfirm={(reason) =>
+                  revertTarget?.historyId &&
+                  revertMutation.mutate({
+                    history_id: revertTarget.historyId,
+                    expected_version: task.version,
+                    reason,
+                  })
+                }
+              />
+
               <VersionConflictDialog
                 open={conflictOpen}
                 details={conflict}
@@ -760,6 +807,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 hasMore={!!historyQuery.hasNextPage || !!commentsQuery.hasNextPage}
                 isLoadingMore={historyQuery.isFetchingNextPage || commentsQuery.isFetchingNextPage}
                 onLoadMore={loadMoreActivity}
+                onRevert={(entry) => setRevertTarget(entry)}
               />
             </Suspense>
           ) : null}
