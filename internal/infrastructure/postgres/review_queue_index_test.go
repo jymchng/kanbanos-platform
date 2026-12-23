@@ -28,6 +28,19 @@ func TestReviewQueueIndexCoversFilterAndSort(t *testing.T) {
 	}
 }
 
+// The requested_at index has the old index's prefix, so keeping both only
+// costs writes.
+func TestRedundantReviewerIndexIsDropped(t *testing.T) {
+	up := readMigration(t, "000035_task_reviews_drop_redundant_reviewer_idx.up.sql")
+	if !strings.Contains(up, "DROP INDEX IF EXISTS task_reviews_reviewer_idx") {
+		t.Fatalf("up migration does not drop the redundant index: %q", up)
+	}
+	down := readMigration(t, "000035_task_reviews_drop_redundant_reviewer_idx.down.sql")
+	if !strings.Contains(down, "CREATE INDEX IF NOT EXISTS task_reviews_reviewer_idx") {
+		t.Fatalf("down migration does not restore the index: %q", down)
+	}
+}
+
 func readMigration(t *testing.T, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "migrations", name))
