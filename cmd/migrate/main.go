@@ -15,6 +15,22 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// resolveDirection lets a positional up/down override the -dir flag.
+func resolveDirection(flagValue string, args []string) (string, error) {
+	if len(args) == 0 {
+		return flagValue, nil
+	}
+	if len(args) > 1 {
+		return "", fmt.Errorf("expected at most one direction argument, got %d", len(args))
+	}
+	switch args[0] {
+	case "up", "down":
+		return args[0], nil
+	default:
+		return "", fmt.Errorf("unknown direction %q (want up or down)", args[0])
+	}
+}
+
 func main() {
 	database := flag.String("database", envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable"), "database URL")
 	dir := flag.String("migrations", envOr("MIGRATIONS_DIR", "./migrations"), "migrations directory")
