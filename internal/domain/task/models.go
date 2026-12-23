@@ -139,6 +139,60 @@ type Engagement struct {
 	VoteCount  int      `json:"vote_count"`
 }
 
+// Worklog is one time entry on a card.
+type Worklog struct {
+	ID        string    `json:"id"`
+	TenantID  string    `json:"tenant_id"`
+	TaskID    string    `json:"task_id"`
+	AuthorID  string    `json:"author_id"`
+	WorkDate  string    `json:"work_date"` // YYYY-MM-DD
+	Minutes   int       `json:"minutes"`
+	Note      string    `json:"note,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// WorklogDay is the per-day spent total.
+type WorklogDay struct {
+	Date    string `json:"date"`
+	Minutes int    `json:"minutes"`
+}
+
+// WorklogSummary compares the card estimate with logged time.
+type WorklogSummary struct {
+	EstimateMinutes  int          `json:"estimate_minutes"`
+	SpentMinutes     int          `json:"spent_minutes"`
+	RemainingMinutes int          `json:"remaining_minutes"`
+	ByDay            []WorklogDay `json:"by_day"`
+}
+
+// WorklogPage is one card's entries plus its totals.
+type WorklogPage struct {
+	Items   []Worklog      `json:"items"`
+	Summary WorklogSummary `json:"summary"`
+}
+
+// WorklogFilter narrows entries by date range and author.
+type WorklogFilter struct {
+	From     *time.Time
+	To       *time.Time
+	AuthorID string
+}
+
+// WorklogBucket is one rollup group (board or parent card).
+type WorklogBucket struct {
+	ID      string `json:"id"`
+	Label   string `json:"label"`
+	Minutes int    `json:"minutes"`
+}
+
+// WorklogRollup aggregates spent time for a board and its parent cards.
+type WorklogRollup struct {
+	TotalMinutes int             `json:"total_minutes"`
+	ByBoard      []WorklogBucket `json:"by_board"`
+	ByParent     []WorklogBucket `json:"by_parent"`
+}
+
 // IsCancelled reports whether the task carries cancellation metadata.
 func (t *Task) IsCancelled() bool { return t.CancelledAt != nil }
 

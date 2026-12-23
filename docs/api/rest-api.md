@@ -243,6 +243,8 @@ GET  /tasks/{id}/engagement                 # {watching, voted, watcher_ids, vot
 POST|DELETE /tasks/{id}/watch               # subscribe/unsubscribe to card notifications
 POST|DELETE /tasks/{id}/vote                # add/remove this identity's vote
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
+GET|POST /tasks/{id}/worklogs   PUT|DELETE /tasks/{id}/worklogs/{worklogId}
+GET  /worklogs/rollup?workspace_id=&board_id=&from=&to=
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
                               # blocks/depends_on edges reject cycles; blocked
                               # means the other end is still unfinished

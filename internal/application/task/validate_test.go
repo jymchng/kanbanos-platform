@@ -23,6 +23,7 @@ import (
 
 type fakeTaskRepo struct {
 	engagement  dtask.Engagement
+	worklogs    []dtask.Worklog
 	created     []*dtask.Task
 	reviews     []dtask.ReviewRequest
 	comments    []dtask.Comment
@@ -51,6 +52,49 @@ func (f *fakeTaskRepo) Unvote(context.Context, string, string, string) error {
 		f.engagement.VoteCount--
 	}
 	return nil
+}
+func (f *fakeTaskRepo) ListWorklogs(_ context.Context, _, taskID string, _ dtask.WorklogFilter) ([]dtask.Worklog, error) {
+	out := []dtask.Worklog{}
+	for _, entry := range f.worklogs {
+		if entry.TaskID == taskID {
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+func (f *fakeTaskRepo) GetWorklog(_ context.Context, _, _, worklogID string) (*dtask.Worklog, error) {
+	for i := range f.worklogs {
+		if f.worklogs[i].ID == worklogID {
+			cp := f.worklogs[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("worklog not found")
+}
+func (f *fakeTaskRepo) CreateWorklog(_ context.Context, entry *dtask.Worklog) error {
+	f.worklogs = append(f.worklogs, *entry)
+	return nil
+}
+func (f *fakeTaskRepo) UpdateWorklog(_ context.Context, entry *dtask.Worklog) error {
+	for i := range f.worklogs {
+		if f.worklogs[i].ID == entry.ID {
+			f.worklogs[i] = *entry
+			return nil
+		}
+	}
+	return apperrors.NotFound("worklog not found")
+}
+func (f *fakeTaskRepo) DeleteWorklog(_ context.Context, _, _, worklogID string) error {
+	for i := range f.worklogs {
+		if f.worklogs[i].ID == worklogID {
+			f.worklogs = append(f.worklogs[:i], f.worklogs[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("worklog not found")
+}
+func (f *fakeTaskRepo) WorklogRollup(context.Context, string, string, string, *time.Time, *time.Time) (dtask.WorklogRollup, error) {
+	return dtask.WorklogRollup{}, nil
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {

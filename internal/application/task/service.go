@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,6 +39,13 @@ type Repository interface {
 	Unwatch(ctx context.Context, tenantID, taskID, identityID string) error
 	Vote(ctx context.Context, tenantID, taskID, identityID string) error
 	Unvote(ctx context.Context, tenantID, taskID, identityID string) error
+	// Worklogs: per-card time entries and the board/parent rollup.
+	ListWorklogs(ctx context.Context, tenantID, taskID string, filter dtask.WorklogFilter) ([]dtask.Worklog, error)
+	GetWorklog(ctx context.Context, tenantID, taskID, worklogID string) (*dtask.Worklog, error)
+	CreateWorklog(ctx context.Context, entry *dtask.Worklog) error
+	UpdateWorklog(ctx context.Context, entry *dtask.Worklog) error
+	DeleteWorklog(ctx context.Context, tenantID, taskID, worklogID string) error
+	WorklogRollup(ctx context.Context, tenantID, workspaceID, boardID string, from, to *time.Time) (dtask.WorklogRollup, error)
 	// ListCursor returns a keyset page in the filter's requested order. The
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
@@ -458,6 +466,160 @@ func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filte
 // StateEnteredAt reports when each task entered its current workflow state.
 func (s *Service) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
 	return s.repo.StateEnteredAt(ctx, tenantID, taskIDs)
+}
+
+// WorklogInput is one time entry write.
+type WorklogInput struct {
+	WorkDate string `json:"work_date"` // YYYY-MM-DD
+	Minutes  int    `json:"minutes"`
+	Note     string `json:"note"`
+}
+
+func (in WorklogInput) validate() (time.Time, error) {
+	date, err := time.Parse("2006-01-02", in.WorkDate)
+	if err != nil {
+		return time.Time{}, apperrors.Validation("work_date must be YYYY-MM-DD")
+	}
+	if in.Minutes <= 0 || in.Minutes > 24*60 {
+		return time.Time{}, apperrors.Validation("minutes must be between 1 and 1440")
+	}
+	if len(in.Note) > 2000 {
+		return time.Time{}, apperrors.Validation("note must be at most 2000 characters")
+	}
+	return date, nil
+}
+
+// ListWorklogs returns a card's entries plus estimate/spent totals and the
+// per-day breakdown.
+func (s *Service) ListWorklogs(ctx context.Context, tenantID, taskID string, filter dtask.WorklogFilter) (*dtask.WorklogPage, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return nil, err
+	}
+	entries, err := s.repo.ListWorklogs(ctx, tenantID, taskID, filter)
+	if err != nil {
+		return nil, err
+	}
+	summary := dtask.WorklogSummary{ByDay: []dtask.WorklogDay{}}
+	if t.EstimateMinutes != nil {
+		summary.EstimateMinutes = *t.EstimateMinutes
+	}
+	byDay := map[string]int{}
+	for _, entry := range entries {
+		summary.SpentMinutes += entry.Minutes
+		byDay[entry.WorkDate] += entry.Minutes
+	}
+	days := make([]string, 0, len(byDay))
+	for day := range byDay {
+		days = append(days, day)
+	}
+	sort.Strings(days)
+	for _, day := range days {
+		summary.ByDay = append(summary.ByDay, dtask.WorklogDay{Date: day, Minutes: byDay[day]})
+	}
+	summary.RemainingMinutes = summary.EstimateMinutes - summary.SpentMinutes
+	return &dtask.WorklogPage{Items: entries, Summary: summary}, nil
+}
+
+// CreateWorklog logs time for the caller on a card they can view.
+func (s *Service) CreateWorklog(ctx context.Context, tenantID, taskID string, in WorklogInput) (*dtask.Worklog, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return nil, err
+	}
+	date, err := in.validate()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	entry := &dtask.Worklog{
+		ID: id.NewID(), TenantID: tenantID, TaskID: taskID, AuthorID: idn.ID,
+		WorkDate: date.Format("2006-01-02"), Minutes: in.Minutes, Note: in.Note,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateWorklog(ctx, entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// UpdateWorklog edits an entry. Authors edit their own; others need update
+// permission on the card.
+func (s *Service) UpdateWorklog(ctx context.Context, tenantID, taskID, worklogID string, in WorklogInput) (*dtask.Worklog, error) {
+	idn, entry, err := s.editableWorklog(ctx, tenantID, taskID, worklogID)
+	if err != nil {
+		return nil, err
+	}
+	_ = idn
+	date, err := in.validate()
+	if err != nil {
+		return nil, err
+	}
+	entry.WorkDate = date.Format("2006-01-02")
+	entry.Minutes = in.Minutes
+	entry.Note = in.Note
+	entry.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateWorklog(ctx, entry); err != nil {
+		return nil, err
+	}
+	return entry, nil
+}
+
+// DeleteWorklog removes an entry with the same rules as UpdateWorklog.
+func (s *Service) DeleteWorklog(ctx context.Context, tenantID, taskID, worklogID string) error {
+	_, _, err := s.editableWorklog(ctx, tenantID, taskID, worklogID)
+	if err != nil {
+		return err
+	}
+	return s.repo.DeleteWorklog(ctx, tenantID, taskID, worklogID)
+}
+
+func (s *Service) editableWorklog(ctx context.Context, tenantID, taskID, worklogID string) (appctx.IdentityContext, *dtask.Worklog, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return idn, nil, apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return idn, nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionView, taskResource(t)); err != nil {
+		return idn, nil, err
+	}
+	entry, err := s.repo.GetWorklog(ctx, tenantID, taskID, worklogID)
+	if err != nil {
+		return idn, nil, err
+	}
+	if entry.AuthorID != idn.ID {
+		if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+			return idn, nil, apperrors.Forbidden("only the author can edit this worklog")
+		}
+	}
+	return idn, entry, nil
+}
+
+// RollupWorklogs aggregates spent time for a workspace/board and its parent
+// cards. It is tenant-scoped and needs view on the tenant.
+func (s *Service) RollupWorklogs(ctx context.Context, tenantID, workspaceID, boardID string, from, to *time.Time) (*dtask.WorklogRollup, error) {
+	decision := s.enforcer.Authorize(ctx, dpolicy.ActionView, "tenant", dpolicy.Resource{Type: "tenant", TenantID: tenantID})
+	if !decision.Allowed {
+		return nil, apperrors.Forbidden("forbidden: %s", decision.Reason)
+	}
+	rollup, err := s.repo.WorklogRollup(ctx, tenantID, workspaceID, boardID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return &rollup, nil
 }
 
 // Update applies an optimistic-concurrency update (PRD 20.4). The write and

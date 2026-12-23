@@ -1373,6 +1373,87 @@ export async function voteTask(taskId: string): Promise<TaskEngagement> {
 
 export async function unvoteTask(taskId: string): Promise<TaskEngagement> {
   return request<TaskEngagement>(`/tasks/${taskId}/vote`, { method: "DELETE" });
+export interface Worklog {
+  id: string;
+  tenant_id: string;
+  task_id: string;
+  author_id: string;
+  work_date: string;
+  minutes: number;
+  note?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorklogDay {
+  date: string;
+  minutes: number;
+}
+
+export interface WorklogSummary {
+  estimate_minutes: number;
+  spent_minutes: number;
+  remaining_minutes: number;
+  by_day: WorklogDay[];
+}
+
+export interface WorklogPage {
+  items: Worklog[];
+  summary: WorklogSummary;
+}
+
+export interface WorklogInput {
+  work_date: string;
+  minutes: number;
+  note?: string;
+}
+
+export interface WorklogParams {
+  from?: string;
+  to?: string;
+  author_id?: string;
+}
+
+export interface WorklogBucket {
+  id: string;
+  label: string;
+  minutes: number;
+}
+
+export interface WorklogRollup {
+  total_minutes: number;
+  by_board: WorklogBucket[];
+  by_parent: WorklogBucket[];
+}
+
+export async function listWorklogs(
+  taskId: string,
+  params: WorklogParams = {},
+  signal?: AbortSignal,
+): Promise<WorklogPage> {
+  return request<WorklogPage>(`/tasks/${taskId}/worklogs`, {
+    query: { from: params.from, to: params.to, author_id: params.author_id },
+    signal,
+  });
+}
+
+export async function createWorklog(taskId: string, input: WorklogInput): Promise<Worklog> {
+  return request<Worklog>(`/tasks/${taskId}/worklogs`, { method: "POST", body: input });
+}
+
+export async function updateWorklog(taskId: string, worklogId: string, input: WorklogInput): Promise<Worklog> {
+  return request<Worklog>(`/tasks/${taskId}/worklogs/${worklogId}`, { method: "PUT", body: input });
+}
+
+export async function deleteWorklog(taskId: string, worklogId: string): Promise<void> {
+  await request<unknown>(`/tasks/${taskId}/worklogs/${worklogId}`, { method: "DELETE" });
+}
+
+export async function getWorklogRollup(
+  params: { workspace_id?: string; board_id?: string; from?: string; to?: string } = {},
+  signal?: AbortSignal,
+): Promise<WorklogRollup> {
+  return request<WorklogRollup>("/worklogs/rollup", { query: params, signal });
 }
 
 export interface UpdateTaskInput {
