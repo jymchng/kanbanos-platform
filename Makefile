@@ -51,7 +51,7 @@ migrate-down:
 	$(GO) run $(MIGRATE_PKG) -database "$(DATABASE_URL)" down
 
 seed:
-	$(GO) run ./cmd/migrate -database "$(DATABASE_URL)" -seed up
+	$(GO) run ./cmd/migrate -database "$(DATABASE_URL)" up
 
 test:
 	$(GO) test ./...
