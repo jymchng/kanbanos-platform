@@ -248,6 +248,27 @@ describe("BoardCard", () => {
     expect(screen.getByText(mixed).getAttribute("dir")).toBe("auto");
   });
 
+  it("conveys selection in its label instead of aria-pressed on a group", () => {
+    render(
+      <BoardCard
+        card={makeCard("a")}
+        nameById={nameById}
+        dragging={false}
+        selected
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+        onQuickEdit={noop}
+      />,
+    );
+    const card = screen.getByRole("group", { name: /Task #1/ });
+    // aria-pressed is not allowed on role=group (axe aria-allowed-attr).
+    expect(card.hasAttribute("aria-pressed")).toBe(false);
+    expect(card.getAttribute("aria-label")).toMatch(/Selected\.$/);
+  });
+
   it("gives the card menu a 24px target", () => {
     render(<Harness initial={[makeCard("a")]} />);
     const menu = screen.getByRole("button", { name: "Card menu for #1" });
