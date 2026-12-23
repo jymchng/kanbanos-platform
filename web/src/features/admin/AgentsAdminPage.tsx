@@ -355,10 +355,10 @@ export default function AgentsAdminPage() {
             ) : (
               <div className="grid grid-cols-1 gap-2 md:grid-cols-2 xl:grid-cols-3">
                 {capabilities.map((c) => (
-                  <div key={c.key} className="rounded border border-slate-800 bg-slate-900/50 p-2 text-sm">
-                    <div className="flex items-center gap-2">
-                      <span className="font-medium text-slate-200">{c.name}</span>
-                      <span className="ml-auto font-mono text-xs text-slate-500">{c.key}</span>
+                  <div key={c.key} className="min-w-0 rounded border border-slate-800 bg-slate-900/50 p-2 text-sm">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2">
+                      <span className="min-w-0 font-medium text-slate-200">{c.name}</span>
+                      <span className="ml-auto break-all font-mono text-xs text-slate-500">{c.key}</span>
                     </div>
                     {c.description ? <p className="mt-0.5 text-xs text-slate-400">{c.description}</p> : null}
                   </div>

@@ -684,7 +684,12 @@ function Fact(props: { label: string; value: string; mono?: boolean }) {
   return (
     <div className="rounded border border-slate-800 bg-slate-900/50 p-2">
       <div className="text-xs text-slate-500">{props.label}</div>
-      <div className={"truncate text-slate-200 " + (props.mono ? "font-mono text-xs" : "text-sm")}>
+      <div
+        title={props.value}
+        className={
+          "min-w-0 text-slate-200 " + (props.mono ? "break-all font-mono text-xs" : "break-words text-sm")
+        }
+      >
         {props.value}
       </div>
     </div>

@@ -486,7 +486,7 @@ export default function AutomationsPage() {
                 <h2 className="text-base font-semibold text-slate-100">{selected.name}</h2>
                 <Badge className="font-mono">{selected.key}</Badge>
                 <Badge>{selected.trigger_type}</Badge>
-                <span className="ml-auto flex gap-2">
+                <span className="ml-auto flex flex-wrap justify-end gap-2">
                   <Button size="sm" variant={selected.enabled ? "danger" : "secondary"} onClick={() => void toggleEnabled(selected)} disabled={busy}>
                     {selected.enabled ? "Disable" : "Enable"}
                   </Button>
@@ -547,6 +547,7 @@ export default function AutomationsPage() {
               {selected.conditions.length === 0 ? (
                 <p className="text-sm text-slate-500">No conditions (rule fires on every matching trigger event).</p>
               ) : (
+                <div className="overflow-x-auto">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
@@ -567,6 +568,7 @@ export default function AutomationsPage() {
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
 
               <h3 className="mt-3 mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Actions</h3>

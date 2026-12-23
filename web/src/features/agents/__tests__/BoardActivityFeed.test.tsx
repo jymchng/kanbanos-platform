@@ -49,6 +49,14 @@ describe("BoardActivityFeed", () => {
     expect(await screen.findByText("No activity yet")).toBeTruthy();
   });
 
+  it("wraps its toolbar and caps the board select for 200% text", async () => {
+    vi.mocked(listBoardActivity).mockResolvedValue(feedPage([], 0));
+    renderFeed();
+    const select = await screen.findByLabelText("Board");
+    expect(select.className).toContain("max-w-[192px]");
+    expect(select.parentElement?.parentElement?.className).toContain("flex-wrap");
+  });
+
   it("searches loaded pages and can load older matching entries", async () => {
     vi.mocked(listBoardActivity).mockImplementation(async (_boardId, params = {}) =>
       (params.offset ?? 0) === 0
