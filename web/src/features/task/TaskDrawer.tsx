@@ -866,18 +866,18 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 onConfirm={(note) => reopenMutation.mutate(note)}
               />
 
-                    <TransitionDialog
-        task={task ?? null}
-        transition={transitionDialog}
-        pending={transitionMutation.isPending}
-        error={transitionError}
-        onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
-        onSubmit={(attributes) =>
-          transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
-        }
-      />
+              <TransitionDialog
+                task={task ?? null}
+                transition={transitionDialog}
+                pending={transitionMutation.isPending}
+                error={transitionError}
+                onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
+                onSubmit={(attributes) =>
+                  transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
+                }
+              />
 
-<RevertTaskDialog
+              <RevertTaskDialog
                 open={revertTarget !== null}
                 cardLabel={`#${task.number} ${task.title}`}
                 fromState={task.state_key}
@@ -904,6 +904,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     expected_version: task.version,
                     reason,
                   })
+                }
+              />
+
+              <TransitionDialog
+                task={task ?? null}
+                transition={transitionDialog}
+                pending={transitionMutation.isPending}
+                error={transitionError}
+                onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
+                onSubmit={(attributes) =>
+                  transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
                 }
               />
 
