@@ -36,6 +36,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Performance: ordered alert routing rules are capped at 100. Create/update
   rejects larger sets and the conflict analyzer truncates with a
   `too_many_rules` warning, keeping its quadratic comparison bounded.
+- Performance: the board text filter is debounced (150 ms) while the input
+  stays immediate, so typing does not re-filter every card on each keystroke.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: board cards support `E`, `P` and `D` shortcuts to quick-edit the
