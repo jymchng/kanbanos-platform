@@ -58,6 +58,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Accessibility: `readableChip` now guarantees an AA-contrast text/background
   pair for every tenant colour, falling back to black/paper when a hue cannot
   reach 4.5:1 either way. A sampled property test covers the full RGB grid.
+- Performance: the task drawer resolves only the identity ids it references
+  (task, comments, reviews, handoffs) through the batch directory endpoint,
+  instead of downloading up to 500 identities.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a

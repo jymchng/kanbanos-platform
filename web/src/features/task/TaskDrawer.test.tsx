@@ -12,7 +12,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
     getTask: vi.fn(),
     getTaskTransitions: vi.fn(),
-    listIdentities: vi.fn(),
+    listIdentitiesByIds: vi.fn(),
     listTaskComments: vi.fn(),
     listTaskHistory: vi.fn(),
     listTaskReviews: vi.fn(),
@@ -28,7 +28,7 @@ import {
   api,
   getTask,
   getTaskTransitions,
-  listIdentities,
+  listIdentitiesByIds,
   listTaskComments,
   listTaskHandoffs,
   listTaskHistory,
@@ -79,7 +79,7 @@ describe("TaskDrawer data loading", () => {
     vi.clearAllMocks();
     vi.mocked(getTask).mockResolvedValue(task);
     vi.mocked(getTaskTransitions).mockResolvedValue([]);
-    vi.mocked(listIdentities).mockResolvedValue([] as never);
+    vi.mocked(listIdentitiesByIds).mockResolvedValue([] as never);
     vi.mocked(listTaskReviews).mockResolvedValue([]);
     vi.mocked(listTaskHandoffs).mockResolvedValue([]);
     vi.mocked(api.get).mockRejectedValue(new Error("not found"));
