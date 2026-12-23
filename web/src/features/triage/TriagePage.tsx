@@ -122,7 +122,9 @@ export default function TriagePage() {
             checked={allSelected}
             onChange={() => setSelected(toggleAll(selected, cardIds))}
           />
-          {selected.length > 0 ? `${selected.length} selected` : "Select all"}
+          <span role="status" aria-live="polite" aria-atomic="true">
+            {selected.length > 0 ? `${selected.length} selected` : "Select all"}
+          </span>
         </label>
         <div className="ml-auto flex flex-wrap gap-1.5">
           {(["accept", "assign", "duplicate", "decline"] as TriageAction[]).map((action) => (
