@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
+	apptask "github.com/kanbanos/platform/internal/application/task"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 )
 
@@ -227,10 +227,14 @@ func BuildPrompts() []Prompt {
 
 // transitionsToMaps projects workflow transitions into the JSON shape MCP
 // tools return.
-func transitionsToMaps(transitions []dworkflow.Transition) []map[string]any {
+func transitionsToMaps(transitions []apptask.AvailableTransition) []map[string]any {
 	out := []map[string]any{}
 	for _, t := range transitions {
-		out = append(out, map[string]any{"key": t.Key, "label": t.Label, "from": t.FromKey, "to": t.ToKey})
+		out = append(out, map[string]any{
+			"key": t.Key, "label": t.Label, "from": t.FromKey, "to": t.ToKey,
+			"to_terminal": t.ToTerminal, "require_resolution": t.RequireResolution,
+			"require_duplicate_of": t.RequireDuplicateOf,
+		})
 	}
 	return out
 }
