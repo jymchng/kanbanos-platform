@@ -223,7 +223,7 @@ export default function TaskListPage() {
               <TableRow key={task.id} className="cursor-pointer" onClick={() => openDrawer(task)}>
                 <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
                 <TableCell>
-                  <span className="block max-w-md truncate font-medium text-slate-100">{task.title}</span>
+                  <span dir="auto" className="block max-w-md truncate font-medium text-slate-100">{task.title}</span>
                   {(task.tags ?? []).length > 0 ? (
                     <span className="mt-1 flex flex-wrap gap-1">
                       {(task.tags ?? []).map((tag) => (

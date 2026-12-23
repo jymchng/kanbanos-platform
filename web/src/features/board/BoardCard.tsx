@@ -354,7 +354,7 @@ function BoardCardComponent({
                 <div
                   role="menu"
                   aria-label={`Actions for card #${card.number}`}
-                  className="absolute right-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
+                  className="absolute end-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
                 >
                   <button
                     type="button"
@@ -438,6 +438,7 @@ function BoardCardComponent({
       ) : (
         <>
           <p
+            dir="auto"
             className="mt-2 line-clamp-3 break-words text-[13px] font-medium leading-5 text-slate-100"
             title="Double-click to quick-edit"
             onDoubleClick={(event) => {

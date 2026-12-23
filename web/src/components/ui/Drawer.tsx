@@ -45,7 +45,7 @@ export function Drawer({ open, onClose, title, children, footer, widthClassName 
         tabIndex={-1}
         aria-label={typeof title === "string" ? title : undefined}
         className={cn(
-          "relative ml-auto flex h-full w-full flex-col border-l border-slate-700 bg-slate-900 shadow-2xl",
+          "relative ms-auto flex h-full w-full flex-col border-s border-slate-700 bg-slate-900 shadow-2xl",
           widthClassName,
         )}
       >
