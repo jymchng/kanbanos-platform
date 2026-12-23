@@ -306,7 +306,8 @@ Set `attributes.pr_url` and the same call succeeds, returning the updated
 task (state `review`) and appending history.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
-duplicates, implements, tests, references`. Comments: `{body, internal,
+duplicates, clones, caused_by, implements, tests, references`. Lineage and
+dependency links reject cycles; `related_to` is symmetric. Comments: `{body, internal,
 mentions[]}`. `@username` tokens in `body` are resolved against tenant
 identities and merged with explicit `mentions` identity ids; duplicates and
 self-mentions are dropped, unknown usernames are ignored, and each mentioned

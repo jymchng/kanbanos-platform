@@ -22,12 +22,12 @@ func TestRelationshipLabels(t *testing.T) {
 }
 
 func TestRelationshipCyclePolicy(t *testing.T) {
-	for _, key := range []string{RelBlocks, RelDependsOn, RelDuplicates, RelClones, RelCausedBy} {
+	for _, key := range []string{RelParentChild, RelBlocks, RelDependsOn, RelDuplicates, RelClones, RelCausedBy} {
 		if !RelationshipRejectsCycle(key) {
 			t.Errorf("%s must reject cycles", key)
 		}
 	}
-	for _, key := range []string{RelRelated, RelParentChild, RelReferences} {
+	for _, key := range []string{RelRelated, RelReferences} {
 		if RelationshipRejectsCycle(key) {
 			t.Errorf("%s must allow cycles", key)
 		}

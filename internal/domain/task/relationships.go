@@ -35,10 +35,11 @@ func RelationshipSymmetric(typeKey string) bool {
 }
 
 // RelationshipRejectsCycle reports whether adding this link must keep the
-// graph acyclic. relates_to is deliberately excluded because it is symmetric.
+// graph acyclic. Parent/child is a hierarchy and must stay acyclic too.
+// relates_to is deliberately excluded because it is symmetric.
 func RelationshipRejectsCycle(typeKey string) bool {
 	switch typeKey {
-	case RelBlocks, RelDependsOn, RelDuplicates, RelClones, RelCausedBy:
+	case RelParentChild, RelBlocks, RelDependsOn, RelDuplicates, RelClones, RelCausedBy:
 		return true
 	default:
 		return false

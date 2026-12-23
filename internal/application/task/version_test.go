@@ -525,3 +525,20 @@ func TestDeleteRelationshipRequiresEdit(t *testing.T) {
 		t.Error("relationship still stored after delete")
 	}
 }
+
+func TestNamedLinksRejectSelfLinks(t *testing.T) {
+	for _, typeKey := range []string{
+		dtask.RelParentChild, dtask.RelBlocks, dtask.RelDependsOn,
+		dtask.RelRelated, dtask.RelDuplicates, dtask.RelClones, dtask.RelCausedBy,
+	} {
+		t.Run(typeKey, func(t *testing.T) {
+			f := newVersionFixture(t)
+			_, err := f.svc.CreateRelationship(identityCtx(), "t1", apptask.CreateRelationshipInput{
+				FromTaskID: taskA, ToTaskID: taskA, TypeKey: typeKey,
+			})
+			if !apperrors.Is(err, apperrors.CodeValidation) {
+				t.Fatalf("self %s = %v, want a validation error", typeKey, err)
+			}
+		})
+	}
+}
