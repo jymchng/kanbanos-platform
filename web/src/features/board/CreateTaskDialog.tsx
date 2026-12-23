@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, createTask, listBoards, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
+import { ApiError, createTask, listBoards, listCardTemplates, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
 import { useOfflineMutation } from "@/lib/offline";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
@@ -21,6 +21,7 @@ export interface CreateTaskDialogProps {
 
 export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, onCreated }: CreateTaskDialogProps) {
   const queryClient = useQueryClient();
+  const [templateId, setTemplateId] = useState("");
   const [typeKey, setTypeKey] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -37,6 +38,11 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
     queryFn: ({ signal }) => listTaskTypes(signal),
     enabled: open,
   });
+  const templatesQuery = useQuery({
+    queryKey: ["card-templates", workspaceId],
+    queryFn: ({ signal }) => listCardTemplates(workspaceId, signal),
+    enabled: open && workspaceId !== "",
+  });
   const boardsQuery = useQuery({
     queryKey: ["boards", workspaceId],
     queryFn: ({ signal }) => listBoards(workspaceId, signal),
@@ -50,6 +56,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
 
   useEffect(() => {
     if (!open) return;
+    setTemplateId("");
     setTitle("");
     setDescription("");
     setPriority("medium");
@@ -70,6 +77,20 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
     () => (taskTypesQuery.data ?? []).find((type) => type.key === typeKey) ?? null,
     [taskTypesQuery.data, typeKey],
   );
+  const selectedTemplate = useMemo(
+    () => (templatesQuery.data ?? []).find((template) => template.id === templateId) ?? null,
+    [templatesQuery.data, templateId],
+  );
+  const applyTemplate = (nextId: string) => {
+    setTemplateId(nextId);
+    const template = (templatesQuery.data ?? []).find((entry) => entry.id === nextId);
+    if (!template) return;
+    setTypeKey(template.type_key);
+    if (template.priority) setPriority(template.priority);
+    if (template.description) setDescription(template.description);
+    if (template.board_id) setBoardId(template.board_id);
+    setAttributesText(JSON.stringify(template.attributes ?? {}, null, 2));
+  };
   const attributeKeys = (selectedType?.attribute_schema ?? []).map((attribute) => attribute.key);
 
   const createMutation = useOfflineMutation({
@@ -85,6 +106,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
       }
       return createTask({
         workspace_id: workspaceId,
+        template_id: templateId || undefined,
         type_key: typeKey,
         title: title.trim(),
         description: description.trim() || undefined,
@@ -123,6 +145,30 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
   return (
     <Dialog open={open} onClose={onClose} title="New Task" widthClassName="max-w-lg">
       <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-1.5">
+          <label htmlFor="ct-template" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
+            Template
+          </label>
+          <Select id="ct-template" value={templateId} onChange={(event) => applyTemplate(event.target.value)}>
+            <option value="">Blank / custom</option>
+            {(templatesQuery.data ?? []).filter((template) => template.active).map((template) => (
+              <option key={template.id} value={template.id}>
+                {template.name}
+              </option>
+            ))}
+          </Select>
+          {selectedTemplate ? (
+            <p className="text-[10px] leading-4 text-slate-500">
+              {selectedTemplate.required_fields?.length
+                ? `Required: ${selectedTemplate.required_fields.join(", ")} · `
+                : ""}
+              {selectedTemplate.checklist?.length ?? 0} checklist items ·{" "}
+              {selectedTemplate.default_labels?.length ?? 0} labels ·{" "}
+              {selectedTemplate.default_assignee_ids?.length ?? 0} assignees
+            </p>
+          ) : null}
+        </div>
+
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <label htmlFor="ct-type" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">

@@ -1323,8 +1323,33 @@ export async function deleteTaskRelationship(relationshipId: string): Promise<vo
   await request<{ deleted: boolean }>(`/task-relationships/${relationshipId}`, { method: "DELETE" });
 }
 
+export interface CardTemplate {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  board_id?: string | null;
+  name: string;
+  description?: string;
+  type_key: string;
+  priority?: string;
+  required_fields?: string[];
+  checklist?: string[];
+  default_labels?: string[];
+  default_assignee_ids?: string[];
+  attributes?: Record<string, unknown>;
+  active: boolean;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listCardTemplates(workspaceId: string, signal?: AbortSignal): Promise<CardTemplate[]> {
+  return request<CardTemplate[]>("/card-templates", { query: { workspace_id: workspaceId }, signal });
+}
+
 export interface CreateTaskInput {
   workspace_id: string;
+  template_id?: string;
   type_key: string;
   title: string;
   description?: string;

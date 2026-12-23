@@ -10,6 +10,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     listTaskTypes: vi.fn(async () => page([{ key: "task", name: "Task", workflow_key: "software_dev", attribute_schema: [] }])),
+    listCardTemplates: vi.fn(async () => []),
     listBoards: vi.fn(async () => page([])),
     searchHierarchy: vi.fn(async () => page([])),
   };

@@ -207,6 +207,7 @@ func (s *Service) require(ctx context.Context, action string, res dpolicy.Resour
 // CreateInput is the validated input for task creation.
 type CreateInput struct {
 	WorkspaceID string          `json:"workspace_id"`
+	TemplateID  string          `json:"template_id"`
 	TypeKey     string          `json:"type_key"`
 	Title       string          `json:"title"`
 	Description string          `json:"description"`
@@ -230,6 +231,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
+	}
+	if in.TemplateID != "" {
+		if err := s.applyCardTemplate(ctx, idn.TenantID, &in); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateTitle(in.Title); err != nil {
 		return nil, err

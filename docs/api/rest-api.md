@@ -229,8 +229,11 @@ POST /triage/actions          {action: accept|assign|duplicate|decline,
                                task_ids[], assignee_ids[], duplicate_of_task_id,
                                note, expected_version?}
                               # per-card results; one failure does not roll back the rest
-POST /tasks   {workspace_id, type_key, title, description, priority,
-               assignee_ids, node_id, board_id, attributes, due_date}
+POST /tasks   {workspace_id, template_id?, type_key, title, description, priority,
+               assignee_ids, node_id, board_id, attributes, due_date, tags}
+               # template_id merges the template's type/priority/attributes/
+               # labels/assignees and seeds its checklist into the description
+GET|POST /card-templates?workspace_id=   GET|PUT|DELETE /card-templates/{id}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
 POST /tasks/{id}/transitions    {transition_key, note}
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)

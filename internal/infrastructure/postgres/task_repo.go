@@ -1220,3 +1220,97 @@ func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *s
 	}
 	return out, total, rows.Err()
 }
+
+const cardTemplateCols = `id, tenant_id, workspace_id, board_id, name, description, type_key, priority,
+	required_fields, checklist, default_labels, default_assignee_ids, attributes, active,
+	created_by, created_at, updated_at`
+
+func scanCardTemplate(row pgxRow) (*dtask.CardTemplate, error) {
+	var t dtask.CardTemplate
+	var boardID *string
+	var required, checklist, labels, assignees, attrs []byte
+	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &boardID, &t.Name, &t.Description,
+		&t.TypeKey, &t.Priority, &required, &checklist, &labels, &assignees, &attrs,
+		&t.Active, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "card template")
+	}
+	t.BoardID = boardID
+	t.RequiredFields = scanStrings(required)
+	t.Checklist = scanStrings(checklist)
+	t.DefaultLabels = scanStrings(labels)
+	t.DefaultAssigneeIDs = scanStrings(assignees)
+	t.Attributes = json.RawMessage(orDefaultJSON(attrs))
+	return &t, nil
+}
+
+func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		INSERT INTO card_templates (id, tenant_id, workspace_id, board_id, name, description, type_key,
+			priority, required_fields, checklist, default_labels, default_assignee_ids, attributes,
+			active, created_by, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		t.ID, t.TenantID, t.WorkspaceID, interfaceOrNil(t.BoardID), t.Name, t.Description, t.TypeKey,
+		t.Priority, jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
+		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
+		jsonOrObject(t.Attributes), t.Active, t.CreatedBy, t.CreatedAt, t.UpdatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("a template with this name already exists in the workspace")
+	}
+	return wrapQuery(err, "create card template")
+}
+
+func (r *TaskRepo) GetTemplate(ctx context.Context, tenantID, templateID string) (*dtask.CardTemplate, error) {
+	return scanCardTemplate(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+cardTemplateCols+` FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID))
+}
+
+func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string) ([]dtask.CardTemplate, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT `+cardTemplateCols+` FROM card_templates
+		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)
+		ORDER BY active DESC, name`, tenantID, workspaceID)
+	if err != nil {
+		return nil, wrapQuery(err, "list card templates")
+	}
+	defer rows.Close()
+	out := []dtask.CardTemplate{}
+	for rows.Next() {
+		t, err := scanCardTemplate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE card_templates SET board_id=$3, name=$4, description=$5, type_key=$6, priority=$7,
+			required_fields=$8, checklist=$9, default_labels=$10, default_assignee_ids=$11,
+			attributes=$12, active=$13, updated_at=$14
+		WHERE tenant_id=$1 AND id=$2`,
+		t.TenantID, t.ID, interfaceOrNil(t.BoardID), t.Name, t.Description, t.TypeKey, t.Priority,
+		jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
+		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
+		jsonOrObject(t.Attributes), t.Active, t.UpdatedAt)
+	if err != nil {
+		return wrapQuery(err, "update card template")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("card template")
+	}
+	return nil
+}
+
+func (r *TaskRepo) DeleteTemplate(ctx context.Context, tenantID, templateID string) error {
+	ct, err := r.store.db(ctx).Exec(ctx,
+		`DELETE FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID)
+	if err != nil {
+		return wrapQuery(err, "delete card template")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("card template")
+	}
+	return nil
+}

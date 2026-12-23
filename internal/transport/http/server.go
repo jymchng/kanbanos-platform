@@ -223,6 +223,11 @@ func (s *Server) Handler() http.Handler {
 	// Task types and tasks.
 	api.HandleFunc("GET /task-types", s.handleListTaskTypes)
 	api.HandleFunc("POST /task-types", s.handleCreateTaskType)
+	api.HandleFunc("GET /card-templates", s.handleListCardTemplates)
+	api.HandleFunc("POST /card-templates", s.handleCreateCardTemplate)
+	api.HandleFunc("GET /card-templates/{id}", s.handleGetCardTemplate)
+	api.HandleFunc("PUT /card-templates/{id}", s.handleUpdateCardTemplate)
+	api.HandleFunc("DELETE /card-templates/{id}", s.handleDeleteCardTemplate)
 	api.HandleFunc("GET /tasks", s.handleListTasks)
 	api.HandleFunc("POST /tasks", s.handleCreateTask)
 	// Triage inbox: new cards wait here until accepted, assigned,

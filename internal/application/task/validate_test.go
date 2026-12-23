@@ -26,6 +26,7 @@ type fakeTaskRepo struct {
 	reviews     []dtask.ReviewRequest
 	comments    []dtask.Comment
 	attachments []dtask.Attachment
+	templates   []dtask.CardTemplate
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -57,6 +58,40 @@ func (f *fakeTaskRepo) StateEnteredAt(context.Context, string, []string) (map[st
 }
 func (f *fakeTaskRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
+}
+func (f *fakeTaskRepo) CreateTemplate(_ context.Context, t *dtask.CardTemplate) error {
+	f.templates = append(f.templates, *t)
+	return nil
+}
+func (f *fakeTaskRepo) GetTemplate(_ context.Context, tenantID, templateID string) (*dtask.CardTemplate, error) {
+	for i := range f.templates {
+		if f.templates[i].TenantID == tenantID && f.templates[i].ID == templateID {
+			cp := f.templates[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("card template not found")
+}
+func (f *fakeTaskRepo) ListTemplates(context.Context, string, string) ([]dtask.CardTemplate, error) {
+	return f.templates, nil
+}
+func (f *fakeTaskRepo) UpdateTemplate(_ context.Context, t *dtask.CardTemplate) error {
+	for i := range f.templates {
+		if f.templates[i].ID == t.ID {
+			f.templates[i] = *t
+			return nil
+		}
+	}
+	return apperrors.NotFound("card template not found")
+}
+func (f *fakeTaskRepo) DeleteTemplate(_ context.Context, _, templateID string) error {
+	for i := range f.templates {
+		if f.templates[i].ID == templateID {
+			f.templates = append(f.templates[:i], f.templates[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("card template not found")
 }
 func (f *fakeTaskRepo) CreateRelationship(context.Context, *dtask.TaskRelationship) error { return nil }
 func (f *fakeTaskRepo) ListRelationships(context.Context, string, string) ([]dtask.TaskRelationship, error) {
