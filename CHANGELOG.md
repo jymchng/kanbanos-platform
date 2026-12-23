@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: the shared tab strip supports roving keyboard focus with
+  Arrow/Home/End keys, activating the focused tab.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.
