@@ -41,6 +41,7 @@ describe("dependencyAnnotations", () => {
       "kanbanos:graph-annotations:b1",
       JSON.stringify([
         { id: "ok", boardId: "b1", targetType: "node", targetId: "t1", text: "keep" },
+        { id: "ok", boardId: "b1", targetType: "node", targetId: "t2", text: "duplicate id" },
         { id: "bad", boardId: "b1", targetType: "node", targetId: "t2", text: "  " },
         "nope",
       ]),
