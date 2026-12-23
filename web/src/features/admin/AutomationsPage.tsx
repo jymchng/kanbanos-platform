@@ -13,7 +13,7 @@
  * client is used and responses pass through `unwrap()`. listAutomations and
  * listAutomationRuns use typed helpers.
  */
-import { Fragment, useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useState } from "react";
 import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
@@ -264,9 +264,11 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
   };
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -1591,6 +1593,7 @@ function CreateAutomationDialog(props: {
   const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
   const [routingChecked, setRoutingChecked] = useState(false);
   const [routingError, setRoutingError] = useState<string | null>(null);
+  const errorId = useId();
   const [routingBusy, setRoutingBusy] = useState(false);
 
   // Every routing edit (textarea or structured panel) goes through here so
@@ -1772,13 +1775,20 @@ function CreateAutomationDialog(props: {
       title="New automation rule"
     >
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Key (stable identifier)">
-            <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="stale_bug_escalation" />
+            <Input
+              value={key}
+              onChange={(e) => setKey(e.target.value)}
+              placeholder="stale_bug_escalation"
+            />
           </Field>
           <Field label="Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} />
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
           </Field>
         </div>
         <Field label="Description">

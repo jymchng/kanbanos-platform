@@ -87,9 +87,11 @@ function shortId(id: string): string {
   return id.length > 8 ? id.slice(0, 8) : id;
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
