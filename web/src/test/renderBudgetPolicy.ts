@@ -4,5 +4,7 @@
  * slower CI hardware, so an update only ever raises the recorded value.
  */
 export function nextRenderBudget(existing: number | undefined, measuredMs: number): number {
-  return Math.max(existing ?? 0, Math.ceil(measuredMs * 3));
+  const measured = Number.isFinite(measuredMs) ? Math.max(0, measuredMs) : 0;
+  const current = typeof existing === "number" && Number.isFinite(existing) ? existing : 0;
+  return Math.max(current, Math.ceil(measured * 3));
 }
