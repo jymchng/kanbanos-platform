@@ -181,6 +181,7 @@ describe("BoardCard", () => {
       priority: "medium",
       due_date: new Date(2026, 11, 31).toISOString(),
     });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Task #1/ }));
   });
 
   it("cancels on Escape without saving", () => {
@@ -206,6 +207,8 @@ describe("BoardCard", () => {
     expect(onQuickEdit).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("Card title")).toBeNull();
     expect(screen.getByText("Keep me")).toBeTruthy();
+    // Escape returns keyboard focus to the card instead of dropping it on body.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Task #1/ }));
   });
 
   it("saves when focus leaves the editor", () => {

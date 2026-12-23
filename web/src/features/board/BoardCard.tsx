@@ -109,6 +109,8 @@ function BoardCardComponent({
   const [draft, setDraft] = useState<{ title: string; priority: string; dueDate: string } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
   const titleRef = useRef<HTMLInputElement | null>(null);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const restoreFocus = useRef(false);
   const priorityRef = useRef<HTMLSelectElement | null>(null);
   const dueRef = useRef<HTMLInputElement | null>(null);
   const clickTimer = useRef<number | null>(null);
@@ -153,13 +155,22 @@ function BoardCardComponent({
     }, 0);
   };
 
+  // Return keyboard focus to the card when the editor closes on purpose
+  // (Escape or Enter). A blur-save must not steal focus from the next target.
+  useEffect(() => {
+    if (draft !== null || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    cardRef.current?.focus();
+  }, [draft]);
+
   const cancelEdit = () => {
     escapeRef.current = true;
+    restoreFocus.current = true;
     setDraft(null);
     setEditError(null);
   };
 
-  const saveEdit = () => {
+  const saveEdit = (restore = false) => {
     if (!draft) return;
     const title = draft.title.trim();
     if (!title) {
@@ -180,13 +191,14 @@ function BoardCardComponent({
       return;
     }
     onQuickEdit(card, patch);
+    restoreFocus.current = restore;
     setDraft(null);
     setEditError(null);
   };
 
   const handleFormSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    saveEdit();
+    saveEdit(true);
   };
 
   const handleFormBlur = (event: FocusEvent<HTMLFormElement>) => {
@@ -276,6 +288,7 @@ function BoardCardComponent({
 
   return (
     <div
+      ref={cardRef}
       draggable
       tabIndex={0}
       data-card-id={card.id}
