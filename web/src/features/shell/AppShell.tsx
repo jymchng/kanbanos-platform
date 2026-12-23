@@ -50,7 +50,7 @@ const ShortcutCheatSheet = lazy(() =>
 );
 const TourOverlay = lazy(() => import("./TourOverlay").then((m) => ({ default: m.TourOverlay })));
 import { useTour } from "./useTour";
-import { useGlobalShortcuts } from "./useGlobalShortcuts";
+import { shortcutsEnabled, useGlobalShortcuts } from "./useGlobalShortcuts";
 import { useRouteAnnouncement } from "./useRouteAnnouncement";
 import type { CommandItem } from "./commandPalette";
 import { OfflineBanner } from "./OfflineBanner";
@@ -166,8 +166,15 @@ export default function AppShell() {
   useGlobalShortcuts({
     onQuickAdd: openQuickAdd,
     onShortcutSheet: toggleShortcutSheet,
-    // While a dialog owns the screen its own keys (and text fields) win.
-    enabled: !paletteOpen && !createTaskOpen && !shortcutSheetOpen,
+    // While any overlay owns the screen its own keys (and text fields) win.
+    enabled: shortcutsEnabled([
+      paletteOpen,
+      createTaskOpen,
+      shortcutSheetOpen,
+      createBoardOpen,
+      prefetchSettingsOpen,
+      tour.open,
+    ]),
   });
 
   // Header must be set before any workspace-scoped query fires.
