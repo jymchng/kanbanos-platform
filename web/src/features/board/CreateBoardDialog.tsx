@@ -230,7 +230,7 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
 
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Field label="Name" error={errors.name}>
-            <Input value={name} onChange={(e) => handleNameChange(e.target.value)} placeholder="Engineering Delivery" autoFocus />
+            <Input value={name} onChange={(e) => handleNameChange(e.target.value)} placeholder="Engineering Delivery" data-autofocus />
           </Field>
           <Field label="Key" error={errors.key} hint="Stable identifier used by the API and MCP tools.">
             <Input

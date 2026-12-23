@@ -169,7 +169,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Short summary"
-            autoFocus
+            data-autofocus
           />
         </div>
 
