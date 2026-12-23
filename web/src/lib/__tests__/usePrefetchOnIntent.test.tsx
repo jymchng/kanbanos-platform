@@ -99,4 +99,21 @@ describe("usePrefetchOnIntent", () => {
 
     expect(prefetch).not.toHaveBeenCalled();
   });
+
+  it("keeps handler identity across an unrelated rerender", () => {
+    const { result, rerender } = renderHook(() => usePrefetchOnIntent(vi.fn()));
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
+  });
+
+  it("changes handler identity when the delay changes", () => {
+    const { result, rerender } = renderHook(
+      ({ delay }) => usePrefetchOnIntent(vi.fn(), { delay }),
+      { initialProps: { delay: 120 } },
+    );
+    const first = result.current;
+    rerender({ delay: 200 });
+    expect(result.current).not.toBe(first);
+  });
 });
