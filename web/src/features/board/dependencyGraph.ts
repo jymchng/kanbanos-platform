@@ -300,3 +300,12 @@ export function cardNumberById(graph: DependencyGraph, id: string): number | und
 export function graphNodeLabel(node: DependencyGraphNode): string {
   return `#${node.number} ${node.title}, ${node.stateKey}${node.blocked ? ", blocked" : ""}`;
 }
+
+/** Accessible name for a directed dependency edge. */
+export function graphEdgeLabel(edge: DependencyGraphEdge, nodes: DependencyGraphNode[]): string {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const from = byId.get(edge.from);
+  const to = byId.get(edge.to);
+  const relation = edge.typeKey === "depends_on" ? "depends on" : "blocks";
+  return `#${from?.number ?? edge.from} ${relation} #${to?.number ?? edge.to}`;
+}

@@ -4,6 +4,7 @@ import {
   blockedChainHighlight,
   buildDependencyGraph,
   findCycleHighlight,
+  graphEdgeLabel,
   graphNodeLabel,
   layoutDependencyGraph,
 } from "../dependencyGraph";
@@ -81,5 +82,11 @@ describe("dependencyGraph", () => {
   it("labels a node with its number, state and blocked flag", () => {
     const graph = buildDependencyGraph(cards, dependencies);
     expect(graphNodeLabel(graph.nodes[0])).toBe("#1 Task 1, ready, blocked");
+  });
+
+  it("labels an edge with both card numbers and the relation", () => {
+    const graph = buildDependencyGraph(cards, dependencies);
+    expect(graphEdgeLabel(graph.edges.find((edge) => edge.id === "t1->t2")!, graph.nodes)).toBe("#1 blocks #2");
+    expect(graphEdgeLabel(graph.edges.find((edge) => edge.id === "t2->t3")!, graph.nodes)).toBe("#2 depends on #3");
   });
 });
