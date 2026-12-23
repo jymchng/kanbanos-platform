@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
-import { getPrefetchBudget } from "@/lib/prefetchBudget";
+import { usePrefetchTelemetry } from "@/lib/usePrefetchTelemetry";
 import {
   PREFETCH_BUDGET_MAX,
   PREFETCH_BUDGET_MIN,
@@ -23,7 +23,7 @@ export interface PrefetchSettingsDialogProps {
 export function PrefetchSettingsDialog({ open, onClose }: PrefetchSettingsDialogProps) {
   const settings = usePrefetchSettings();
   const queryClient = useQueryClient();
-  const telemetry = getPrefetchBudget(queryClient).getTelemetry();
+  const telemetry = usePrefetchTelemetry(queryClient);
 
   return (
     <Dialog open={open} onClose={onClose} title="Prefetch settings">
