@@ -1670,6 +1670,11 @@ export async function listIdentities(
   return list<Identity>("/identities", { query: params, signal });
 }
 
+/** Resolves a bounded id set in one request (one query param per id). */
+export async function listIdentitiesByIds(ids: string[], signal?: AbortSignal): Promise<Page<Identity>> {
+  return list<Identity>("/identities", { query: { ids }, signal });
+}
+
 export async function getIdentity(identityId: string, signal?: AbortSignal): Promise<Identity> {
   return request<Identity>(`/identities/${identityId}`, { signal });
 }

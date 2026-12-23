@@ -58,6 +58,19 @@ func (r *memRepo) ListIdentities(_ context.Context, tenant string, _ *didentity.
 	}
 	return out, int64(len(out)), nil
 }
+func (r *memRepo) ListIdentitiesByIDs(_ context.Context, tenant string, ids []string) ([]didentity.Identity, error) {
+	wanted := map[string]bool{}
+	for _, id := range ids {
+		wanted[id] = true
+	}
+	out := []didentity.Identity{}
+	for _, i := range r.identities {
+		if i.TenantID == tenant && wanted[i.ID] {
+			out = append(out, *i)
+		}
+	}
+	return out, nil
+}
 func (r *memRepo) ListIdentitiesPage(_ context.Context, tenant string, identityType *didentity.IdentityType, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error) {
 	req = req.Normalize()
 	needle := strings.ToLower(search)

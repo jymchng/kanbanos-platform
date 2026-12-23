@@ -87,6 +87,29 @@ func (r *IdentityRepo) ListIdentities(ctx context.Context, tenantID string, iden
 	return out, total, rows.Err()
 }
 
+// ListIdentitiesByIDs resolves a bounded id set in one tenant-scoped query.
+func (r *IdentityRepo) ListIdentitiesByIDs(ctx context.Context, tenantID string, ids []string) ([]didentity.Identity, error) {
+	if len(ids) == 0 {
+		return []didentity.Identity{}, nil
+	}
+	rows, err := r.store.db(ctx).Query(ctx,
+		`SELECT `+identityCols+` FROM identities WHERE tenant_id=$1 AND id = ANY($2::uuid[])
+		 ORDER BY created_at, id`, tenantID, ids)
+	if err != nil {
+		return nil, wrapQuery(err, "list identities by id")
+	}
+	defer rows.Close()
+	out := []didentity.Identity{}
+	for rows.Next() {
+		i, err := scanIdentity(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *i)
+	}
+	return out, rows.Err()
+}
+
 // ListIdentitiesPage returns one keyset page of the identity directory,
 // oldest first. The cursor is the (created_at, id) of the last row on the
 // page, so a caller can keep paging while people are being added.
