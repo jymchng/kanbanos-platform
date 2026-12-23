@@ -449,6 +449,7 @@ func taskToCard(t dtask.Task, stateEnteredAt *time.Time) dboard.Card {
 		CancelledAt:    t.CancelledAt,
 		CancelReason:   t.CancelReason,
 		Blocked:        t.Blocked,
+		MilestoneID:    t.MilestoneID,
 	}
 }
 

@@ -150,4 +150,6 @@ type Card struct {
 	CancelReason string     `json:"cancel_reason,omitempty"`
 	// Blocked mirrors the task's dependency state for the card badge.
 	Blocked bool `json:"blocked,omitempty"`
+	// MilestoneID groups the card into a release (card #165).
+	MilestoneID *string `json:"milestone_id,omitempty"`
 }

@@ -206,7 +206,7 @@ export default function SettingsPage() {
       {loading ? (
         <Card className="p-4">
           <div className="flex items-center gap-2 text-sm text-slate-400">
-            <Spinner /> Loading settings...
+            <Spinner label="" /> Loading settings...
           </div>
         </Card>
       ) : (
@@ -455,7 +455,7 @@ function MemberMembershipCard(props: {
       </h2>
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner /> Loading...
+          <Spinner label="" /> Loading...
         </div>
       ) : memberships.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No memberships yet.</p>
@@ -617,7 +617,7 @@ function CredentialsCard(props: {
 
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner /> Loading...
+          <Spinner label="" /> Loading...
         </div>
       ) : credentials.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No credentials.</p>
