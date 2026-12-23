@@ -7,6 +7,8 @@ import type { GraphAnnotation } from "./dependencyAnnotations";
 export interface GraphNoteThreadProps {
   note: GraphAnnotation;
   onReply: (text: string) => void;
+  onEditReply: (replyId: string, text: string) => void;
+  onDeleteReply: (replyId: string) => void;
   onToggleResolved: () => void;
 }
 
@@ -15,9 +17,11 @@ export interface GraphNoteThreadProps {
  * expanded, a reply composer and resolve/unresolve. The parent decides whether
  * a resolved thread is shown at all.
  */
-export function GraphNoteThread({ note, onReply, onToggleResolved }: GraphNoteThreadProps) {
+export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onToggleResolved }: GraphNoteThreadProps) {
   const [expanded, setExpanded] = useState(false);
   const [draft, setDraft] = useState("");
+  const [editingReplyId, setEditingReplyId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
   const count = note.replies.length;
 
   const submit = (event: React.FormEvent) => {
@@ -59,9 +63,54 @@ export function GraphNoteThread({ note, onReply, onToggleResolved }: GraphNoteTh
         <ul aria-label="Replies" className="space-y-1 border-s border-slate-800 ps-2">
           {note.replies.map((reply) => (
             <li key={reply.id} className="text-[11px]">
-              <p dir="auto" className="break-words text-slate-300">
-                {reply.text}
-              </p>
+              {editingReplyId === reply.id ? (
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    value={editingText}
+                    onChange={(event) => setEditingText(event.target.value)}
+                    aria-label="Edit reply"
+                    className="h-6 min-w-0 flex-1 py-0 text-xs"
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    onClick={() => {
+                      onEditReply(reply.id, editingText);
+                      setEditingReplyId(null);
+                    }}
+                  >
+                    Save
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditingReplyId(null)}>
+                    Cancel
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <p dir="auto" className="min-w-0 flex-1 break-words text-slate-300">
+                    {reply.text}
+                  </p>
+                  <button
+                    type="button"
+                    aria-label={`Edit reply by ${reply.authorName || reply.authorId || "unknown"}`}
+                    onClick={() => {
+                      setEditingReplyId(reply.id);
+                      setEditingText(reply.text);
+                    }}
+                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-slate-400 hover:border-slate-500 hover:text-slate-200"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete reply by ${reply.authorName || reply.authorId || "unknown"}`}
+                    onClick={() => onDeleteReply(reply.id)}
+                    className="rounded border border-slate-700 px-1.5 py-0.5 text-[10px] text-red-400 hover:border-red-500 hover:text-red-300"
+                  >
+                    Delete
+                  </button>
+                </div>
+              )}
               <span className="text-[10px] text-slate-500">
                 {reply.authorName || reply.authorId || "unknown"} · {reply.createdAt.slice(0, 10)}
               </span>
