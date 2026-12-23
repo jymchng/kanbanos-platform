@@ -31,6 +31,24 @@ describe("SearchInput", () => {
     expect(clear.className).not.toContain("right-1");
   });
 
+  it("clears on Escape only when there is text", () => {
+    const onChange = vi.fn();
+    const onClear = vi.fn();
+    const { rerender } = render(
+      <SearchInput value="bug" onChange={onChange} onClear={onClear} aria-label="Search" />,
+    );
+    fireEvent.keyDown(screen.getByLabelText("Search"), { key: "Escape" });
+    expect(onChange).toHaveBeenCalledWith("");
+    expect(onClear).toHaveBeenCalledTimes(1);
+
+    onChange.mockClear();
+    onClear.mockClear();
+    rerender(<SearchInput value="" onChange={onChange} onClear={onClear} aria-label="Search" />);
+    fireEvent.keyDown(screen.getByLabelText("Search"), { key: "Escape" });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onClear).not.toHaveBeenCalled();
+  });
+
   it("clears the value and runs the clear callback", () => {
     const onChange = vi.fn();
     const onClear = vi.fn();
