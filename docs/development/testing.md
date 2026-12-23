@@ -17,11 +17,11 @@ package test covers is tabulated in [tests/README.md](../../tests/README.md).
 | Layer | Location | Scope | Status |
 |-------|----------|-------|--------|
 | Unit | `internal/domain/**`, `internal/application/**`, `internal/shared/**` (`*_test.go` beside the code) | pure logic: guard evaluation, merge rules, path math, condition trees, pagination, mentions, threads, reviews, handoffs, presence | implemented |
-| Integration | `internal/infrastructure/postgres`, `internal/application` with a real test database | repositories, TxRunner, outbox consume/publish, atomic claims, SKIP LOCKED concurrency | planned |
+| Integration | `internal/infrastructure/postgres`, `internal/application` with a real test database | repositories, TxRunner, outbox consume/publish, atomic claims, SKIP LOCKED concurrency | implemented (opt-in `KANBANOS_INTEGRATION=1`) |
 | MCP protocol | `tests/integration/mcp_protocol_test.go` | JSON-RPC lifecycle: initialize, tools/list, tools/call, resources, prompts, auth, batch requests, audit records | implemented (in-memory fakes) |
 | MCP stdio E2E | `tests/integration/mcp_stdio_test.go` | real binary against seeded Postgres, guarded by `KANBANOS_INTEGRATION=1` | implemented (opt-in) |
-| HTTP | `internal/transport/http` | routing, envelope/error mapping, middleware auth + revocation | planned |
-| Web (Vitest) | `web/src/**/__tests__` | board card rendering, drag-and-drop, virtualized columns, render performance | implemented; `npm test` (not yet a CI gate) |
+| HTTP | `internal/transport/http` | routing, envelope/error mapping, middleware auth + revocation | implemented |
+| Web (Vitest) | `web/src/**/*.test.{ts,tsx}` | board, admin, shell, graph, accessibility and render-performance suites | implemented; runs in the CI Web build job |
 | E2E scenarios | `tests/e2e` | the PRD acceptance scenarios A-H (below) against a seeded stack | not created; planned |
 | Performance | `tests/performance` | benchmarks: claim races, outbox throughput, subtree moves | not created; planned |
 

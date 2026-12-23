@@ -13,7 +13,7 @@
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg"></a>
   <a href="go.mod"><img alt="Go 1.25" src="https://img.shields.io/badge/Go-1.25-00ADD8?logo=go&amp;logoColor=white"></a>
   <a href="docker-compose.yml"><img alt="PostgreSQL 16" src="https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&amp;logoColor=white"></a>
-  <a href="docs/mcp/overview.md"><img alt="MCP: 62 tools" src="https://img.shields.io/badge/MCP-41%20tools-6E56CF"></a>
+  <a href="docs/mcp/overview.md"><img alt="MCP: 62 tools" src="https://img.shields.io/badge/MCP-62%20tools-6E56CF"></a>
   <a href="api/openapi/openapi.yaml"><img alt="OpenAPI 3" src="https://img.shields.io/badge/OpenAPI-3.0-85EA2D?logo=openapiinitiative&amp;logoColor=black"></a>
   <a href="docs/api/rest-api.md"><img alt="REST + WebSocket" src="https://img.shields.io/badge/API-REST%20%2B%20WebSocket-0EA5E9"></a>
   <a href="docs/architecture/domain-model.md"><img alt="Multi-tenant" src="https://img.shields.io/badge/tenancy-multi--tenant-7C3AED"></a>
@@ -248,11 +248,12 @@ kanbanos/
       mcp/          JSON-RPC server, tool registry, resources, prompts
     shared/         errors, authx (JWT), hash (PBKDF2), ctx, id, clock,
                     pagination, validate
-  migrations/       000001_init (schema), 000002_seed_demo, 000003-000005 feature migrations
+  migrations/       000001_init (schema), 000002_seed_demo, 000003-000032 feature migrations
   scripts/          mktoken (mint dev JWTs), genhash (PBKDF2 helper)
   api/openapi/      OpenAPI 3.0 specification (openapi.yaml)
   docs/             this documentation tree
-  tests/            integration/ (MCP protocol + stdio e2e); e2e/performance planned
+  tests/            integration/ (repository, migrations, agent IPC/messages, live updates,
+                    MCP, analytics, triage, auth, query budgets and performance); e2e planned
   web/              React 18 + TypeScript SPA (Vite, strict TS)
   Makefile, docker-compose.yml, Dockerfile, .env.example
 ```
@@ -267,7 +268,7 @@ make lint          # golangci-lint (if installed)
 ```
 
 Unit and integration tests live beside the code under `internal/...` and in
-`tests/integration/`; the Go suite is 232 top-level test functions across 23
+`tests/integration/`; the Go suite is 618 top-level test functions across 46
 packages. The MCP stdio end-to-end test is skipped unless
 `KANBANOS_INTEGRATION=1` and a seeded PostgreSQL is available (CI sets it up).
 PRD acceptance scenarios A-H remain manual. Strategy and planned scenarios:
