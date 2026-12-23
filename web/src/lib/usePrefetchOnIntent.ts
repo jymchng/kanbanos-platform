@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 
 /** Default dwell time before a hover/focus is treated as intent. */
 export const PREFETCH_INTENT_DELAY_MS = 120;
@@ -56,5 +56,8 @@ export function usePrefetchOnIntent(
 
   useEffect(() => cancel, [cancel]);
 
-  return { onMouseEnter: schedule, onMouseLeave: cancel, onFocus: schedule, onBlur: cancel };
+  return useMemo(
+    () => ({ onMouseEnter: schedule, onMouseLeave: cancel, onFocus: schedule, onBlur: cancel }),
+    [cancel, schedule],
+  );
 }

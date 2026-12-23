@@ -173,6 +173,39 @@ export function addGraphReply(
   );
 }
 
+export function updateGraphReply(
+  annotations: GraphAnnotation[],
+  noteId: string,
+  replyId: string,
+  text: string,
+  now = new Date().toISOString(),
+): GraphAnnotation[] {
+  const trimmed = text.trim();
+  if (!trimmed) return annotations;
+  return annotations.map((note) =>
+    note.id === noteId
+      ? {
+          ...note,
+          updatedAt: now,
+          replies: note.replies.map((reply) => (reply.id === replyId ? { ...reply, text: trimmed } : reply)),
+        }
+      : note,
+  );
+}
+
+export function deleteGraphReply(
+  annotations: GraphAnnotation[],
+  noteId: string,
+  replyId: string,
+  now = new Date().toISOString(),
+): GraphAnnotation[] {
+  return annotations.map((note) =>
+    note.id === noteId
+      ? { ...note, updatedAt: now, replies: note.replies.filter((reply) => reply.id !== replyId) }
+      : note,
+  );
+}
+
 export function setGraphAnnotationResolved(
   annotations: GraphAnnotation[],
   noteId: string,
