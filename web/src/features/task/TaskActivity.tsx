@@ -6,7 +6,8 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
-import type { TaskComment, TaskHistoryEntry } from "@/lib/api";
+import type { TaskComment, TaskHistoryEntry, TaskReaction } from "@/lib/api";
+import { ReactionBar } from "./ReactionBar";
 import { buildTimeline, TimelineEntry } from "./taskDetailHelpers";
 
 export interface TaskActivityProps {
@@ -19,6 +20,8 @@ export interface TaskActivityProps {
   hasMore: boolean;
   isLoadingMore: boolean;
   onLoadMore: () => void;
+  reactions?: TaskReaction[];
+  onToggleReaction?: (targetType: "task" | "comment", targetId: string, emoji: string) => void;
   onRevert?: (entry: TimelineEntry) => void;
 }
 
@@ -41,15 +44,24 @@ export function TaskActivity({
   hasMore,
   isLoadingMore,
   onLoadMore,
+  reactions = [],
+  onToggleReaction,
   onRevert,
 }: TaskActivityProps) {
   const entries = useMemo(() => buildTimeline(history, comments), [history, comments]);
   const getKey = useCallback((entry: TimelineEntry) => entry.id, []);
   const renderEntry = useCallback(
     (entry: TimelineEntry, index: number) => (
-      <TimelineRow entry={entry} isLast={index === entries.length - 1} nameOf={nameOf} onRevert={onRevert} />
+      <TimelineRow
+        entry={entry}
+        isLast={index === entries.length - 1}
+        nameOf={nameOf}
+        reactions={reactions}
+        onToggleReaction={onToggleReaction}
+        onRevert={onRevert}
+      />
     ),
-    [entries.length, nameOf, onRevert],
+    [entries.length, nameOf, reactions, onToggleReaction, onRevert],
   );
 
   if (isLoading) return <SkeletonList rows={4} />;
@@ -84,10 +96,12 @@ interface TimelineRowProps {
   entry: TimelineEntry;
   isLast: boolean;
   nameOf: (identityId: string) => string;
+  reactions?: TaskReaction[];
+  onToggleReaction?: (targetType: "task" | "comment", targetId: string, emoji: string) => void;
   onRevert?: (entry: TimelineEntry) => void;
 }
 
-function TimelineRowInner({ entry, isLast, nameOf, onRevert }: TimelineRowProps) {
+function TimelineRowInner({ entry, isLast, nameOf, reactions = [], onToggleReaction, onRevert }: TimelineRowProps) {
   const actor = entry.actorId ? nameOf(entry.actorId) : "system";
   return (
     <div className="relative flex gap-3 pb-4">
@@ -107,6 +121,16 @@ function TimelineRowInner({ entry, isLast, nameOf, onRevert }: TimelineRowProps)
         </div>
         {entry.detail ? (
           <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-400 [overflow-wrap:anywhere]">{entry.detail}</p>
+        ) : null}
+        {entry.commentId && onToggleReaction ? (
+          <div className="mt-1">
+            <ReactionBar
+              reactions={reactions}
+              targetType="comment"
+              targetId={entry.commentId}
+              onToggle={onToggleReaction}
+            />
+          </div>
         ) : null}
         {entry.kind === "transition" && entry.historyId && entry.fromState ? (
           <Button
