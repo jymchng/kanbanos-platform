@@ -248,7 +248,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
           <Button type="submit" disabled={createMutation.isPending}>
             {createMutation.isPending ? (
               <>
-                <Spinner className="h-4 w-4" />
+                <Spinner className="h-4 w-4" label="" />
                 Creating
               </>
             ) : (

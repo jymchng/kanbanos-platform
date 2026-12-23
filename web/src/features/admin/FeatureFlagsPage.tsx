@@ -132,7 +132,7 @@ export default function FeatureFlagsPage() {
       ) : null}
       <Card className="p-3">
         {query.isLoading ? (
-          <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner /> Loading flags...</div>
+          <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner label="" /> Loading flags...</div>
         ) : (
           <table className="w-full text-sm">
             <thead>
