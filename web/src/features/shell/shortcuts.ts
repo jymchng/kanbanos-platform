@@ -21,6 +21,7 @@ export function shortcutGroups(): ShortcutGroup[] {
         { keys: ["⌘ K", "Ctrl K"], label: "Open the command palette" },
         { keys: ["c"], label: "Quick-add a task" },
         { keys: ["?"], label: "Show this shortcut sheet" },
+        { keys: ["T"], label: "Switch theme (system / light / dark)" },
         { keys: ["Esc"], label: "Close the open dialog or drawer" },
       ],
     },
