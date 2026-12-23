@@ -444,3 +444,28 @@
     break-after: avoid;
   }
 }
+
+/* Dependency-graph inks: readable on paper and on the dark theme. */
+:root {
+  --graph-edge-blocks: #5c5340;
+  --graph-edge-depends: #2c5677;
+  --graph-edge-cycle: #a33226;
+  --graph-edge-chain: #8f651b;
+  --graph-node-selected: #8e2a22;
+  --graph-node-cyclic: #a33226;
+  --graph-node-chained: #8f651b;
+  --graph-node-blocked: #a8731f;
+  --graph-node-default: #5c5340;
+}
+
+.dark {
+  --graph-edge-blocks: #a69b82;
+  --graph-edge-depends: #7fa3b8;
+  --graph-edge-cycle: #e0b0a2;
+  --graph-edge-chain: #d8bc82;
+  --graph-node-selected: #eed3c9;
+  --graph-node-cyclic: #e0b0a2;
+  --graph-node-chained: #d8bc82;
+  --graph-node-blocked: #d8bc82;
+  --graph-node-default: #a69b82;
+}
