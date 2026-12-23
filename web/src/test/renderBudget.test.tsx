@@ -9,6 +9,8 @@ import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { ColumnWithCards } from "@/lib/api";
 import { BoardListView } from "@/features/board/BoardListView";
+import { CommandPalette } from "@/features/shell/CommandPalette";
+import type { CommandItem } from "@/features/shell/commandPalette";
 
 const BUDGET_KEY = "boardListView100Cards";
 const budgetPath = "performance-budget.json";
@@ -77,6 +79,43 @@ describe("render-time budget", () => {
     expect(
       measured,
       `BoardListView rendered 100 rows in ${measured.toFixed(1)}ms, budget ${limit}ms`,
+    ).toBeLessThanOrEqual(limit as number);
+  });
+
+  it("renders a 200-command palette inside the recorded budget", () => {
+    const budget = JSON.parse(readFileSync(budgetPath, "utf8")) as {
+      render?: Record<string, number>;
+    };
+    const key = "commandPalette200Items";
+    const items: CommandItem[] = Array.from({ length: 200 }, (_, index) => ({
+      id: `cmd-${index}`,
+      label: `Command ${index}`,
+      group: `Group ${index % 5}`,
+      keywords: ["audit"],
+      run: () => {},
+    }));
+    const runs: number[] = [];
+    for (let run = 0; run < 3; run++) {
+      const start = performance.now();
+      const { unmount } = render(<CommandPalette open onClose={() => {}} items={items} />);
+      runs.push(performance.now() - start);
+      unmount();
+    }
+    runs.sort((a, b) => a - b);
+    const measured = runs[1];
+    if (process.env.UPDATE_RENDER_BUDGET === "1") {
+      const next = {
+        ...budget,
+        render: { ...(budget.render ?? {}), [key]: Math.ceil(measured * 3) },
+      };
+      writeFileSync(budgetPath, `${JSON.stringify(next, null, 2)}\n`);
+      return;
+    }
+    const limit = budget.render?.[key];
+    expect(limit, "no render budget recorded; run npm run budget:render:update").toBeTypeOf("number");
+    expect(
+      measured,
+      `CommandPalette rendered 200 commands in ${measured.toFixed(1)}ms, budget ${limit}ms`,
     ).toBeLessThanOrEqual(limit as number);
   });
 });
