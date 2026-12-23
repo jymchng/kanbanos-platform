@@ -48,7 +48,7 @@ import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
 const BoardListView = lazy(() => import("./BoardListView").then((m) => ({ default: m.BoardListView })));
 const WorkloadView = lazy(() => import("./WorkloadView").then((m) => ({ default: m.WorkloadView })));
-import { DependencyGraphView } from "./DependencyGraphView";
+const DependencyGraphView = lazy(() => import("./DependencyGraphView").then((m) => ({ default: m.DependencyGraphView })));
 import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
 import { BoardSkeleton } from "./BoardSkeleton";
@@ -79,7 +79,7 @@ import { FilterPresets } from "./FilterPresets";
 import { ColumnPreferencesMenu } from "./ColumnPreferencesMenu";
 import { useColumnPreferences } from "./useColumnPreferences";
 import { visibleItems } from "./columnPreferences";
-import { SwimlaneBoard } from "./SwimlaneBoard";
+const SwimlaneBoard = lazy(() => import("./SwimlaneBoard").then((m) => ({ default: m.SwimlaneBoard })));
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
 import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
@@ -1203,17 +1203,19 @@ export default function BoardPage() {
           />
         </Suspense>
       ) : activeView === "graph" ? (
-        <DependencyGraphView
-          cards={allFilteredCards}
-          dependencies={snapshotQuery.data?.dependencies}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
-          filtersActive={filtersActive}
-          onClearFilters={() => changeFilters(emptyFilters())}
-          boardId={boardId}
-          assigneeName={assigneeName}
-          authorId={identityId}
-          authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
-        />
+        <Suspense fallback={null}>
+          <DependencyGraphView
+            cards={allFilteredCards}
+            dependencies={snapshotQuery.data?.dependencies}
+            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            filtersActive={filtersActive}
+            onClearFilters={() => changeFilters(emptyFilters())}
+            boardId={boardId}
+            assigneeName={assigneeName}
+            authorId={identityId}
+            authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
+          />
+        </Suspense>
       ) : activeView === "calendar" ? (
         <Suspense fallback={null}>
           <CalendarView
@@ -1227,23 +1229,25 @@ export default function BoardPage() {
           />
         </Suspense>
       ) : swimlanesEnabled && swimlaneBy !== "none" ? (
-        <SwimlaneBoard
-          columns={filteredColumns}
-          group={swimlaneBy}
-          boardId={boardId}
-          viewId={swimlaneViewKey}
-          assigneeName={assigneeName}
-          selectedAssigneeIds={filters.assigneeIds}
-          selectedPriorities={filters.priorities}
-          selectedTypeKeys={filters.typeKeys}
-          itemKey={cardKey}
-          renderCard={renderCard}
-          dragOverColumn={dragOverColumn}
-          onDragOver={handleDragOverColumn}
-          onDragLeave={handleDragLeaveColumn}
-          onDrop={handleDrop}
-          wipThresholds={wipThresholds}
-        />
+        <Suspense fallback={null}>
+          <SwimlaneBoard
+            columns={filteredColumns}
+            group={swimlaneBy}
+            boardId={boardId}
+            viewId={swimlaneViewKey}
+            assigneeName={assigneeName}
+            selectedAssigneeIds={filters.assigneeIds}
+            selectedPriorities={filters.priorities}
+            selectedTypeKeys={filters.typeKeys}
+            itemKey={cardKey}
+            renderCard={renderCard}
+            dragOverColumn={dragOverColumn}
+            onDragOver={handleDragOverColumn}
+            onDragLeave={handleDragLeaveColumn}
+            onDrop={handleDrop}
+            wipThresholds={wipThresholds}
+          />
+        </Suspense>
       ) : (
         <div className="min-h-0 flex-1">
           <div className="h-full overflow-x-auto p-4">
