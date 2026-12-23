@@ -26,6 +26,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { EmptyState } from "@/components/ui/EmptyState";
+import { ScrollRegion } from "@/components/ui/ScrollRegion";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
@@ -570,7 +571,7 @@ export default function BoardDesignerPage() {
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Live preview
                 </h3>
-                <div className="flex gap-2 overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2">
+                <ScrollRegion label="Column preview" className="flex gap-2 overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2">
                   {board.columns.map((c, i) => (
                     <div key={i} className="min-w-[130px] flex-1 rounded border border-slate-800 bg-slate-900/60">
                       <div
@@ -589,7 +590,7 @@ export default function BoardDesignerPage() {
                   {board.columns.length === 0 ? (
                     <p className="p-2 text-sm text-slate-500">No columns defined.</p>
                   ) : null}
-                </div>
+                </ScrollRegion>
               </div>
             </div>
           )}
