@@ -34,15 +34,19 @@ export function minimapBox(
 ): MinimapBox {
   const cw = Math.max(1, contentWidth);
   const ch = Math.max(1, contentHeight);
-  const scale = Math.min(Math.max(1, width) / cw, Math.max(1, height) / ch);
+  // A hidden or not-yet-laid-out container reports 0; keep the box at least
+  // one pixel so offsets cannot go negative and coordinates stay meaningful.
+  const w = Math.max(1, width);
+  const h = Math.max(1, height);
+  const scale = Math.min(w / cw, h / ch);
   return {
-    width,
-    height,
+    width: w,
+    height: h,
     contentWidth: cw,
     contentHeight: ch,
     scale,
-    offsetX: (width - cw * scale) / 2,
-    offsetY: (height - ch * scale) / 2,
+    offsetX: (w - cw * scale) / 2,
+    offsetY: (h - ch * scale) / 2,
   };
 }
 
