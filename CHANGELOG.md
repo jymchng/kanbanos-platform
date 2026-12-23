@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: the board text filter is debounced (150 ms) while the input
+  stays immediate, so typing does not re-filter every card on each keystroke.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is

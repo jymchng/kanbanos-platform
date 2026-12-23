@@ -27,6 +27,7 @@ import { useEvent } from "@/lib/useEvent";
 import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
@@ -519,15 +520,39 @@ export default function BoardPage() {
     return Array.from(tags).sort();
   }, [allCards, filters.tags]);
 
+  // Text filtering is the expensive part on a big board: keep the input
+  // immediate but apply the text after a short settle.
+  const deferredText = useDebouncedValue(filters.text, 150);
+  const {
+    typeKeys: filterTypeKeys,
+    priorities: filterPriorities,
+    assigneeIds: filterAssigneeIds,
+    tags: filterTags,
+    cancelled: filterCancelled,
+  } = filters;
+  const filteringFilters = useMemo(
+    () => ({
+      text: deferredText,
+      typeKeys: filterTypeKeys,
+      priorities: filterPriorities,
+      assigneeIds: filterAssigneeIds,
+      tags: filterTags,
+      cancelled: filterCancelled,
+    }),
+    [deferredText, filterTypeKeys, filterPriorities, filterAssigneeIds, filterTags, filterCancelled],
+  );
+
   const filteredColumns = useMemo(() => {
     const nameOf = (id: string) => nameById.get(id) ?? id;
     return visibleSnapshotColumns.map((column) => {
-      const cards = column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf }));
+      const cards = column.cards.filter((card) =>
+        matchesFilters(card, filteringFilters, { assigneeName: nameOf }),
+      );
       // Reuse the snapshot object when nothing was filtered out so memoized
       // columns and cards keep their identity across unrelated updates.
       return cards.length === column.cards.length ? column : { ...column, cards };
     });
-  }, [visibleSnapshotColumns, filters, nameById]);
+  }, [visibleSnapshotColumns, filteringFilters, nameById]);
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
   const totalCount = snapshotQuery.data?.total ?? 0;
