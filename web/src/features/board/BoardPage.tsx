@@ -1196,6 +1196,8 @@ export default function BoardPage() {
         <SwimlaneBoard
           columns={filteredColumns}
           group={swimlaneBy}
+          boardId={boardId}
+          viewId={swimlaneViewKey}
           assigneeName={(id) => nameById.get(id) ?? id}
           selectedAssigneeIds={filters.assigneeIds}
           selectedPriorities={filters.priorities}

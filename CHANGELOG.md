@@ -17,6 +17,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
   open or focus is inside an editable control.
+- Ergonomics: collapsed swimlanes are remembered per board, saved view and
+  grouping, and restored when the board remounts.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.

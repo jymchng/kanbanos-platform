@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { Card, ColumnWithCards } from "@/lib/api";
 import { UNASSIGNED } from "../boardFilters";
-import { buildSwimlanes, readSwimlane, writeSwimlane } from "../swimlanes";
+import { buildSwimlanes, readCollapsedLanes, readSwimlane, writeCollapsedLanes, writeSwimlane } from "../swimlanes";
 
 const card = (id: string, patch: Partial<Card> = {}): Card =>
   ({
@@ -103,5 +103,16 @@ describe("swimlane persistence", () => {
 
     writeSwimlane("board-1", "view-1", "none");
     expect(readSwimlane("board-1", "view-1")).toBe("none");
+  });
+
+  it("remembers collapsed lanes per board, view and grouping", () => {
+    const collapsed = new Set(["alice", "bob"]);
+    writeCollapsedLanes("board-1", "view-1", "assignee", collapsed);
+    expect(readCollapsedLanes("board-1", "view-1", "assignee")).toEqual(collapsed);
+    expect(readCollapsedLanes("board-1", "view-1", "priority")).toEqual(new Set());
+    expect(readCollapsedLanes("board-2", "view-1", "assignee")).toEqual(new Set());
+
+    writeCollapsedLanes("board-1", "view-1", "assignee", new Set());
+    expect(readCollapsedLanes("board-1", "view-1", "assignee")).toEqual(new Set());
   });
 });
