@@ -37,7 +37,10 @@ const CreateTaskDialog = lazy(() =>
 );
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
-import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
+const CommandPalette = lazy(() =>
+  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+);
+import { useCommandPaletteHotkey } from "./useCommandPaletteHotkey";
 import { PrefetchSettingsDialog } from "./PrefetchSettingsDialog";
 import { MAIN_CONTENT_ID, SkipToContent } from "./SkipToContent";
 import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
@@ -744,7 +747,11 @@ export default function AppShell() {
           />
         </Suspense>
       ) : null}
-      <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette open onClose={() => setPaletteOpen(false)} items={commandItems} />
+        </Suspense>
+      ) : null}
       <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
       <TourOverlay open={tour.open} onClose={tour.close} />
       <PrefetchSettingsDialog open={prefetchSettingsOpen} onClose={() => setPrefetchSettingsOpen(false)} />
