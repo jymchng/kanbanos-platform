@@ -72,3 +72,25 @@ func TestResolveDirection(t *testing.T) {
 		})
 	}
 }
+
+func TestAddMigrationRejectsDuplicates(t *testing.T) {
+	byVersion := map[int64]*migration{}
+	if err := addMigration(byVersion, 7, "up", "up-a"); err != nil {
+		t.Fatalf("first up: %v", err)
+	}
+	if err := addMigration(byVersion, 7, "down", "down-a"); err != nil {
+		t.Fatalf("matching down: %v", err)
+	}
+	if err := addMigration(byVersion, 7, "up", "up-b"); err == nil {
+		t.Fatal("want an error for a duplicate up migration")
+	}
+	if err := addMigration(byVersion, 7, "down", "down-b"); err == nil {
+		t.Fatal("want an error for a duplicate down migration")
+	}
+	if err := addMigration(byVersion, 8, "up", "up-c"); err != nil {
+		t.Fatalf("new version: %v", err)
+	}
+	if byVersion[7].up != "up-a" || byVersion[7].down != "down-a" {
+		t.Fatal("duplicate files must not overwrite the first pair")
+	}
+}
