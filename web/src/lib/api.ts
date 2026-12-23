@@ -44,22 +44,48 @@ export interface SessionIdentity {
   tenant_slug: string;
 }
 
+// getSessionIdentity() is called from renders all over the shell, board and
+// drawer, and each call used to JSON-parse localStorage again. The cache is
+// keyed by the raw stored string, so a write from another tab still wins.
+let cachedIdentityRaw: string | null | undefined;
+let cachedIdentity: SessionIdentity | null = null;
+
 export function getSessionIdentity(): SessionIdentity | null {
   try {
     const raw = window.localStorage.getItem(IDENTITY_KEY);
-    if (!raw) return null;
-    return JSON.parse(raw) as SessionIdentity;
+    if (raw === cachedIdentityRaw) return cachedIdentity;
+    const parsed = raw ? (JSON.parse(raw) as SessionIdentity) : null;
+    cachedIdentityRaw = raw;
+    cachedIdentity = parsed;
+    return parsed;
   } catch {
+    cachedIdentityRaw = undefined;
+    cachedIdentity = null;
     return null;
   }
 }
 
+/** Drops the cached parse, e.g. after out-of-band storage changes. */
+export function invalidateSessionIdentity(): void {
+  cachedIdentityRaw = undefined;
+  cachedIdentity = null;
+}
+
 export function setSessionIdentity(identity: SessionIdentity | null): void {
   try {
-    if (identity) window.localStorage.setItem(IDENTITY_KEY, JSON.stringify(identity));
-    else window.localStorage.removeItem(IDENTITY_KEY);
+    if (identity) {
+      const raw = JSON.stringify(identity);
+      window.localStorage.setItem(IDENTITY_KEY, raw);
+      cachedIdentityRaw = raw;
+      cachedIdentity = identity;
+    } else {
+      window.localStorage.removeItem(IDENTITY_KEY);
+      cachedIdentityRaw = null;
+      cachedIdentity = null;
+    }
   } catch {
-    // storage unavailable
+    // storage unavailable: never serve a stale cached identity
+    invalidateSessionIdentity();
   }
 }
 
