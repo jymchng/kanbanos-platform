@@ -29,6 +29,7 @@ import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { BOARD_CARD_HELP } from "./boardCardShortcuts";
+import { copyText } from "@/lib/clipboard";
 const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
@@ -96,31 +97,6 @@ interface MoveMenuState {
   options: WorkflowTransition[];
 }
 
-/** Clipboard with a fallback for browsers without the async clipboard API. */
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to the legacy path
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const copied = document.execCommand("copy");
-    area.remove();
-    return copied;
-  } catch {
-    return false;
-  }
-}
 
 /** The drawer, and the lazily imported timeline inside it, mount only on demand. */
 function TaskDrawerMount({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
