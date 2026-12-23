@@ -157,13 +157,6 @@ function BoardCardComponent({
     }, 0);
   };
 
-  // Return keyboard focus to the card when the editor closes on purpose
-  // (Escape or Enter). A blur-save must not steal focus from the next target.
-  useEffect(() => {
-    if (draft !== null || !restoreFocus.current) return;
-    restoreFocus.current = false;
-    cardRef.current?.focus();
-  }, [draft]);
   // A menu opened from the keyboard should hand focus to its first item,
   // and Escape should give it back to the trigger.
   useEffect(() => {
@@ -200,6 +193,13 @@ function BoardCardComponent({
       items[items.length - 1].focus();
     }
   };
+  // Return keyboard focus to the card when the editor closes on purpose
+  // (Escape or Enter). A blur-save must not steal focus from the next target.
+  useEffect(() => {
+    if (draft !== null || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    cardRef.current?.focus();
+  }, [draft]);
 
   const cancelEdit = () => {
     escapeRef.current = true;
