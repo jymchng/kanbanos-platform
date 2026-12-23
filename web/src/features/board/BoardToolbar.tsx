@@ -20,7 +20,10 @@ export interface BoardToolbarProps {
   typeOptions: Array<{ key: string; name: string }>;
   priorityOptions: string[];
   assigneeOptions: Array<{ id: string; name: string }>;
+  componentOptions: Array<{ id: string; name: string }>;
+  fixVersionOptions: Array<{ id: string; name: string }>;
   tagOptions: string[];
+  milestoneOptions: Array<{ id: string; name: string }>;
   panelOpen: boolean;
   onTogglePanel: () => void;
   /** Saved-view switcher; owned by the board page so it can sync URL state. */
@@ -121,7 +124,10 @@ export function BoardToolbar({
   typeOptions,
   priorityOptions,
   assigneeOptions,
+  componentOptions,
+  fixVersionOptions,
   tagOptions,
+  milestoneOptions,
   panelOpen,
   onTogglePanel,
   viewsMenu,
@@ -338,6 +344,42 @@ export function BoardToolbar({
               />
             </FilterGroup>
 
+            <FilterGroup label="Component">
+              {componentOptions.length === 0 ? (
+                <EmptyOptions />
+              ) : (
+                componentOptions.map((component) => (
+                  <FilterChip
+                    key={component.id}
+                    active={filters.componentIds.includes(component.id)}
+                    onClick={() =>
+                      onChangeFilters({ ...filters, componentIds: toggleValue(filters.componentIds, component.id) })
+                    }
+                  >
+                    {component.name}
+                  </FilterChip>
+                ))
+              )}
+            </FilterGroup>
+
+            <FilterGroup label="Fix version">
+              {fixVersionOptions.length === 0 ? (
+                <EmptyOptions />
+              ) : (
+                fixVersionOptions.map((version) => (
+                  <FilterChip
+                    key={version.id}
+                    active={filters.fixVersionIds.includes(version.id)}
+                    onClick={() =>
+                      onChangeFilters({ ...filters, fixVersionIds: toggleValue(filters.fixVersionIds, version.id) })
+                    }
+                  >
+                    {version.name}
+                  </FilterChip>
+                ))
+              )}
+            </FilterGroup>
+
             <FilterGroup label="Tag">
               {tagOptions.length === 0 ? (
                 <EmptyOptions />
@@ -349,6 +391,27 @@ export function BoardToolbar({
                     onClick={() => onChangeFilters({ ...filters, tags: toggleValue(filters.tags, tag) })}
                   >
                     {tag}
+                  </FilterChip>
+                ))
+              )}
+            </FilterGroup>
+
+            <FilterGroup label="Milestone">
+              {milestoneOptions.length === 0 ? (
+                <EmptyOptions />
+              ) : (
+                milestoneOptions.map((milestone) => (
+                  <FilterChip
+                    key={milestone.id}
+                    active={(filters.milestoneIds ?? []).includes(milestone.id)}
+                    onClick={() =>
+                      onChangeFilters({
+                        ...filters,
+                        milestoneIds: toggleValue(filters.milestoneIds ?? [], milestone.id),
+                      })
+                    }
+                  >
+                    {milestone.name}
                   </FilterChip>
                 ))
               )}

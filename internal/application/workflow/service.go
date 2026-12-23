@@ -185,12 +185,23 @@ func ValidateTransition(def *dworkflow.Definition, currentState, transitionKey s
 	if selected == nil {
 		return nil, apperrors.InvalidTransition("no transition %q from state %q in workflow %q", transitionKey, currentState, def.Key)
 	}
-	// Required fields must be present in task attributes.
+	// Required fields must be present in task attributes. Report every
+	// missing field once so the UI can mark the whole form, not just the
+	// first input it happens to check.
+	missing := []string{}
 	for _, field := range selected.RequiredFields {
 		v, ok := gc.TaskAttributes[field]
 		if !ok || v == nil || v == "" {
-			return nil, apperrors.InvalidTransition("field %q is required for transition %q", field, selected.Key)
+			missing = append(missing, field)
 		}
+	}
+	if len(missing) > 0 {
+		err := apperrors.InvalidTransition("transition %q is missing required fields", selected.Key)
+		return nil, err.WithDetails(map[string]any{
+			"transition_key":  selected.Key,
+			"required_fields": selected.RequiredFields,
+			"missing_fields":  missing,
+		})
 	}
 	for _, g := range selected.Guards {
 		if ok, reason := dworkflow.EvaluateGuard(g, gc); !ok {

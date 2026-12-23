@@ -28,6 +28,8 @@ const DashboardPage = lazy(() => import("@/features/board/DashboardPage"));
 const BoardPage = lazy(() => import("@/features/board/BoardPage"));
 const TaskListPage = lazy(() => import("@/features/board/TaskListPage"));
 const TriagePage = lazy(() => import("@/features/triage/TriagePage"));
+const MilestonesPage = lazy(() => import("@/features/milestones/MilestonesPage"));
+const MilestoneDetailPage = lazy(() => import("@/features/milestones/MilestoneDetailPage"));
 
 function WorkspaceRedirect() {
   const workspacesQuery = useQuery({ queryKey: ["workspaces"], queryFn: listWorkspaces });
@@ -69,6 +71,8 @@ export default function App() {
         <Route path="/workspaces/:workspaceId/boards/:boardId" element={<BoardPage />} />
         <Route path="/workspaces/:workspaceId/tasks" element={<TaskListPage />} />
         <Route path="/workspaces/:workspaceId/triage" element={<TriagePage />} />
+        <Route path="/workspaces/:workspaceId/milestones" element={<MilestonesPage />} />
+        <Route path="/workspaces/:workspaceId/milestones/:milestoneId" element={<MilestoneDetailPage />} />
         <Route path="/workspaces/:workspaceId/hierarchy-designer" element={<HierarchyDesignerPage />} />
         <Route path="/workspaces/:workspaceId/workflow-designer" element={<WorkflowDesignerPage />} />
         <Route path="/workspaces/:workspaceId/entity-designer" element={<EntityDesignerPage />} />
