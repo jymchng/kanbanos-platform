@@ -100,7 +100,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            role="status"
+            role={toast.variant === "error" ? "alert" : "status"}
+            aria-live={toast.variant === "error" ? "assertive" : "polite"}
             className={cn(
               "pointer-events-auto flex items-start gap-2 overflow-hidden rounded-lg border px-3 py-2.5 shadow-2xl backdrop-blur",
               variantClasses[toast.variant],
