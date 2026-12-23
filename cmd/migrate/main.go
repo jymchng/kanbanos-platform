@@ -15,6 +15,36 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+// migration is one version's SQL pair.
+type migration struct {
+	version int64
+	up      string
+	down    string
+}
+
+// addMigration records one migration file. A second file for the same version
+// and direction is an error: silently overwriting would skip one forever
+// because schema_migrations tracks only the number.
+func addMigration(byVersion map[int64]*migration, version int64, kind, content string) error {
+	m, ok := byVersion[version]
+	if !ok {
+		m = &migration{version: version}
+		byVersion[version] = m
+	}
+	if kind == "down" {
+		if m.down != "" {
+			return fmt.Errorf("duplicate down migration for version %d", version)
+		}
+		m.down = content
+		return nil
+	}
+	if m.up != "" {
+		return fmt.Errorf("duplicate up migration for version %d", version)
+	}
+	m.up = content
+	return nil
+}
+
 // resolveDirection lets a positional up/down override the -dir flag.
 func resolveDirection(flagValue string, args []string) (string, error) {
 	if len(args) == 0 {
@@ -62,11 +92,6 @@ func main() {
 		logger.Error("read migrations dir failed", "error", err)
 		os.Exit(1)
 	}
-	type migration struct {
-		version int64
-		up      string
-		down    string
-	}
 	byVersion := map[int64]*migration{}
 	for _, f := range files {
 		name := f.Name()
@@ -85,20 +110,14 @@ func main() {
 		} else {
 			kind = "up"
 		}
-		m, ok := byVersion[version]
-		if !ok {
-			m = &migration{version: version}
-			byVersion[version] = m
-		}
 		content, err := os.ReadFile(*dir + "/" + name)
 		if err != nil {
 			logger.Error("read migration failed", "file", name, "error", err)
 			os.Exit(1)
 		}
-		if kind == "down" {
-			m.down = string(content)
-		} else {
-			m.up = string(content)
+		if err := addMigration(byVersion, version, kind, string(content)); err != nil {
+			logger.Error("duplicate migration", "file", name, "error", err)
+			os.Exit(1)
 		}
 	}
 
