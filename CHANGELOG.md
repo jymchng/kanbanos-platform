@@ -13,6 +13,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Web performance audit: board-route views are code-split (dependency graph and
+  workload), and card intent prefetch now uses a stable callback instead of a
+  per-card closure. The audit records bundle, render and read-path baselines in
+  `docs/development/web-performance-audit.md`.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
