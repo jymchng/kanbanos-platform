@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { pageTitleFor, useRouteAnnouncement } from "../useRouteAnnouncement";
 
 function Page() {
@@ -33,8 +33,13 @@ function renderAt(path: string) {
 }
 
 describe("useRouteAnnouncement", () => {
-  it("does nothing on the initial route", () => {
+  beforeEach(() => {
+    document.title = "KanbanOS";
+  });
+
+  it("names the initial route without announcing or moving focus", async () => {
     renderAt("/alpha");
+    await waitFor(() => expect(document.title).toBe("Alpha board · KanbanOS"));
     expect(screen.getByRole("status").textContent).toBe("");
     expect(document.activeElement).toBe(document.body);
   });
