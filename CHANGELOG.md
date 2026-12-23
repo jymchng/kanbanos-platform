@@ -61,6 +61,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Performance: the task drawer resolves only the identity ids it references
   (task, comments, reviews, handoffs) through the batch directory endpoint,
   instead of downloading up to 500 identities.
+- Accessibility regression harness for the web app: renders every route and
+  the shared dialog/drawer primitives in jsdom, checks landmarks, accessible
+  names, form labels, duplicate ids and declared theme-token contrast, and
+  compares against a committed baseline so only new violations fail. The
+  baseline updates intentionally with `npm run test:a11y:update`.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a
