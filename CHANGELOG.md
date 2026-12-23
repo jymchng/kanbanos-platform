@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Code ergonomics: the clipboard-with-fallback logic is one tested
+  `lib/clipboard` helper shared by the board and the template diff viewer.
 - Accessibility: error toasts are announced assertively (`role="alert"`)
   while informational and success toasts stay polite.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
