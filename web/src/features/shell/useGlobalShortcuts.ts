@@ -4,6 +4,8 @@ export interface GlobalShortcutHandlers {
   onQuickAdd: () => void;
   onShortcutSheet: () => void;
   onToggleTheme: () => void;
+  /** Board filter panel toggle; only registered when a board route provides it. */
+  onToggleFilters?: () => void;
   enabled?: boolean;
 }
 
@@ -26,14 +28,16 @@ export function isTypingTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Registers the shell-wide single-key shortcuts: `c` for quick-add and `?` for
- * the cheat sheet. Modified keys, repeats and text fields are left alone so
- * page-level handlers and typing keep working.
+ * Registers the shell-wide single-key shortcuts: `c` for quick-add, `?` for
+ * the cheat sheet, `T` for the theme and `f` for board filters. Modified keys,
+ * repeats and text fields are left alone so page-level handlers and typing
+ * keep working.
  */
 export function useGlobalShortcuts({
   onQuickAdd,
   onShortcutSheet,
   onToggleTheme,
+  onToggleFilters,
   enabled = true,
 }: GlobalShortcutHandlers): void {
   useEffect(() => {
@@ -55,9 +59,14 @@ export function useGlobalShortcuts({
       if (event.key === "T") {
         event.preventDefault();
         onToggleTheme();
+        return;
+      }
+      if ((event.key === "f" || event.key === "F") && onToggleFilters) {
+        event.preventDefault();
+        onToggleFilters();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [enabled, onQuickAdd, onShortcutSheet, onToggleTheme]);
+  }, [enabled, onQuickAdd, onShortcutSheet, onToggleTheme, onToggleFilters]);
 }

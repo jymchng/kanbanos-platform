@@ -174,6 +174,7 @@ export default function AppShell() {
     onQuickAdd: openQuickAdd,
     onShortcutSheet: toggleShortcutSheet,
     onToggleTheme: cycleTheme,
+    onToggleFilters: /\/boards\/[^/]+/.test(location.pathname) ? requestToggleBoardFilters : undefined,
     // While any overlay owns the screen its own keys (and text fields) win.
     enabled: shortcutsEnabled([
       paletteOpen,

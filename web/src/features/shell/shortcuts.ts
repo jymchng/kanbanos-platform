@@ -30,6 +30,7 @@ export function shortcutGroups(): ShortcutGroup[] {
       shortcuts: [
         { keys: ["Enter"], label: "Open the focused card" },
         { keys: ["m"], label: "Move the focused card (menu)" },
+        { keys: ["f"], label: "Toggle the filter panel" },
         { keys: ["←", "→"], label: "Move the focused card to the previous / next column" },
       ],
     },
