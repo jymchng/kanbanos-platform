@@ -29,15 +29,15 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
           >
             <div
               aria-hidden="true"
-              class="animate-pulse rounded bg-slate-800/80 h-2 w-2 shrink-0"
+              class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2 w-2 shrink-0"
             />
             <div
               aria-hidden="true"
-              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-20"
+              class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-20"
             />
             <div
               aria-hidden="true"
-              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-4"
+              class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-4"
             />
           </div>
           <div
@@ -54,28 +54,28 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
               >
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-8"
                 />
                 <div
                   class="flex flex-wrap items-center justify-end gap-1"
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-10"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-12"
                   />
                 </div>
               </div>
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-2 h-4 w-11/12"
               />
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-1.5 h-4 w-2/3"
               />
               <div
                 class="mt-3 flex items-center justify-between"
@@ -85,16 +85,16 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                 </div>
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-3 w-12"
                 />
               </div>
             </div>
@@ -109,28 +109,28 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
               >
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-8"
                 />
                 <div
                   class="flex flex-wrap items-center justify-end gap-1"
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-10"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-12"
                   />
                 </div>
               </div>
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-2 h-4 w-11/12"
               />
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-1.5 h-4 w-2/3"
               />
               <div
                 class="mt-3 flex items-center justify-between"
@@ -140,16 +140,16 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                 </div>
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-3 w-12"
                 />
               </div>
             </div>
@@ -165,15 +165,15 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
           >
             <div
               aria-hidden="true"
-              class="animate-pulse rounded bg-slate-800/80 h-2 w-2 shrink-0"
+              class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2 w-2 shrink-0"
             />
             <div
               aria-hidden="true"
-              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-20"
+              class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-20"
             />
             <div
               aria-hidden="true"
-              class="animate-pulse rounded bg-slate-800/80 h-2.5 w-4"
+              class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-4"
             />
           </div>
           <div
@@ -190,28 +190,28 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
               >
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-8"
                 />
                 <div
                   class="flex flex-wrap items-center justify-end gap-1"
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-10"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-12"
                   />
                 </div>
               </div>
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-2 h-4 w-11/12"
               />
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-1.5 h-4 w-2/3"
               />
               <div
                 class="mt-3 flex items-center justify-between"
@@ -221,16 +221,16 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                 </div>
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-3 w-12"
                 />
               </div>
             </div>
@@ -245,28 +245,28 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
               >
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-2.5 w-8"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-2.5 w-8"
                 />
                 <div
                   class="flex flex-wrap items-center justify-end gap-1"
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-10"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-10"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-4 w-12"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-4 w-12"
                   />
                 </div>
               </div>
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-2 h-4 w-11/12"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-2 h-4 w-11/12"
               />
               <div
                 aria-hidden="true"
-                class="animate-pulse rounded bg-slate-800/80 mt-1.5 h-4 w-2/3"
+                class="animate-pulse rounded bg-slate-800/80 forced-colors:border mt-1.5 h-4 w-2/3"
               />
               <div
                 class="mt-3 flex items-center justify-between"
@@ -276,16 +276,16 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
                 >
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                   <div
                     aria-hidden="true"
-                    class="animate-pulse rounded bg-slate-800/80 h-5 w-5 rounded-full"
+                    class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-5 w-5 rounded-full"
                   />
                 </div>
                 <div
                   aria-hidden="true"
-                  class="animate-pulse rounded bg-slate-800/80 h-3 w-12"
+                  class="animate-pulse rounded bg-slate-800/80 forced-colors:border h-3 w-12"
                 />
               </div>
             </div>

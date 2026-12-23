@@ -3,6 +3,7 @@ import { normalizeGraphFilters, type GraphFilters } from "./dependencyGraphFilte
 
 export const GRAPH_PRESET_VERSION = 1 as const;
 export const DEFAULT_EXPLORATION_DEPTH = 2;
+export const MAX_GRAPH_PRESETS = 20;
 
 export interface GraphPresetState {
   selectedId: string | null;
@@ -118,7 +119,11 @@ export function serializeGraphPresets(presets: GraphPreset[]): string {
 /** Replace a preset with the same id, otherwise append it. */
 export function upsertGraphPreset(presets: GraphPreset[], preset: GraphPreset): GraphPreset[] {
   const index = presets.findIndex((entry) => entry.id === preset.id);
-  if (index === -1) return [...presets, preset];
+  if (index === -1) {
+    const next = [...presets, preset];
+    // Keep the newest presets; without this localStorage could grow forever.
+    return next.length > MAX_GRAPH_PRESETS ? next.slice(next.length - MAX_GRAPH_PRESETS) : next;
+  }
   const next = [...presets];
   next[index] = preset;
   return next;

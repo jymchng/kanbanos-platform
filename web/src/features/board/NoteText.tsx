@@ -27,6 +27,7 @@ export function NoteText({ text, mentionOf, cardOf, onMention, onCard, className
               <span
                 key={index}
                 title={`Unknown user @${token.username}`}
+                aria-label={`Unknown user @${token.username}`}
                 aria-disabled="true"
                 className="mx-0.5 inline-flex rounded border border-slate-700 bg-slate-900 px-1 font-mono text-[10px] text-slate-500 line-through"
               >
@@ -39,6 +40,7 @@ export function NoteText({ text, mentionOf, cardOf, onMention, onCard, className
               key={index}
               type="button"
               title={target.displayName}
+              aria-label={`Mention ${target.displayName}`}
               onClick={(event) => {
                 event.stopPropagation();
                 onMention?.(target);
@@ -58,6 +60,7 @@ export function NoteText({ text, mentionOf, cardOf, onMention, onCard, className
             <span
               key={index}
               title={`Card #${token.number} is not on this board`}
+              aria-label={`Card #${token.number} unavailable`}
               aria-disabled="true"
               className="mx-0.5 inline-flex rounded border border-slate-700 bg-slate-900 px-1 font-mono text-[10px] text-slate-500 line-through"
             >
@@ -70,6 +73,7 @@ export function NoteText({ text, mentionOf, cardOf, onMention, onCard, className
             key={index}
             type="button"
             title={target.title ?? `Card #${target.number}`}
+            aria-label={`Open card #${target.number}${target.title ? `: ${target.title}` : ""}`}
             onClick={(event) => {
               event.stopPropagation();
               onCard?.(target);

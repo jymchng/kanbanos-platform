@@ -208,6 +208,11 @@ describe("BoardCard", () => {
     });
   });
 
+  it("labels an overdue due date with text, not only colour", () => {
+    render(<Harness initial={[makeCard("a", { due_date: "2020-01-01T00:00:00Z" })]} />);
+    expect(screen.getByText("overdue")).toBeTruthy();
+  });
+
   it("isolates mixed-direction titles with dir=auto", () => {
     const mixed = "مرحبا ABC-123 שלום";
     render(<Harness initial={[makeCard("a", { title: mixed })]} />);

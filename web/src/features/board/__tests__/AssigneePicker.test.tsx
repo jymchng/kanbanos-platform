@@ -68,6 +68,28 @@ describe("AssigneePicker", () => {
     );
   });
 
+  it("moves through results with the keyboard", async () => {
+    vi.mocked(searchIdentities).mockResolvedValue(
+      page([identity("i1", "Grace Hopper"), identity("i2", "Ada Lovelace")]),
+    );
+    const { onToggle } = renderPicker(true);
+    await screen.findByRole("button", { name: "Grace Hopper" });
+
+    screen.getByLabelText("Search assignees").focus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Grace Hopper" }));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ada Lovelace" }));
+    await userEvent.keyboard("{ArrowUp}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Grace Hopper" }));
+    await userEvent.keyboard("{End}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Ada Lovelace" }));
+    await userEvent.keyboard("{Home}");
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Grace Hopper" }));
+    await userEvent.keyboard("{Enter}");
+    expect(onToggle).toHaveBeenCalledWith("i1");
+  });
+
   it("shows an error state instead of an empty result", async () => {
     const onRetry = vi.fn();
     render(<AssigneeSearchStatus error pending={false} count={0} onRetry={onRetry} />);

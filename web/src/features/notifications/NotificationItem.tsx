@@ -88,6 +88,7 @@ export function NotificationItem({
           </span>
         </div>
         <p dir="auto" className={cn("mt-1 text-xs", notification.read ? "text-slate-300" : "font-medium text-slate-100")}>
+          {notification.read ? null : <span className="sr-only">Unread: </span>}
           {notification.title}
         </p>
         {notification.body && !compact ? (

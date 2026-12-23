@@ -106,6 +106,7 @@ export function BoardListView({
             isOverdue(card.due_date) ? "text-red-400" : "text-slate-500",
           )}
         >
+          {isOverdue(card.due_date) ? "Overdue · " : ""}
           {formatDate(card.due_date) || "No due"}
         </span>
       </button>

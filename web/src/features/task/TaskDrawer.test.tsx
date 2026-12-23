@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskComment } from "@/lib/api";
@@ -62,16 +62,16 @@ const comment: TaskComment = {
   updated_at: "2026-01-01T00:00:00Z",
 };
 
-function renderDrawer() {
+function renderDrawer(onClose: () => void = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
       <ToastProvider>
-        <TaskDrawer taskId="task-1" onClose={() => {}} />
+        <TaskDrawer taskId="task-1" onClose={onClose} />
       </ToastProvider>
     </QueryClientProvider>,
   );
-  return { ...view, client };
+  return { ...view, client, onClose };
 }
 
 describe("TaskDrawer data loading", () => {
@@ -208,5 +208,31 @@ describe("TaskDrawer data loading", () => {
     await waitFor(() => expect(updateTask).toHaveBeenCalledTimes(2));
     expect(vi.mocked(updateTask).mock.calls[1][1]).toMatchObject({ title: "Drawer performance draft" });
     expect(vi.mocked(updateTask).mock.calls[1][2]).toBe(6);
+  });
+
+  it("closes on Escape and ignores other keys", () => {
+    const { onClose } = renderDrawer();
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(onClose).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not close while an input is being edited", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderDrawer();
+    await user.click(await screen.findByRole("button", { name: "Drawer performance" }));
+    const input = screen.getByDisplayValue("Drawer performance");
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not close while a nested dialog is open", async () => {
+    const user = userEvent.setup();
+    const { onClose } = renderDrawer();
+    await user.click(await screen.findByRole("button", { name: "Cancel card" }));
+    expect((await screen.findAllByRole("dialog")).length).toBeGreaterThan(1);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
