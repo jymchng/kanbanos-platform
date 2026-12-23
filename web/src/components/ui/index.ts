@@ -13,6 +13,8 @@ export type { EmptyStateProps } from "./EmptyState";
 export { ErrorState } from "./ErrorState";
 export type { ErrorStateProps } from "./ErrorState";
 export { Input } from "./Input";
+export { SearchInput } from "./SearchInput";
+export type { SearchInputProps } from "./SearchInput";
 export { Select } from "./Select";
 export { Skeleton, SkeletonList, SkeletonText } from "./Skeleton";
 export type { SkeletonProps, SkeletonTextProps } from "./Skeleton";
