@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: Escape closes the task drawer, except while one of its own
+  dialogs is open (those handle Escape themselves).
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.
