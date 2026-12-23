@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- API ergonomics: API responses default to `Cache-Control: no-store`, while
+  explicit policies (immutable attachments, ETag-revalidated snapshots) are
+  preserved.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
