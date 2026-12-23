@@ -31,6 +31,24 @@ export function useRouteAnnouncement(pathname: string): string {
   const [message, setMessage] = useState("");
   const previousPath = useRef(pathname);
 
+  // The first loaded route has no title beyond index.html's "KanbanOS".
+  // Name it like later routes, but do not announce or move focus on load.
+  useEffect(() => {
+    let attempts = 0;
+    let timer = 0;
+    const check = () => {
+      const heading = mainHeading();
+      if (!heading && attempts < MAX_HEADING_FRAMES) {
+        attempts += 1;
+        timer = window.setTimeout(check, 16);
+        return;
+      }
+      if (heading) document.title = pageTitleFor(heading, document.title);
+    };
+    timer = window.setTimeout(check, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
+
   useEffect(() => {
     if (previousPath.current === pathname) return;
     previousPath.current = pathname;
