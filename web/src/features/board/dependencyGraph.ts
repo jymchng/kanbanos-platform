@@ -211,11 +211,15 @@ export interface DependencyGraphLayout {
 export function layoutDependencyGraph(graph: DependencyGraph): DependencyGraphLayout {
   const indegree = new Map<string, number>(graph.nodes.map((node) => [node.id, 0]));
   const outgoing = new Map<string, DependencyGraphEdge[]>();
+  const incoming = new Map<string, DependencyGraphEdge[]>();
   for (const edge of graph.edges) {
     indegree.set(edge.to, (indegree.get(edge.to) ?? 0) + 1);
-    const list = outgoing.get(edge.from) ?? [];
-    list.push(edge);
-    outgoing.set(edge.from, list);
+    const outList = outgoing.get(edge.from) ?? [];
+    outList.push(edge);
+    outgoing.set(edge.from, outList);
+    const inList = incoming.get(edge.to) ?? [];
+    inList.push(edge);
+    incoming.set(edge.to, inList);
   }
 
   const layer = new Map<string, number>();
@@ -237,8 +241,8 @@ export function layoutDependencyGraph(graph: DependencyGraph): DependencyGraphLa
   for (const node of [...graph.nodes].sort((a, b) => a.number - b.number)) {
     if (layer.has(node.id)) continue;
     let next = 0;
-    for (const edge of graph.edges) {
-      if (edge.to === node.id && layer.has(edge.from)) next = Math.max(next, layer.get(edge.from)! + 1);
+    for (const edge of incoming.get(node.id) ?? []) {
+      if (layer.has(edge.from)) next = Math.max(next, layer.get(edge.from)! + 1);
     }
     layer.set(node.id, next);
   }
