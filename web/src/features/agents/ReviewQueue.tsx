@@ -440,7 +440,7 @@ export function ReviewQueue({
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-slate-800 bg-slate-900/60 p-2">
           <div className="w-56">
             <Input
-              autoFocus
+              data-autofocus
               value={savingName}
               onChange={(event) => setSavingName(event.target.value)}
               onKeyDown={(event) => {
