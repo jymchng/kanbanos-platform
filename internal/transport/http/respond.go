@@ -166,6 +166,11 @@ func errorStatus(code apperrors.Code) int {
 func writeError(w http.ResponseWriter, err error) {
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
+		if appErr.Code == apperrors.CodeRateLimited {
+			if retryAfter := retryAfterHeader(appErr.Details); retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
+		}
 		writeJSON(w, errorStatus(appErr.Code), map[string]any{
 			"error": map[string]any{"code": appErr.Code, "message": appErr.Message, "details": appErr.Details},
 		})
@@ -174,6 +179,38 @@ func writeError(w http.ResponseWriter, err error) {
 	writeJSON(w, http.StatusInternalServerError, map[string]any{
 		"error": map[string]any{"code": "internal_error", "message": "internal server error"},
 	})
+}
+
+// retryAfterHeader turns a producer's retry hint into the standard header.
+// Only positive whole seconds are sent; milliseconds are rounded up.
+func retryAfterHeader(details map[string]any) string {
+	if value, ok := details["retry_after_seconds"]; ok {
+		if seconds, ok := numericHint(value); ok && seconds > 0 {
+			return strconv.Itoa(seconds)
+		}
+	}
+	if value, ok := details["retry_after_ms"]; ok {
+		if millis, ok := numericHint(value); ok && millis > 0 {
+			return strconv.Itoa((millis + 999) / 1000)
+		}
+	}
+	return ""
+}
+
+func numericHint(value any) (int, bool) {
+	switch v := value.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		return int(v), true
+	case string:
+		parsed, err := strconv.Atoi(v)
+		return parsed, err == nil
+	default:
+		return 0, false
+	}
 }
 
 // decodeJSON parses a request body into v with a strict size bound.
