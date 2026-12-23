@@ -28,6 +28,7 @@ import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
+import { BOARD_CARD_HELP } from "./boardCardShortcuts";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
@@ -1033,8 +1034,7 @@ export default function BoardPage() {
     >
       {activeView === "kanban" ? (
         <p id="board-card-help" className="sr-only">
-          Press Enter to open a card, M to open the move menu, or the left and right arrow keys to move it between
-          columns.
+          Press {BOARD_CARD_HELP}
         </p>
       ) : null}
       <BoardToolbar

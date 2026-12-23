@@ -18,6 +18,7 @@ import { recordCardRender } from "@/lib/renderStats";
 import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 import type { QuickEditPatch } from "./useQuickEditCard";
 import { agingInfo, AgingThresholds, DEFAULT_AGING_THRESHOLDS } from "./aging";
+import { BOARD_CARD_ARIA_KEYSHORTCUTS, BOARD_CARD_HELP } from "./boardCardShortcuts";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
@@ -286,8 +287,8 @@ function BoardCardComponent({
       aria-roledescription="draggable card"
       aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
       aria-describedby="board-card-help"
-      aria-keyshortcuts="Enter E P D O M ArrowLeft ArrowRight"
-      title="Drag to move, Enter/E to edit title, P priority, D due date, O to open, M for the move menu"
+      aria-keyshortcuts={BOARD_CARD_ARIA_KEYSHORTCUTS}
+      title={`Drag to move. ${BOARD_CARD_HELP}`}
       onKeyDown={handleKeyDown}
       {...intent}
       onDragStart={(event) => onDragStart(event, card.id)}

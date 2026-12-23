@@ -29,6 +29,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `docs/development/web-performance-audit.md`.
 - Ergonomics: the board search box is a reusable `SearchInput` with a
   keyboard-reachable one-click clear button.
+- Ergonomics: board-card keyboard help is generated from one shortcut list,
+  correcting the stale “Enter opens a card” text and covering Enter/E, P, D,
+  O, M and the arrow keys.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a
