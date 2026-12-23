@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Card } from "@/lib/api";
 import { cardRenderCount, resetCardRenderCounts } from "@/lib/renderStats";
@@ -227,6 +227,20 @@ describe("BoardCard", () => {
     const menu = screen.getByRole("button", { name: "Card menu for #1" });
     expect(menu.className).toContain("h-6");
     expect(menu.className).toContain("w-6");
+  });
+
+  it("opens the card menu with focus on its first action and closes on Escape", () => {
+    render(<Harness initial={[makeCard("a")]} />);
+    const trigger = screen.getByRole("button", { name: "Card menu for #1" });
+    fireEvent.click(trigger);
+
+    const menu = screen.getByRole("menu", { name: "Actions for card #1" });
+    const item = within(menu).getByRole("menuitem", { name: "Cancel card" });
+    expect(document.activeElement).toBe(item);
+
+    fireEvent.keyDown(item, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it("prefetches once on hover and cancels when the pointer leaves", () => {
