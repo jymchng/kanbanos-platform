@@ -42,6 +42,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `lib/clipboard` helper shared by the board and the template diff viewer.
 - Performance: board cards, the task list and the list view use the shared
   cached date formatter instead of three local `toLocaleDateString` copies.
+- Web client robustness: idempotent requests retry on 503 (honoring `Retry-After` or backoff); the rate-limit notice remains 429-only.
+
 - Accessibility: error toasts are announced assertively (`role="alert"`)
   while informational and success toasts stay polite.
 - Web/API ergonomics: CORS responses expose `ETag`, `Retry-After`,
