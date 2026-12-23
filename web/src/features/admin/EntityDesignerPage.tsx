@@ -16,7 +16,7 @@
  * export), so they go through a local rawCall() mirroring the client
  * conventions (bearer token from storage, /api/v1 base, envelope unwrap).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import { getToken, listEntities, listEntityTypes, listWorkspaces } from "@/lib/api";
 import type { EntityRecord, EntityTypeDefinition, Workspace } from "@/lib/api";
@@ -46,7 +46,8 @@ interface SelectOption {
   label: string;
 }
 
-interface AttributeDef {
+/** Exported for the focused accessibility tests. */
+export interface AttributeDef {
   key: string;
   label: string;
   type: AttributeType;
@@ -56,7 +57,8 @@ interface AttributeDef {
   filterable: boolean;
 }
 
-interface EntityTypeLocal {
+/** Exported for the focused accessibility tests. */
+export interface EntityTypeLocal {
   id: string;
   key: string;
   name: string;
@@ -127,9 +129,11 @@ function normTypes(list: EntityTypeDefinition[]): EntityTypeLocal[] {
   });
 }
 
-function Banner({ kind, text }: { kind: "error" | "notice"; text: string }) {
+function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
     <div
+      id={id}
+      role={kind === "error" ? "alert" : "status"}
       className={
         "mb-3 rounded border px-3 py-2 text-sm " +
         (kind === "error"
@@ -578,24 +582,36 @@ function InstancesBrowser(props: {
 
 // ---------------------------------------------------------------- dynamic form
 
+interface ControlA11y {
+  id?: string;
+  invalid?: boolean;
+  describedBy?: string;
+}
+
 function controlFor(
   attr: AttributeDef,
   value: unknown,
   onChange: (v: unknown) => void,
+  a11y: ControlA11y = {},
 ): React.ReactNode {
+  const shared = {
+    id: a11y.id,
+    "aria-invalid": a11y.invalid || undefined,
+    "aria-describedby": a11y.describedBy,
+  };
   switch (attr.type) {
     case "long_text":
     case "rich_text":
       return (
-        <Textarea rows={3} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)} />
+        <Textarea {...shared} rows={3} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)} />
       );
     case "boolean":
       return (
-        <input type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="mt-1" />
+        <input {...shared} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} className="mt-1" />
       );
     case "single_select":
       return (
-        <Select value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)}>
+        <Select {...shared} value={typeof value === "string" ? value : ""} onChange={(e) => onChange(e.target.value)}>
           <option value="">select...</option>
           {(attr.options ?? []).map((o) => (
             <option key={o.value} value={o.value}>{o.label}</option>
@@ -605,7 +621,7 @@ function controlFor(
     case "multi_select": {
       const arr = Array.isArray(value) ? value.map(String) : [];
       return (
-        <div className="flex flex-wrap gap-3 pt-1">
+        <div {...shared} tabIndex={-1} className="flex flex-wrap gap-3 pt-1">
           {(attr.options ?? []).map((o) => (
             <label key={o.value} className="flex items-center gap-1.5 text-sm text-slate-300">
               <input
@@ -631,6 +647,7 @@ function controlFor(
     case "duration":
       return (
         <Input
+          {...shared}
           type="number"
           value={value === undefined || value === null || value === "" ? "" : String(value)}
           onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))}
@@ -639,6 +656,7 @@ function controlFor(
     case "date":
       return (
         <Input
+          {...shared}
           type="date"
           value={typeof value === "string" ? value.slice(0, 10) : ""}
           onChange={(e) => onChange(e.target.value)}
@@ -647,6 +665,7 @@ function controlFor(
     case "datetime":
       return (
         <Input
+          {...shared}
           type="datetime-local"
           value={typeof value === "string" ? value.slice(0, 16) : ""}
           onChange={(e) => onChange(e.target.value)}
@@ -655,6 +674,7 @@ function controlFor(
     case "json":
       return (
         <Textarea
+          {...shared}
           rows={3}
           className="font-mono"
           placeholder='{"key": "value"}'
@@ -666,6 +686,7 @@ function controlFor(
       // text, url, email, phone, user/agent/entity references, file, formula
       return (
         <Input
+          {...shared}
           type={attr.type === "email" ? "email" : attr.type === "url" ? "url" : "text"}
           value={typeof value === "string" ? value : ""}
           onChange={(e) => onChange(e.target.value)}
@@ -674,7 +695,8 @@ function controlFor(
   }
 }
 
-function CreateEntityDialog(props: {
+/** Exported for the focused accessibility tests. */
+export function CreateEntityDialog(props: {
   entityType: EntityTypeLocal;
   workspaceId: string;
   onClose: () => void;
@@ -685,12 +707,26 @@ function CreateEntityDialog(props: {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [invalidKey, setInvalidKey] = useState<string | null>(null);
+  const errorId = useId();
+  const titleRef = useRef<HTMLInputElement>(null);
 
-  const setValue = (key: string, v: unknown) => setValues((cur) => ({ ...cur, [key]: v }));
+  // Editing a field clears its invalid state immediately.
+  const setValue = (key: string, v: unknown) => {
+    setValues((cur) => ({ ...cur, [key]: v }));
+    setInvalidKey((cur) => (cur === key ? null : cur));
+  };
+
+  const focusControl = (key: string) => {
+    if (key === "title") titleRef.current?.focus();
+    else document.getElementById(`entity-attr-${key}`)?.focus();
+  };
 
   const submit = async () => {
     if (!title.trim()) {
       setError("Title is required.");
+      setInvalidKey("title");
+      focusControl("title");
       return;
     }
     // Validate required attributes and assemble the attributes object.
@@ -701,6 +737,8 @@ function CreateEntityDialog(props: {
         v === undefined || v === null || v === "" || (Array.isArray(v) && v.length === 0);
       if (a.required && isEmpty) {
         setError(`Attribute "${a.label}" is required.`);
+        setInvalidKey(a.key);
+        focusControl(a.key);
         return;
       }
       if (isEmpty) continue;
@@ -709,6 +747,8 @@ function CreateEntityDialog(props: {
           attributes[a.key] = JSON.parse(String(v));
         } catch {
           setError(`Attribute "${a.label}" must be valid JSON.`);
+          setInvalidKey(a.key);
+          focusControl(a.key);
           return;
         }
       } else {
@@ -717,6 +757,7 @@ function CreateEntityDialog(props: {
     }
     setBusy(true);
     setError(null);
+    setInvalidKey(null);
     try {
       await rawCall("POST", "/entities", {
         workspace_id: props.workspaceId,
@@ -735,16 +776,34 @@ function CreateEntityDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title={`New ${entityType.name}`}>
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? (
+          <div id={errorId} role="alert" className="mb-3 rounded border border-red-800 bg-red-950/60 px-3 py-2 text-sm text-red-200">
+            {error}
+          </div>
+        ) : null}
         <Field label="Title">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} />
+          <Input
+            id="entity-instance-title"
+            ref={titleRef}
+            aria-invalid={invalidKey === "title" ? true : undefined}
+            aria-describedby={invalidKey === "title" ? errorId : undefined}
+            value={title}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setInvalidKey((cur) => (cur === "title" ? null : cur));
+            }}
+          />
         </Field>
         {entityType.attributes.length === 0 ? (
           <p className="text-sm text-slate-500">This type has no attributes.</p>
         ) : (
           entityType.attributes.map((a) => (
             <Field key={a.key} label={a.label + (a.required ? " *" : "")} hint={a.type}>
-              {controlFor(a, values[a.key], (v) => setValue(a.key, v))}
+              {controlFor(a, values[a.key], (v) => setValue(a.key, v), {
+                id: `entity-attr-${a.key}`,
+                invalid: invalidKey === a.key,
+                describedBy: invalidKey === a.key ? errorId : undefined,
+              })}
             </Field>
           ))
         )}
@@ -764,6 +823,7 @@ function CreateTypeDialog(props: {
   onCreated: (key: string, msg: string) => void | Promise<void>;
 }) {
   const [key, setKey] = useState("");
+  const errorId = useId();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [hierarchyBound, setHierarchyBound] = useState(false);
@@ -796,7 +856,7 @@ function CreateTypeDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title="New entity type">
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
           <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
         </Field>
