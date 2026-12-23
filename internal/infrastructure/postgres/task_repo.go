@@ -60,20 +60,26 @@ const blockedTaskExpr = `(
 	)
 )`
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, resolution, resolved_at, ` + blockedTaskExpr + ` AS blocked`
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, resolution, resolved_at, ` + blockedTaskExpr + ` AS blocked,
+	(SELECT COALESCE(array_agg(component_id::text ORDER BY component_id), '{}') FROM task_components tc WHERE tc.task_id = tasks.id) AS component_ids,
+	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_affects_versions av WHERE av.task_id = tasks.id) AS affects_version_ids,
+	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_fix_versions fv WHERE fv.task_id = tasks.id) AS fix_version_ids`
 
 func scanTask(row pgxRow) (*dtask.Task, error) {
 	var t dtask.Task
-	var boardID, nodeID, parentID, duplicateOf *string
+	var boardID, nodeID, parentID, duplicateOf, milestoneID *string
 	var startDate, dueDate, triagedAt *time.Time
 	var estimate, actual *int
 	var assignees, tags []byte
 	var archivedAt, cancelledAt, resolvedAt *time.Time
+	var resolution *string
+	var componentIDs, affectsVersionIDs, fixVersionIDs []string
 	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &t.Number, &t.TypeKey, &t.Title, &t.Description,
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
 		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
-		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &t.Resolution, &resolvedAt, &t.Blocked); err != nil {
+		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &resolution, &resolvedAt, &t.Blocked,
+		&componentIDs, &affectsVersionIDs, &fixVersionIDs); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
 	t.BoardID = boardID
@@ -91,6 +97,13 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	t.TriagedAt = triagedAt
 	t.DuplicateOfTaskID = duplicateOf
 	t.ResolvedAt = resolvedAt
+	if resolution != nil {
+		t.Resolution = *resolution
+	}
+	t.MilestoneID = milestoneID
+	t.ComponentIDs = componentIDs
+	t.AffectsVersionIDs = affectsVersionIDs
+	t.FixVersionIDs = fixVersionIDs
 	return &t, nil
 }
 
@@ -123,14 +136,14 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
                 INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version,
                         state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date,
                         estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at,
-                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, resolution, resolved_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33)`,
+                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, resolution, resolved_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)`,
 		t.ID, t.TenantID, t.WorkspaceID, t.Number, t.TypeKey, t.Title, t.Description, t.WorkflowKey, t.WorkflowVersion,
 		t.StateKey, t.Priority, jsonArray(mustJSON(t.AssigneeIDs)), t.ReporterID, t.CreatorID,
 		interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID), timePtr(t.StartDate), timePtr(t.DueDate),
 		intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes), jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)),
 		t.Version, t.CreatedAt, t.UpdatedAt,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), emptyToNil(t.Resolution), timePtr(t.ResolvedAt))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID), emptyToNil(t.Resolution), timePtr(t.ResolvedAt))
 	if uniqueViolation(err) {
 		return apperrors.Conflict("task conflicts with an existing record")
 	}
@@ -152,14 +165,14 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
                         version=$17, updated_at=$18,
                         cancelled_at=$20, cancelled_by=$21, cancel_reason=$22, cancelled_from_state=$23,
                         triage_state=$24, triaged_at=$25, triaged_by=$26, triage_note=$27, duplicate_of_task_id=$28,
-                        resolution=$29, resolved_at=$30
+                        milestone_id=$29, resolution=$30, resolved_at=$31
                 WHERE tenant_id=$1 AND id=$2 AND version=$19`,
 		t.TenantID, t.ID, t.Title, t.Description, t.StateKey, t.Priority,
 		jsonArray(mustJSON(t.AssigneeIDs)), interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID),
 		timePtr(t.StartDate), timePtr(t.DueDate), intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes),
 		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion,
 		timePtr(t.CancelledAt), t.CancelledBy, t.CancelReason, t.CancelledFromState,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID),
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID),
 		emptyToNil(t.Resolution), timePtr(t.ResolvedAt))
 	if err != nil {
 		return wrapQuery(err, "update task")
@@ -258,7 +271,28 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	}
 	if f.Search != "" {
 		args = append(args, "%"+f.Search+"%")
-		where += ` AND title ILIKE $` + itoaArg(len(args))
+		n := itoaArg(len(args))
+		where += ` AND (title ILIKE $` + n + ` OR description ILIKE $` + n + `)`
+	}
+	if f.VotedBy != "" {
+		args = append(args, f.VotedBy)
+		where += ` AND EXISTS (SELECT 1 FROM task_votes tv WHERE tv.task_id = tasks.id AND tv.identity_id = $` + itoaArg(len(args)) + `)`
+	}
+	if f.MinVotes > 0 {
+		args = append(args, f.MinVotes)
+		where += ` AND (SELECT count(*) FROM task_votes tv WHERE tv.task_id = tasks.id) >= $` + itoaArg(len(args))
+	}
+	if f.ComponentID != "" {
+		args = append(args, f.ComponentID)
+		where += ` AND EXISTS (SELECT 1 FROM task_components tc WHERE tc.task_id = tasks.id AND tc.component_id = $` + itoaArg(len(args)) + `::uuid)`
+	}
+	if f.AffectsVersionID != "" {
+		args = append(args, f.AffectsVersionID)
+		where += ` AND EXISTS (SELECT 1 FROM task_affects_versions av WHERE av.task_id = tasks.id AND av.version_id = $` + itoaArg(len(args)) + `::uuid)`
+	}
+	if f.FixVersionID != "" {
+		args = append(args, f.FixVersionID)
+		where += ` AND EXISTS (SELECT 1 FROM task_fix_versions fv WHERE fv.task_id = tasks.id AND fv.version_id = $` + itoaArg(len(args)) + `::uuid)`
 	}
 	if f.DueBefore != nil {
 		args = append(args, *f.DueBefore)
@@ -282,6 +316,52 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 			where += ` AND NOT ` + blockedTaskExpr
 		}
 	}
+	for _, exclude := range []struct {
+		column string
+		values []string
+	}{
+		{`type_key`, f.ExcludeTypeKeys},
+		{`state_key`, f.ExcludeStateKeys},
+		{`priority`, f.ExcludePriorities},
+	} {
+		if len(exclude.values) == 0 {
+			continue
+		}
+		args = append(args, exclude.values)
+		where += ` AND NOT (` + exclude.column + ` = ANY($` + itoaArg(len(args)) + `))`
+	}
+	if len(f.ExcludeAssigneeIDs) > 0 {
+		args = append(args, f.ExcludeAssigneeIDs)
+		where += ` AND NOT (assignee_ids ?| $` + itoaArg(len(args)) + `)`
+	}
+	if len(f.ExcludeTags) > 0 {
+		args = append(args, f.ExcludeTags)
+		where += ` AND NOT (tags ?| $` + itoaArg(len(args)) + `)`
+	}
+	for _, at := range []struct {
+		column string
+		before *time.Time
+		after  *time.Time
+	}{
+		{`created_at`, f.CreatedBefore, f.CreatedAfter},
+		{`updated_at`, f.UpdatedBefore, f.UpdatedAfter},
+	} {
+		if at.before != nil {
+			args = append(args, *at.before)
+			where += ` AND ` + at.column + ` < $` + itoaArg(len(args))
+		}
+		if at.after != nil {
+			args = append(args, *at.after)
+			where += ` AND ` + at.column + ` >= $` + itoaArg(len(args))
+		}
+	}
+	if f.LinkedTaskID != nil && *f.LinkedTaskID != "" {
+		args = append(args, *f.LinkedTaskID)
+		n := itoaArg(len(args))
+		where += ` AND EXISTS (SELECT 1 FROM task_relationships tr WHERE tr.tenant_id = tasks.tenant_id AND (` +
+			`(tr.from_task_id = tasks.id AND tr.to_task_id = $` + n + `) OR ` +
+			`(tr.to_task_id = tasks.id AND tr.from_task_id = $` + n + `)))`
+	}
 	return where, args
 }
 
@@ -295,7 +375,11 @@ func hasNarrowingTaskFilters(f dtask.Filter) bool {
 		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
 		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
 		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil ||
-		len(f.Attributes) > 0
+		len(f.Attributes) > 0 || len(f.ExcludeTypeKeys) > 0 ||
+		len(f.ExcludeStateKeys) > 0 || len(f.ExcludePriorities) > 0 ||
+		len(f.ExcludeAssigneeIDs) > 0 || len(f.ExcludeTags) > 0 ||
+		f.CreatedBefore != nil || f.CreatedAfter != nil ||
+		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil
 }
 
 // exactTaskCount walks the matching rows once; used when an estimate would be
@@ -437,6 +521,9 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 	case dtask.SortPriority:
 		keyExpr = `CASE priority WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
 		cast = "int"
+	case dtask.SortVotes:
+		keyExpr = `(SELECT count(*) FROM task_votes v WHERE v.task_id = tasks.id)`
+		cast = "bigint"
 	default:
 		keyExpr, cast = "number", "bigint"
 	}
@@ -1087,6 +1174,18 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 	return out, total, rows.Err()
 }
 
+// BoardWorkspace returns the workspace that owns a board. Card templates (and
+// task creation) use it to keep board_id and workspace_id consistent.
+func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string) (string, error) {
+	var workspaceID string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT workspace_id FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&workspaceID); err != nil {
+		return "", wrapQuery(err, "board workspace")
+	}
+	return workspaceID, nil
+}
+
 // DeleteAttachment removes one tenant-scoped row and returns its storage key
 // so the caller can decide whether the blob is still referenced.
 func (r *TaskRepo) DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (string, error) {
@@ -1237,4 +1336,98 @@ func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *s
 		out = append(out, *t)
 	}
 	return out, total, rows.Err()
+}
+
+const cardTemplateCols = `id, tenant_id, workspace_id, board_id, name, description, type_key, priority,
+	required_fields, checklist, default_labels, default_assignee_ids, attributes, active,
+	created_by, created_at, updated_at`
+
+func scanCardTemplate(row pgxRow) (*dtask.CardTemplate, error) {
+	var t dtask.CardTemplate
+	var boardID *string
+	var required, checklist, labels, assignees, attrs []byte
+	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &boardID, &t.Name, &t.Description,
+		&t.TypeKey, &t.Priority, &required, &checklist, &labels, &assignees, &attrs,
+		&t.Active, &t.CreatedBy, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		return nil, wrapQuery(err, "card template")
+	}
+	t.BoardID = boardID
+	t.RequiredFields = scanStrings(required)
+	t.Checklist = scanStrings(checklist)
+	t.DefaultLabels = scanStrings(labels)
+	t.DefaultAssigneeIDs = scanStrings(assignees)
+	t.Attributes = json.RawMessage(orDefaultJSON(attrs))
+	return &t, nil
+}
+
+func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		INSERT INTO card_templates (id, tenant_id, workspace_id, board_id, name, description, type_key,
+			priority, required_fields, checklist, default_labels, default_assignee_ids, attributes,
+			active, created_by, created_at, updated_at)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+		t.ID, t.TenantID, t.WorkspaceID, interfaceOrNil(t.BoardID), t.Name, t.Description, t.TypeKey,
+		t.Priority, jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
+		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
+		jsonOrObject(t.Attributes), t.Active, t.CreatedBy, t.CreatedAt, t.UpdatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("a template with this name already exists in the workspace")
+	}
+	return wrapQuery(err, "create card template")
+}
+
+func (r *TaskRepo) GetTemplate(ctx context.Context, tenantID, templateID string) (*dtask.CardTemplate, error) {
+	return scanCardTemplate(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+cardTemplateCols+` FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID))
+}
+
+func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string) ([]dtask.CardTemplate, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT `+cardTemplateCols+` FROM card_templates
+		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)
+		ORDER BY active DESC, name`, tenantID, workspaceID)
+	if err != nil {
+		return nil, wrapQuery(err, "list card templates")
+	}
+	defer rows.Close()
+	out := []dtask.CardTemplate{}
+	for rows.Next() {
+		t, err := scanCardTemplate(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *t)
+	}
+	return out, rows.Err()
+}
+
+func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	ct, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE card_templates SET board_id=$3, name=$4, description=$5, type_key=$6, priority=$7,
+			required_fields=$8, checklist=$9, default_labels=$10, default_assignee_ids=$11,
+			attributes=$12, active=$13, updated_at=$14
+		WHERE tenant_id=$1 AND id=$2`,
+		t.TenantID, t.ID, interfaceOrNil(t.BoardID), t.Name, t.Description, t.TypeKey, t.Priority,
+		jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
+		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
+		jsonOrObject(t.Attributes), t.Active, t.UpdatedAt)
+	if err != nil {
+		return wrapQuery(err, "update card template")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("card template")
+	}
+	return nil
+}
+
+func (r *TaskRepo) DeleteTemplate(ctx context.Context, tenantID, templateID string) error {
+	ct, err := r.store.db(ctx).Exec(ctx,
+		`DELETE FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID)
+	if err != nil {
+		return wrapQuery(err, "delete card template")
+	}
+	if ct.RowsAffected() == 0 {
+		return errNotFound("card template")
+	}
+	return nil
 }

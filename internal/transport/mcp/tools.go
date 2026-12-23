@@ -17,6 +17,7 @@ import (
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
+	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -377,6 +378,8 @@ func BuildTools(d ToolDeps) []Tool {
 				"note":                 strProp("optional transition note"),
 				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
 				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
+				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link)",
+					"items": map[string]any{"type": "object", "additionalProperties": true}},
 			}, "task_id", "transition_key"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -393,11 +396,19 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
+				var actions []dworkflow.PostTransitionAction
+				if raw, ok := a["actions"]; ok {
+					encoded, _ := json.Marshal(raw)
+					if err := json.Unmarshal(encoded, &actions); err != nil {
+						return nil, apperrors.Validation("actions: %v", err)
+					}
+				}
 				return d.Tasks.Transition(ctx, idn.TenantID, taskID, apptask.TransitionInput{
 					TransitionKey:     key,
 					Note:              argStringOr(a, "note", ""),
 					Resolution:        argStringOr(a, "resolution", ""),
 					DuplicateOfTaskID: argStringOr(a, "duplicate_of_task_id", ""),
+					Actions:           actions,
 				})
 			},
 		},

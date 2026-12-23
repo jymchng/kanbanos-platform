@@ -259,7 +259,7 @@ describe("TaskDrawer data loading", () => {
     await user.click(confirm);
 
     await waitFor(() =>
-      expect(transitionTask).toHaveBeenCalledWith("task-1", "finish", undefined, {
+      expect(transitionTask).toHaveBeenCalledWith("task-1", "finish", undefined, undefined, undefined, {
         resolution: "duplicate",
         duplicateOfTaskId: "task-2",
       }),
