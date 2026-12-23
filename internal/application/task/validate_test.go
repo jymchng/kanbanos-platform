@@ -22,13 +22,172 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
-	created     []*dtask.Task
-	reviews     []dtask.ReviewRequest
-	comments    []dtask.Comment
-	attachments []dtask.Attachment
-	templates   []dtask.CardTemplate
+	reactions       []dtask.Reaction
+	timeline        []dtask.TimelineEntry
+	timelineTot     int64
+	engagement      dtask.Engagement
+	worklogs        []dtask.Worklog
+	created         []*dtask.Task
+	reviews         []dtask.ReviewRequest
+	comments        []dtask.Comment
+	attachments     []dtask.Attachment
+	relationships   []dtask.TaskRelationship
+	relationshipErr error
+	// Milestones (card #165).
+	milestones             []*dtask.Milestone
+	closedMilestoneTaskIDs []string
+	components             []dtask.Component
+	versions               []dtask.Version
+	templates              []dtask.CardTemplate
 	// Board workspace lookup for card-template validation.
 	boardWorkspaces map[string]string
+}
+
+func (f *fakeTaskRepo) Engagement(context.Context, string, string, string) (dtask.Engagement, error) {
+	return f.engagement, nil
+}
+func (f *fakeTaskRepo) Watch(context.Context, string, string, string) error {
+	f.engagement.Watching = true
+	return nil
+}
+func (f *fakeTaskRepo) Unwatch(context.Context, string, string, string) error {
+	f.engagement.Watching = false
+	return nil
+}
+func (f *fakeTaskRepo) Vote(context.Context, string, string, string) error {
+	f.engagement.Voted = true
+	f.engagement.VoteCount++
+	return nil
+}
+func (f *fakeTaskRepo) Unvote(context.Context, string, string, string) error {
+	f.engagement.Voted = false
+	if f.engagement.VoteCount > 0 {
+		f.engagement.VoteCount--
+	}
+	return nil
+}
+func (f *fakeTaskRepo) ListWorklogs(_ context.Context, _, taskID string, _ dtask.WorklogFilter) ([]dtask.Worklog, error) {
+	out := []dtask.Worklog{}
+	for _, entry := range f.worklogs {
+		if entry.TaskID == taskID {
+			out = append(out, entry)
+		}
+	}
+	return out, nil
+}
+func (f *fakeTaskRepo) GetWorklog(_ context.Context, _, _, worklogID string) (*dtask.Worklog, error) {
+	for i := range f.worklogs {
+		if f.worklogs[i].ID == worklogID {
+			cp := f.worklogs[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("worklog not found")
+}
+func (f *fakeTaskRepo) CreateWorklog(_ context.Context, entry *dtask.Worklog) error {
+	f.worklogs = append(f.worklogs, *entry)
+	return nil
+}
+func (f *fakeTaskRepo) UpdateWorklog(_ context.Context, entry *dtask.Worklog) error {
+	for i := range f.worklogs {
+		if f.worklogs[i].ID == entry.ID {
+			f.worklogs[i] = *entry
+			return nil
+		}
+	}
+	return apperrors.NotFound("worklog not found")
+}
+func (f *fakeTaskRepo) DeleteWorklog(_ context.Context, _, _, worklogID string) error {
+	for i := range f.worklogs {
+		if f.worklogs[i].ID == worklogID {
+			f.worklogs = append(f.worklogs[:i], f.worklogs[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("worklog not found")
+}
+func (f *fakeTaskRepo) WorklogRollup(context.Context, string, string, string, *time.Time, *time.Time) (dtask.WorklogRollup, error) {
+	return dtask.WorklogRollup{}, nil
+}
+
+func (f *fakeTaskRepo) ListComponents(context.Context, string, string) ([]dtask.Component, error) {
+	return f.components, nil
+}
+func (f *fakeTaskRepo) GetComponent(_ context.Context, _, componentID string) (*dtask.Component, error) {
+	for i := range f.components {
+		if f.components[i].ID == componentID {
+			cp := f.components[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("component not found")
+}
+func (f *fakeTaskRepo) CreateComponent(_ context.Context, component *dtask.Component) error {
+	f.components = append(f.components, *component)
+	return nil
+}
+func (f *fakeTaskRepo) UpdateComponent(_ context.Context, component *dtask.Component) error {
+	for i := range f.components {
+		if f.components[i].ID == component.ID {
+			f.components[i] = *component
+			return nil
+		}
+	}
+	return apperrors.NotFound("component not found")
+}
+func (f *fakeTaskRepo) DeleteComponent(_ context.Context, _, componentID string) error {
+	for i := range f.components {
+		if f.components[i].ID == componentID {
+			f.components = append(f.components[:i], f.components[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("component not found")
+}
+func (f *fakeTaskRepo) ListReleaseVersions(context.Context, string, string) ([]dtask.Version, error) {
+	return f.versions, nil
+}
+func (f *fakeTaskRepo) GetReleaseVersion(_ context.Context, _, versionID string) (*dtask.Version, error) {
+	for i := range f.versions {
+		if f.versions[i].ID == versionID {
+			cp := f.versions[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("version not found")
+}
+func (f *fakeTaskRepo) CreateReleaseVersion(_ context.Context, version *dtask.Version) error {
+	f.versions = append(f.versions, *version)
+	return nil
+}
+func (f *fakeTaskRepo) UpdateReleaseVersion(_ context.Context, version *dtask.Version) error {
+	for i := range f.versions {
+		if f.versions[i].ID == version.ID {
+			f.versions[i] = *version
+			return nil
+		}
+	}
+	return apperrors.NotFound("version not found")
+}
+func (f *fakeTaskRepo) DeleteReleaseVersion(_ context.Context, _, versionID string) error {
+	for i := range f.versions {
+		if f.versions[i].ID == versionID {
+			f.versions = append(f.versions[:i], f.versions[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("version not found")
+}
+func (f *fakeTaskRepo) SetClassification(_ context.Context, _, taskID string, c dtask.Classification) error {
+	for i := range f.created {
+		if f.created[i].ID == taskID {
+			f.created[i].ComponentIDs = c.ComponentIDs
+			f.created[i].AffectsVersionIDs = c.AffectsVersionIDs
+			f.created[i].FixVersionIDs = c.FixVersionIDs
+			return nil
+		}
+	}
+	return apperrors.NotFound("task not found")
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
@@ -36,7 +195,13 @@ func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {
 	f.created = append(f.created, &cp)
 	return nil
 }
-func (f *fakeTaskRepo) Get(_ context.Context, _, _ string) (*dtask.Task, error) {
+func (f *fakeTaskRepo) Get(_ context.Context, _, id string) (*dtask.Task, error) {
+	for _, t := range f.created {
+		if t.ID == id {
+			cp := *t
+			return &cp, nil
+		}
+	}
 	if len(f.created) == 0 {
 		return nil, apperrors.NotFound("no task stored")
 	}
@@ -66,6 +231,13 @@ func (f *fakeTaskRepo) StateEnteredAt(context.Context, string, []string) (map[st
 }
 func (f *fakeTaskRepo) SubtaskStates(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
+}
+func (f *fakeTaskRepo) CreateRelationship(_ context.Context, r *dtask.TaskRelationship) error {
+	if f.relationshipErr != nil {
+		return f.relationshipErr
+	}
+	f.relationships = append(f.relationships, *r)
+	return nil
 }
 func (f *fakeTaskRepo) CreateTemplate(_ context.Context, t *dtask.CardTemplate) error {
 	f.templates = append(f.templates, *t)
@@ -101,7 +273,6 @@ func (f *fakeTaskRepo) DeleteTemplate(_ context.Context, _, templateID string) e
 	}
 	return apperrors.NotFound("card template not found")
 }
-func (f *fakeTaskRepo) CreateRelationship(context.Context, *dtask.TaskRelationship) error { return nil }
 func (f *fakeTaskRepo) ListRelationships(context.Context, string, string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
@@ -267,6 +438,9 @@ func (f *fakeWorkflows) RecordTransition(_ context.Context, _, _ string, _ *dwor
 }
 func (f *fakeWorkflows) CreateInstance(context.Context, string, *dworkflow.Definition, string) error {
 	return nil
+}
+func (f *fakeWorkflows) ListHistory(context.Context, string, string) ([]dworkflow.History, error) {
+	return nil, nil
 }
 
 type fakeTaskTypes struct {
@@ -646,4 +820,24 @@ type denyEnforcer struct{}
 
 func (d *denyEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
 	return dpolicy.Decision{Allowed: false, Reason: "test deny"}
+}
+
+func (f *fakeTaskRepo) ToggleReaction(_ context.Context, r *dtask.Reaction) (bool, error) {
+	for i := range f.reactions {
+		if f.reactions[i].TargetType == r.TargetType && f.reactions[i].TargetID == r.TargetID &&
+			f.reactions[i].Emoji == r.Emoji && f.reactions[i].IdentityID == r.IdentityID {
+			f.reactions = append(f.reactions[:i], f.reactions[i+1:]...)
+			return false, nil
+		}
+	}
+	f.reactions = append(f.reactions, *r)
+	return true, nil
+}
+
+func (f *fakeTaskRepo) ListReactions(context.Context, string, string) ([]dtask.Reaction, error) {
+	return f.reactions, nil
+}
+
+func (f *fakeTaskRepo) Timeline(context.Context, string, string, dtask.TimelineFilter, pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
+	return f.timeline, f.timelineTot, nil
 }

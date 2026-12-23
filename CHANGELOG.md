@@ -16,6 +16,37 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card engagement: emoji reactions on a card or its comments (`GET/POST /tasks/{id}/reactions`, toggled per identity) and a unified filterable card timeline (`GET /tasks/{id}/timeline`) merging workflow state, assignee changes, comments, links, attachments, reviews and automation events with offset pagination. The task drawer shows reaction chips and a Timeline tab with kind filters and load-more.
+- Card watchers and votes: `watch`/`unwatch` subscribes an identity to a card's
+  notifications, `vote`/`unvote` keeps a per-card count, the engagement
+  endpoint returns both plus the watcher list to anyone who can view the card,
+  and task lists can sort by votes or filter by `voted_by`/`min_votes`. The task
+  drawer exposes both controls and the watcher list.
+- Card worklogs and time tracking: dated entries with minutes, author and an
+  optional note can be created, edited and deleted per card. The card
+  endpoint returns estimate-vs-spent totals and a per-day breakdown, and a
+  tenant-scoped rollup aggregates spent time by board and parent card. The
+  task drawer shows the totals and entries.
+
+- Version-safe transition revert: `POST /tasks/{id}/revert` returns a card to the state before one history entry. It requires `transition` permission, a 3-2000 character reason and the card's current `expected_version`; a stale version is refused with a concurrency conflict. The change writes workflow history, a `task.reverted` event and an audit entry with both states, the source history id and the reason. The task drawer's Activity tab offers “Revert to …” with a reason dialog.
+- Post-transition actions: a workflow transition can run an ordered list of
+  actions (assign, set fields, add/remove tags, comment, notify, create link)
+  in the transition's transaction. The first failure rolls back the state
+  change, history, events and earlier actions; each applied action publishes a
+  `task.post_action` audit event. Actions come from the transition's
+  `automatic_actions` plus an optional `actions` array on
+  `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
+  and the board move menu shows configured actions.
+- Milestones and release versions: a milestone belongs to a workspace, has an
+  optional version and due date, and groups cards. It rolls up open vs closed
+  cards, shows overdue state, and provides a release-notes view. Cards are
+  assigned or removed from the task drawer, and both the board filter panel
+  and the task list filter by milestone.
+- Components and release versions: configurable components (modules) with
+  owners and version catalogues, multi-select affects/fix versions and
+  components on a card, board and task-list filters, and task-list grouping by
+  component or fix version.
+
 - Configurable card templates: tenant/workspace-scoped issue forms with a task type, required attribute fields, checklist items and default labels/assignees/priority/board. CRUD lives at `/card-templates`; `POST /tasks` accepts `template_id`, validates the merged attributes, seeds the checklist into the description and applies the defaults. The web create-task dialog lists active templates and prefills the form. Migration `000037_card_templates`.
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 

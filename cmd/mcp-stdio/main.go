@@ -96,6 +96,7 @@ func main() {
 		appagent.WithTaskFiler(taskSvc), appagent.WithBoardReader(boardSvc))
 	agentEventSvc := appagentevents.NewService(postgres.NewAgentEventRepo(store), policySvc)
 	notificationSvc := appnotification.NewService(postgres.NewNotificationRepo(store), policySvc)
+	taskSvc.SetNotifier(notificationSvc)
 	// No notification listener here: a waiting receive polls instead, which
 	// saves a database connection per agent.
 	agentMessageSvc := appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policySvc, taskSvc, *secret,

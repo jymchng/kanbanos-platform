@@ -67,6 +67,7 @@ type Server struct {
 	notifications *appnotification.Service
 	audit         *appaudit.Service
 	search        *appsearch.Service
+	savedSearches *appsearch.SavedService
 	policies      *apppolicy.Service
 	store         *postgres.Store
 	hub           *websocket.Hub
@@ -96,6 +97,7 @@ type ServerDeps struct {
 	Notifications *appnotification.Service
 	Audit         *appaudit.Service
 	Search        *appsearch.Service
+	SavedSearches *appsearch.SavedService
 	Policies      *apppolicy.Service
 	Store         *postgres.Store
 	Hub           *websocket.Hub
@@ -109,7 +111,7 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		tasks: deps.Tasks, boards: deps.Boards, cycles: deps.Cycles, tags: deps.Tags, entities: deps.Entities,
 		featureFlags: deps.FeatureFlags,
 		agents:       deps.Agents, agentEvents: deps.AgentEvents, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
-		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
+		audit: deps.Audit, search: deps.Search, savedSearches: deps.SavedSearches, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
 	}
 }
@@ -218,11 +220,30 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /workflows/{key}", s.handleGetWorkflow)
 	api.HandleFunc("GET /tasks/{id}/transitions", s.handleTaskTransitions)
 	api.HandleFunc("GET /tasks/{id}/history", s.handleTaskHistory)
+	api.HandleFunc("GET /tasks/{id}/timeline", s.handleTaskTimeline)
+	api.HandleFunc("GET /tasks/{id}/reactions", s.handleListTaskReactions)
+	api.HandleFunc("POST /tasks/{id}/reactions", s.handleToggleTaskReaction)
 	api.HandleFunc("GET /tasks/{id}/versions", s.handleTaskVersions)
+
+	// Saved card queries (per user, optionally shared).
+	api.HandleFunc("GET /saved-searches", s.handleListSavedSearches)
+	api.HandleFunc("POST /saved-searches", s.handleCreateSavedSearch)
+	api.HandleFunc("GET /saved-searches/{id}", s.handleGetSavedSearch)
+	api.HandleFunc("PUT /saved-searches/{id}", s.handleUpdateSavedSearch)
+	api.HandleFunc("DELETE /saved-searches/{id}", s.handleDeleteSavedSearch)
 
 	// Task types and tasks.
 	api.HandleFunc("GET /task-types", s.handleListTaskTypes)
 	api.HandleFunc("POST /task-types", s.handleCreateTaskType)
+	api.HandleFunc("GET /milestones", s.handleListMilestones)
+	api.HandleFunc("POST /milestones", s.handleCreateMilestone)
+	api.HandleFunc("GET /milestones/{id}", s.handleGetMilestone)
+	api.HandleFunc("PUT /milestones/{id}", s.handleUpdateMilestone)
+	api.HandleFunc("DELETE /milestones/{id}", s.handleDeleteMilestone)
+	api.HandleFunc("PUT /milestones/{id}/tasks/{taskId}", s.handleAssignMilestone)
+	api.HandleFunc("DELETE /milestones/{id}/tasks/{taskId}", s.handleUnassignMilestone)
+	api.HandleFunc("GET /milestones/{id}/release-notes", s.handleMilestoneReleaseNotes)
+
 	api.HandleFunc("GET /card-templates", s.handleListCardTemplates)
 	api.HandleFunc("POST /card-templates", s.handleCreateCardTemplate)
 	api.HandleFunc("GET /card-templates/{id}", s.handleGetCardTemplate)
@@ -235,9 +256,15 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /triage", s.handleListTriage)
 	api.HandleFunc("POST /triage/actions", s.handleTriageActions)
 	api.HandleFunc("GET /tasks/{id}", s.handleGetTask)
+	api.HandleFunc("GET /tasks/{id}/engagement", s.handleTaskEngagement)
+	api.HandleFunc("POST /tasks/{id}/watch", s.handleWatchTask)
+	api.HandleFunc("DELETE /tasks/{id}/watch", s.handleUnwatchTask)
+	api.HandleFunc("POST /tasks/{id}/vote", s.handleVoteTask)
+	api.HandleFunc("DELETE /tasks/{id}/vote", s.handleUnvoteTask)
 	api.HandleFunc("PUT /tasks/{id}", s.handleUpdateTask)
 	api.HandleFunc("DELETE /tasks/{id}", s.handleArchiveTask)
 	api.HandleFunc("POST /tasks/{id}/transitions", s.handleTaskTransition)
+	api.HandleFunc("POST /tasks/{id}/revert", s.handleRevertTaskState)
 	api.HandleFunc("POST /tasks/{id}/cancel", s.handleCancelTask)
 	api.HandleFunc("POST /tasks/{id}/reopen", s.handleReopenTask)
 	api.HandleFunc("POST /tasks/{id}/restore", s.handleRestoreTask)
@@ -251,6 +278,20 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("DELETE /task-relationships/{id}", s.handleDeleteTaskRelationship)
 	api.HandleFunc("GET /tasks/{id}/attachments", s.handleListAttachments)
 	api.HandleFunc("POST /tasks/{id}/attachments", s.handleAddAttachment)
+	api.HandleFunc("GET /tasks/{id}/worklogs", s.handleListWorklogs)
+	api.HandleFunc("POST /tasks/{id}/worklogs", s.handleCreateWorklog)
+	api.HandleFunc("PUT /tasks/{id}/worklogs/{worklogId}", s.handleUpdateWorklog)
+	api.HandleFunc("DELETE /tasks/{id}/worklogs/{worklogId}", s.handleDeleteWorklog)
+	api.HandleFunc("GET /worklogs/rollup", s.handleWorklogRollup)
+	api.HandleFunc("GET /components", s.handleListComponents)
+	api.HandleFunc("POST /components", s.handleCreateComponent)
+	api.HandleFunc("PUT /components/{id}", s.handleUpdateComponent)
+	api.HandleFunc("DELETE /components/{id}", s.handleDeleteComponent)
+	api.HandleFunc("GET /versions", s.handleListReleaseVersions)
+	api.HandleFunc("POST /versions", s.handleCreateReleaseVersion)
+	api.HandleFunc("PUT /versions/{id}", s.handleUpdateReleaseVersion)
+	api.HandleFunc("DELETE /versions/{id}", s.handleDeleteReleaseVersion)
+	api.HandleFunc("PUT /tasks/{id}/classification", s.handleSetClassification)
 	api.HandleFunc("GET /attachments/{id}/content", s.handleGetAttachmentContent)
 	api.HandleFunc("DELETE /attachments/{id}", s.handleDeleteAttachment)
 
