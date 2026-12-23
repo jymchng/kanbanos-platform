@@ -11,6 +11,8 @@ export interface BoardFilters {
   typeKeys: string[];
   priorities: string[];
   assigneeIds: string[];
+  componentIds: string[];
+  fixVersionIds: string[];
   tags: string[];
   /** Cancelled-card filter: any keeps everything, only/exclude narrow it. */
   cancelled: CancelledFilter;
@@ -20,7 +22,7 @@ export interface BoardFilters {
 export const UNASSIGNED = "__unassigned__";
 
 export function emptyFilters(): BoardFilters {
-  return { text: "", typeKeys: [], priorities: [], assigneeIds: [], tags: [], cancelled: "any" };
+  return { text: "", typeKeys: [], priorities: [], assigneeIds: [], componentIds: [], fixVersionIds: [], tags: [], cancelled: "any" };
 }
 
 export function countActiveFilters(filters: BoardFilters): number {
@@ -29,6 +31,8 @@ export function countActiveFilters(filters: BoardFilters): number {
     filters.typeKeys.length +
     filters.priorities.length +
     filters.assigneeIds.length +
+    filters.componentIds.length +
+    filters.fixVersionIds.length +
     filters.tags.length +
     (filters.cancelled !== "any" ? 1 : 0)
   );
@@ -63,6 +67,13 @@ export function matchesFilters(card: Card, filters: BoardFilters, context: CardM
     if (!matches) return false;
   }
 
+  if (filters.componentIds.length > 0 && !(card.component_ids ?? []).some((id) => filters.componentIds.includes(id))) {
+    return false;
+  }
+  if (filters.fixVersionIds.length > 0 && !(card.fix_version_ids ?? []).some((id) => filters.fixVersionIds.includes(id))) {
+    return false;
+  }
+
   if (filters.tags.length > 0 && !(card.tags ?? []).some((tag) => filters.tags.includes(tag))) return false;
 
   const needle = filters.text.trim().toLowerCase();
@@ -76,6 +87,8 @@ export function matchesFilters(card: Card, filters: BoardFilters, context: CardM
     card.cancelled_at ? "cancelled" : "",
     ...(card.tags ?? []),
     ...(card.assignee_ids ?? []).map((id) => context.assigneeName?.(id) ?? id),
+    ...(card.component_ids ?? []),
+    ...(card.fix_version_ids ?? []),
   ]
     .join(" ")
     .toLowerCase();
@@ -106,6 +119,8 @@ export function sanitizeFilters(value: unknown): BoardFilters {
     typeKeys: stringList(raw.typeKeys),
     priorities: stringList(raw.priorities),
     assigneeIds: stringList(raw.assigneeIds),
+    componentIds: stringList(raw.componentIds),
+    fixVersionIds: stringList(raw.fixVersionIds),
     tags: stringList(raw.tags),
     cancelled,
   };
@@ -124,7 +139,7 @@ export function parseViewConfig(config: unknown): BoardFilters | null {
 // shared. Lists use repeated params (type=a&type=b) to stay unambiguous.
 // ---------------------------------------------------------------------------
 
-const FILTER_PARAM_KEYS = ["q", "type", "priority", "assignee", "tag", "cancelled"] as const;
+const FILTER_PARAM_KEYS = ["q", "type", "priority", "assignee", "component", "fix_version", "tag", "cancelled"] as const;
 
 export function filtersFromSearchParams(params: URLSearchParams): BoardFilters {
   const cancelledParam = params.get("cancelled");
@@ -133,6 +148,8 @@ export function filtersFromSearchParams(params: URLSearchParams): BoardFilters {
     typeKeys: params.getAll("type").filter(Boolean),
     priorities: params.getAll("priority").filter(Boolean),
     assigneeIds: params.getAll("assignee").filter(Boolean),
+    componentIds: params.getAll("component").filter(Boolean),
+    fixVersionIds: params.getAll("fix_version").filter(Boolean),
     tags: params.getAll("tag").filter(Boolean),
     cancelled: cancelledParam === "only" ? "only" : cancelledParam === "active" ? "exclude" : "any",
   };
@@ -149,6 +166,8 @@ export function filtersToSearchParams(filters: BoardFilters, viewId: string | nu
   for (const value of filters.typeKeys) params.append("type", value);
   for (const value of filters.priorities) params.append("priority", value);
   for (const value of filters.assigneeIds) params.append("assignee", value);
+  for (const value of filters.componentIds) params.append("component", value);
+  for (const value of filters.fixVersionIds) params.append("fix_version", value);
   for (const value of filters.tags) params.append("tag", value);
   if (filters.cancelled === "only") params.set("cancelled", "only");
   else if (filters.cancelled === "exclude") params.set("cancelled", "active");

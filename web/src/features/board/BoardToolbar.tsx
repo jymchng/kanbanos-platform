@@ -20,6 +20,8 @@ export interface BoardToolbarProps {
   typeOptions: Array<{ key: string; name: string }>;
   priorityOptions: string[];
   assigneeOptions: Array<{ id: string; name: string }>;
+  componentOptions: Array<{ id: string; name: string }>;
+  fixVersionOptions: Array<{ id: string; name: string }>;
   tagOptions: string[];
   panelOpen: boolean;
   onTogglePanel: () => void;
@@ -121,6 +123,8 @@ export function BoardToolbar({
   typeOptions,
   priorityOptions,
   assigneeOptions,
+  componentOptions,
+  fixVersionOptions,
   tagOptions,
   panelOpen,
   onTogglePanel,
@@ -336,6 +340,42 @@ export function BoardToolbar({
                   })
                 }
               />
+            </FilterGroup>
+
+            <FilterGroup label="Component">
+              {componentOptions.length === 0 ? (
+                <EmptyOptions />
+              ) : (
+                componentOptions.map((component) => (
+                  <FilterChip
+                    key={component.id}
+                    active={filters.componentIds.includes(component.id)}
+                    onClick={() =>
+                      onChangeFilters({ ...filters, componentIds: toggleValue(filters.componentIds, component.id) })
+                    }
+                  >
+                    {component.name}
+                  </FilterChip>
+                ))
+              )}
+            </FilterGroup>
+
+            <FilterGroup label="Fix version">
+              {fixVersionOptions.length === 0 ? (
+                <EmptyOptions />
+              ) : (
+                fixVersionOptions.map((version) => (
+                  <FilterChip
+                    key={version.id}
+                    active={filters.fixVersionIds.includes(version.id)}
+                    onClick={() =>
+                      onChangeFilters({ ...filters, fixVersionIds: toggleValue(filters.fixVersionIds, version.id) })
+                    }
+                  >
+                    {version.name}
+                  </FilterChip>
+                ))
+              )}
             </FilterGroup>
 
             <FilterGroup label="Tag">

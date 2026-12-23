@@ -128,6 +128,42 @@ type Task struct {
 	// task (an incoming blocks edge or an outgoing depends_on edge). It is
 	// computed by the repository and is not persisted on the task row.
 	Blocked bool `json:"blocked,omitempty"`
+
+	// Classification catalogs (card #166).
+	ComponentIDs      []string `json:"component_ids,omitempty"`
+	AffectsVersionIDs []string `json:"affects_version_ids,omitempty"`
+	FixVersionIDs     []string `json:"fix_version_ids,omitempty"`
+}
+
+// Component is a configurable module with an owner.
+type Component struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	OwnerID     string    `json:"owner_id,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Version is a release train for affects/fix classification.
+type Version struct {
+	ID          string     `json:"id"`
+	TenantID    string     `json:"tenant_id"`
+	WorkspaceID string     `json:"workspace_id"`
+	Name        string     `json:"name"`
+	Released    bool       `json:"released"`
+	ReleaseDate *time.Time `json:"release_date,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Classification is the multi-select set attached to one card.
+type Classification struct {
+	ComponentIDs      []string `json:"component_ids"`
+	AffectsVersionIDs []string `json:"affects_version_ids"`
+	FixVersionIDs     []string `json:"fix_version_ids"`
 }
 
 // IsCancelled reports whether the task carries cancellation metadata.
@@ -343,23 +379,27 @@ func (t Task) SortKey(sort ListSort) string {
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
 type Filter struct {
-	WorkspaceID  string          `json:"workspace_id,omitempty"`
-	BoardID      *string         `json:"board_id,omitempty"`
-	NodeID       *string         `json:"node_id,omitempty"`
-	NodeIDs      []string        `json:"node_ids,omitempty"` // scope-restricted node set
-	TypeKeys     []string        `json:"type_keys,omitempty"`
-	StateKeys    []string        `json:"state_keys,omitempty"`
-	Priorities   []string        `json:"priorities,omitempty"`
-	AssigneeIDs  []string        `json:"assignee_ids,omitempty"`
-	Unassigned   bool            `json:"unassigned,omitempty"`
-	CreatorID    string          `json:"creator_id,omitempty"`
-	ParentID     *string         `json:"parent_id,omitempty"`
-	Tags         []string        `json:"tags,omitempty"`
-	Search       string          `json:"search,omitempty"`
-	DueBefore    *time.Time      `json:"due_before,omitempty"`
-	DueAfter     *time.Time      `json:"due_after,omitempty"`
-	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
-	TriageStates []string        `json:"triage_states,omitempty"`
+	WorkspaceID string   `json:"workspace_id,omitempty"`
+	BoardID     *string  `json:"board_id,omitempty"`
+	NodeID      *string  `json:"node_id,omitempty"`
+	NodeIDs     []string `json:"node_ids,omitempty"` // scope-restricted node set
+	TypeKeys    []string `json:"type_keys,omitempty"`
+	StateKeys   []string `json:"state_keys,omitempty"`
+	Priorities  []string `json:"priorities,omitempty"`
+	AssigneeIDs []string `json:"assignee_ids,omitempty"`
+	Unassigned  bool     `json:"unassigned,omitempty"`
+	CreatorID   string   `json:"creator_id,omitempty"`
+	ParentID    *string  `json:"parent_id,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	Search      string   `json:"search,omitempty"`
+	// Classification filters (card #166).
+	ComponentID      string          `json:"-"`
+	AffectsVersionID string          `json:"-"`
+	FixVersionID     string          `json:"-"`
+	DueBefore        *time.Time      `json:"due_before,omitempty"`
+	DueAfter         *time.Time      `json:"due_after,omitempty"`
+	Attributes       json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
+	TriageStates     []string        `json:"triage_states,omitempty"`
 
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".

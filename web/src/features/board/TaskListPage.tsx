@@ -5,7 +5,9 @@ import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
   listBoards,
+  listComponents,
   listIdentities,
+  listReleaseVersions,
   listTaskTypes,
   listTasks,
   Task,
@@ -16,6 +18,7 @@ const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
@@ -54,6 +57,10 @@ export default function TaskListPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [blockedFilter, setBlockedFilter] = useState("");
+  const [componentFilter, setComponentFilter] = useState("");
+  const [affectsFilter, setAffectsFilter] = useState("");
+  const [fixFilter, setFixFilter] = useState("");
+  const [groupBy, setGroupBy] = useState<TaskGroupBy>("none");
   const [search, setSearch] = useState("");
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
@@ -73,7 +80,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, componentFilter, affectsFilter, fixFilter, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -81,6 +88,9 @@ export default function TaskListPage() {
         state: stateFilter ? [stateFilter] : undefined,
         priority: priorityFilter ? [priorityFilter] : undefined,
         blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
+        component_id: componentFilter || undefined,
+        affects_version_id: affectsFilter || undefined,
+        fix_version_id: fixFilter || undefined,
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -89,6 +99,16 @@ export default function TaskListPage() {
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
     queryFn: ({ signal }) => listTaskTypes(signal),
+  });
+  const componentsQuery = useQuery({
+    queryKey: ["components", workspaceId],
+    queryFn: ({ signal }) => listComponents(workspaceId, signal),
+    enabled: workspaceId !== "",
+  });
+  const versionsQuery = useQuery({
+    queryKey: ["release-versions", workspaceId],
+    queryFn: ({ signal }) => listReleaseVersions(workspaceId, signal),
+    enabled: workspaceId !== "",
   });
   const identitiesQuery = useQuery({
     queryKey: ["identities"],
@@ -109,6 +129,18 @@ export default function TaskListPage() {
   }, [identitiesQuery.data]);
 
   const tasks = tasksQuery.data ?? [];
+  const componentNames = useMemo(
+    () => new Map((componentsQuery.data ?? []).map((component) => [component.id, component.name])),
+    [componentsQuery.data],
+  );
+  const versionNames = useMemo(
+    () => new Map((versionsQuery.data ?? []).map((version) => [version.id, version.name])),
+    [versionsQuery.data],
+  );
+  const groups = useMemo(
+    () => groupTasks(tasks, groupBy, componentNames, versionNames),
+    [tasks, groupBy, componentNames, versionNames],
+  );
 
   const stateOptions = useMemo(() => {
     const states = new Set<string>();
@@ -180,6 +212,49 @@ export default function TaskListPage() {
             <option value="true">Blocked</option>
             <option value="false">Unblocked</option>
           </Select>
+          <Select
+            value={componentFilter}
+            onChange={(event) => setComponentFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by component"
+          >
+            <option value="">All components</option>
+            {(componentsQuery.data ?? []).map((component) => (
+              <option key={component.id} value={component.id}>{component.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={affectsFilter}
+            onChange={(event) => setAffectsFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by affects version"
+          >
+            <option value="">All affects versions</option>
+            {(versionsQuery.data ?? []).map((version) => (
+              <option key={version.id} value={version.id}>{version.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={fixFilter}
+            onChange={(event) => setFixFilter(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Filter by fix version"
+          >
+            <option value="">All fix versions</option>
+            {(versionsQuery.data ?? []).map((version) => (
+              <option key={version.id} value={version.id}>{version.name}</option>
+            ))}
+          </Select>
+          <Select
+            value={groupBy}
+            onChange={(event) => setGroupBy(event.target.value as TaskGroupBy)}
+            className="w-full sm:w-40"
+            aria-label="Group tasks"
+          >
+            {TASK_GROUP_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>{option.label}</option>
+            ))}
+          </Select>
           <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
             New {terms.task}
           </Button>
@@ -216,8 +291,16 @@ export default function TaskListPage() {
               <TableHead className="w-28">Due</TableHead>
             </TableRow>
           </TableHeader>
-          <TableBody>
-            {tasks.map((task) => (
+          {groups.map((group) => (
+          <TableBody key={group.key}>
+            {groupBy !== "none" ? (
+              <TableRow className="hover:bg-transparent">
+                <TableCell colSpan={7} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                  {group.label} · {group.tasks.length}
+                </TableCell>
+              </TableRow>
+            ) : null}
+            {group.tasks.map((task) => (
               <TableRow key={task.id} className="cursor-pointer" onClick={() => openDrawer(task)}>
                 <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
                 <TableCell>
@@ -280,6 +363,7 @@ export default function TaskListPage() {
               </TableRow>
             ))}
           </TableBody>
+          ))}
         </Table>
       )}
 

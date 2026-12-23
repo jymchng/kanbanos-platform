@@ -22,6 +22,7 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
+	"github.com/kanbanos/platform/internal/shared/validate"
 )
 
 // Repository abstracts task persistence.
@@ -32,6 +33,18 @@ type Repository interface {
 	Archive(ctx context.Context, tenantID, taskID string, at time.Time) error
 	Restore(ctx context.Context, tenantID, taskID string) error
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error)
+	// Components/versions catalogue and a card's classification links.
+	ListComponents(ctx context.Context, tenantID, workspaceID string) ([]dtask.Component, error)
+	GetComponent(ctx context.Context, tenantID, componentID string) (*dtask.Component, error)
+	CreateComponent(ctx context.Context, component *dtask.Component) error
+	UpdateComponent(ctx context.Context, component *dtask.Component) error
+	DeleteComponent(ctx context.Context, tenantID, componentID string) error
+	ListReleaseVersions(ctx context.Context, tenantID, workspaceID string) ([]dtask.Version, error)
+	GetReleaseVersion(ctx context.Context, tenantID, versionID string) (*dtask.Version, error)
+	CreateReleaseVersion(ctx context.Context, version *dtask.Version) error
+	UpdateReleaseVersion(ctx context.Context, version *dtask.Version) error
+	DeleteReleaseVersion(ctx context.Context, tenantID, versionID string) error
+	SetClassification(ctx context.Context, tenantID, taskID string, classification dtask.Classification) error
 	// ListCursor returns a keyset page in the filter's requested order. The
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
@@ -393,6 +406,163 @@ func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filte
 // StateEnteredAt reports when each task entered its current workflow state.
 func (s *Service) StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error) {
 	return s.repo.StateEnteredAt(ctx, tenantID, taskIDs)
+}
+
+func (s *Service) authorizeTenant(ctx context.Context, tenantID, action string) error {
+	decision := s.enforcer.Authorize(ctx, action, "tenant", dpolicy.Resource{Type: "tenant", TenantID: tenantID})
+	if !decision.Allowed {
+		return apperrors.Forbidden("forbidden: %s", decision.Reason)
+	}
+	return nil
+}
+
+// ListComponents returns the workspace's component catalogue.
+func (s *Service) ListComponents(ctx context.Context, tenantID, workspaceID string) ([]dtask.Component, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionView); err != nil {
+		return nil, err
+	}
+	return s.repo.ListComponents(ctx, tenantID, workspaceID)
+}
+
+// CreateComponent adds a module with an optional owner.
+func (s *Service) CreateComponent(ctx context.Context, tenantID, workspaceID string, in dtask.Component) (*dtask.Component, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	if err := validate.StableKey("key", in.Key); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if in.OwnerID != "" && !id.IsValid(in.OwnerID) {
+		return nil, apperrors.Validation("owner_id must be a UUID")
+	}
+	now := time.Now().UTC()
+	component := &dtask.Component{
+		ID: id.NewID(), TenantID: tenantID, WorkspaceID: workspaceID,
+		Key: in.Key, Name: in.Name, OwnerID: in.OwnerID, CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateComponent(ctx, component); err != nil {
+		return nil, err
+	}
+	return component, nil
+}
+
+// UpdateComponent edits the name/owner of an existing module.
+func (s *Service) UpdateComponent(ctx context.Context, tenantID, componentID string, in dtask.Component) (*dtask.Component, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	component, err := s.repo.GetComponent(ctx, tenantID, componentID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 120); err != nil {
+		return nil, err
+	}
+	if in.OwnerID != "" && !id.IsValid(in.OwnerID) {
+		return nil, apperrors.Validation("owner_id must be a UUID")
+	}
+	component.Name = in.Name
+	component.OwnerID = in.OwnerID
+	component.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateComponent(ctx, component); err != nil {
+		return nil, err
+	}
+	return component, nil
+}
+
+// DeleteComponent archives the catalogue row and its card links.
+func (s *Service) DeleteComponent(ctx context.Context, tenantID, componentID string) error {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return err
+	}
+	return s.repo.DeleteComponent(ctx, tenantID, componentID)
+}
+
+// ListReleaseVersions returns the workspace's version catalogue.
+func (s *Service) ListReleaseVersions(ctx context.Context, tenantID, workspaceID string) ([]dtask.Version, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionView); err != nil {
+		return nil, err
+	}
+	return s.repo.ListReleaseVersions(ctx, tenantID, workspaceID)
+}
+
+// CreateReleaseVersion adds a release train.
+func (s *Service) CreateReleaseVersion(ctx context.Context, tenantID, workspaceID string, in dtask.Version) (*dtask.Version, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 80); err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	version := &dtask.Version{
+		ID: id.NewID(), TenantID: tenantID, WorkspaceID: workspaceID,
+		Name: in.Name, Released: in.Released, ReleaseDate: in.ReleaseDate,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	if err := s.repo.CreateReleaseVersion(ctx, version); err != nil {
+		return nil, err
+	}
+	return version, nil
+}
+
+// UpdateReleaseVersion edits a release train.
+func (s *Service) UpdateReleaseVersion(ctx context.Context, tenantID, versionID string, in dtask.Version) (*dtask.Version, error) {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	version, err := s.repo.GetReleaseVersion(ctx, tenantID, versionID)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("name", in.Name, 80); err != nil {
+		return nil, err
+	}
+	version.Name = in.Name
+	version.Released = in.Released
+	version.ReleaseDate = in.ReleaseDate
+	version.UpdatedAt = time.Now().UTC()
+	if err := s.repo.UpdateReleaseVersion(ctx, version); err != nil {
+		return nil, err
+	}
+	return version, nil
+}
+
+// DeleteReleaseVersion removes a release train and its card links.
+func (s *Service) DeleteReleaseVersion(ctx context.Context, tenantID, versionID string) error {
+	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return err
+	}
+	return s.repo.DeleteReleaseVersion(ctx, tenantID, versionID)
+}
+
+// SetClassification replaces a card's components/affects/fix versions after
+// checking every id belongs to the tenant.
+func (s *Service) SetClassification(ctx context.Context, tenantID, taskID string, in dtask.Classification) (*dtask.Task, error) {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
+		return nil, err
+	}
+	for _, componentID := range in.ComponentIDs {
+		if _, err := s.repo.GetComponent(ctx, tenantID, componentID); err != nil {
+			return nil, err
+		}
+	}
+	for _, versionID := range append(append([]string{}, in.AffectsVersionIDs...), in.FixVersionIDs...) {
+		if _, err := s.repo.GetReleaseVersion(ctx, tenantID, versionID); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.repo.SetClassification(ctx, tenantID, taskID, in); err != nil {
+		return nil, err
+	}
+	return s.repo.Get(ctx, tenantID, taskID)
 }
 
 // Update applies an optimistic-concurrency update (PRD 20.4). The write and

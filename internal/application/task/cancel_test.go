@@ -31,6 +31,28 @@ type cancelRepo struct {
 }
 
 func (r *cancelRepo) Create(context.Context, *dtask.Task) error { return nil }
+func (r *cancelRepo) ListComponents(context.Context, string, string) ([]dtask.Component, error) {
+	return nil, nil
+}
+func (r *cancelRepo) GetComponent(context.Context, string, string) (*dtask.Component, error) {
+	return nil, nil
+}
+func (r *cancelRepo) CreateComponent(context.Context, *dtask.Component) error { return nil }
+func (r *cancelRepo) UpdateComponent(context.Context, *dtask.Component) error { return nil }
+func (r *cancelRepo) DeleteComponent(context.Context, string, string) error   { return nil }
+func (r *cancelRepo) ListReleaseVersions(context.Context, string, string) ([]dtask.Version, error) {
+	return nil, nil
+}
+func (r *cancelRepo) GetReleaseVersion(context.Context, string, string) (*dtask.Version, error) {
+	return nil, nil
+}
+func (r *cancelRepo) CreateReleaseVersion(context.Context, *dtask.Version) error { return nil }
+func (r *cancelRepo) UpdateReleaseVersion(context.Context, *dtask.Version) error { return nil }
+func (r *cancelRepo) DeleteReleaseVersion(context.Context, string, string) error { return nil }
+func (r *cancelRepo) SetClassification(context.Context, string, string, dtask.Classification) error {
+	return nil
+}
+
 func (r *cancelRepo) Get(_ context.Context, _, _ string) (*dtask.Task, error) {
 	if r.task == nil {
 		return nil, apperrors.NotFound("task not found")

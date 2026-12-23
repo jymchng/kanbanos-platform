@@ -22,10 +22,92 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
+	components  []dtask.Component
+	versions    []dtask.Version
 	created     []*dtask.Task
 	reviews     []dtask.ReviewRequest
 	comments    []dtask.Comment
 	attachments []dtask.Attachment
+}
+
+func (f *fakeTaskRepo) ListComponents(context.Context, string, string) ([]dtask.Component, error) {
+	return f.components, nil
+}
+func (f *fakeTaskRepo) GetComponent(_ context.Context, _, componentID string) (*dtask.Component, error) {
+	for i := range f.components {
+		if f.components[i].ID == componentID {
+			cp := f.components[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("component not found")
+}
+func (f *fakeTaskRepo) CreateComponent(_ context.Context, component *dtask.Component) error {
+	f.components = append(f.components, *component)
+	return nil
+}
+func (f *fakeTaskRepo) UpdateComponent(_ context.Context, component *dtask.Component) error {
+	for i := range f.components {
+		if f.components[i].ID == component.ID {
+			f.components[i] = *component
+			return nil
+		}
+	}
+	return apperrors.NotFound("component not found")
+}
+func (f *fakeTaskRepo) DeleteComponent(_ context.Context, _, componentID string) error {
+	for i := range f.components {
+		if f.components[i].ID == componentID {
+			f.components = append(f.components[:i], f.components[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("component not found")
+}
+func (f *fakeTaskRepo) ListReleaseVersions(context.Context, string, string) ([]dtask.Version, error) {
+	return f.versions, nil
+}
+func (f *fakeTaskRepo) GetReleaseVersion(_ context.Context, _, versionID string) (*dtask.Version, error) {
+	for i := range f.versions {
+		if f.versions[i].ID == versionID {
+			cp := f.versions[i]
+			return &cp, nil
+		}
+	}
+	return nil, apperrors.NotFound("version not found")
+}
+func (f *fakeTaskRepo) CreateReleaseVersion(_ context.Context, version *dtask.Version) error {
+	f.versions = append(f.versions, *version)
+	return nil
+}
+func (f *fakeTaskRepo) UpdateReleaseVersion(_ context.Context, version *dtask.Version) error {
+	for i := range f.versions {
+		if f.versions[i].ID == version.ID {
+			f.versions[i] = *version
+			return nil
+		}
+	}
+	return apperrors.NotFound("version not found")
+}
+func (f *fakeTaskRepo) DeleteReleaseVersion(_ context.Context, _, versionID string) error {
+	for i := range f.versions {
+		if f.versions[i].ID == versionID {
+			f.versions = append(f.versions[:i], f.versions[i+1:]...)
+			return nil
+		}
+	}
+	return apperrors.NotFound("version not found")
+}
+func (f *fakeTaskRepo) SetClassification(_ context.Context, _, taskID string, c dtask.Classification) error {
+	for i := range f.created {
+		if f.created[i].ID == taskID {
+			f.created[i].ComponentIDs = c.ComponentIDs
+			f.created[i].AffectsVersionIDs = c.AffectsVersionIDs
+			f.created[i].FixVersionIDs = c.FixVersionIDs
+			return nil
+		}
+	}
+	return apperrors.NotFound("task not found")
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {

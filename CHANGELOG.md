@@ -16,6 +16,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Components and release versions: configurable components (modules) with
+  owners and version catalogues, multi-select affects/fix versions and
+  components on a card, board and task-list filters, and task-list grouping by
+  component or fix version.
+
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over
