@@ -622,7 +622,7 @@ export function BoardTemplateGallery({
                       <p className="text-xs text-amber-300">Choose a workspace before importing a template.</p>
                     ) : preview.isLoading ? (
                       <p className="flex items-center gap-2 text-xs text-slate-400">
-                        <Spinner className="h-3 w-3" /> Validating template…
+                        <Spinner className="h-3 w-3" label="" /> Validating template…
                       </p>
                     ) : preview.isError ? (
                       <ErrorState

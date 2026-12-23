@@ -346,7 +346,7 @@ export default function BoardDesignerPage() {
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Loading...
+              <Spinner label="" /> Loading...
             </div>
           ) : boards.length === 0 ? (
             <EmptyState title="No boards" description="Create the first board in this workspace." />
@@ -376,7 +376,7 @@ export default function BoardDesignerPage() {
             <EmptyState title="Select a board" description="Pick a board on the left, or create a new one." />
           ) : busy && !savedBoard ? (
             <div className="flex items-center gap-2 p-4 text-sm text-slate-400">
-              <Spinner /> Loading board...
+              <Spinner label="" /> Loading board...
             </div>
           ) : (
             <div className="space-y-4">
