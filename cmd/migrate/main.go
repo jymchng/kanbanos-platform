@@ -57,7 +57,7 @@ func resolveDirection(flagValue string, args []string) (string, error) {
 	// The flag default is "up"; anything else must be a real direction or the
 	// loop would silently treat it as up.
 	switch direction {
-	case "up", "down":
+	case "up", "down", "status":
 		return direction, nil
 	default:
 		return "", fmt.Errorf("unknown direction %q (want up or down)", direction)
