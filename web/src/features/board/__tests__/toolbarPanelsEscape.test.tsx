@@ -122,4 +122,53 @@ describe("board toolbar popovers close on Escape from anywhere", () => {
     expect(document.getElementById("board-filter-panel")).toBeNull();
     expect(document.activeElement).toBe(trigger);
   });
+
+  it("closes the filter panel on an outside click but stays open on an inside click", () => {
+    function Harness() {
+      const [open, setOpen] = useState(true);
+      return (
+        <BoardToolbar
+          title="Board"
+          createLabel="New task"
+          onCreateTask={vi.fn()}
+          filters={emptyFilters()}
+          onChangeFilters={vi.fn()}
+          typeOptions={[]}
+          priorityOptions={[]}
+          assigneeOptions={[]}
+          tagOptions={[]}
+          componentOptions={[]}
+          fixVersionOptions={[]}
+          milestoneOptions={[]}
+          panelOpen={open}
+          onTogglePanel={() => setOpen((value) => !value)}
+          viewsMenu={null}
+          views={["kanban"]}
+          activeView="kanban"
+          onChangeView={vi.fn()}
+          swimlaneBy="none"
+          onChangeSwimlane={vi.fn()}
+          agingWarnHours={24}
+          onAgingWarnHoursChange={vi.fn()}
+          wipWarnRatio={0.8}
+          onWipWarnRatioChange={vi.fn()}
+        />
+      );
+    }
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Harness />
+      </QueryClientProvider>,
+    );
+    const trigger = screen.getByRole("button", { name: /Filters/ });
+    const panel = document.getElementById("board-filter-panel") as HTMLElement;
+    expect(panel).toBeTruthy();
+
+    fireEvent.mouseDown(panel);
+    expect(document.getElementById("board-filter-panel")).toBeTruthy();
+
+    fireEvent.mouseDown(document.body);
+    expect(document.getElementById("board-filter-panel")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });

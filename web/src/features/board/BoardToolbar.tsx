@@ -1,4 +1,4 @@
-import { ReactNode, useRef } from "react";
+import { ReactNode, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/Button";
 import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
@@ -150,6 +150,22 @@ export function BoardToolbar({
   usePanelFocus(panelOpen, filterPanelRef, filtersButtonRef);
   // Same contract as the Columns/Views popovers: Escape closes from anywhere.
   useEscapeKey(panelOpen, onTogglePanel);
+
+  // ...and a click outside dismisses it, except on the trigger (which toggles).
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onPointerDown = (event: MouseEvent | TouchEvent) => {
+      const target = event.target as Node;
+      if (filterPanelRef.current?.contains(target) || filtersButtonRef.current?.contains(target)) return;
+      onTogglePanel();
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    document.addEventListener("touchstart", onPointerDown);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      document.removeEventListener("touchstart", onPointerDown);
+    };
+  }, [panelOpen, onTogglePanel]);
 
   return (
     <>
