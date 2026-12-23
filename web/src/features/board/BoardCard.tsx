@@ -11,6 +11,7 @@ import {
   useState,
 } from "react";
 import { Card } from "@/lib/api";
+import { formatDate } from "@/lib/format";
 import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
@@ -24,11 +25,6 @@ const noop = () => {};
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
-}
 
 /** yyyy-mm-dd for <input type="date">, using the same local date the card shows. */
 function formatDateInput(iso?: string | null): string {

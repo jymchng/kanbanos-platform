@@ -1,4 +1,5 @@
 import type { Card as CardData, ColumnWithCards } from "@/lib/api";
+import { formatDate } from "@/lib/format";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -15,11 +16,6 @@ function initialsOf(name: string): string {
   );
 }
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
-}
 
 function isOverdue(iso?: string | null): boolean {
   if (!iso) return false;

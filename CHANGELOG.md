@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: board cards, the task list and the list view use the shared
+  cached date formatter instead of three local `toLocaleDateString` copies.
 - Accessibility: error toasts are announced assertively (`role="alert"`)
   while informational and success toasts stay polite.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
