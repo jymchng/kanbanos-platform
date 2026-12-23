@@ -98,11 +98,22 @@ interface ViewTransform {
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 2.5;
-const EDGE_COLORS = {
-  blocks: "#64748b",
-  depends_on: "#22d3ee",
-  cycle: "#ef4444",
-  chain: "#f59e0b",
+export const EDGE_COLORS = {
+  // Theme inks, all at least 3:1 on the paper background (the previous
+  // cyan/amber were 1.5:1 and 1.8:1).
+  blocks: "#5C5340",
+  depends_on: "#2C5677",
+  cycle: "#A33226",
+  chain: "#8F651B",
+} as const;
+
+/** Node outlines; every value must stay at least 3:1 on the paper background. */
+export const GRAPH_NODE_STROKES = {
+  selected: "#8E2A22",
+  cyclic: "#A33226",
+  chained: "#8F651B",
+  blocked: "#A8731F",
+  default: "#5C5340",
 } as const;
 
 function clampScale(value: number): number {
@@ -971,7 +982,7 @@ export function DependencyGraphView({
                 const cyclic = cycles.nodeIds.has(node.id);
                 const chained = chain.nodeIds.has(node.id);
                 const selected = node.id === selectedId;
-                const stroke = selected ? "#818cf8" : cyclic ? "#ef4444" : chained ? "#f59e0b" : node.blocked ? "#d97706" : "#334155";
+                const stroke = selected ? GRAPH_NODE_STROKES.selected : cyclic ? GRAPH_NODE_STROKES.cyclic : chained ? GRAPH_NODE_STROKES.chained : node.blocked ? GRAPH_NODE_STROKES.blocked : GRAPH_NODE_STROKES.default;
                 const fill = selected ? "#1e1b4b" : cyclic ? "#450a0a" : chained ? "#451a03" : node.blocked ? "#422006" : "#0f172a";
                 return (
                   <g
@@ -1092,13 +1103,13 @@ export function DependencyGraphView({
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500">
         <span className="font-semibold uppercase tracking-wide text-slate-600">Nodes</span>
         <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-indigo-400 bg-indigo-950" /> selected</span>
-        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-amber-600 bg-amber-950" /> blocked</span>
+        <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-amber-400 bg-amber-950" /> blocked</span>
         <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-red-500 bg-red-950" /> cycle</span>
         <span className="flex items-center gap-1"><span className="h-2.5 w-2.5 rounded-sm border border-slate-700 bg-slate-900 opacity-30" /> filtered out</span>
         <span className="ml-2 font-semibold uppercase tracking-wide text-slate-600">Edges</span>
         <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-slate-500" /> blocks</span>
-        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-cyan-400" /> depends on</span>
-        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-red-500" /> cycle</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-blue-500" /> depends on</span>
+        <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-red-600" /> cycle</span>
         <span className="flex items-center gap-1"><span className="h-0.5 w-4 bg-amber-500" /> blocked chain</span>
         <span className="ml-auto">Click a card to open it · drag to pan · wheel to zoom</span>
       </div>
