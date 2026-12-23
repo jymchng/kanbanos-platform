@@ -130,6 +130,15 @@ type Task struct {
 	Blocked bool `json:"blocked,omitempty"`
 }
 
+// Engagement is one identity's relationship with a card plus the aggregate
+// counts the card shows.
+type Engagement struct {
+	Watching   bool     `json:"watching"`
+	Voted      bool     `json:"voted"`
+	WatcherIDs []string `json:"watcher_ids"`
+	VoteCount  int      `json:"vote_count"`
+}
+
 // IsCancelled reports whether the task carries cancellation metadata.
 func (t *Task) IsCancelled() bool { return t.CancelledAt != nil }
 
@@ -290,11 +299,14 @@ const (
 	SortNumber    SortField = "number"
 	SortCreatedAt SortField = "created_at"
 	SortPriority  SortField = "priority"
+	// SortVotes is offset-only: the keyset cursor cannot carry a computed
+	// aggregate, so the HTTP layer rejects a cursor with this sort.
+	SortVotes SortField = "votes"
 )
 
 func (f SortField) Valid() bool {
 	switch f {
-	case SortNumber, SortCreatedAt, SortPriority:
+	case SortNumber, SortCreatedAt, SortPriority, SortVotes:
 		return true
 	}
 	return false
@@ -343,19 +355,23 @@ func (t Task) SortKey(sort ListSort) string {
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
 type Filter struct {
-	WorkspaceID  string          `json:"workspace_id,omitempty"`
-	BoardID      *string         `json:"board_id,omitempty"`
-	NodeID       *string         `json:"node_id,omitempty"`
-	NodeIDs      []string        `json:"node_ids,omitempty"` // scope-restricted node set
-	TypeKeys     []string        `json:"type_keys,omitempty"`
-	StateKeys    []string        `json:"state_keys,omitempty"`
-	Priorities   []string        `json:"priorities,omitempty"`
-	AssigneeIDs  []string        `json:"assignee_ids,omitempty"`
-	Unassigned   bool            `json:"unassigned,omitempty"`
-	CreatorID    string          `json:"creator_id,omitempty"`
-	ParentID     *string         `json:"parent_id,omitempty"`
-	Tags         []string        `json:"tags,omitempty"`
-	Search       string          `json:"search,omitempty"`
+	WorkspaceID string   `json:"workspace_id,omitempty"`
+	BoardID     *string  `json:"board_id,omitempty"`
+	NodeID      *string  `json:"node_id,omitempty"`
+	NodeIDs     []string `json:"node_ids,omitempty"` // scope-restricted node set
+	TypeKeys    []string `json:"type_keys,omitempty"`
+	StateKeys   []string `json:"state_keys,omitempty"`
+	Priorities  []string `json:"priorities,omitempty"`
+	AssigneeIDs []string `json:"assignee_ids,omitempty"`
+	Unassigned  bool     `json:"unassigned,omitempty"`
+	CreatorID   string   `json:"creator_id,omitempty"`
+	ParentID    *string  `json:"parent_id,omitempty"`
+	Tags        []string `json:"tags,omitempty"`
+	Search      string   `json:"search,omitempty"`
+	// VotedBy keeps cards the identity voted on; MinVotes keeps cards with at
+	// least that many votes. Both are web-set, not client-serialized.
+	VotedBy      string          `json:"-"`
+	MinVotes     int             `json:"-"`
 	DueBefore    *time.Time      `json:"due_before,omitempty"`
 	DueAfter     *time.Time      `json:"due_after,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr

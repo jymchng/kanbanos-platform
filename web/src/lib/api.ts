@@ -1297,6 +1297,10 @@ export type TaskListParams = {
   triage_state?: string[];
   due_before?: string;
   due_after?: string;
+  voted_by?: string;
+  min_votes?: number;
+  sort?: "number" | "created_at" | "priority" | "votes";
+  order?: "asc" | "desc";
   limit?: number;
   offset?: number;
 }
@@ -1342,6 +1346,33 @@ export async function createTask(input: CreateTaskInput): Promise<Task> {
 
 export async function getTask(taskId: string, signal?: AbortSignal): Promise<Task> {
   return request<Task>(`/tasks/${taskId}`, { signal });
+}
+
+export interface TaskEngagement {
+  watching: boolean;
+  voted: boolean;
+  watcher_ids: string[];
+  vote_count: number;
+}
+
+export async function getTaskEngagement(taskId: string, signal?: AbortSignal): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/engagement`, { signal });
+}
+
+export async function watchTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/watch`, { method: "POST" });
+}
+
+export async function unwatchTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/watch`, { method: "DELETE" });
+}
+
+export async function voteTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/vote`, { method: "POST" });
+}
+
+export async function unvoteTask(taskId: string): Promise<TaskEngagement> {
+  return request<TaskEngagement>(`/tasks/${taskId}/vote`, { method: "DELETE" });
 }
 
 export interface UpdateTaskInput {

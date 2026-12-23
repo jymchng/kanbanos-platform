@@ -48,6 +48,18 @@ type Repository interface {
 	ActiveMute(ctx context.Context, tenantID, ownerID, resourceType, resourceID string, at time.Time) (bool, error)
 }
 
+// TaskWatcherSource lists the identities watching a card. The task
+// repository implements it, so watching subscribes an identity to the same
+// task events as assignees and the reporter.
+type TaskWatcherSource interface {
+	ListWatcherIDs(ctx context.Context, tenantID, taskID string) ([]string, error)
+}
+
+// WithTaskWatchers enables fan-out to card watchers.
+func WithTaskWatchers(source TaskWatcherSource) Option {
+	return func(s *Service) { s.watchers = source }
+}
+
 // Service implements notification use cases, including the webhook and email
 // delivery channels (see webhook.go and email.go).
 type Service struct {
@@ -58,6 +70,7 @@ type Service struct {
 	email         EmailConfig
 	emailSender   EmailSender
 	emailResolver EmailResolver
+	watchers      TaskWatcherSource
 }
 
 // NewService constructs the notification service. The enforcer guards webhook
@@ -79,6 +92,17 @@ func NewService(repo Repository, enforcer apppolicy.Enforcer, opts ...Option) *S
 // events are dispatched; other events are ignored.
 func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantID, eventType, resourceType, resourceID string) error {
 	recipients, notifType, title := deriveRecipients(eventType, evt)
+	// Watchers join the audience of task notifications (but not mention or
+	// comment rows, whose type is specific to the people addressed there).
+	if s.watchers != nil && resourceType == "task" && resourceID != "" &&
+		notifType != "" && notifType != dnotification.EventMentioned &&
+		notifType != dnotification.EventCommentCreated {
+		watchers, err := s.watchers.ListWatcherIDs(ctx, tenantID, resourceID)
+		if err != nil {
+			return err
+		}
+		recipients = append(recipients, watchers...)
+	}
 	if len(recipients) == 0 {
 		return nil
 	}

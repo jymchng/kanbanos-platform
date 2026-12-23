@@ -327,6 +327,10 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if cursor != nil {
+		if f.Sort.Field == dtask.SortVotes {
+			writeError(w, apperrors.Validation("cursor paging is not supported for votes sort"))
+			return
+		}
 		cursorSort, cursorOrder := cursor.Sort, cursor.Order
 		if cursorSort == "" {
 			cursorSort = string(dtask.SortNumber)
@@ -357,7 +361,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	// paging for deep pages without guessing the opaque token. Only when the
 	// page is full and the total says something follows it.
 	var next string
-	if items := result.Items; len(items) == page.Limit &&
+	if items := result.Items; f.Sort.Field != dtask.SortVotes && len(items) == page.Limit &&
 		int64(page.Offset+len(items)) < result.Total {
 		last := items[len(items)-1]
 		next = pagination.NumberCursor{
@@ -444,6 +448,14 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	if q.Get("unassigned") == "true" {
 		f.Unassigned = true
 	}
+	f.VotedBy = q.Get("voted_by")
+	if v := q.Get("min_votes"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 0 {
+			return f, apperrors.Validation("min_votes must be a non-negative integer")
+		}
+		f.MinVotes = n
+	}
 	if v := q.Get("cancelled"); v != "" {
 		include := v == "true" || v == "1"
 		f.Cancelled = &include
@@ -474,7 +486,7 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 		Order: dtask.SortOrder(q.Get("order")),
 	}.Normalize()
 	if !f.Sort.Field.Valid() {
-		return f, apperrors.Validation("sort must be number, created_at or priority")
+		return f, apperrors.Validation("sort must be number, created_at, priority or votes")
 	}
 	if !f.Sort.Order.Valid() {
 		return f, apperrors.Validation("order must be asc or desc")

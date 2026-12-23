@@ -22,10 +22,35 @@ import (
 // ---- fakes ----
 
 type fakeTaskRepo struct {
+	engagement  dtask.Engagement
 	created     []*dtask.Task
 	reviews     []dtask.ReviewRequest
 	comments    []dtask.Comment
 	attachments []dtask.Attachment
+}
+
+func (f *fakeTaskRepo) Engagement(context.Context, string, string, string) (dtask.Engagement, error) {
+	return f.engagement, nil
+}
+func (f *fakeTaskRepo) Watch(context.Context, string, string, string) error {
+	f.engagement.Watching = true
+	return nil
+}
+func (f *fakeTaskRepo) Unwatch(context.Context, string, string, string) error {
+	f.engagement.Watching = false
+	return nil
+}
+func (f *fakeTaskRepo) Vote(context.Context, string, string, string) error {
+	f.engagement.Voted = true
+	f.engagement.VoteCount++
+	return nil
+}
+func (f *fakeTaskRepo) Unvote(context.Context, string, string, string) error {
+	f.engagement.Voted = false
+	if f.engagement.VoteCount > 0 {
+		f.engagement.VoteCount--
+	}
+	return nil
 }
 
 func (f *fakeTaskRepo) Create(_ context.Context, t *dtask.Task) error {

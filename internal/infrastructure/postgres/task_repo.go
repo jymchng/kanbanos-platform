@@ -242,6 +242,14 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		args = append(args, "%"+f.Search+"%")
 		where += ` AND title ILIKE $` + itoaArg(len(args))
 	}
+	if f.VotedBy != "" {
+		args = append(args, f.VotedBy)
+		where += ` AND EXISTS (SELECT 1 FROM task_votes tv WHERE tv.task_id = tasks.id AND tv.identity_id = $` + itoaArg(len(args)) + `)`
+	}
+	if f.MinVotes > 0 {
+		args = append(args, f.MinVotes)
+		where += ` AND (SELECT count(*) FROM task_votes tv WHERE tv.task_id = tasks.id) >= $` + itoaArg(len(args))
+	}
 	if f.DueBefore != nil {
 		args = append(args, *f.DueBefore)
 		where += ` AND due_date < $` + itoaArg(len(args))
@@ -419,6 +427,9 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 	case dtask.SortPriority:
 		keyExpr = `CASE priority WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
 		cast = "int"
+	case dtask.SortVotes:
+		keyExpr = `(SELECT count(*) FROM task_votes v WHERE v.task_id = tasks.id)`
+		cast = "bigint"
 	default:
 		keyExpr, cast = "number", "bigint"
 	}

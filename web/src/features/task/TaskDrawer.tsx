@@ -4,6 +4,7 @@ import {
   ApiError,
   cancelTask,
   getTask,
+  getTaskEngagement,
   getTaskTransitions,
   listIdentitiesByIds,
   listTaskComments,
@@ -11,7 +12,11 @@ import {
   reopenTask,
   Task,
   transitionTask,
+  unwatchTask,
+  unvoteTask,
   updateTask,
+  voteTask,
+  watchTask,
   versionConflictDetails,
   VersionConflictDetails,
   WorkflowTransition,
@@ -89,6 +94,26 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       stateKey: openedTask.state_key,
     });
   }, [openedTask]);
+  const engagementQuery = useQuery({
+    queryKey: ["task-engagement", taskId],
+    queryFn: ({ signal }) => getTaskEngagement(taskId as string, signal),
+    enabled: !!taskId,
+  });
+  const engagement = engagementQuery.data;
+  const watchMutation = useMutation({
+    mutationFn: (watching: boolean) =>
+      watching ? unwatchTask(taskId as string) : watchTask(taskId as string),
+    onSuccess: (data) => queryClient.setQueryData(["task-engagement", taskId], data),
+    onError: (error: unknown) =>
+      toast({ variant: "error", title: "Could not change watching", description: errorText(error, "Watch failed") }),
+  });
+  const voteMutation = useMutation({
+    mutationFn: (voted: boolean) => (voted ? unvoteTask(taskId as string) : voteTask(taskId as string)),
+    onSuccess: (data) => queryClient.setQueryData(["task-engagement", taskId], data),
+    onError: (error: unknown) =>
+      toast({ variant: "error", title: "Could not change vote", description: errorText(error, "Vote failed") }),
+  });
+
   const transitionsQuery = useQuery({
     queryKey: ["task-transitions", taskId],
     queryFn: ({ signal }) => getTaskTransitions(taskId as string, signal),
@@ -386,6 +411,26 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
             {task.priority ? <Badge variant={priorityVariant(task.priority)}>{task.priority}</Badge> : null}
             {task.blocked ? <Badge variant="amber">blocked</Badge> : null}
             <span className="text-[10px] text-slate-500">v{task.version}</span>
+            {engagement ? (
+              <>
+                <Button
+                  size="sm"
+                  variant={engagement.watching ? "secondary" : "ghost"}
+                  disabled={watchMutation.isPending}
+                  onClick={() => watchMutation.mutate(engagement.watching)}
+                >
+                  {engagement.watching ? "Watching" : "Watch"} · {engagement.watcher_ids.length}
+                </Button>
+                <Button
+                  size="sm"
+                  variant={engagement.voted ? "secondary" : "ghost"}
+                  disabled={voteMutation.isPending}
+                  onClick={() => voteMutation.mutate(engagement.voted)}
+                >
+                  {engagement.voted ? "Voted" : "Vote"} · {engagement.vote_count}
+                </Button>
+              </>
+            ) : null}
             <span className="ml-auto text-[10px] text-slate-500">updated {formatRelative(task.updated_at)}</span>
           </div>
 
@@ -534,6 +579,23 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     )}
                   </div>
                 </div>
+              </div>
+
+              <div>
+                <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
+                  Watchers
+                </p>
+                {engagement && engagement.watcher_ids.length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {engagement.watcher_ids.map((id) => (
+                      <Badge key={id} variant="slate">
+                        {nameOf(id)}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="text-xs text-slate-500">Nobody is watching this card.</span>
+                )}
               </div>
 
               {attributes.length > 0 ? (

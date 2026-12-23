@@ -4,6 +4,7 @@ import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
+  getSessionIdentity,
   listBoards,
   listIdentities,
   listTaskTypes,
@@ -54,7 +55,10 @@ export default function TaskListPage() {
   const [stateFilter, setStateFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [blockedFilter, setBlockedFilter] = useState("");
+  const [sortBy, setSortBy] = useState("");
+  const [votedOnly, setVotedOnly] = useState(false);
   const [search, setSearch] = useState("");
+  const identity = getSessionIdentity();
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -73,7 +77,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, sortBy, votedOnly, search],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -81,6 +85,8 @@ export default function TaskListPage() {
         state: stateFilter ? [stateFilter] : undefined,
         priority: priorityFilter ? [priorityFilter] : undefined,
         blocked: blockedFilter === "" ? undefined : blockedFilter === "true",
+        voted_by: votedOnly && identity ? identity.id : undefined,
+        sort: sortBy === "" ? undefined : (sortBy as "priority" | "votes" | "created_at"),
         q: search.trim() || undefined,
         limit: 100,
       }, signal),
@@ -180,6 +186,24 @@ export default function TaskListPage() {
             <option value="true">Blocked</option>
             <option value="false">Unblocked</option>
           </Select>
+          <Select
+            value={sortBy}
+            onChange={(event) => setSortBy(event.target.value)}
+            className="w-full sm:w-36"
+            aria-label="Sort tasks"
+          >
+            <option value="">Newest first</option>
+            <option value="priority">Priority</option>
+            <option value="votes">Most votes</option>
+            <option value="created_at">Created date</option>
+          </Select>
+          <Button
+            variant={votedOnly ? "primary" : "secondary"}
+            aria-pressed={votedOnly}
+            onClick={() => setVotedOnly((current) => !current)}
+          >
+            Voted by me
+          </Button>
           <Button className="col-span-2 shrink-0 sm:col-auto" onClick={() => setCreateOpen(true)}>
             New {terms.task}
           </Button>
