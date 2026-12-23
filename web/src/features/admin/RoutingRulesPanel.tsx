@@ -47,14 +47,18 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
   const [notice, setNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  let existing: AlertRoute[] = [];
-  let existingError: string | null = null;
-  try {
-    existing = parseRouting(value);
-  } catch (e) {
-    existing = [];
-    existingError = e instanceof Error ? e.message : "invalid routing JSON";
-  }
+  // Parse once per value change: the panels re-render on unrelated state
+  // (draft rows, name edits, pin toggles) and used to re-parse the rule set.
+  const { existing, existingError } = useMemo(() => {
+    try {
+      return { existing: parseRouting(value), existingError: null as string | null };
+    } catch (e) {
+      return {
+        existing: [] as AlertRoute[],
+        existingError: e instanceof Error ? e.message : "invalid routing JSON",
+      };
+    }
+  }, [value]);
 
   const preview = useMemo(() => previewRoutingAdd(existing, additions), [existing, additions]);
 
