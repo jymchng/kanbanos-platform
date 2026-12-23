@@ -1,4 +1,4 @@
-import { SyntheticEvent, useEffect, useRef } from "react";
+import { SyntheticEvent, useCallback, useEffect, useMemo, useRef } from "react";
 import { usePrefetchOnIntent, PrefetchIntentOptions } from "./usePrefetchOnIntent";
 
 export interface ListPrefetchHandlers {
@@ -33,23 +33,32 @@ export function useListPrefetch(
     options,
   );
 
-  const enter = (event: SyntheticEvent) => {
-    const row = (event.target as HTMLElement).closest?.("[data-prefetch-id]");
-    const id = row?.getAttribute("data-prefetch-id");
-    if (!id || id === currentId.current) return;
-    currentId.current = id;
-    intent.onMouseEnter();
-  };
+  const enter = useCallback(
+    (event: SyntheticEvent) => {
+      const row = (event.target as HTMLElement).closest?.("[data-prefetch-id]");
+      const id = row?.getAttribute("data-prefetch-id");
+      if (!id || id === currentId.current) return;
+      currentId.current = id;
+      intent.onMouseEnter();
+    },
+    [intent],
+  );
 
-  const leave = (event: SyntheticEvent) => {
-    const row = (event.target as HTMLElement).closest?.("[data-prefetch-id]");
-    if (!row) return;
-    const related = (event as unknown as { relatedTarget?: Node | null }).relatedTarget ?? null;
-    if (related && row.contains(related)) return;
-    if (currentId.current !== row.getAttribute("data-prefetch-id")) return;
-    currentId.current = null;
-    intent.onMouseLeave();
-  };
+  const leave = useCallback(
+    (event: SyntheticEvent) => {
+      const row = (event.target as HTMLElement).closest?.("[data-prefetch-id]");
+      if (!row) return;
+      const related = (event as unknown as { relatedTarget?: Node | null }).relatedTarget ?? null;
+      if (related && row.contains(related)) return;
+      if (currentId.current !== row.getAttribute("data-prefetch-id")) return;
+      currentId.current = null;
+      intent.onMouseLeave();
+    },
+    [intent],
+  );
 
-  return { onMouseOver: enter, onMouseOut: leave, onFocus: enter, onBlur: leave };
+  return useMemo(
+    () => ({ onMouseOver: enter, onMouseOut: leave, onFocus: enter, onBlur: leave }),
+    [enter, leave],
+  );
 }
