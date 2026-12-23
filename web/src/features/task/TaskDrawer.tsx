@@ -16,6 +16,7 @@ import {
   VersionConflictDetails,
 } from "@/lib/api";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
+import { TaskWorklogs } from "./TaskWorklogs";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -546,6 +547,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </div>
                 </div>
               ) : null}
+
+              <TaskWorklogs taskId={task.id} />
 
               <AttachmentPanel taskId={task.id} uploads={screenshotUploads} />
 

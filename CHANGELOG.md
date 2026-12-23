@@ -16,6 +16,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Card worklogs and time tracking: dated entries with minutes, author and an
+  optional note can be created, edited and deleted per card. The card
+  endpoint returns estimate-vs-spent totals and a per-day breakdown, and a
+  tenant-scoped rollup aggregates spent time by board and parent card. The
+  task drawer shows the totals and entries.
+
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

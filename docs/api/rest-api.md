@@ -237,6 +237,8 @@ POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
 POST /tasks/{id}/reopen         {note}     # note-required reopen, keeps the record
 POST /tasks/{id}/restore                    # undo a cancellation / archive
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
+GET|POST /tasks/{id}/worklogs   PUT|DELETE /tasks/{id}/worklogs/{worklogId}
+GET  /worklogs/rollup?workspace_id=&board_id=&from=&to=
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
                               # blocks/depends_on edges reject cycles; blocked
                               # means the other end is still unfinished
