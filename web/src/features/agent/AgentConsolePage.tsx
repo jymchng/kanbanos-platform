@@ -318,6 +318,7 @@ export default function AgentConsolePage() {
           <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
             <span className="whitespace-nowrap text-sm text-slate-400">Workspace</span>
             <Select
+              aria-label="Workspace"
               className="min-w-0 flex-1 sm:w-52"
               value={workspaceId}
               onChange={(e) => setWorkspaceId(e.target.value)}

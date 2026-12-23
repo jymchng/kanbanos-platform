@@ -1,11 +1,3 @@
 [
-  "dialog:create-task|focus-restore|dialog|focus did not return to the opener",
-  "route:/agents|accessible-name|input|form control has no name",
-  "route:/agents|missing-label|select[name=\"Acme\"]|no label or aria name",
-  "route:/notifications|missing-label|input[name=\"Search notifications...\"]|only a placeholder names this control",
-  "route:/workspaces/b0000000-0000-4000-8000-000000000001/board-designer|missing-label|select[name=\"Acme\"]|no label or aria name",
-  "route:/workspaces/b0000000-0000-4000-8000-000000000001/hierarchy|missing-label|input[name=\"Filter nodes...\"]|only a placeholder names this control",
-  "route:/workspaces/b0000000-0000-4000-8000-000000000001/hierarchy|missing-label|select[name=\"Acme\"]|no label or aria name",
-  "route:/workspaces/b0000000-0000-4000-8000-000000000001/settings|accessible-name|input|form control has no name",
-  "route:/workspaces/b0000000-0000-4000-8000-000000000001|accessible-name|input|form control has no name"
+  "dialog:create-task|focus-restore|dialog|focus did not return to the opener"
 ]

@@ -281,6 +281,7 @@ export default function HierarchyPage() {
         <div className="ml-auto flex w-full items-center gap-2 sm:w-auto">
           <span className="shrink-0 text-sm text-slate-400">Workspace</span>
           <Select
+            aria-label="Workspace"
             className="min-w-0 flex-1 sm:w-56"
             value={workspaceId}
             onChange={(e) => setWorkspaceId(String(e.target.value))}
@@ -302,6 +303,7 @@ export default function HierarchyPage() {
         <Card className="p-3">
           <div className="mb-2 flex items-center gap-2">
             <Input
+              aria-label="Filter hierarchy nodes"
               placeholder="Filter nodes..."
               value={query}
               onChange={(e) => setQuery(e.target.value)}
