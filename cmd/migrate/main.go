@@ -18,7 +18,8 @@ import (
 func main() {
 	database := flag.String("database", envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable"), "database URL")
 	dir := flag.String("migrations", envOr("MIGRATIONS_DIR", "./migrations"), "migrations directory")
-	direction := flag.String("dir", "up", "up|down")
+	direction := flag.String("dir", "up", "up|down|status")
+	dryRun := flag.Bool("dry-run", false, "report what would change without applying it")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
@@ -109,12 +110,18 @@ func main() {
 
 	switch *direction {
 	case "up":
-		for _, v := range versions {
-			if applied[v] {
-				continue
-			}
+		todo := pendingVersions(versions, applied)
+		if len(todo) == 0 {
+			logger.Info("migrations up to date")
+			return
+		}
+		for _, v := range todo {
 			m := byVersion[v]
 			if m.up == "" {
+				continue
+			}
+			if *dryRun {
+				logger.Info("would apply migration", "version", v)
 				continue
 			}
 			logger.Info("applying migration", "version", v)
@@ -138,17 +145,14 @@ func main() {
 				os.Exit(1)
 			}
 		}
+		if *dryRun {
+			logger.Info("dry run complete", "pending", len(todo))
+			return
+		}
 		logger.Info("migrations up to date")
 	case "down":
 		// Revert the most recent applied migration.
-		var last int64
-		found := false
-		for _, v := range versions {
-			if applied[v] {
-				last = v
-				found = true
-			}
-		}
+		last, found := lastApplied(versions, applied)
 		if !found {
 			logger.Info("nothing to revert")
 			return
@@ -157,6 +161,10 @@ func main() {
 		if m.down == "" {
 			logger.Error("no down migration", "version", last)
 			os.Exit(1)
+		}
+		if *dryRun {
+			logger.Info("would revert migration", "version", last)
+			return
 		}
 		logger.Info("reverting migration", "version", last)
 		tx, err := conn.Begin(ctx)
@@ -178,8 +186,17 @@ func main() {
 			logger.Error("commit failed", "error", err)
 			os.Exit(1)
 		}
+	case "status":
+		for _, v := range versions {
+			state := "pending"
+			if applied[v] {
+				state = "applied"
+			}
+			logger.Info("migration", "version", v, "state", state)
+		}
+		logger.Info("migration status", "applied", len(applied), "pending", len(pendingVersions(versions, applied)))
 	default:
-		logger.Error("dir must be up or down")
+		logger.Error("dir must be up, down or status")
 		os.Exit(1)
 	}
 }
@@ -189,4 +206,28 @@ func envOr(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// pendingVersions returns the migration versions not yet applied, in order.
+func pendingVersions(versions []int64, applied map[int64]bool) []int64 {
+	out := []int64{}
+	for _, version := range versions {
+		if !applied[version] {
+			out = append(out, version)
+		}
+	}
+	return out
+}
+
+// lastApplied returns the highest applied version present in versions.
+func lastApplied(versions []int64, applied map[int64]bool) (int64, bool) {
+	var last int64
+	found := false
+	for _, version := range versions {
+		if applied[version] {
+			last = version
+			found = true
+		}
+	}
+	return last, found
 }

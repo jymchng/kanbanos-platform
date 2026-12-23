@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: `kanbanos-migrate` supports `-dry-run` and `-dir status`, so an
+  operator can see pending/applied migrations or preview the next apply/revert
+  without changing the database.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
