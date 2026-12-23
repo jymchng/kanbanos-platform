@@ -92,6 +92,10 @@ func corsMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID, X-Workspace-ID, Idempotency-Key")
+		// Headers the SPA reads from cross-origin responses: conditional board
+		// requests (ETag), rate-limit backoff (Retry-After), support correlation
+		// (X-Request-ID) and attachment downloads (Content-Disposition).
+		w.Header().Set("Access-Control-Expose-Headers", "ETag, Retry-After, X-Request-ID, Content-Disposition")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return

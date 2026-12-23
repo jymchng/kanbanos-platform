@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Web/API ergonomics: CORS responses expose `ETag`, `Retry-After`,
+  `X-Request-ID` and `Content-Disposition`, which the SPA reads for conditional
+  requests, rate-limit backoff, support correlation and attachment downloads.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
