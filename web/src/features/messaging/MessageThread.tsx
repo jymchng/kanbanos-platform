@@ -49,7 +49,7 @@ function TaskLink({ workspaceId, taskId }: { workspaceId: string | null; taskId:
     <Link
       to={href}
       title={`Open task ${taskId}`}
-      className="font-mono text-[10px] uppercase tracking-label text-indigo-600 hover:underline"
+      className="font-mono text-[10px] uppercase tracking-label text-indigo-600 dark:text-indigo-300 hover:underline"
     >
       task {shortLabel(taskId)}
     </Link>
@@ -130,7 +130,7 @@ export function MessageThread({
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] uppercase tracking-label text-slate-500">
               <span>{conversation.items.length} messages</span>
-              {conversation.unread > 0 ? <span className="text-indigo-600">{conversation.unread} unread</span> : null}
+              {conversation.unread > 0 ? <span className="text-indigo-600 dark:text-indigo-300">{conversation.unread} unread</span> : null}
               {online.length > 0 ? (
                 <span className="flex items-center gap-1 text-emerald-600">
                   <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
@@ -227,7 +227,7 @@ export function MessageThread({
                       <button
                         type="button"
                         onClick={() => onReply(item)}
-                        className="font-mono text-[10px] uppercase tracking-label text-slate-500 hover:text-indigo-600"
+                        className="font-mono text-[10px] uppercase tracking-label text-slate-500 hover:text-indigo-600 dark:text-indigo-300"
                       >
                         Reply
                       </button>

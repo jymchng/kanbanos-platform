@@ -18,6 +18,7 @@
 import { useCallback, useEffect, useId, useState } from "react";
 import { api, getMe, listIdentities, listMemberships, revokeMembership } from "@/lib/api";
 import { requestTour } from "@/features/shell/useTour";
+import { ThemePreferenceField } from "@/features/shell/ThemeToggle";
 import type { Identity, Membership } from "@/lib/api";
 import {
   Badge,
@@ -226,6 +227,18 @@ export default function SettingsPage() {
           />
         </div>
       )}
+
+      <Card className="flex flex-wrap items-center gap-3 p-4">
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-slate-200">Appearance</h2>
+          <p className="mt-0.5 text-xs text-slate-500">
+            Light, dark, or follow the operating system. The choice is stored in this browser.
+          </p>
+        </div>
+        <div className="ml-auto">
+          <ThemePreferenceField />
+        </div>
+      </Card>
 
       <Card className="flex flex-wrap items-center gap-3 p-4">
         <div className="min-w-0">
