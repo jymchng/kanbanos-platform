@@ -179,7 +179,7 @@ export default function LoginPage() {
                 <Button type="submit" className="w-full" disabled={submitting}>
                   {submitting ? (
                     <>
-                      <Spinner className="h-4 w-4" />
+                      <Spinner className="h-4 w-4" label="" />
                       Signing in
                     </>
                   ) : (
