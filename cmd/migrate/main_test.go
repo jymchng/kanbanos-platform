@@ -53,6 +53,8 @@ func TestResolveDirection(t *testing.T) {
 		{name: "explicit down overrides flag", flag: "up", args: []string{"down"}, want: "down"},
 		{name: "unknown positional", flag: "up", args: []string{"sideways"}, wantErr: true},
 		{name: "unknown flag value", flag: "sideways", args: nil, wantErr: true},
+		{name: "status flag", flag: "status", args: nil, want: "status"},
+		{name: "status positional", flag: "up", args: []string{"status"}, want: "status"},
 		{name: "extra args", flag: "up", args: []string{"up", "down"}, wantErr: true},
 	}
 	for _, tc := range cases {
