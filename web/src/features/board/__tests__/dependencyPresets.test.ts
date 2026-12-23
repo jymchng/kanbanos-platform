@@ -71,6 +71,15 @@ describe("dependencyPresets", () => {
     expect(presets[presets.length - 1].id).toBe(`p${MAX_GRAPH_PRESETS + 1}`);
   });
 
+  it("survives blocked or quota-exceeded storage", () => {
+    const broken = {
+      getItem: () => { throw new Error("blocked"); },
+      setItem: () => { throw new Error("quota exceeded"); },
+    };
+    expect(loadGraphPresets("board-1", broken)).toEqual([]);
+    expect(() => persistGraphPresets("board-1", [], broken)).not.toThrow();
+  });
+
   it("normalizes depth and drops malformed stored data", () => {
     expect(makeGraphPreset("p1", "Zero", { ...state, depth: 0 }).depth).toBe(2);
     expect(makeGraphPreset("p2", "Huge", { ...state, depth: 1000 }).depth).toBe(99);
