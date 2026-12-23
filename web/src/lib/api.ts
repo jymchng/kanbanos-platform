@@ -402,6 +402,9 @@ export interface Task {
   triaged_by?: string;
   triage_note?: string;
   duplicate_of_task_id?: string | null;
+  /** Why the card closed on a terminal transition (completed/duplicate/wont_do/cancelled). */
+  resolution?: string;
+  resolved_at?: string | null;
   milestone_id?: string | null;
   /** An unfinished blocker still points at this task. */
   blocked?: boolean;
@@ -601,6 +604,10 @@ export interface WorkflowTransition {
   description?: string;
   required_permissions?: string[];
   required_fields?: string[];
+  /** The target state is terminal, so a resolution can be recorded. */
+  to_terminal?: boolean;
+  require_resolution?: boolean;
+  require_duplicate_of?: boolean;
   /** Ordered actions the backend runs atomically after the transition. */
   automatic_actions?: PostTransitionAction[];
 }
@@ -1320,6 +1327,8 @@ export type TaskListParams = {
   affects_version_id?: string;
   fix_version_id?: string;
   triage_state?: string[];
+  resolution?: string[];
+  duplicate_of?: string;
   milestone?: string[];
   due_before?: string;
   due_after?: string;
@@ -1741,6 +1750,7 @@ export async function transitionTask(
   note?: string,
   attributes?: Record<string, unknown>,
   actions?: PostTransitionAction[],
+  options: { resolution?: string; duplicateOfTaskId?: string } = {},
 ): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
@@ -1749,6 +1759,8 @@ export async function transitionTask(
       note: note ?? "",
       ...(attributes ? { attributes } : {}),
       ...(actions && actions.length > 0 ? { actions } : {}),
+      ...(options.resolution ? { resolution: options.resolution } : {}),
+      ...(options.duplicateOfTaskId ? { duplicate_of_task_id: options.duplicateOfTaskId } : {}),
     },
   });
 }

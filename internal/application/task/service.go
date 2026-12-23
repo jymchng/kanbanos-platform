@@ -1134,9 +1134,13 @@ func (s *Service) setParent(ctx context.Context, t *dtask.Task, tt *dtask.TaskTy
 
 // TransitionInput requests a workflow transition.
 type TransitionInput struct {
-	TransitionKey string         `json:"transition_key"`
-	Note          string         `json:"note"`
-	Attributes    map[string]any `json:"attributes,omitempty"`
+	TransitionKey string `json:"transition_key"`
+	Note          string `json:"note"`
+	// Resolution closes a terminal transition: completed, duplicate, wont_do
+	// or cancelled. DuplicateOfTaskID links a duplicate to its original.
+	Resolution        string         `json:"resolution"`
+	DuplicateOfTaskID string         `json:"duplicate_of_task_id"`
+	Attributes        map[string]any `json:"attributes,omitempty"`
 	// Actions run in order after the state change, in the same transaction
 	// as the transition. Workflow-configured automatic_actions run first.
 	Actions []dworkflow.PostTransitionAction `json:"actions,omitempty"`
@@ -1208,6 +1212,37 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		}
 	}
 
+	targetState := findWorkflowState(wf, tr.ToKey)
+	terminal := targetState != nil && targetState.IsTerminal
+	resolution := strings.TrimSpace(in.Resolution)
+	duplicateOf := strings.TrimSpace(in.DuplicateOfTaskID)
+	if terminal {
+		if resolution == "" {
+			if tr.RequireResolution {
+				return nil, apperrors.Validation("a resolution is required for transition %q", tr.Key)
+			}
+			if targetState != nil {
+				resolution = string(dtask.DefaultResolutionFor(string(targetState.Category)))
+			}
+		}
+		if resolution != "" && !dtask.ValidResolution(resolution) {
+			return nil, apperrors.Validation("unknown resolution %q", resolution)
+		}
+		if (resolution == string(dtask.ResolutionDuplicate) || tr.RequireDuplicateOf) && duplicateOf == "" {
+			return nil, apperrors.Validation("duplicate_of_task_id is required for transition %q", tr.Key)
+		}
+		if duplicateOf != "" {
+			if duplicateOf == taskID {
+				return nil, apperrors.Validation("a task cannot be a duplicate of itself")
+			}
+			if _, err := s.repo.Get(ctx, tenantID, duplicateOf); err != nil {
+				return nil, apperrors.Validation("duplicate_of_task_id does not reference a task in this tenant")
+			}
+		}
+	} else if resolution != "" || duplicateOf != "" {
+		return nil, apperrors.Validation("resolution is only recorded on terminal transitions")
+	}
+
 	err = s.tx.InTx(ctx, func(tx context.Context) error {
 		t.StateKey = tr.ToKey
 		t.Version++
@@ -1218,7 +1253,21 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, tr.FromKey, tr.ToKey, tr.Key, string(idn.Type), idn.ID, in.Note); err != nil {
 			return err
 		}
+		if terminal {
+			t.Resolution = resolution
+			resolvedAt := t.UpdatedAt
+			t.ResolvedAt = &resolvedAt
+			if duplicateOf != "" {
+				t.DuplicateOfTaskID = &duplicateOf
+			}
+		}
 		payload := map[string]any{"from_state": tr.FromKey, "to_state": tr.ToKey, "transition_key": tr.Key}
+		if terminal {
+			payload["resolution"] = resolution
+			if duplicateOf != "" {
+				payload["duplicate_of_task_id"] = duplicateOf
+			}
+		}
 		if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskTransitioned, "task", t.ID,
 			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
 			return err
@@ -2168,14 +2217,21 @@ func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in Reopen
 // task's current state. A cancelled card additionally gets a synthetic
 // "reopen" transition pointing at the state a reopen would return it to, so
 // agents and the UI discover the reopen flow the same way as any move.
-func AvailableTransitions(wf *dworkflow.Definition, t *dtask.Task) []dworkflow.Transition {
-	out := []dworkflow.Transition{}
+type AvailableTransition struct {
+	dworkflow.Transition
+	// ToTerminal lets the client ask for a resolution before submitting.
+	ToTerminal bool `json:"to_terminal"`
+}
+
+func AvailableTransitions(wf *dworkflow.Definition, t *dtask.Task) []AvailableTransition {
+	out := []AvailableTransition{}
 	if wf == nil || t == nil {
 		return out
 	}
 	for _, tr := range wf.Document.Transitions {
 		if tr.FromKey == t.StateKey {
-			out = append(out, tr)
+			target := findWorkflowState(wf, tr.ToKey)
+			out = append(out, AvailableTransition{Transition: tr, ToTerminal: target != nil && target.IsTerminal})
 		}
 	}
 	if IsCancelledTask(wf, t) {
@@ -2187,10 +2243,10 @@ func AvailableTransitions(wf *dworkflow.Definition, t *dtask.Task) []dworkflow.T
 				}
 			}
 			if !has {
-				out = append(out, dworkflow.Transition{
+				out = append(out, AvailableTransition{Transition: dworkflow.Transition{
 					Key: "reopen", FromKey: t.StateKey, ToKey: target, Label: "Reopen",
 					Description: "Return the cancelled card to active work; a note is required.",
-				})
+				}})
 			}
 		}
 	}
