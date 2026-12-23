@@ -13,6 +13,8 @@ export type { EmptyStateProps } from "./EmptyState";
 export { ErrorState } from "./ErrorState";
 export type { ErrorStateProps } from "./ErrorState";
 export { Input } from "./Input";
+export { ScrollRegion } from "./ScrollRegion";
+export type { ScrollRegionProps } from "./ScrollRegion";
 export { Select } from "./Select";
 export { Skeleton, SkeletonList, SkeletonText } from "./Skeleton";
 export type { SkeletonProps, SkeletonTextProps } from "./Skeleton";
