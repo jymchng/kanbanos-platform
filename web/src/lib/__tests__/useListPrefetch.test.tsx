@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useListPrefetch } from "../useListPrefetch";
 
@@ -86,5 +86,12 @@ describe("useListPrefetch", () => {
     fireEvent.blur(screen.getByText("Row B"), { relatedTarget: document.body });
     act(() => vi.advanceTimersByTime(200));
     expect(prefetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps handler identity across an unrelated rerender", () => {
+    const { result, rerender } = renderHook(() => useListPrefetch(vi.fn()));
+    const first = result.current;
+    rerender();
+    expect(result.current).toBe(first);
   });
 });
