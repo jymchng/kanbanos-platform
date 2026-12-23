@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { cn } from "./cn";
 
@@ -20,20 +20,38 @@ const kindClasses: Record<ToastKind, string> = {
 /** Small transient notification; errors are announced assertively. */
 export function Toast({ message, kind = "info", onDismiss, durationMs = 6000 }: ToastProps) {
   const dismissRef = useRef(onDismiss);
+  const remainingRef = useRef(durationMs);
+  const [paused, setPaused] = useState(false);
 
   useEffect(() => {
     dismissRef.current = onDismiss;
   }, [onDismiss]);
 
+  // A new message restarts the countdown.
   useEffect(() => {
-    const timer = window.setTimeout(() => dismissRef.current(), durationMs);
-    return () => window.clearTimeout(timer);
+    remainingRef.current = durationMs;
   }, [durationMs, message]);
+
+  // Pause while hovered or focused (WCAG 2.2.1): the cleanup banks the time
+  // left, and resuming schedules exactly that remainder.
+  useEffect(() => {
+    if (paused) return;
+    const startedAt = Date.now();
+    const timer = window.setTimeout(() => dismissRef.current(), remainingRef.current);
+    return () => {
+      window.clearTimeout(timer);
+      remainingRef.current = Math.max(0, remainingRef.current - (Date.now() - startedAt));
+    };
+  }, [paused, durationMs, message]);
 
   return createPortal(
     <div
       role={kind === "error" ? "alert" : "status"}
       aria-live={kind === "error" ? "assertive" : "polite"}
+      onMouseEnter={() => setPaused(true)}
+      onMouseLeave={() => setPaused(false)}
+      onFocus={() => setPaused(true)}
+      onBlur={() => setPaused(false)}
       className={cn(
         "fixed bottom-4 right-4 z-[60] flex max-w-sm items-start gap-3 rounded-lg border px-3 py-2.5 text-xs shadow-xl",
         kindClasses[kind],
