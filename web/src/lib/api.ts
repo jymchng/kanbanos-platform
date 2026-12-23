@@ -1402,6 +1402,39 @@ export async function getMilestoneReleaseNotes(milestoneId: string, signal?: Abo
   return request<ReleaseNotes>(`/milestones/${milestoneId}/release-notes`, { signal });
 }
 
+export interface SavedSearch {
+  id: string;
+  tenant_id: string;
+  owner_id: string;
+  name: string;
+  query: string;
+  shared: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SavedSearchInput {
+  name?: string;
+  query?: string;
+  shared?: boolean;
+}
+
+export async function listSavedSearches(signal?: AbortSignal): Promise<Page<SavedSearch>> {
+  return list<SavedSearch>("/saved-searches", { signal });
+}
+
+export async function createSavedSearch(input: SavedSearchInput): Promise<SavedSearch> {
+  return request<SavedSearch>("/saved-searches", { method: "POST", body: input });
+}
+
+export async function updateSavedSearch(id: string, input: SavedSearchInput): Promise<SavedSearch> {
+  return request<SavedSearch>(`/saved-searches/${id}`, { method: "PUT", body: input });
+}
+
+export async function deleteSavedSearch(id: string): Promise<void> {
+  await request<{ deleted: boolean }>(`/saved-searches/${id}`, { method: "DELETE" });
+}
+
 /** Relationships touching a task, in both directions. */
 export async function listTaskRelationships(taskId: string, signal?: AbortSignal): Promise<TaskRelationship[]> {
   return request<TaskRelationship[]>(`/tasks/${taskId}/relationships`, { signal });

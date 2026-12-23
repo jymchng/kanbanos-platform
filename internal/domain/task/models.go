@@ -462,16 +462,31 @@ type Filter struct {
 	Search      string   `json:"search,omitempty"`
 	// VotedBy keeps cards the identity voted on; MinVotes keeps cards with at
 	// least that many votes. Both are web-set, not client-serialized.
-	VotedBy      string          `json:"-"`
-	MinVotes     int             `json:"-"`
-	DueBefore    *time.Time      `json:"due_before,omitempty"`
-	DueAfter     *time.Time      `json:"due_after,omitempty"`
+	VotedBy   string     `json:"-"`
+	MinVotes  int        `json:"-"`
+	DueBefore *time.Time `json:"due_before,omitempty"`
+	DueAfter  *time.Time `json:"due_after,omitempty"`
+
+	// Negated predicates from the query language. They are kept separate so
+	// `state = x AND state != y` stays a conjunction instead of collapsing
+	// into one ANY list.
+	ExcludeTypeKeys    []string   `json:"exclude_type_keys,omitempty"`
+	ExcludeStateKeys   []string   `json:"exclude_state_keys,omitempty"`
+	ExcludePriorities  []string   `json:"exclude_priorities,omitempty"`
+	ExcludeAssigneeIDs []string   `json:"exclude_assignee_ids,omitempty"`
+	ExcludeTags        []string   `json:"exclude_tags,omitempty"`
+	CreatedBefore      *time.Time `json:"created_before,omitempty"`
+	CreatedAfter       *time.Time `json:"created_after,omitempty"`
+	UpdatedBefore      *time.Time `json:"updated_before,omitempty"`
+	UpdatedAfter       *time.Time `json:"updated_after,omitempty"`
+	// LinkedTaskID matches cards related to this task in either direction.
+	LinkedTaskID *string         `json:"linked_task_id,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
 	TriageStates []string        `json:"triage_states,omitempty"`
 	// Classification filters (card #166).
-	ComponentID      string          `json:"-"`
-	AffectsVersionID string          `json:"-"`
-	FixVersionID     string          `json:"-"`
+	ComponentID      string `json:"-"`
+	AffectsVersionID string `json:"-"`
+	FixVersionID     string `json:"-"`
 
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".

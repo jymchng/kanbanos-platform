@@ -67,6 +67,7 @@ type Server struct {
 	notifications *appnotification.Service
 	audit         *appaudit.Service
 	search        *appsearch.Service
+	savedSearches *appsearch.SavedService
 	policies      *apppolicy.Service
 	store         *postgres.Store
 	hub           *websocket.Hub
@@ -96,6 +97,7 @@ type ServerDeps struct {
 	Notifications *appnotification.Service
 	Audit         *appaudit.Service
 	Search        *appsearch.Service
+	SavedSearches *appsearch.SavedService
 	Policies      *apppolicy.Service
 	Store         *postgres.Store
 	Hub           *websocket.Hub
@@ -109,7 +111,7 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		tasks: deps.Tasks, boards: deps.Boards, cycles: deps.Cycles, tags: deps.Tags, entities: deps.Entities,
 		featureFlags: deps.FeatureFlags,
 		agents:       deps.Agents, agentEvents: deps.AgentEvents, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
-		audit: deps.Audit, search: deps.Search, policies: deps.Policies,
+		audit: deps.Audit, search: deps.Search, savedSearches: deps.SavedSearches, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
 	}
 }
@@ -219,6 +221,13 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /tasks/{id}/transitions", s.handleTaskTransitions)
 	api.HandleFunc("GET /tasks/{id}/history", s.handleTaskHistory)
 	api.HandleFunc("GET /tasks/{id}/versions", s.handleTaskVersions)
+
+	// Saved card queries (per user, optionally shared).
+	api.HandleFunc("GET /saved-searches", s.handleListSavedSearches)
+	api.HandleFunc("POST /saved-searches", s.handleCreateSavedSearch)
+	api.HandleFunc("GET /saved-searches/{id}", s.handleGetSavedSearch)
+	api.HandleFunc("PUT /saved-searches/{id}", s.handleUpdateSavedSearch)
+	api.HandleFunc("DELETE /saved-searches/{id}", s.handleDeleteSavedSearch)
 
 	// Task types and tasks.
 	api.HandleFunc("GET /task-types", s.handleListTaskTypes)

@@ -250,7 +250,8 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	}
 	if f.Search != "" {
 		args = append(args, "%"+f.Search+"%")
-		where += ` AND title ILIKE $` + itoaArg(len(args))
+		n := itoaArg(len(args))
+		where += ` AND (title ILIKE $` + n + ` OR description ILIKE $` + n + `)`
 	}
 	if f.VotedBy != "" {
 		args = append(args, f.VotedBy)
@@ -294,6 +295,52 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 			where += ` AND NOT ` + blockedTaskExpr
 		}
 	}
+	for _, exclude := range []struct {
+		column string
+		values []string
+	}{
+		{`type_key`, f.ExcludeTypeKeys},
+		{`state_key`, f.ExcludeStateKeys},
+		{`priority`, f.ExcludePriorities},
+	} {
+		if len(exclude.values) == 0 {
+			continue
+		}
+		args = append(args, exclude.values)
+		where += ` AND NOT (` + exclude.column + ` = ANY($` + itoaArg(len(args)) + `))`
+	}
+	if len(f.ExcludeAssigneeIDs) > 0 {
+		args = append(args, f.ExcludeAssigneeIDs)
+		where += ` AND NOT (assignee_ids ?| $` + itoaArg(len(args)) + `)`
+	}
+	if len(f.ExcludeTags) > 0 {
+		args = append(args, f.ExcludeTags)
+		where += ` AND NOT (tags ?| $` + itoaArg(len(args)) + `)`
+	}
+	for _, at := range []struct {
+		column string
+		before *time.Time
+		after  *time.Time
+	}{
+		{`created_at`, f.CreatedBefore, f.CreatedAfter},
+		{`updated_at`, f.UpdatedBefore, f.UpdatedAfter},
+	} {
+		if at.before != nil {
+			args = append(args, *at.before)
+			where += ` AND ` + at.column + ` < $` + itoaArg(len(args))
+		}
+		if at.after != nil {
+			args = append(args, *at.after)
+			where += ` AND ` + at.column + ` >= $` + itoaArg(len(args))
+		}
+	}
+	if f.LinkedTaskID != nil && *f.LinkedTaskID != "" {
+		args = append(args, *f.LinkedTaskID)
+		n := itoaArg(len(args))
+		where += ` AND EXISTS (SELECT 1 FROM task_relationships tr WHERE tr.tenant_id = tasks.tenant_id AND (` +
+			`(tr.from_task_id = tasks.id AND tr.to_task_id = $` + n + `) OR ` +
+			`(tr.to_task_id = tasks.id AND tr.from_task_id = $` + n + `)))`
+	}
 	return where, args
 }
 
@@ -307,7 +354,11 @@ func hasNarrowingTaskFilters(f dtask.Filter) bool {
 		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
 		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
 		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil ||
-		len(f.Attributes) > 0
+		len(f.Attributes) > 0 || len(f.ExcludeTypeKeys) > 0 ||
+		len(f.ExcludeStateKeys) > 0 || len(f.ExcludePriorities) > 0 ||
+		len(f.ExcludeAssigneeIDs) > 0 || len(f.ExcludeTags) > 0 ||
+		f.CreatedBefore != nil || f.CreatedAfter != nil ||
+		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil
 }
 
 // exactTaskCount walks the matching rows once; used when an estimate would be

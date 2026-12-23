@@ -225,6 +225,7 @@ func main() {
 		nodes:    hierarchySvc,
 		boards:   boardSvc,
 	})
+	savedSearchSvc := appsearch.NewSavedService(postgres.NewSavedSearchRepo(store))
 
 	// Configuration publication hooks materialize published documents into
 	// engine runtime tables (PRD 8.2); validators are domain-specific (8.5).
@@ -247,7 +248,7 @@ func main() {
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
 		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, FeatureFlags: featureFlagSvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
-		Search: searchSvc, Policies: policySvc, Store: store, Hub: hub,
+		Search: searchSvc, SavedSearches: savedSearchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})
 
 	// MCP Streamable HTTP endpoint (PRD 19.2 remote deployments).
