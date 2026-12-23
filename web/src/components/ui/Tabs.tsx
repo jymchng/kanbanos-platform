@@ -79,7 +79,7 @@ export function Tabs({ items, value, onChange, className }: TabsProps) {
             className={cn(
               "-mb-px whitespace-nowrap rounded-t border border-transparent px-3 py-2 font-mono text-[10px] font-bold uppercase tracking-label transition-colors",
               active
-                ? "border-slate-800 border-b-slate-900 bg-slate-900 text-indigo-600"
+                ? "border-slate-800 border-b-slate-900 bg-slate-900 text-indigo-600 dark:text-indigo-300"
                 : "text-slate-500 hover:bg-slate-900/60 hover:text-slate-200",
             )}
           >

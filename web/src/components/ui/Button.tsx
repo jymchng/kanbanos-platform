@@ -5,14 +5,14 @@ export type ButtonVariant = "default" | "primary" | "secondary" | "outline" | "g
 export type ButtonSize = "sm" | "md" | "lg" | "icon";
 
 const variantClasses: Record<ButtonVariant, string> = {
-  default: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 hover:border-indigo-500",
-  primary: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 hover:border-indigo-500",
+  default: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 hover:border-indigo-500 dark:hover:bg-indigo-700 dark:hover:border-indigo-700",
+  primary: "border border-indigo-600 bg-indigo-600 text-white hover:bg-indigo-500 hover:border-indigo-500 dark:hover:bg-indigo-700 dark:hover:border-indigo-700",
   secondary: "border border-slate-700 bg-slate-900 text-slate-100 hover:border-slate-600 hover:bg-slate-950",
   outline: "border border-slate-700 bg-transparent text-slate-200 hover:border-slate-600 hover:bg-slate-900",
   ghost: "border border-transparent text-slate-300 hover:bg-slate-900 hover:text-slate-100",
   // Destructive actions stay outline until deliberately engaged.
-  destructive: "border border-red-600 bg-transparent text-red-600 hover:bg-red-600 hover:text-white",
-  danger: "border border-red-600 bg-transparent text-red-600 hover:bg-red-600 hover:text-white",
+  destructive: "border border-red-600 bg-transparent text-red-600 hover:bg-red-600 hover:text-white dark:text-red-300",
+  danger: "border border-red-600 bg-transparent text-red-600 hover:bg-red-600 hover:text-white dark:text-red-300",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {

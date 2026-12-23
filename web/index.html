@@ -4,6 +4,27 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>KanbanOS</title>
+    <script>
+      // Apply the stored theme before the bundle loads to avoid a light flash.
+      // Keep in sync with the preference keys in src/lib/theme.ts.
+      (function () {
+        try {
+          var pref = localStorage.getItem("kanbanos_theme");
+          if (pref !== "light" && pref !== "dark") pref = "system";
+          var dark =
+            pref === "dark" ||
+            (pref === "system" &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          var root = document.documentElement;
+          root.classList.toggle("dark", dark);
+          root.dataset.theme = dark ? "dark" : "light";
+          root.style.colorScheme = dark ? "dark" : "light";
+        } catch (e) {
+          /* storage unavailable: the bundle applies the default theme */
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>
