@@ -401,7 +401,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     onClick={() => setTitleDraft(task.title)}
                     className="w-full rounded-md border border-transparent px-2 py-1 text-left text-sm text-slate-100 break-words [overflow-wrap:anywhere] hover:border-slate-700 hover:bg-slate-800/60"
                   >
-                    {task.title}
+                    <span dir="auto">{task.title}</span>
                   </button>
                 ) : (
                   <div className="flex gap-2">

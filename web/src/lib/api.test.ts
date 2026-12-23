@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, getTask, updateTask } from "./api";
+import { api, getTask, listIdentitiesByIds, updateTask } from "./api";
 import { RATE_LIMIT_EVENT, type RateLimitNotice } from "./rateLimit";
 
 function respondWith(body: unknown) {
@@ -29,8 +29,19 @@ describe("API errors", () => {
     await expect(updateTask("t1", { title: "x" }, 1)).rejects.toMatchObject({ code: "internal_error", status: 409 });
   });
 
-  it("passes the abort signal to fetch and rejects with AbortError", async () => {
-    const controller = new AbortController();
+  it("sends one ids query parameter per identity", async () => {
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit) =>
+        new Response(JSON.stringify({ data: [], meta: { total: 0, limit: 50, offset: 0 } }), { status: 200 }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listIdentitiesByIds(["a1000000-0000-4000-8000-000000000001", "a1000000-0000-4000-8000-000000000002"]);
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("ids=a1000000-0000-4000-8000-000000000001&ids=a1000000-0000-4000-8000-000000000002");
+  });
+
+  it("passes the abort signal to fetch and rejects with AbortError", async () => {    const controller = new AbortController();
     let seen: AbortSignal | undefined;
     vi.stubGlobal(
       "fetch",

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import { RoutingRuleEditor } from "../RoutingRuleEditor";
@@ -25,7 +25,19 @@ describe("RoutingRuleEditor", () => {
     expect((screen.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(1));
   });
 
-  it("reorders with drag and drop", () => {
+  it("keeps focus on the moved rule's control", async () => {
+    render(<Harness initial={`[${rule(id(1))},${rule(id(2))},${rule(id(3))},${rule(id(4))}]`} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Move rule 2 down" }));
+    expect((screen.getByLabelText("Rule 3 recipients") as HTMLInputElement).value).toBe(id(2));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move rule 3 down" }));
+
+    // Enter on the still-focused control moves the same rule again.
+    await userEvent.keyboard("{Enter}");
+    expect((screen.getByLabelText("Rule 4 recipients") as HTMLInputElement).value).toBe(id(2));
+  });
+
+  it("reorders with drag and drop and keeps focus on the moved rule's handle", () => {
     render(<Harness initial={`[${rule(id(1))},${rule(id(2))}]`} />);
 
     fireEvent.dragStart(screen.getByTestId("routing-rule-handle-0"));
@@ -34,6 +46,35 @@ describe("RoutingRuleEditor", () => {
 
     expect((screen.getByLabelText("Rule 1 recipients") as HTMLInputElement).value).toBe(id(2));
     expect((screen.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(1));
+    expect(document.activeElement).toBe(screen.getByTestId("routing-rule-handle-1"));
+  });
+
+  it("falls back to the opposite direction when the preferred control is disabled", async () => {
+    render(<Harness initial={`[${rule(id(1))},${rule(id(2))}]`} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Move rule 1 down" }));
+
+    // The rule is last now: "down" is disabled, so focus lands on "up".
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move rule 2 up" }));
+  });
+
+  it("keeps focus in the editor that was interacted with when two are mounted", async () => {
+    render(
+      <>
+        <div data-testid="editor-a">
+          <Harness initial={`[${rule(id(1))},${rule(id(2))}]`} />
+        </div>
+        <div data-testid="editor-b">
+          <Harness initial={`[${rule(id(3))},${rule(id(4))},${rule(id(5))}]`} />
+        </div>
+      </>,
+    );
+    const editorB = within(screen.getByTestId("editor-b"));
+
+    await userEvent.click(editorB.getByRole("button", { name: "Move rule 1 down" }));
+
+    expect((editorB.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(3));
+    expect(document.activeElement).toBe(editorB.getByRole("button", { name: "Move rule 2 down" }));
   });
 
   it("refuses to drop a catch-all above another enabled rule", () => {

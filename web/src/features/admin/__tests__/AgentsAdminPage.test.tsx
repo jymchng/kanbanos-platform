@@ -129,6 +129,24 @@ describe("AgentsAdminPage agent list", () => {
     }
   });
 
+  it("lets the capability catalogue shrink under 200% text", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => ({
+        ok: true,
+        json: async () =>
+          String(url).includes("/agent/capabilities")
+            ? { data: [{ key: "backend-development", name: "Backend Development", description: "Implements services." }] }
+            : { data: [] },
+      })),
+    );
+    render(<AgentsAdminPage />);
+
+    const key = await screen.findByText("backend-development");
+    expect(key.className).toContain("break-all");
+    expect(key.closest('[class*="min-w-0"]')).toBeTruthy();
+  });
+
   it("moves selection and roving focus with the keyboard", async () => {
     render(<AgentsAdminPage />);
     await waitFor(() => expect(options().length).toBeGreaterThan(1));

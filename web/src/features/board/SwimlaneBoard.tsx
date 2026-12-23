@@ -1,14 +1,17 @@
-import { DragEvent, ReactNode, useState } from "react";
+import { DragEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import type { Card, ColumnWithCards } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
 import { BOARD_COLUMN_WIDTH_CLASS } from "./BoardColumn";
 import { VirtualizedCardList } from "./VirtualizedCardList";
-import { buildSwimlanes, SwimlaneGroup } from "./swimlanes";
+import { buildSwimlanes, readCollapsedLanes, SwimlaneGroup, writeCollapsedLanes } from "./swimlanes";
 import { DEFAULT_WIP_THRESHOLDS, WipThresholds, wipLabel, wipState } from "./wipWarnings";
 
 export interface SwimlaneBoardProps {
   columns: ColumnWithCards[];
   group: SwimlaneGroup;
+  /** Persistence scope for collapsed lanes; omitted in unit tests. */
+  boardId?: string;
+  viewId?: string;
   assigneeName: (id: string) => string;
   selectedAssigneeIds: string[];
   selectedPriorities: string[];
@@ -45,6 +48,8 @@ function Chevron({ expanded }: { expanded: boolean }) {
 export function SwimlaneBoard({
   columns,
   group,
+  boardId = "",
+  viewId = "",
   assigneeName,
   selectedAssigneeIds,
   selectedPriorities,
@@ -57,19 +62,29 @@ export function SwimlaneBoard({
   onDrop,
   wipThresholds = DEFAULT_WIP_THRESHOLDS,
 }: SwimlaneBoardProps) {
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const lanes = buildSwimlanes(columns, group, {
-    assigneeName,
-    selectedAssigneeIds,
-    selectedPriorities,
-    selectedTypeKeys,
-  });
+  const [collapsed, setCollapsed] = useState<Set<string>>(() =>
+    readCollapsedLanes(boardId, viewId, group),
+  );
+  useEffect(() => {
+    setCollapsed(readCollapsedLanes(boardId, viewId, group));
+  }, [boardId, viewId, group]);
+  const lanes = useMemo(
+    () =>
+      buildSwimlanes(columns, group, {
+        assigneeName,
+        selectedAssigneeIds,
+        selectedPriorities,
+        selectedTypeKeys,
+      }),
+    [columns, group, assigneeName, selectedAssigneeIds, selectedPriorities, selectedTypeKeys],
+  );
 
   const toggle = (key: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
       if (next.has(key)) next.delete(key);
       else next.add(key);
+      writeCollapsedLanes(boardId, viewId, group, next);
       return next;
     });
 

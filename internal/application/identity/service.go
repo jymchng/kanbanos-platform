@@ -31,6 +31,7 @@ type Repository interface {
 	GetIdentity(ctx context.Context, tenantID, identityID string) (*didentity.Identity, error)
 	GetIdentityByUsername(ctx context.Context, tenantID, username string) (*didentity.Identity, error)
 	ListIdentities(ctx context.Context, tenantID string, identityType *didentity.IdentityType, search string, page pagination.PageRequest) ([]didentity.Identity, int64, error)
+	ListIdentitiesByIDs(ctx context.Context, tenantID string, ids []string) ([]didentity.Identity, error)
 	ListIdentitiesPage(ctx context.Context, tenantID string, identityType *didentity.IdentityType, search string, req pagination.CursorRequest) (pagination.CursorPage[didentity.Identity], error)
 	UpdateIdentity(ctx context.Context, i *didentity.Identity) error
 
@@ -458,6 +459,14 @@ func (s *Service) ListIdentities(ctx context.Context, tenantID string, identityT
 // ListIdentitiesTyped accepts the identity type as a plain string.
 func (s *Service) ListIdentitiesTyped(ctx context.Context, tenantID string, identityType *string, search string, page pagination.PageRequest) (pagination.Page[didentity.Identity], error) {
 	return s.ListIdentities(ctx, tenantID, identityTypeOf(identityType), search, page)
+}
+
+// ListIdentitiesByIDs resolves a bounded set of identity ids in one query.
+func (s *Service) ListIdentitiesByIDs(ctx context.Context, tenantID string, ids []string) ([]didentity.Identity, error) {
+	if len(ids) == 0 {
+		return []didentity.Identity{}, nil
+	}
+	return s.repo.ListIdentitiesByIDs(ctx, tenantID, ids)
 }
 
 // ListIdentitiesPage is the keyset-paginated directory listing used by

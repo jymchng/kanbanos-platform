@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS automation_alert_state_pending_digest_idx;

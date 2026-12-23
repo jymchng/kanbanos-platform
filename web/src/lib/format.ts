@@ -1,15 +1,31 @@
 /** Shared display formatters for dates, relative times and initials. */
 
+// Intl formatters are expensive to construct; reuse them across every card,
+// row and notification rendered by the app.
+const DATE_TIME_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+  hour: "numeric",
+  minute: "numeric",
+  second: "numeric",
+});
+const DATE_FORMAT = new Intl.DateTimeFormat(undefined, {
+  year: "numeric",
+  month: "numeric",
+  day: "numeric",
+});
+
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
+  return Number.isNaN(date.getTime()) ? "" : DATE_TIME_FORMAT.format(date);
 }
 
 export function formatDate(iso?: string | null): string {
   if (!iso) return "";
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
+  return Number.isNaN(date.getTime()) ? "" : DATE_FORMAT.format(date);
 }
 
 export function formatRelative(iso?: string | null): string {

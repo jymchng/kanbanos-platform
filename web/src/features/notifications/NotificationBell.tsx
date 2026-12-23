@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { Badge } from "@/components/ui/Badge";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -37,6 +37,8 @@ export function NotificationBell() {
   const toast = useToast();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<BellFilter>("unread");
+  const bellRef = useRef<HTMLButtonElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const liveStatus = useNotificationStream();
 
   const unreadCount = useUnreadCount();
@@ -46,6 +48,21 @@ export function NotificationBell() {
 
   const notifications = listQuery.data ?? [];
   const unreadInList = notifications.filter((notification) => !notification.read);
+
+  // The panel is a dialog: focus it on open, close on Escape and hand focus
+  // back to the bell instead of dropping it on the body.
+  useEffect(() => {
+    if (!open) return;
+    panelRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      setOpen(false);
+      bellRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open]);
 
   const handleMarkAll = () => {
     markAll.mutate(undefined, {
@@ -73,6 +90,7 @@ export function NotificationBell() {
   return (
     <div className="relative">
       <button
+        ref={bellRef}
         type="button"
         aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ""}`}
         aria-haspopup="dialog"
@@ -98,9 +116,11 @@ export function NotificationBell() {
         <>
           <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden="true" />
           <div
+            ref={panelRef}
             role="dialog"
             aria-label="Notifications"
-            className="absolute right-0 top-10 z-50 flex max-h-[70vh] w-96 max-w-[calc(100vw-2rem)] flex-col rounded border border-slate-800 bg-slate-900 shadow-xl"
+            tabIndex={-1}
+            className="fixed inset-x-2 top-14 z-50 flex max-h-[70vh] flex-col rounded border border-slate-800 bg-slate-900 shadow-xl outline-none sm:absolute sm:inset-x-auto sm:top-10 sm:end-0 sm:w-96"
           >
             <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
               <span className="font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Notifications</span>

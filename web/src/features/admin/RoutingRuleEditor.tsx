@@ -1,4 +1,4 @@
-import { DragEvent, useMemo, useState } from "react";
+import { DragEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Input } from "@/components/ui";
 import {
   emptyRoutingRule,
@@ -42,13 +42,44 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
   const patch = (index: number, changes: Partial<RoutingRuleDraft>) =>
     update(rules.map((rule, position) => (position === index ? { ...rule, ...changes } : rule)));
 
-  const move = (from: number, to: number) => {
+  type MoveFocus = { index: number; kind: "up" | "down" | "handle" };
+  const pendingFocus = useRef<MoveFocus | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  // Index keys mean the button under the cursor would otherwise stay at the
+  // old position and act on a different rule. Move focus with the rule.
+  useEffect(() => {
+    const pending = pendingFocus.current;
+    if (!pending) return;
+    pendingFocus.current = null;
+    // Scope to this editor: several can be mounted at once (the routing
+    // section stays behind the create-automation dialog).
+    const scope = containerRef.current?.querySelector<HTMLElement>(`[data-testid="routing-rule-${pending.index}"]`);
+    if (!scope) return;
+    let target: HTMLElement | null = null;
+    if (pending.kind === "handle") {
+      target = scope.querySelector<HTMLElement>(`[data-testid="routing-rule-handle-${pending.index}"]`);
+    } else {
+      const preferred = scope.querySelector<HTMLButtonElement>(`[data-move-${pending.kind}]`);
+      const other = scope.querySelector<HTMLButtonElement>(`[data-move-${pending.kind === "up" ? "down" : "up"}]`);
+      target =
+        preferred && !preferred.disabled
+          ? preferred
+          : other && !other.disabled
+            ? other
+            : scope.querySelector<HTMLElement>(`[data-testid="routing-rule-handle-${pending.index}"]`);
+    }
+    target?.focus();
+  }, [rules]);
+
+  const move = (from: number, to: number, kind: MoveFocus["kind"] = "handle") => {
     const result = moveRule(rules, from, to);
     if (result.error) {
       setMoveError(result.error);
       return;
     }
     setMoveError(null);
+    pendingFocus.current = { index: to, kind };
     onChange(serializeRoutingRules(result.rules));
   };
 
@@ -59,6 +90,7 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
       return;
     }
     setMoveError(null);
+    pendingFocus.current = { index: index + delta, kind: delta > 0 ? "down" : "up" };
     onChange(serializeRoutingRules(result.rules));
   };
 
@@ -77,7 +109,7 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
   };
 
   return (
-    <div className="space-y-2 rounded border border-slate-800 bg-slate-950/40 p-2">
+    <div ref={containerRef} className="space-y-2 rounded border border-slate-800 bg-slate-950/40 p-2">
       <div role="tablist" aria-label="Routing rule editor" className="flex gap-1">
         {(["rules", "json"] as const).map((tab) => (
           <button
@@ -117,8 +149,10 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                   <span
                     draggable
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Reorder rule ${index + 1}`}
                     data-testid={`routing-rule-handle-${index}`}
-                    aria-hidden="true"
                     title="Drag to reorder"
                     onDragStart={(event) => onDragStart(event, index)}
                     onDragEnd={() => setDragIndex(null)}
@@ -140,6 +174,7 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
                   <Button
                     size="sm"
                     variant="ghost"
+                    data-move-up
                     aria-label={`Move rule ${index + 1} up`}
                     disabled={index === 0}
                     onClick={() => keyboardMove(index, -1)}
@@ -149,6 +184,7 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
                   <Button
                     size="sm"
                     variant="ghost"
+                    data-move-down
                     aria-label={`Move rule ${index + 1} down`}
                     disabled={index === rules.length - 1}
                     onClick={() => keyboardMove(index, 1)}

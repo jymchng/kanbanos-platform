@@ -238,8 +238,20 @@ function BoardCardComponent({
     if (event.target !== event.currentTarget || editing) return;
     switch (event.key) {
       case "Enter":
+      case "e":
+      case "E":
         event.preventDefault();
         startEdit("title");
+        break;
+      case "p":
+      case "P":
+        event.preventDefault();
+        startEdit("priority");
+        break;
+      case "d":
+      case "D":
+        event.preventDefault();
+        startEdit("due");
         break;
       case "o":
       case "O":
@@ -273,8 +285,8 @@ function BoardCardComponent({
       aria-roledescription="draggable card"
       aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
       aria-describedby="board-card-help"
-      aria-keyshortcuts="Enter O M ArrowLeft ArrowRight"
-      title="Drag to move, Enter to quick-edit, O to open, M for the move menu"
+      aria-keyshortcuts="Enter E P D O M ArrowLeft ArrowRight"
+      title="Drag to move, Enter/E to edit title, P priority, D due date, O to open, M for the move menu"
       onKeyDown={handleKeyDown}
       {...intent}
       onDragStart={(event) => onDragStart(event, card.id)}
@@ -354,7 +366,7 @@ function BoardCardComponent({
                 <div
                   role="menu"
                   aria-label={`Actions for card #${card.number}`}
-                  className="absolute right-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
+                  className="absolute end-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
                 >
                   <button
                     type="button"
@@ -438,6 +450,7 @@ function BoardCardComponent({
       ) : (
         <>
           <p
+            dir="auto"
             className="mt-2 line-clamp-3 break-words text-[13px] font-medium leading-5 text-slate-100"
             title="Double-click to quick-edit"
             onDoubleClick={(event) => {

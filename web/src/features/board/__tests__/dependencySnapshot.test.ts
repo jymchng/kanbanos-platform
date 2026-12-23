@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_GRAPH_VIEW,
+  decodeView,
   graphSnapshotUrl,
   readGraphSnapshot,
   writeGraphSnapshot,
@@ -77,6 +78,12 @@ describe("dependencySnapshot", () => {
     const restored = readGraphSnapshot(params);
     expect(restored.expansions).toEqual({});
     expect(restored.view).toEqual(DEFAULT_GRAPH_VIEW);
+  });
+
+  it("clamps restored zoom to the supported range", () => {
+    expect(decodeView("0,0,100").scale).toBe(2.5);
+    expect(decodeView("0,0,0.01").scale).toBe(0.25);
+    expect(decodeView("10,20,1.5")).toEqual({ x: 10, y: 20, scale: 1.5 });
   });
 
   it("builds an absolute snapshot URL", () => {

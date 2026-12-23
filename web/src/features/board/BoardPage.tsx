@@ -1,6 +1,6 @@
 import { DragEvent, MouseEvent as ReactMouseEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ApiError,
   archiveTask,
@@ -8,11 +8,11 @@ import {
   Card as CardData,
   cancelTask,
   ColumnWithCards,
-  getIdentity,
   getSessionIdentity,
   getTask,
   getTaskTransitions,
   isAbortError,
+  listIdentitiesByIds,
   listTaskTypes,
   listViews,
   restoreTask,
@@ -27,6 +27,7 @@ import { useEvent } from "@/lib/useEvent";
 import { useIdleWarmup, type IdleWarmupJob } from "@/lib/idlePrefetch";
 import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
+import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import TaskDrawer from "@/features/task/TaskDrawer";
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
@@ -483,22 +484,21 @@ export default function BoardPage() {
     return Array.from(ids).sort();
   }, [allCards, filters.assigneeIds]);
 
-  const nameById = useQueries({
-    queries: assigneeIds.map((identityId) => ({
-      queryKey: ["identity", identityId],
-      queryFn: ({ signal }) => getIdentity(identityId, signal),
-      staleTime: 5 * 60_000,
-      retry: false,
-    })),
-    combine: (results) => {
-      const names = new Map<string, string>();
-      for (const result of results) {
-        const identity = result.data;
-        if (identity) names.set(identity.id, identity.display_name || identity.username || identity.id);
-      }
-      return names;
-    },
+  const identitiesQuery = useQuery({
+    queryKey: ["identities-by-ids", assigneeIds],
+    queryFn: ({ signal }) => listIdentitiesByIds(assigneeIds, signal),
+    enabled: assigneeIds.length > 0,
+    staleTime: 5 * 60_000,
   });
+  const nameById = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const identity of identitiesQuery.data ?? []) {
+      names.set(identity.id, identity.display_name || identity.username || identity.id);
+    }
+    return names;
+  }, [identitiesQuery.data]);
+
+  const assigneeName = useEvent((id: string) => nameById.get(id) ?? id);
 
   const priorityOptions = useMemo(() => {
     const values = new Set<string>(PRIORITIES);
@@ -522,15 +522,39 @@ export default function BoardPage() {
     return Array.from(tags).sort();
   }, [allCards, filters.tags]);
 
+  // Text filtering is the expensive part on a big board: keep the input
+  // immediate but apply the text after a short settle.
+  const deferredText = useDebouncedValue(filters.text, 150);
+  const {
+    typeKeys: filterTypeKeys,
+    priorities: filterPriorities,
+    assigneeIds: filterAssigneeIds,
+    tags: filterTags,
+    cancelled: filterCancelled,
+  } = filters;
+  const filteringFilters = useMemo(
+    () => ({
+      text: deferredText,
+      typeKeys: filterTypeKeys,
+      priorities: filterPriorities,
+      assigneeIds: filterAssigneeIds,
+      tags: filterTags,
+      cancelled: filterCancelled,
+    }),
+    [deferredText, filterTypeKeys, filterPriorities, filterAssigneeIds, filterTags, filterCancelled],
+  );
+
   const filteredColumns = useMemo(() => {
     const nameOf = (id: string) => nameById.get(id) ?? id;
     return visibleSnapshotColumns.map((column) => {
-      const cards = column.cards.filter((card) => matchesFilters(card, filters, { assigneeName: nameOf }));
+      const cards = column.cards.filter((card) =>
+        matchesFilters(card, filteringFilters, { assigneeName: nameOf }),
+      );
       // Reuse the snapshot object when nothing was filtered out so memoized
       // columns and cards keep their identity across unrelated updates.
       return cards.length === column.cards.length ? column : { ...column, cards };
     });
-  }, [visibleSnapshotColumns, filters, nameById]);
+  }, [visibleSnapshotColumns, filteringFilters, nameById]);
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
   const totalCount = snapshotQuery.data?.total ?? 0;
@@ -1165,7 +1189,7 @@ export default function BoardPage() {
       ) : activeView === "workload" ? (
         <WorkloadView
           cards={allFilteredCards}
-          assigneeName={(id) => nameById.get(id) ?? id}
+          assigneeName={assigneeName}
           filtersActive={filtersActive}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
           onClearFilters={() => changeFilters(emptyFilters())}
@@ -1178,7 +1202,7 @@ export default function BoardPage() {
           filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
           boardId={boardId}
-          assigneeName={(id) => nameById.get(id) ?? id}
+          assigneeName={assigneeName}
           authorId={identityId}
           authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
         />
@@ -1196,7 +1220,9 @@ export default function BoardPage() {
         <SwimlaneBoard
           columns={filteredColumns}
           group={swimlaneBy}
-          assigneeName={(id) => nameById.get(id) ?? id}
+          boardId={boardId}
+          viewId={swimlaneViewKey}
+          assigneeName={assigneeName}
           selectedAssigneeIds={filters.assigneeIds}
           selectedPriorities={filters.priorities}
           selectedTypeKeys={filters.typeKeys}

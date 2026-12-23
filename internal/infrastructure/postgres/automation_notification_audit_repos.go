@@ -628,28 +628,6 @@ func (r *AutomationRepo) ClaimEscalation(ctx context.Context, automationID strin
 	return ct.RowsAffected() > 0, nil
 }
 
-// ListAlerting returns enabled automations with at least one alert channel.
-func (r *AutomationRepo) ListAlerting(ctx context.Context) ([]dautomation.Definition, error) {
-	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT `+autoCols+` FROM automation_definitions
-		WHERE enabled=TRUE
-		  AND jsonb_array_length(COALESCE(execution_policy->'alert_channels', '[]'::jsonb)) > 0
-		ORDER BY created_at`)
-	if err != nil {
-		return nil, wrapQuery(err, "list alerting automations")
-	}
-	defer rows.Close()
-	out := []dautomation.Definition{}
-	for rows.Next() {
-		a, err := scanAutomation(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, *a)
-	}
-	return out, rows.Err()
-}
-
 // TaskAlertContext loads the task attributes used by alert routing.
 func (r *AutomationRepo) TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error) {
 	var task dautomation.AlertTaskContext
@@ -663,6 +641,30 @@ func (r *AutomationRepo) TaskAlertContext(ctx context.Context, tenantID, taskID 
 	}
 	_ = jsonUnmarshal(assignees, &task.AssigneeIDs)
 	return &task, nil
+}
+
+// ListPendingDigestStates returns only states with batched notices waiting.
+func (r *AutomationRepo) ListPendingDigestStates(ctx context.Context) ([]dautomation.AlertState, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT automation_id, tenant_id, status, consecutive_failures, last_run_id,
+		       opened_at, last_notified_at, resolved_at, muted_until, mute_reason,
+		       pending_alerts, last_digest_at, escalated_at, updated_at
+		FROM automation_alert_state
+		WHERE pending_alerts > 0 AND status='open'
+		ORDER BY updated_at`)
+	if err != nil {
+		return nil, wrapQuery(err, "list pending digest states")
+	}
+	defer rows.Close()
+	out := []dautomation.AlertState{}
+	for rows.Next() {
+		state, err := scanAlertState(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *state)
+	}
+	return out, rows.Err()
 }
 
 // NotificationRepo implements application/notification.Repository.
