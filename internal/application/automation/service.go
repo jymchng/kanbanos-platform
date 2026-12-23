@@ -744,6 +744,9 @@ func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
 			return apperrors.Validation("quiet_hours: %v", err)
 		}
 	}
+	if len(policy.AlertRouting) > dautomation.MaxAlertRoutingRules {
+		return apperrors.Validation("alert_routing accepts at most %d rules", dautomation.MaxAlertRoutingRules)
+	}
 	lastEnabled := -1
 	for i, route := range policy.AlertRouting {
 		if route.IsEnabled() {

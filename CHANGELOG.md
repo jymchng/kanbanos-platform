@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: ordered alert routing rules are capped at 100. Create/update
+  rejects larger sets and the conflict analyzer truncates with a
+  `too_many_rules` warning, keeping its quadratic comparison bounded.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
