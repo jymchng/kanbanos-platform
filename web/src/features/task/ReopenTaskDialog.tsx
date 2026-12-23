@@ -60,7 +60,7 @@ export function ReopenTaskDialog({
           maxLength={REOPEN_NOTE_MAX}
           placeholder="Why is this card being reopened?"
           aria-label="Reopen note"
-          autoFocus
+          data-autofocus
           onChange={(event) => setNote(event.target.value)}
         />
         <div className="flex items-center justify-between gap-3">
