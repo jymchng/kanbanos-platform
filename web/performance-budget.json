@@ -1,40 +1,40 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 1032860,
-      "gzip": 321523
+      "raw": 1040662,
+      "gzip": 323560
     },
     "_BoardPage.js": {
-      "raw": 122981,
-      "gzip": 35796
+      "raw": 123172,
+      "gzip": 35852
     },
     "_TaskDrawer.js": {
-      "raw": 38893,
-      "gzip": 11053
+      "raw": 44422,
+      "gzip": 12555
     },
     "index.html": {
-      "raw": 307094,
-      "gzip": 95680
+      "raw": 307675,
+      "gzip": 95855
     },
     "src/features/admin/AgentsAdminPage.tsx": {
       "raw": 15156,
-      "gzip": 4837
+      "gzip": 4838
     },
     "src/features/admin/AutomationsPage.tsx": {
       "raw": 111836,
-      "gzip": 26959
+      "gzip": 26961
     },
     "src/features/admin/BoardDesignerPage.tsx": {
       "raw": 51268,
-      "gzip": 15993
+      "gzip": 15992
     },
     "src/features/admin/EntityDesignerPage.tsx": {
       "raw": 17351,
-      "gzip": 5244
+      "gzip": 5241
     },
     "src/features/admin/FeatureFlagsPage.tsx": {
       "raw": 3977,
-      "gzip": 1507
+      "gzip": 1508
     },
     "src/features/admin/HierarchyDesignerPage.tsx": {
       "raw": 17050,
@@ -42,15 +42,15 @@
     },
     "src/features/admin/SettingsPage.tsx": {
       "raw": 14916,
-      "gzip": 4411
+      "gzip": 4413
     },
     "src/features/admin/WorkflowDesignerPage.tsx": {
       "raw": 20433,
-      "gzip": 5778
+      "gzip": 5779
     },
     "src/features/agent/AgentConsolePage.tsx": {
       "raw": 15555,
-      "gzip": 4468
+      "gzip": 4467
     },
     "src/features/agent/AgentEventsPage.tsx": {
       "raw": 11464,
@@ -62,19 +62,19 @@
     },
     "src/features/agents/PresenceActivityPage.tsx": {
       "raw": 16179,
-      "gzip": 5188
+      "gzip": 5190
     },
     "src/features/auth/LoginPage.tsx": {
       "raw": 5197,
-      "gzip": 1824
+      "gzip": 1826
     },
     "src/features/board/BoardListView.tsx": {
       "raw": 3462,
-      "gzip": 1469
+      "gzip": 1468
     },
     "src/features/board/CreateBoardDialog.tsx": {
       "raw": 7431,
-      "gzip": 2985
+      "gzip": 2984
     },
     "src/features/board/CreateTaskDialog.tsx": {
       "raw": 5628,
@@ -82,19 +82,19 @@
     },
     "src/features/board/DashboardPage.tsx": {
       "raw": 13268,
-      "gzip": 3491
+      "gzip": 3489
     },
     "src/features/board/DependencyGraphView.tsx": {
-      "raw": 41438,
-      "gzip": 13224
+      "raw": 41701,
+      "gzip": 13250
     },
     "src/features/board/SwimlaneBoard.tsx": {
       "raw": 4250,
-      "gzip": 1744
+      "gzip": 1743
     },
     "src/features/board/TaskListPage.tsx": {
-      "raw": 6889,
-      "gzip": 2618
+      "raw": 7875,
+      "gzip": 2792
     },
     "src/features/board/WorkloadView.tsx": {
       "raw": 4366,
@@ -110,31 +110,31 @@
     },
     "src/features/messaging/MessagingPage.tsx": {
       "raw": 32761,
-      "gzip": 9465
+      "gzip": 9467
     },
     "src/features/notifications/NotificationSettingsPage.tsx": {
       "raw": 4831,
-      "gzip": 1976
+      "gzip": 1977
     },
     "src/features/notifications/NotificationsPage.tsx": {
       "raw": 7608,
-      "gzip": 2825
+      "gzip": 2828
     },
     "src/features/shell/CommandPalette.tsx": {
-      "raw": 4180,
-      "gzip": 1888
+      "raw": 4373,
+      "gzip": 1958
     },
     "src/features/shell/PrefetchSettingsDialog.tsx": {
       "raw": 2096,
-      "gzip": 860
+      "gzip": 862
     },
     "src/features/shell/ShortcutCheatSheet.tsx": {
-      "raw": 2474,
-      "gzip": 1039
+      "raw": 2532,
+      "gzip": 1064
     },
     "src/features/shell/TourOverlay.tsx": {
       "raw": 4468,
-      "gzip": 1966
+      "gzip": 1965
     },
     "src/features/task/HandoffTimeline.tsx": {
       "raw": 8435,
@@ -142,11 +142,11 @@
     },
     "src/features/task/TaskActivity.tsx": {
       "raw": 2897,
-      "gzip": 1374
+      "gzip": 1376
     },
     "src/features/task/TaskThread.tsx": {
       "raw": 7895,
-      "gzip": 3138
+      "gzip": 3142
     },
     "src/features/triage/TriagePage.tsx": {
       "raw": 7110,

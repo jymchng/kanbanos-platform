@@ -698,8 +698,9 @@ type TransitionInput struct {
 	Note          string `json:"note"`
 	// Resolution closes a terminal transition: completed, duplicate, wont_do
 	// or cancelled. DuplicateOfTaskID links a duplicate to its original.
-	Resolution        string `json:"resolution"`
-	DuplicateOfTaskID string `json:"duplicate_of_task_id"`
+	Resolution        string         `json:"resolution"`
+	DuplicateOfTaskID string         `json:"duplicate_of_task_id"`
+	Attributes        map[string]any `json:"attributes,omitempty"`
 }
 
 // Transition executes a guarded workflow transition atomically: guard
@@ -716,6 +717,21 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	}
 	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
 		return nil, err
+	}
+	// A transition screen may collect attributes the workflow requires.
+	// Merge them into the in-memory task and persist them with the state
+	// change only if the transition succeeds.
+	if len(in.Attributes) > 0 {
+		attrs := map[string]any{}
+		if len(t.Attributes) > 0 {
+			_ = json.Unmarshal(t.Attributes, &attrs)
+		}
+		for k, v := range in.Attributes {
+			attrs[k] = v
+		}
+		if raw, err := json.Marshal(attrs); err == nil {
+			t.Attributes = raw
+		}
 	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
 	if err != nil {

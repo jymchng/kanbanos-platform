@@ -35,6 +35,7 @@ const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default
 import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
+import { TransitionDialog } from "./TransitionDialog";
 import { VersionConflictDialog } from "./VersionConflictDialog";
 const HandoffTimeline = lazy(() =>
   import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
@@ -66,6 +67,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const toast = useToast();
   const [titleDraft, setTitleDraft] = useState<string | null>(null);
   const [descriptionDraft, setDescriptionDraft] = useState<string | null>(null);
+  const [transitionDialog, setTransitionDialog] = useState<WorkflowTransition | null>(null);
+  const [transitionError, setTransitionError] = useState<string | null>(null);
   const [tab, setTab] = useState("details");
   const [cancelOpen, setCancelOpen] = useState(false);
   const screenshotUploads = useScreenshotUploads(taskId);
@@ -285,9 +288,15 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const [resolution, setResolution] = useState("completed");
   const [duplicateOf, setDuplicateOf] = useState("");
   const transitionMutation = useMutation({
-    mutationFn: (input: { key: string; resolution?: string; duplicateOfTaskId?: string }) => {
+    mutationFn: (input: {
+      key: string;
+      resolution?: string;
+      duplicateOfTaskId?: string;
+      attributes?: Record<string, unknown>;
+    }) => {
       if (!task) throw new Error("Task is not loaded");
       return transitionTask(task.id, input.key, undefined, {
+        attributes: input.attributes,
         resolution: input.resolution,
         duplicateOfTaskId: input.duplicateOfTaskId,
       });
@@ -297,11 +306,14 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       setDuplicateOf("");
       queryClient.setQueryData(["task", taskId], updated);
       toast({ variant: "success", title: `Moved to ${updated.state_key}` });
+      setTransitionDialog(null);
+      setTransitionError(null);
       invalidateTaskCore();
       invalidateHistory();
       invalidateBoard();
     },
     onError: (error: unknown) => {
+      setTransitionError(errorText(error, "Transition failed"));
       toast({ variant: "error", title: "Transition failed", description: errorText(error, "Transition failed") });
     },
   });
@@ -626,6 +638,11 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                             setResolution(transition.require_resolution ? "" : "completed");
                             return;
                           }
+                          if ((transition.required_fields ?? []).length > 0) {
+                            setTransitionError(null);
+                            setTransitionDialog(transition);
+                            return;
+                          }
                           transitionMutation.mutate({ key: transition.key });
                         }}
                         title={transition.description || `Move to ${transition.to}`}
@@ -803,7 +820,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 onConfirm={(note) => reopenMutation.mutate(note)}
               />
 
-              <VersionConflictDialog
+                    <TransitionDialog
+        task={task ?? null}
+        transition={transitionDialog}
+        pending={transitionMutation.isPending}
+        error={transitionError}
+        onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
+        onSubmit={(attributes) =>
+          transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
+        }
+      />
+<VersionConflictDialog
                 open={conflictOpen}
                 details={conflict}
                 cardLabel={`#${task.number} ${task.title}`}

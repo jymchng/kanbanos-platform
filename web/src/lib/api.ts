@@ -1421,15 +1421,20 @@ export async function transitionTask(
   taskId: string,
   transitionKey: string,
   note?: string,
-  options: { resolution?: string; duplicateOfTaskId?: string } = {},
+  options: {
+    attributes?: Record<string, unknown>;
+    resolution?: string;
+    duplicateOfTaskId?: string;
+  } = {},
 ): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
     body: {
       transition_key: transitionKey,
       note: note ?? "",
-      resolution: options.resolution ?? "",
-      duplicate_of_task_id: options.duplicateOfTaskId ?? "",
+      ...(options.attributes ? { attributes: options.attributes } : {}),
+      ...(options.resolution ? { resolution: options.resolution } : {}),
+      ...(options.duplicateOfTaskId ? { duplicate_of_task_id: options.duplicateOfTaskId } : {}),
     },
   });
 }
