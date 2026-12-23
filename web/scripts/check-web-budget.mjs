@@ -11,6 +11,7 @@ import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
+import { budgetKeyFor } from "./budget-keys.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const budgetPath = resolve(root, "performance-budget.json");
@@ -40,8 +41,23 @@ const measure = (relative) => {
 const rows = [];
 for (const [source, entry] of Object.entries(manifest)) {
   if ((!entry.isEntry && !entry.isDynamicEntry) || !entry.file?.endsWith(".js")) continue;
-  rows.push({ key: source, file: entry.file, ...measure(entry.file) });
+  rows.push({ key: budgetKeyFor(source), file: entry.file, ...measure(entry.file) });
 }
+
+// A build should not produce two chunks with the same base name, but merge
+// defensively (sum) instead of silently dropping one.
+const byKey = new Map();
+for (const row of rows) {
+  const existing = byKey.get(row.key);
+  if (existing) {
+    existing.raw += row.raw;
+    existing.gzip += row.gzip;
+  } else {
+    byKey.set(row.key, { ...row });
+  }
+}
+rows.length = 0;
+rows.push(...byKey.values());
 
 let totalRaw = 0;
 let totalGzip = 0;

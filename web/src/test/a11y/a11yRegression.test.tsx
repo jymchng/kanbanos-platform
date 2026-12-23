@@ -13,6 +13,7 @@ import { setSessionIdentity, setToken } from "@/lib/api";
 import {
   auditDom,
   newViolations,
+  staleBaselineEntries,
   tokenContrastViolations,
   violationKey,
   type A11yViolation,
@@ -271,5 +272,8 @@ describe("accessibility regression harness", () => {
     }
     const recorded = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as string[];
     expect(newViolations(unique, recorded)).toEqual([]);
+    // A fixed violation must leave the baseline, or it silently suppresses a
+    // future regression of the same kind.
+    expect(staleBaselineEntries(unique, recorded)).toEqual([]);
   }, 120000);
 });
