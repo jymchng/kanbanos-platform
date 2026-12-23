@@ -1,6 +1,6 @@
 import { ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/Button";
-import { Input } from "@/components/ui/Input";
+import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 import { usePanelFocus } from "@/lib/usePanelFocus";
@@ -171,9 +171,9 @@ export function BoardToolbar({
           ))}
         </div>
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          <Input
+          <SearchInput
             value={filters.text}
-            onChange={(event) => onChangeFilters({ ...filters, text: event.target.value })}
+            onChange={(text) => onChangeFilters({ ...filters, text })}
             placeholder="Search cards..."
             className="w-full sm:w-56"
             aria-label="Search cards"
