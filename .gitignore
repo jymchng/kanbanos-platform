@@ -6,7 +6,8 @@
 vendor/
 
 # Node
-node_modules/
+# No trailing slash: a symlinked node_modules must be ignored too.
+node_modules
 dist/
 *.tsbuildinfo
 
