@@ -47,8 +47,8 @@ import { useRedoWindow } from "./useRedoWindow";
 import { useActionHistory } from "./useActionHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
-import { BoardListView } from "./BoardListView";
-const WorkloadView = lazy(() => import("./WorkloadView").then((module) => ({ default: module.WorkloadView })));
+const BoardListView = lazy(() => import("./BoardListView").then((m) => ({ default: m.BoardListView })));
+const WorkloadView = lazy(() => import("./WorkloadView").then((m) => ({ default: m.WorkloadView })));
 const DependencyGraphView = lazy(() =>
   import("./DependencyGraphView").then((module) => ({ default: module.DependencyGraphView })),
 );
@@ -87,7 +87,7 @@ import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
 import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
 import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
-import { CalendarView } from "@/features/calendar/CalendarView";
+const CalendarView = lazy(() => import("@/features/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
@@ -1193,13 +1193,15 @@ export default function BoardPage() {
           />
         </div>
       ) : activeView === "list" ? (
-        <BoardListView
-          columns={filteredColumns}
-          assigneeNames={nameById}
-          filtersActive={filtersActive}
-          onOpenCard={(cardId) => setDrawerTaskId(cardId)}
-          onClearFilters={() => changeFilters(emptyFilters())}
-        />
+        <Suspense fallback={null}>
+          <BoardListView
+            columns={filteredColumns}
+            assigneeNames={nameById}
+            filtersActive={filtersActive}
+            onOpenCard={(cardId) => setDrawerTaskId(cardId)}
+            onClearFilters={() => changeFilters(emptyFilters())}
+          />
+        </Suspense>
       ) : activeView === "workload" ? (
         <Suspense fallback={<BoardViewFallback />}>
           <WorkloadView
@@ -1225,15 +1227,17 @@ export default function BoardPage() {
           />
         </Suspense>
       ) : activeView === "calendar" ? (
-        <CalendarView
-          cards={allFilteredCards}
-          assigneeNames={nameById}
-          filtersActive={filtersActive}
-          pendingCardId={rescheduleMutation.isPending ? (rescheduleMutation.variables?.card.id ?? null) : null}
-          onOpenTask={(cardId) => setDrawerTaskId(cardId)}
-          onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
-          onClearFilters={() => changeFilters(emptyFilters())}
-        />
+        <Suspense fallback={null}>
+          <CalendarView
+            cards={allFilteredCards}
+            assigneeNames={nameById}
+            filtersActive={filtersActive}
+            pendingCardId={rescheduleMutation.isPending ? (rescheduleMutation.variables?.card.id ?? null) : null}
+            onOpenTask={(cardId) => setDrawerTaskId(cardId)}
+            onReschedule={(card, dueDate) => rescheduleMutation.mutate({ card, dueDate })}
+            onClearFilters={() => changeFilters(emptyFilters())}
+          />
+        </Suspense>
       ) : swimlanesEnabled && swimlaneBy !== "none" ? (
         <SwimlaneBoard
           columns={filteredColumns}
