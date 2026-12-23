@@ -1307,12 +1307,16 @@ export default function BoardPage() {
       />
 
       <TaskDrawerMount taskId={drawerTaskId} onClose={handleCloseDrawer} />
-      <CreateTaskDialog
-        open={createOpen}
-        onClose={() => setCreateOpen(false)}
-        workspaceId={workspaceId}
-        defaultBoardId={boardId}
-      />
+      {createOpen ? (
+        <Suspense fallback={null}>
+          <CreateTaskDialog
+            open
+            onClose={() => setCreateOpen(false)}
+            workspaceId={workspaceId}
+            defaultBoardId={boardId}
+          />
+        </Suspense>
+      ) : null}
 
       <BulkUndoToast
         offer={undoOffer}
