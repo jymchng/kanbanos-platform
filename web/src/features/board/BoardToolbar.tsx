@@ -1,8 +1,9 @@
-import { ReactNode } from "react";
+import { ReactNode, useRef } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
+import { usePanelFocus } from "@/lib/usePanelFocus";
 import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
 import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 import { AssigneePicker } from "./AssigneePicker";
@@ -137,6 +138,9 @@ export function BoardToolbar({
   swimlanesEnabled = true,
 }: BoardToolbarProps) {
   const activeCount = countActiveFilters(filters);
+  const filtersButtonRef = useRef<HTMLButtonElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
+  usePanelFocus(panelOpen, filterPanelRef, filtersButtonRef);
 
   return (
     <>
@@ -189,6 +193,7 @@ export function BoardToolbar({
             </Select>
           ) : null}
           <Button
+            ref={filtersButtonRef}
             variant={panelOpen ? "secondary" : "outline"}
             onClick={onTogglePanel}
             aria-expanded={panelOpen}
@@ -207,7 +212,12 @@ export function BoardToolbar({
       {presetsBar}
 
       {panelOpen ? (
-        <div id="board-filter-panel" className="space-y-3 border-b border-slate-800 bg-slate-900/50 px-4 py-3">
+        <div
+          id="board-filter-panel"
+          ref={filterPanelRef}
+          tabIndex={-1}
+          className="space-y-3 border-b border-slate-800 bg-slate-900/50 px-4 py-3 outline-none"
+        >
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <FilterGroup label="Type">
               {typeOptions.length === 0 ? (

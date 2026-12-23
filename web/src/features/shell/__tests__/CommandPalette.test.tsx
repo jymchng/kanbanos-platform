@@ -93,6 +93,21 @@ describe("CommandPalette", () => {
     expect(dashboard).not.toHaveBeenCalled();
   });
 
+  it("pages with PageDown and PageUp", async () => {
+    const user = userEvent.setup();
+    const dashboard = vi.fn();
+    const newTask = vi.fn();
+    render(<Harness items={buildItems({ dashboard, newTask })} />);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.keyboard("{PageDown}{Enter}");
+    expect(newTask).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.keyboard("{PageUp}{Enter}");
+    expect(dashboard).toHaveBeenCalledTimes(1);
+  });
+
   it("closes on Escape and restores focus to the opener", async () => {
     const user = userEvent.setup();
     render(<Harness items={buildItems()} />);

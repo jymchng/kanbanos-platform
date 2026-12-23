@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -58,7 +59,9 @@ type Repository interface {
 	IncrementPendingAlert(ctx context.Context, automationID string) (int, error)
 	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time) (int, bool, error)
 	ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error)
-	ListAlerting(ctx context.Context) ([]dautomation.Definition, error)
+	// ListPendingDigestStates returns only alert states with batched notices,
+	// so the digest flusher does not walk every automation.
+	ListPendingDigestStates(ctx context.Context) ([]dautomation.AlertState, error)
 	// TaskAlertContext loads the attributes alert routing matches on.
 	TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error)
 }
@@ -483,19 +486,26 @@ func (s *Service) maybeEscalate(
 // called by the worker even when no new run happened, so a digest is not held
 // until the next failure.
 func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) {
-	defs, err := s.repo.ListAlerting(ctx)
+	states, err := s.repo.ListPendingDigestStates(ctx)
 	if err != nil {
 		return 0, err
 	}
 	sent := 0
-	for i := range defs {
-		def := &defs[i]
-		digest := def.Policy.AlertDigest
-		if digest == "" || quietNow(def.Policy, now) {
+	for i := range states {
+		state := &states[i]
+		def, err := s.repo.GetDefinition(ctx, state.TenantID, state.AutomationID)
+		if err != nil {
+			// A definition can disappear between the state query and this
+			// load. Keep flushing the other states instead of failing the tick.
+			slog.Warn("digest flush: load automation failed",
+				"tenant_id", state.TenantID, "automation_id", state.AutomationID, "error", err)
 			continue
 		}
-		state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID)
-		if err != nil || state == nil || state.PendingAlerts == 0 || state.Muted(now) {
+		if def == nil || !def.Enabled || len(def.Policy.AlertChannels) == 0 {
+			continue
+		}
+		digest := def.Policy.AlertDigest
+		if digest == "" || quietNow(def.Policy, now) || state.Muted(now) {
 			continue
 		}
 		if !dautomation.DigestDue(state.LastDigestAt, now, digest) {
@@ -743,6 +753,9 @@ func validateAlertPolicy(policy *dautomation.ExecutionPolicy) error {
 		if err := policy.QuietHours.Validate(); err != nil {
 			return apperrors.Validation("quiet_hours: %v", err)
 		}
+	}
+	if len(policy.AlertRouting) > dautomation.MaxAlertRoutingRules {
+		return apperrors.Validation("alert_routing accepts at most %d rules", dautomation.MaxAlertRoutingRules)
 	}
 	lastEnabled := -1
 	for i, route := range policy.AlertRouting {

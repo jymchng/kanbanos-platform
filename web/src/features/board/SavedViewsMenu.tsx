@@ -4,7 +4,6 @@
 
 import {
   FormEvent,
-  KeyboardEvent as ReactKeyboardEvent,
   ReactNode,
   useEffect,
   useMemo,
@@ -14,6 +13,7 @@ import {
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
+import { useEscapeKey } from "@/lib/useEscapeKey";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
@@ -206,25 +206,8 @@ export function SavedViewsMenu({
     triggerRef.current?.focus();
   };
 
-  // Escape closes the popover from anywhere, not only while focus is inside
-  // the panel (the panel is not a focus trap).
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      setOpen(false);
-      triggerRef.current?.focus();
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [open]);
-
-  const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key === "Escape") {
-      event.stopPropagation();
-      closePanel();
-    }
-  };
+  // Escape closes the popover only when no nested dialog owns the key.
+  useEscapeKey(open && !saveOpen && renameTarget === null && deleteTarget === null, closePanel);
 
   const closeSave = () => {
     setSaveOpen(false);
@@ -377,7 +360,6 @@ export function SavedViewsMenu({
           ref={panelRef}
           role="dialog"
           aria-label="Saved views"
-          onKeyDown={handlePanelKeyDown}
           className={cn(
             "fixed inset-x-3 bottom-3 z-40 max-h-[80vh] overflow-y-auto rounded-lg border border-slate-800",
             "bg-slate-900 p-2 shadow-2xl sm:absolute sm:inset-x-auto sm:bottom-auto sm:end-0 sm:mt-1 sm:w-80",

@@ -59,5 +59,18 @@ describe("recordRecentTask", () => {
   it("ignores corrupt storage instead of throwing", () => {
     window.localStorage.setItem("kanbanos_recent_tasks:w1", "{not json");
     expect(readRecentTasks("w1")).toEqual([]);
+
+    const valid = { id: "ok", number: 1, title: "Keep", stateKey: "todo" };
+    window.localStorage.setItem(
+      "kanbanos_recent_tasks:w1",
+      JSON.stringify([
+        valid,
+        { ...valid, id: "bad-number", number: "2" },
+        { ...valid, id: "zero", number: 0 },
+        { ...valid, id: "bad-title", title: "" },
+        { ...valid, id: "bad-state", stateKey: "" },
+      ]),
+    );
+    expect(readRecentTasks("w1")).toEqual([valid]);
   });
 });
