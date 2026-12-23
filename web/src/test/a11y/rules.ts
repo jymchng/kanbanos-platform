@@ -137,6 +137,12 @@ export function violationKey(v: A11yViolation): string {
   return `${v.scenario}|${v.rule}|${v.target}|${v.detail}`;
 }
 
+/** Returns baseline entries that no longer occur, so the baseline cannot rot. */
+export function staleBaselineEntries(current: A11yViolation[], baseline: string[]): string[] {
+  const currentKeys = new Set(current.map(violationKey));
+  return baseline.filter((key) => !currentKeys.has(key));
+}
+
 /** Returns only violations not present in the recorded baseline. */
 export function newViolations(current: A11yViolation[], baseline: string[]): A11yViolation[] {
   const known = new Set(baseline);
