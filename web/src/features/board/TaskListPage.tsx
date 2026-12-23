@@ -25,6 +25,7 @@ const CreateTaskDialog = lazy(() =>
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
+import { parseTaskListFilters, writeTaskListFilters } from "./taskListFilters";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
@@ -59,20 +60,23 @@ export default function TaskListPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkedTaskId = searchParams.get("task");
 
-  const [typeFilter, setTypeFilter] = useState("");
-  const [stateFilter, setStateFilter] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [blockedFilter, setBlockedFilter] = useState("");
-  const [resolutionFilter, setResolutionFilter] = useState("");
-  const [sortBy, setSortBy] = useState("");
-  const [votedOnly, setVotedOnly] = useState(false);
-  const [milestoneFilter, setMilestoneFilter] = useState("");
-  const [componentFilter, setComponentFilter] = useState("");
-  const [affectsFilter, setAffectsFilter] = useState("");
-  const [fixFilter, setFixFilter] = useState("");
-  const [groupBy, setGroupBy] = useState<TaskGroupBy>("none");
+  const filters = parseTaskListFilters(searchParams);
+  const typeFilter = filters.type;
+  const stateFilter = filters.state;
+  const priorityFilter = filters.priority;
+  const blockedFilter = filters.blocked;
+  const resolutionFilter = filters.resolution;
+  const sortBy = filters.sort;
+  const votedOnly = filters.voted;
+  const milestoneFilter = filters.milestone;
+  const componentFilter = filters.component;
+  const affectsFilter = filters.affects;
+  const fixFilter = filters.fix;
+  const groupBy = filters.group;
+  const search = filters.q;
   const identity = getSessionIdentity();
-  const [search, setSearch] = useState(() => searchParams.get("q") ?? "");
+  const updateFilters = (patch: Partial<typeof filters>) =>
+    setSearchParams(writeTaskListFilters(searchParams, { ...filters, ...patch }), { replace: true });
   const [activeSavedId, setActiveSavedId] = useState(() => searchParams.get("saved") ?? "");
   const [savedName, setSavedName] = useState("");
   const [savedNotice, setSavedNotice] = useState("");
@@ -188,7 +192,7 @@ export default function TaskListPage() {
     setSearchParams(next, { replace: true });
   };
   const applySaved = (saved: SavedSearch) => {
-    setSearch(saved.query);
+    updateFilters({ q: saved.query });
     setActiveSavedId(saved.id);
     syncUrl(saved.query, saved.id);
   };
@@ -237,7 +241,7 @@ export default function TaskListPage() {
             value={search}
             onChange={(event) => {
               const value = event.target.value;
-              setSearch(value);
+              updateFilters({ q: value });
               // Editing the text means the applied saved search no longer
               // describes the query.
               if (activeSavedId) {
@@ -251,7 +255,7 @@ export default function TaskListPage() {
           />
           <Select
             value={typeFilter}
-            onChange={(event) => setTypeFilter(event.target.value)}
+            onChange={(event) => updateFilters({ type: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Filter by type"
           >
@@ -264,7 +268,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={stateFilter}
-            onChange={(event) => setStateFilter(event.target.value)}
+            onChange={(event) => updateFilters({ state: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Filter by state"
           >
@@ -277,7 +281,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={priorityFilter}
-            onChange={(event) => setPriorityFilter(event.target.value)}
+            onChange={(event) => updateFilters({ priority: event.target.value })}
             className="w-full sm:w-32"
             aria-label="Filter by priority"
           >
@@ -290,7 +294,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={resolutionFilter}
-            onChange={(event) => setResolutionFilter(event.target.value)}
+            onChange={(event) => updateFilters({ resolution: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Filter by resolution"
           >
@@ -302,7 +306,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={milestoneFilter}
-            onChange={(event) => setMilestoneFilter(event.target.value)}
+            onChange={(event) => updateFilters({ milestone: event.target.value })}
             className="w-full sm:w-40"
             aria-label="Filter by milestone"
           >
@@ -315,7 +319,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={blockedFilter}
-            onChange={(event) => setBlockedFilter(event.target.value)}
+            onChange={(event) => updateFilters({ blocked: event.target.value })}
             className="w-full sm:w-32"
             aria-label="Filter by blocked state"
           >
@@ -325,7 +329,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={sortBy}
-            onChange={(event) => setSortBy(event.target.value)}
+            onChange={(event) => updateFilters({ sort: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Sort tasks"
           >
@@ -337,13 +341,13 @@ export default function TaskListPage() {
           <Button
             variant={votedOnly ? "primary" : "secondary"}
             aria-pressed={votedOnly}
-            onClick={() => setVotedOnly((current) => !current)}
+            onClick={() => updateFilters({ voted: !filters.voted })}
           >
             Voted by me
           </Button>
           <Select
             value={componentFilter}
-            onChange={(event) => setComponentFilter(event.target.value)}
+            onChange={(event) => updateFilters({ component: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Filter by component"
           >
@@ -354,7 +358,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={affectsFilter}
-            onChange={(event) => setAffectsFilter(event.target.value)}
+            onChange={(event) => updateFilters({ affects: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Filter by affects version"
           >
@@ -365,7 +369,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={fixFilter}
-            onChange={(event) => setFixFilter(event.target.value)}
+            onChange={(event) => updateFilters({ fix: event.target.value })}
             className="w-full sm:w-36"
             aria-label="Filter by fix version"
           >
@@ -376,7 +380,7 @@ export default function TaskListPage() {
           </Select>
           <Select
             value={groupBy}
-            onChange={(event) => setGroupBy(event.target.value as TaskGroupBy)}
+            onChange={(event) => updateFilters({ group: event.target.value as TaskGroupBy })}
             className="w-full sm:w-40"
             aria-label="Group tasks"
           >
