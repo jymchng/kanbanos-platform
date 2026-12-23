@@ -25,6 +25,12 @@ describe("print stylesheet", () => {
     expect(print).toMatch(/overflow-wrap: anywhere/);
   });
 
+  it("prints the dark theme as black ink on white", () => {
+    expect(print).toMatch(/\.dark \{\s*color-scheme: light/s);
+    expect(print).toMatch(/body \{\s*color: #000 !important/s);
+    expect(print).toMatch(/main,\s*main \*/);
+  });
+
   it("stacks board columns instead of printing them side by side", () => {
     expect(BOARD_COLUMN_WIDTH_CLASS).toContain("print:w-full");
   });
