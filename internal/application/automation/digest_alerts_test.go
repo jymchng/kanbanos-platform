@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -136,5 +137,56 @@ func TestMuteExpiryAllowsNextDispatch(t *testing.T) {
 	}
 	if len(dispatcher.alerts) != 1 {
 		t.Errorf("expired mute still suppressed: %+v", dispatcher.alerts)
+	}
+}
+
+func TestFlushDigestsLoadsOnlyPendingStates(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 30, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	due := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	due.ID, due.Key = "auto-due", "due"
+	notDue := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	notDue.ID, notDue.Key = "auto-not-due", "not-due"
+	disabled := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	disabled.ID, disabled.Key, disabled.Enabled = "auto-disabled", "disabled", false
+	noChannels := alertDef(dautomation.ExecutionPolicy{AlertDigest: "hourly"})
+	noChannels.ID, noChannels.Key = "auto-no-channels", "no-channels"
+
+	repo := &fakeAutoRepo{
+		enabled:          []dautomation.Definition{due, notDue, disabled, noChannels},
+		digestOK:         true,
+		digestCount:      3,
+		getDefinitionErr: errors.New("definition store unavailable"),
+		pendingDigests: []dautomation.AlertState{
+			{AutomationID: "auto-due", TenantID: "t1", Status: "open", PendingAlerts: 3},
+			{AutomationID: "auto-not-due", TenantID: "t1", Status: "open", PendingAlerts: 1, LastDigestAt: &last},
+			{AutomationID: "auto-disabled", TenantID: "t1", Status: "open", PendingAlerts: 2},
+			{AutomationID: "auto-no-channels", TenantID: "t1", Status: "open", PendingAlerts: 2},
+			{AutomationID: "auto-error", TenantID: "t1", Status: "open", PendingAlerts: 2},
+		},
+	}
+	dispatcher := &fakeAlertDispatcher{}
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, &fakeExecutor{}).WithAlerts(dispatcher)
+
+	sent, err := svc.FlushDigests(context.Background(), now)
+	if err != nil {
+		t.Fatalf("FlushDigests: %v", err)
+	}
+	if sent != 1 || len(dispatcher.alerts) != 1 || dispatcher.alerts[0].Kind != "digest" {
+		t.Fatalf("sent=%d alerts=%+v, want one digest", sent, dispatcher.alerts)
+	}
+	if dispatcher.alerts[0].Count != 3 {
+		t.Errorf("digest count = %d, want 3", dispatcher.alerts[0].Count)
+	}
+	if repo.listPendingCalls != 1 {
+		t.Errorf("pending state query calls = %d, want 1", repo.listPendingCalls)
+	}
+	if repo.digestCalls != 1 {
+		t.Errorf("digest claims = %d, want only the due state", repo.digestCalls)
+	}
+	// One definition load per pending state, including the ones skipped for
+	// being disabled, channel-less or unreadable.
+	if repo.getDefinitionCalls != len(repo.pendingDigests) {
+		t.Errorf("definition loads = %d, want %d", repo.getDefinitionCalls, len(repo.pendingDigests))
 	}
 }

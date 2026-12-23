@@ -19,34 +19,41 @@ import (
 // ---- fakes ----
 
 type fakeAutoRepo struct {
-	enabled         []dautomation.Definition
-	staleTasks      []dautomation.StaleTask
-	runs            map[string]*dautomation.Run
-	runOrder        []string
-	runsSince       int
-	lastFilter      dautomation.RunFilter
-	lastPage        pagination.PageRequest
-	alertState      *dautomation.AlertState
-	alertHistory    []dautomation.AlertHistory
-	lastHistoryPage pagination.PageRequest
-	alerting        []dautomation.Definition
-	claimOK         bool
-	claimCalls      int
-	resolveCalls    int
-	digestOK        bool
-	digestCount     int
-	digestCalls     int
-	escalationOK    bool
-	escalationCalls int
-	taskContext     *dautomation.AlertTaskContext
-	routingAudits   []dautomation.RoutingAudit
-	lastAuditFilter dautomation.RoutingAuditFilter
-	lastAuditPage   pagination.PageRequest
-	auditListCalls  int
+	enabled            []dautomation.Definition
+	staleTasks         []dautomation.StaleTask
+	runs               map[string]*dautomation.Run
+	runOrder           []string
+	runsSince          int
+	lastFilter         dautomation.RunFilter
+	lastPage           pagination.PageRequest
+	alertState         *dautomation.AlertState
+	alertHistory       []dautomation.AlertHistory
+	lastHistoryPage    pagination.PageRequest
+	claimOK            bool
+	claimCalls         int
+	resolveCalls       int
+	digestOK           bool
+	digestCount        int
+	digestCalls        int
+	pendingDigests     []dautomation.AlertState
+	listPendingCalls   int
+	getDefinitionCalls int
+	getDefinitionErr   error
+	escalationOK       bool
+	escalationCalls    int
+	taskContext        *dautomation.AlertTaskContext
+	routingAudits      []dautomation.RoutingAudit
+	lastAuditFilter    dautomation.RoutingAuditFilter
+	lastAuditPage      pagination.PageRequest
+	auditListCalls     int
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
 func (f *fakeAutoRepo) GetDefinition(_ context.Context, _, id string) (*dautomation.Definition, error) {
+	f.getDefinitionCalls++
+	if f.getDefinitionErr != nil && id == "auto-error" {
+		return nil, f.getDefinitionErr
+	}
 	for i := range f.enabled {
 		if f.enabled[i].ID == id {
 			return &f.enabled[i], nil
@@ -234,16 +241,25 @@ func (f *fakeAutoRepo) IncrementPendingAlert(_ context.Context, automationID str
 }
 func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, now time.Time) (int, bool, error) {
 	f.digestCalls++
-	if !f.digestOK || f.alertState == nil || f.alertState.PendingAlerts == 0 {
+	if !f.digestOK {
 		return 0, false, nil
 	}
-	count := f.alertState.PendingAlerts
-	if f.digestCount > 0 {
-		count = f.digestCount
+	count := f.digestCount
+	if f.alertState != nil {
+		if count == 0 {
+			count = f.alertState.PendingAlerts
+		}
+		f.alertState.PendingAlerts = 0
+		f.alertState.LastDigestAt = &now
 	}
-	f.alertState.PendingAlerts = 0
-	f.alertState.LastDigestAt = &now
+	if count == 0 {
+		return 0, false, nil
+	}
 	return count, true, nil
+}
+func (f *fakeAutoRepo) ListPendingDigestStates(context.Context) ([]dautomation.AlertState, error) {
+	f.listPendingCalls++
+	return f.pendingDigests, nil
 }
 func (f *fakeAutoRepo) ClaimEscalation(_ context.Context, _ string, now time.Time) (bool, error) {
 	f.escalationCalls++
@@ -255,12 +271,6 @@ func (f *fakeAutoRepo) ClaimEscalation(_ context.Context, _ string, now time.Tim
 		return true, nil
 	}
 	return false, nil
-}
-func (f *fakeAutoRepo) ListAlerting(context.Context) ([]dautomation.Definition, error) {
-	if f.alerting != nil {
-		return f.alerting, nil
-	}
-	return f.enabled, nil
 }
 func (f *fakeAutoRepo) TaskAlertContext(context.Context, string, string) (*dautomation.AlertTaskContext, error) {
 	if f.taskContext == nil {

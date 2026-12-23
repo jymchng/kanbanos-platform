@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: the automation digest flusher loads only alert states with
+  pending digest notices instead of walking every alerting automation.
 - Performance: the shared date/time display helpers reuse cached
   `Intl.DateTimeFormat` instances instead of constructing one per rendered
   card, row or notification.
