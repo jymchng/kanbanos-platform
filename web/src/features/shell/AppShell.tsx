@@ -29,7 +29,9 @@ import { Button } from "@/components/ui/Button";
 import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
-import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
+const CreateBoardDialog = lazy(() =>
+  import("@/features/board/CreateBoardDialog").then((m) => ({ default: m.CreateBoardDialog })),
+);
 const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
@@ -722,11 +724,13 @@ export default function AppShell() {
       </div>
 
       {createBoardOpen && workspaceId ? (
-        <CreateBoardDialog
-          workspaceId={workspaceId}
-          onClose={() => setCreateBoardOpen(false)}
-          onCreated={handleBoardCreated}
-        />
+        <Suspense fallback={null}>
+          <CreateBoardDialog
+            workspaceId={workspaceId}
+            onClose={() => setCreateBoardOpen(false)}
+            onCreated={handleBoardCreated}
+          />
+        </Suspense>
       ) : null}
       {workspaceId && createTaskOpen ? (
         <Suspense fallback={null}>
