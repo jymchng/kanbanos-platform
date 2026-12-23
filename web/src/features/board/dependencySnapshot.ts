@@ -21,6 +21,8 @@ export interface GraphSnapshotState {
 }
 
 export const DEFAULT_GRAPH_VIEW: GraphViewTransform = { x: 32, y: 32, scale: 1 };
+export const MIN_GRAPH_VIEW_SCALE = 0.25;
+export const MAX_GRAPH_VIEW_SCALE = 2.5;
 export const GRAPH_SNAPSHOT_PARAM_KEYS = [
   "graph_selected",
   "graph_focus",
@@ -76,7 +78,8 @@ export function decodeView(raw: string | null): GraphViewTransform {
   if (!raw) return { ...DEFAULT_GRAPH_VIEW };
   const [x, y, scale] = raw.split(",").map(Number);
   if (![x, y, scale].every(Number.isFinite) || scale <= 0) return { ...DEFAULT_GRAPH_VIEW };
-  return { x, y, scale };
+  // A shared link is untrusted input; keep it inside the zoom range the view supports.
+  return { x, y, scale: Math.min(MAX_GRAPH_VIEW_SCALE, Math.max(MIN_GRAPH_VIEW_SCALE, scale)) };
 }
 
 export function readGraphSnapshot(params: URLSearchParams): GraphSnapshotState {
