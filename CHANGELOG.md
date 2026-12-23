@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: feature-flag rollout bucketing computes FNV-1a directly over
+  the strings, removing the per-resolution byte-slice allocations.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the automation digest flusher loads only alert states with
