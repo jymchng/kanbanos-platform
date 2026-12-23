@@ -41,10 +41,14 @@ const CommandPalette = lazy(() =>
   import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
 );
 import { useCommandPaletteHotkey } from "./useCommandPaletteHotkey";
-import { PrefetchSettingsDialog } from "./PrefetchSettingsDialog";
+const PrefetchSettingsDialog = lazy(() =>
+  import("./PrefetchSettingsDialog").then((m) => ({ default: m.PrefetchSettingsDialog })),
+);
 import { MAIN_CONTENT_ID, SkipToContent } from "./SkipToContent";
-import { ShortcutCheatSheet } from "./ShortcutCheatSheet";
-import { TourOverlay } from "./TourOverlay";
+const ShortcutCheatSheet = lazy(() =>
+  import("./ShortcutCheatSheet").then((m) => ({ default: m.ShortcutCheatSheet })),
+);
+const TourOverlay = lazy(() => import("./TourOverlay").then((m) => ({ default: m.TourOverlay })));
 import { useTour } from "./useTour";
 import { useGlobalShortcuts } from "./useGlobalShortcuts";
 import type { CommandItem } from "./commandPalette";
@@ -747,9 +751,21 @@ export default function AppShell() {
           <CommandPalette open onClose={() => setPaletteOpen(false)} items={commandItems} />
         </Suspense>
       ) : null}
-      <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
-      <TourOverlay open={tour.open} onClose={tour.close} />
-      <PrefetchSettingsDialog open={prefetchSettingsOpen} onClose={() => setPrefetchSettingsOpen(false)} />
+      {shortcutSheetOpen ? (
+        <Suspense fallback={null}>
+          <ShortcutCheatSheet open onClose={() => setShortcutSheetOpen(false)} />
+        </Suspense>
+      ) : null}
+      {tour.open ? (
+        <Suspense fallback={null}>
+          <TourOverlay open onClose={tour.close} />
+        </Suspense>
+      ) : null}
+      {prefetchSettingsOpen ? (
+        <Suspense fallback={null}>
+          <PrefetchSettingsDialog open onClose={() => setPrefetchSettingsOpen(false)} />
+        </Suspense>
+      ) : null}
       {toast ? (
         <Toast key={toast.id} message={toast.message} kind={toast.kind} onDismiss={() => setToast(null)} />
       ) : null}
