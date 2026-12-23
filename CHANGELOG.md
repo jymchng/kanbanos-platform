@@ -13,6 +13,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: the shared date/time display helpers reuse cached
+  `Intl.DateTimeFormat` instances instead of constructing one per rendered
+  card, row or notification.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
