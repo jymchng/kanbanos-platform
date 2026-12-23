@@ -121,6 +121,8 @@ describe("AgentsAdminPage agent list", () => {
     const table = revoke.closest("table");
     expect(table).toBeTruthy();
     expect(table?.parentElement?.className).toContain("overflow-x-auto");
+    // The action column has no visible header text but must not be empty.
+    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeTruthy();
     // The split layout must let both columns shrink below their content width.
     const grid = view.container.querySelector('[class*="lg:grid-cols-[minmax(260px"]');
     expect(grid).toBeTruthy();
