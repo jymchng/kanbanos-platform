@@ -33,8 +33,8 @@ describe("noteLinks", () => {
         onCard={onCard}
       />,
     );
-    fireEvent.click(screen.getByRole("button", { name: "@ada" }));
-    fireEvent.click(screen.getByRole("button", { name: "#12" }));
+    fireEvent.click(screen.getByRole("button", { name: "Mention Ada Lovelace" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open card #12: Twelve" }));
     expect(onMention).toHaveBeenCalledWith({ id: "u1", username: "ada", displayName: "Ada Lovelace" });
     expect(onCard).toHaveBeenCalledWith({ id: "t12", number: 12, title: "Twelve" });
   });
@@ -43,7 +43,7 @@ describe("noteLinks", () => {
     render(<NoteText text="@ghost #999" />);
     expect(screen.getByText("@ghost").getAttribute("aria-disabled")).toBe("true");
     expect(screen.getByText("#999").getAttribute("aria-disabled")).toBe("true");
-    expect(screen.queryByRole("button", { name: "@ghost" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "#999" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Unknown user @ghost" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Card #999 unavailable" })).toBeNull();
   });
 });
