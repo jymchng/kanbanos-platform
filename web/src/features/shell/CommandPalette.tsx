@@ -101,6 +101,7 @@ export function CommandPalette({
           data-autofocus
           role="combobox"
           aria-label="Command search"
+          aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={listId}
           aria-activedescendant={activeItem ? `${listId}-option-${indexById.get(activeItem.id)}` : undefined}
@@ -111,6 +112,18 @@ export function CommandPalette({
           onKeyDown={handleKeyDown}
         />
 
+        {query.trim() ? (
+          <p role="status" aria-live="polite" className="sr-only">
+            {visible.length === 0
+              ? "No matching commands"
+              : `${visible.length} command${visible.length === 1 ? "" : "s"}`}
+          </p>
+        ) : null}
+
+        {groups.length === 0 ? (
+          <p className="px-2 py-6 text-center text-xs text-slate-500">No matching commands.</p>
+        ) : null}
+
         <div
           ref={listRef}
           id={listId}
@@ -119,12 +132,7 @@ export function CommandPalette({
           {...listIntent}
           className="max-h-[50vh] overflow-y-auto"
         >
-          {groups.length === 0 ? (
-            <p role="status" className="px-2 py-6 text-center text-xs text-slate-500">
-              No matching commands.
-            </p>
-          ) : (
-            groups.map((group, groupIndex) => (
+          {groups.map((group, groupIndex) => (
               <div
                 key={group.name}
                 role="group"
@@ -172,8 +180,7 @@ export function CommandPalette({
                   );
                 })}
               </div>
-            ))
-          )}
+            ))}
         </div>
 
         <p className="border-t border-slate-800 pt-2 font-mono text-[10px] uppercase tracking-label text-slate-600">
