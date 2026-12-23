@@ -1,24 +1,24 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 996661,
-      "gzip": 298675
+      "raw": 996884,
+      "gzip": 298854
     },
     "index.html": {
       "raw": 328820,
-      "gzip": 102064
+      "gzip": 102069
     },
     "src/features/admin/AgentsAdminPage.tsx": {
       "raw": 14944,
-      "gzip": 4767
+      "gzip": 4768
     },
     "src/features/admin/AutomationsPage.tsx": {
       "raw": 110886,
-      "gzip": 26562
+      "gzip": 26561
     },
     "src/features/admin/BoardDesignerPage.tsx": {
       "raw": 50811,
-      "gzip": 15768
+      "gzip": 15769
     },
     "src/features/admin/EntityDesignerPage.tsx": {
       "raw": 17054,
@@ -38,19 +38,19 @@
     },
     "src/features/admin/WorkflowDesignerPage.tsx": {
       "raw": 19947,
-      "gzip": 5603
+      "gzip": 5604
     },
     "src/features/agent/AgentConsolePage.tsx": {
       "raw": 15426,
-      "gzip": 4404
+      "gzip": 4405
     },
     "src/features/agent/AgentEventsPage.tsx": {
       "raw": 11365,
-      "gzip": 4087
+      "gzip": 4089
     },
     "src/features/agents/AgentDashboardPage.tsx": {
       "raw": 33182,
-      "gzip": 10189
+      "gzip": 10190
     },
     "src/features/agents/PresenceActivityPage.tsx": {
       "raw": 16017,
@@ -62,15 +62,15 @@
     },
     "src/features/board/BoardPage.tsx": {
       "raw": 177979,
-      "gzip": 51355
+      "gzip": 51356
     },
     "src/features/board/DashboardPage.tsx": {
       "raw": 13149,
-      "gzip": 3437
+      "gzip": 3436
     },
     "src/features/board/TaskListPage.tsx": {
       "raw": 6362,
-      "gzip": 2399
+      "gzip": 2402
     },
     "src/features/hierarchy/HierarchyPage.tsx": {
       "raw": 16809,
@@ -78,23 +78,23 @@
     },
     "src/features/messaging/MessagingPage.tsx": {
       "raw": 32613,
-      "gzip": 9412
+      "gzip": 9411
     },
     "src/features/notifications/NotificationSettingsPage.tsx": {
       "raw": 4831,
-      "gzip": 1979
+      "gzip": 1977
     },
     "src/features/notifications/NotificationsPage.tsx": {
       "raw": 7539,
-      "gzip": 2809
+      "gzip": 2807
     },
     "src/features/task/TaskActivity.tsx": {
       "raw": 2735,
-      "gzip": 1296
+      "gzip": 1300
     },
     "src/features/triage/TriagePage.tsx": {
       "raw": 6808,
-      "gzip": 2636
+      "gzip": 2637
     }
   },
   "render": {
