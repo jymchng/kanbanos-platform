@@ -166,6 +166,10 @@ func errorStatus(code apperrors.Code) int {
 func writeError(w http.ResponseWriter, err error) {
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
+		if appErr.Code == apperrors.CodeUnauthorized {
+			// RFC 9110: a 401 must say which challenge the client should use.
+			w.Header().Set("WWW-Authenticate", `Bearer realm="kanbanos"`)
+		}
 		if appErr.Code == apperrors.CodeRateLimited {
 			if retryAfter := retryAfterHeader(appErr.Details); retryAfter != "" {
 				w.Header().Set("Retry-After", retryAfter)
