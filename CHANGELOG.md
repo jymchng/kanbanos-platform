@@ -28,6 +28,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   Escape and returns focus to the bell.
 - Ergonomics: the command palette supports PageUp/PageDown in addition to the
   arrow, Home and End keys.
+- Board read benchmark suite: one large-board fixture measures snapshot,
+  list, cursor, activity, dependencies, comment and identity reads with
+  statement counts and timings. A query-budget guard fails on extra
+  statements, and the measured baseline is recorded in
+  `docs/development/board-read-benchmarks.md`.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: board cards support `E`, `P` and `D` shortcuts to quick-edit the
