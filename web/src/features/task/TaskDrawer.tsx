@@ -27,12 +27,14 @@ import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
 import { recordRecentTask } from "@/lib/recentTasks";
-import { TaskThread } from "./TaskThread";
+const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
 import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { VersionConflictDialog } from "./VersionConflictDialog";
-import { HandoffTimeline } from "./HandoffTimeline";
+const HandoffTimeline = lazy(() =>
+  import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
+);
 import { useTaskHandoffs, useTaskReviews } from "./useTaskCollaboration";
 import { verdictVariant, flattenCommentPages, referencedIdentityIds } from "./taskDetailHelpers";
 
@@ -715,28 +717,32 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           ) : null}
 
           {tab === "handoffs" ? (
-            <HandoffTimeline
-              taskId={task.id}
-              handoffs={handoffs}
-              isLoading={handoffsQuery.isLoading}
-              error={handoffsQuery.error}
-              onRetry={() => void handoffsQuery.refetch()}
-              nameOf={nameOf}
-            />
+            <Suspense fallback={<SkeletonList rows={4} />}>
+              <HandoffTimeline
+                taskId={task.id}
+                handoffs={handoffs}
+                isLoading={handoffsQuery.isLoading}
+                error={handoffsQuery.error}
+                onRetry={() => void handoffsQuery.refetch()}
+                nameOf={nameOf}
+              />
+            </Suspense>
           ) : null}
 
           {tab === "thread" ? (
-            <TaskThread
-              taskId={task.id}
-              comments={comments}
-              isLoading={commentsQuery.isLoading}
-              error={commentsQuery.error}
-              onRetry={() => void commentsQuery.refetch()}
-              nameOf={nameOf}
-              hasMore={!!commentsQuery.hasNextPage}
-              isLoadingMore={commentsQuery.isFetchingNextPage}
-              onLoadMore={loadMoreComments}
-            />
+            <Suspense fallback={<SkeletonList rows={4} />}>
+              <TaskThread
+                taskId={task.id}
+                comments={comments}
+                isLoading={commentsQuery.isLoading}
+                error={commentsQuery.error}
+                onRetry={() => void commentsQuery.refetch()}
+                nameOf={nameOf}
+                hasMore={!!commentsQuery.hasNextPage}
+                isLoadingMore={commentsQuery.isFetchingNextPage}
+                onLoadMore={loadMoreComments}
+              />
+            </Suspense>
           ) : null}
 
           {tab === "activity" ? (
