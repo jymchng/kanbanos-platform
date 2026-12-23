@@ -111,6 +111,14 @@ export function CommandPalette({
           onKeyDown={handleKeyDown}
         />
 
+        {query.trim() ? (
+          <p role="status" aria-live="polite" className="sr-only">
+            {visible.length === 0
+              ? "No matching commands"
+              : `${visible.length} command${visible.length === 1 ? "" : "s"}`}
+          </p>
+        ) : null}
+
         <div
           ref={listRef}
           id={listId}
@@ -120,9 +128,7 @@ export function CommandPalette({
           className="max-h-[50vh] overflow-y-auto"
         >
           {groups.length === 0 ? (
-            <p role="status" className="px-2 py-6 text-center text-xs text-slate-500">
-              No matching commands.
-            </p>
+            <p className="px-2 py-6 text-center text-xs text-slate-500">No matching commands.</p>
           ) : (
             groups.map((group, groupIndex) => (
               <div
