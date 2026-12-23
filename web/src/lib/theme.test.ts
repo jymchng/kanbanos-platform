@@ -7,6 +7,7 @@ import {
   THEME_STORAGE_KEY,
   applyTheme,
   isThemePreference,
+  nextThemePreference,
   readThemePreference,
   resolveTheme,
   writeThemePreference,
@@ -29,6 +30,12 @@ describe("theme preference resolution", () => {
     expect(resolveTheme("system", false)).toBe("light");
     expect(resolveTheme("light", true)).toBe("light");
     expect(resolveTheme("dark", false)).toBe("dark");
+  });
+
+  it("cycles system -> light -> dark -> system", () => {
+    expect(nextThemePreference("system")).toBe("light");
+    expect(nextThemePreference("light")).toBe("dark");
+    expect(nextThemePreference("dark")).toBe("system");
   });
 
   it("reads a stored preference and falls back to system", () => {

@@ -106,13 +106,13 @@ interface ViewTransform {
 
 const MIN_SCALE = 0.25;
 const MAX_SCALE = 2.5;
+// Theme-aware inks (defined for both themes in index.css); each pair is at
+// least 3:1 against its theme's page background.
 export const EDGE_COLORS = {
-  // Theme inks, all at least 3:1 on the paper background (the previous
-  // cyan/amber were 1.5:1 and 1.8:1).
-  blocks: "#5C5340",
-  depends_on: "#2C5677",
-  cycle: "#A33226",
-  chain: "#8F651B",
+  blocks: "var(--graph-edge-blocks)",
+  depends_on: "var(--graph-edge-depends)",
+  cycle: "var(--graph-edge-cycle)",
+  chain: "var(--graph-edge-chain)",
 } as const;
 
 /**
@@ -132,11 +132,11 @@ export function edgeDashPattern(
 
 /** Node outlines; every value must stay at least 3:1 on the paper background. */
 export const GRAPH_NODE_STROKES = {
-  selected: "#8E2A22",
-  cyclic: "#A33226",
-  chained: "#8F651B",
-  blocked: "#A8731F",
-  default: "#5C5340",
+  selected: "var(--graph-node-selected)",
+  cyclic: "var(--graph-node-cyclic)",
+  chained: "var(--graph-node-chained)",
+  blocked: "var(--graph-node-blocked)",
+  default: "var(--graph-node-default)",
 } as const;
 
 export interface GraphLegendItem {
