@@ -33,6 +33,7 @@ type fakeAutoRepo struct {
 	claimCalls         int
 	resolveCalls       int
 	digestOK           bool
+	digestErr          error
 	digestCount        int
 	digestCalls        int
 	pendingDigests     []dautomation.AlertState
@@ -241,6 +242,9 @@ func (f *fakeAutoRepo) IncrementPendingAlert(_ context.Context, automationID str
 }
 func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, now time.Time) (int, bool, error) {
 	f.digestCalls++
+	if f.digestErr != nil {
+		return 0, false, f.digestErr
+	}
 	if !f.digestOK {
 		return 0, false, nil
 	}
@@ -257,9 +261,14 @@ func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, no
 	}
 	return count, true, nil
 }
-func (f *fakeAutoRepo) ListPendingDigestStates(context.Context) ([]dautomation.AlertState, error) {
+func (f *fakeAutoRepo) ForEachPendingDigestState(_ context.Context, fn func(dautomation.AlertState) error) error {
 	f.listPendingCalls++
-	return f.pendingDigests, nil
+	for _, state := range f.pendingDigests {
+		if err := fn(state); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 func (f *fakeAutoRepo) ClaimEscalation(_ context.Context, _ string, now time.Time) (bool, error) {
 	f.escalationCalls++

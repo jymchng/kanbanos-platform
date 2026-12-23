@@ -112,7 +112,7 @@ describe("BoardCard", () => {
     );
     vi.useFakeTimers();
     try {
-      fireEvent.mouseEnter(screen.getByRole("button", { name: /Task #1/ }));
+      fireEvent.mouseEnter(screen.getByRole("group", { name: /Task #1/ }));
       vi.advanceTimersByTime(200);
       expect(prefetch).toHaveBeenCalledWith("a");
     } finally {
@@ -136,7 +136,7 @@ describe("BoardCard", () => {
         onQuickEdit={noop}
       />,
     );
-    const card = screen.getByRole("button", { name: /Task #1/ });
+    const card = screen.getByRole("group", { name: /Task #1/ });
 
     fireEvent.keyDown(card, { key: "o" });
     fireEvent.keyDown(card, { key: "m" });
@@ -181,7 +181,7 @@ describe("BoardCard", () => {
       priority: "medium",
       due_date: new Date(2026, 11, 31).toISOString(),
     });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Task #1/ }));
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: /Task #1/ }));
   });
 
   it("cancels on Escape without saving", () => {
@@ -208,7 +208,7 @@ describe("BoardCard", () => {
     expect(screen.queryByLabelText("Card title")).toBeNull();
     expect(screen.getByText("Keep me")).toBeTruthy();
     // Escape returns keyboard focus to the card instead of dropping it on body.
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: /Task #1/ }));
+    expect(document.activeElement).toBe(screen.getByRole("group", { name: /Task #1/ }));
   });
 
   it("saves when focus leaves the editor", () => {
@@ -287,7 +287,7 @@ describe("BoardCard", () => {
           onIntentPrefetch={onIntentPrefetch}
         />,
       );
-      const card = screen.getByRole("button", { name: /Task #1/ });
+      const card = screen.getByRole("group", { name: /Task #1/ });
 
       fireEvent.mouseEnter(card);
       act(() => vi.advanceTimersByTime(200));
@@ -322,7 +322,7 @@ describe("BoardCard quick-edit shortcuts", () => {
         onQuickEdit={noop}
       />,
     );
-    fireEvent.keyDown(screen.getByRole("button", { name: /Task #1/ }), { key });
+    fireEvent.keyDown(screen.getByRole("group", { name: /Task #1/ }), { key });
     expect(screen.getByLabelText(label)).toBeTruthy();
   });
 });

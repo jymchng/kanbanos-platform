@@ -190,3 +190,25 @@ func TestFlushDigestsLoadsOnlyPendingStates(t *testing.T) {
 		t.Errorf("definition loads = %d, want %d", repo.getDefinitionCalls, len(repo.pendingDigests))
 	}
 }
+
+func TestFlushDigestsStopsWhenAClaimFails(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 30, 0, 0, time.UTC)
+	due := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	due.ID, due.Key = "auto-due", "due"
+	claimErr := errors.New("claim unavailable")
+	repo := &fakeAutoRepo{
+		enabled:        []dautomation.Definition{due},
+		digestOK:       true,
+		digestErr:      claimErr,
+		pendingDigests: []dautomation.AlertState{{AutomationID: "auto-due", TenantID: "t1", Status: "open", PendingAlerts: 2}},
+	}
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, &fakeExecutor{}).WithAlerts(&fakeAlertDispatcher{})
+
+	sent, err := svc.FlushDigests(context.Background(), now)
+	if !errors.Is(err, claimErr) {
+		t.Fatalf("err = %v, want %v", err, claimErr)
+	}
+	if sent != 0 {
+		t.Fatalf("sent = %d, want 0", sent)
+	}
+}
