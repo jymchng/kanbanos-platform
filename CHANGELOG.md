@@ -21,6 +21,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Ergonomics: a shared `AsyncButton` announces in-flight actions with
   `aria-busy`, shows a spinner and blocks a second click; the feature-flag
   admin save action uses it.
+- Ergonomics: Escape cancels a comment reply in the task thread while keeping
+  the typed draft.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a
