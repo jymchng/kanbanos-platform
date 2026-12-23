@@ -8,12 +8,14 @@ function DispatchHarness({
   onQuickAdd,
   onShortcutSheet,
   onToggleTheme = () => {},
+  onToggleFilters,
 }: {
   onQuickAdd: () => void;
   onShortcutSheet: () => void;
   onToggleTheme?: () => void;
+  onToggleFilters?: () => void;
 }) {
-  useGlobalShortcuts({ onQuickAdd, onShortcutSheet, onToggleTheme });
+  useGlobalShortcuts({ onQuickAdd, onShortcutSheet, onToggleTheme, onToggleFilters });
   return (
     <div>
       <input aria-label="Title" />
@@ -51,11 +53,13 @@ describe("global shortcuts", () => {
     const onQuickAdd = vi.fn();
     const onShortcutSheet = vi.fn();
     const onToggleTheme = vi.fn();
+    const onToggleFilters = vi.fn();
     render(
       <DispatchHarness
         onQuickAdd={onQuickAdd}
         onShortcutSheet={onShortcutSheet}
         onToggleTheme={onToggleTheme}
+        onToggleFilters={onToggleFilters}
       />,
     );
 
@@ -68,6 +72,9 @@ describe("global shortcuts", () => {
     fireEvent.keyDown(window, { key: "T" });
     expect(onToggleTheme).toHaveBeenCalledTimes(1);
 
+    fireEvent.keyDown(window, { key: "f" });
+    expect(onToggleFilters).toHaveBeenCalledTimes(1);
+
     // Modified keys belong to the browser or a page-level handler.
     fireEvent.keyDown(window, { key: "c", ctrlKey: true });
     fireEvent.keyDown(window, { key: "c", metaKey: true });
@@ -77,9 +84,11 @@ describe("global shortcuts", () => {
     fireEvent.keyDown(screen.getByLabelText("Title"), { key: "c" });
     fireEvent.keyDown(screen.getByLabelText("Title"), { key: "?" });
     fireEvent.keyDown(screen.getByLabelText("Title"), { key: "T" });
+    fireEvent.keyDown(screen.getByLabelText("Title"), { key: "f" });
     expect(onQuickAdd).toHaveBeenCalledTimes(1);
     expect(onShortcutSheet).toHaveBeenCalledTimes(1);
     expect(onToggleTheme).toHaveBeenCalledTimes(1);
+    expect(onToggleFilters).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing when disabled", () => {
