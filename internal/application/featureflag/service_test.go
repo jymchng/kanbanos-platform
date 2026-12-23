@@ -160,3 +160,25 @@ func TestWriteRequiresOwnTenant(t *testing.T) {
 		t.Error("Delete for another tenant must fail")
 	}
 }
+
+func TestListSeedsTheResolverCache(t *testing.T) {
+	repo := newFakeRepo()
+	repo.flags[repoKey("t1", "custom.flag")] = dff.Flag{
+		ID: "f1", TenantID: "t1", Key: "custom.flag", Mode: dff.ModeOn,
+	}
+	svc := appfeatureflag.NewService(repo, policytest.AllowAll{})
+	ctx := context.Background()
+
+	if _, err := svc.List(ctx, "t1"); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if enabled, err := svc.IsEnabled(ctx, "t1", "board_swimlanes"); err != nil || !enabled {
+		t.Errorf("cached default = %v, %v; want true", enabled, err)
+	}
+	if enabled, err := svc.IsEnabled(ctx, "t1", "custom.flag"); err != nil || !enabled {
+		t.Errorf("cached override = %v, %v; want true", enabled, err)
+	}
+	if repo.gets != 0 {
+		t.Errorf("repository reads = %d after List; want 0 (cache seeded)", repo.gets)
+	}
+}

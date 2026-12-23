@@ -3,6 +3,7 @@
 // and the change navigator keeps the active diff row in view via VirtualList.
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { copyText } from "@/lib/clipboard";
 import type { BoardExportDocument } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -226,29 +227,6 @@ export function HighlightedText({ text, query }: { text: string; query: string }
   );
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const copied = document.execCommand("copy");
-    area.remove();
-    return copied;
-  } catch {
-    return false;
-  }
-}
 
 function downloadText(filename: string, text: string, mime: string): void {
   const blob = new Blob([text], { type: mime });

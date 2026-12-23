@@ -88,5 +88,11 @@ export function readableChip(background: string | null | undefined): {
     rgb = useLight ? mixColor(rgb, BLACK_RGB, 0.12) : mixColor(rgb, WHITE_RGB, 0.12);
   }
   const light = contrastRatio(LIGHT_RGB, rgb);
-  return { backgroundColor: rgbToHex(rgb), color: light >= 4.5 ? PAPER_LIGHT : PAPER_INK };
+  const ink = contrastRatio(INK_RGB, rgb);
+  if (Math.max(light, ink) >= 4.5) {
+    return { backgroundColor: rgbToHex(rgb), color: light >= ink ? PAPER_LIGHT : PAPER_INK };
+  }
+  // This hue cannot reach AA with either ink or paper: use the highest-contrast
+  // pair rather than returning a chip that fails the contrast promise.
+  return { backgroundColor: "#000000", color: PAPER_LIGHT };
 }

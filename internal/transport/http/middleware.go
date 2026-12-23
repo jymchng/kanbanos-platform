@@ -92,9 +92,25 @@ func corsMiddleware(next http.Handler) http.Handler {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Request-ID, X-Workspace-ID, Idempotency-Key")
+		// Headers the SPA reads from cross-origin responses: conditional board
+		// requests (ETag), rate-limit backoff (Retry-After), support correlation
+		// (X-Request-ID) and attachment downloads (Content-Disposition).
+		w.Header().Set("Access-Control-Expose-Headers", "ETag, Retry-After, X-Request-ID, Content-Disposition")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// noStoreMiddleware keeps authenticated API payloads out of browser and
+// shared caches unless the handler sets an explicit policy (attachments are
+// immutable, board snapshots are ETag-revalidated).
+func noStoreMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", "no-store")
 		}
 		next.ServeHTTP(w, r)
 	})
