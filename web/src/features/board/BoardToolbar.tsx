@@ -4,6 +4,7 @@ import { SearchInput } from "@/components/ui/SearchInput";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 import { usePanelFocus } from "@/lib/usePanelFocus";
+import { useEscapeKey } from "@/lib/useEscapeKey";
 import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
 import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 import { AssigneePicker } from "./AssigneePicker";
@@ -147,6 +148,8 @@ export function BoardToolbar({
   const filtersButtonRef = useRef<HTMLButtonElement>(null);
   const filterPanelRef = useRef<HTMLDivElement>(null);
   usePanelFocus(panelOpen, filterPanelRef, filtersButtonRef);
+  // Same contract as the Columns/Views popovers: Escape closes from anywhere.
+  useEscapeKey(panelOpen, onTogglePanel);
 
   return (
     <>
