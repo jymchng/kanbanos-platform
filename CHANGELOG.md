@@ -28,6 +28,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   task drawer shows the totals and entries.
 
 - Version-safe transition revert: `POST /tasks/{id}/revert` returns a card to the state before one history entry. It requires `transition` permission, a 3-2000 character reason and the card's current `expected_version`; a stale version is refused with a concurrency conflict. The change writes workflow history, a `task.reverted` event and an audit entry with both states, the source history id and the reason. The task drawer's Activity tab offers “Revert to …” with a reason dialog.
+- Post-transition actions: a workflow transition can run an ordered list of
+  actions (assign, set fields, add/remove tags, comment, notify, create link)
+  in the transition's transaction. The first failure rolls back the state
+  change, history, events and earlier actions; each applied action publishes a
+  `task.post_action` audit event. Actions come from the transition's
+  `automatic_actions` plus an optional `actions` array on
+  `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
+  and the board move menu shows configured actions.
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over

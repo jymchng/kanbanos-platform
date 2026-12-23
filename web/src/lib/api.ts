@@ -573,6 +573,18 @@ export interface WorkflowState {
   sort_order?: number;
 }
 
+export interface PostTransitionAction {
+  type: string;
+  assignee_ids?: string[];
+  fields?: Record<string, unknown>;
+  tags?: string[];
+  body?: string;
+  recipients?: string[];
+  title?: string;
+  to_task_id?: string;
+  link_type?: string;
+}
+
 export interface WorkflowTransition {
   key: string;
   from: string;
@@ -581,6 +593,8 @@ export interface WorkflowTransition {
   description?: string;
   required_permissions?: string[];
   required_fields?: string[];
+  /** Ordered actions the backend runs atomically after the transition. */
+  automatic_actions?: PostTransitionAction[];
 }
 
 export interface WorkflowDefinition {
@@ -1525,10 +1539,16 @@ export async function transitionTask(
   transitionKey: string,
   note?: string,
   attributes?: Record<string, unknown>,
+  actions?: PostTransitionAction[],
 ): Promise<Task> {
   return request<Task>(`/tasks/${taskId}/transitions`, {
     method: "POST",
-    body: { transition_key: transitionKey, note: note ?? "", ...(attributes ? { attributes } : {}) },
+    body: {
+      transition_key: transitionKey,
+      note: note ?? "",
+      ...(attributes ? { attributes } : {}),
+      ...(actions && actions.length > 0 ? { actions } : {}),
+    },
   });
 }
 

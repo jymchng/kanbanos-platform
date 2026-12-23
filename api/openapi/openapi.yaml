@@ -620,7 +620,7 @@ paths:
     post:
       tags: [tasks]
       summary: Execute a guarded transition
-      requestBody: {content: {application/json: {schema: {type: object, required: [transition_key], properties: {transition_key: {type: string, example: start}, note: {type: string, description: "Optional audit note recorded with the transition."}}}}}}
+      requestBody: {content: {application/json: {schema: {type: object, required: [transition_key], properties: {transition_key: {type: string, example: start}, note: {type: string, description: "Optional audit note recorded with the transition."}, actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions run atomically after the transition; the transition's configured automatic_actions run first."}}}}}}
       responses:
         '200': {description: "Task after the transition with updated state and version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
         '400':
@@ -1684,11 +1684,17 @@ components:
       required: [type]
       properties: {type: {type: string, description: "Guard type, e.g. field_exists, field_not_empty, tag_present, approval_count_met, subtasks_in_state, actor_is_assignee, agent_artifact_present."}, field: {type: string, nullable: true, description: "Task field or attribute inspected by the guard."}, config: {type: object, additionalProperties: true, description: "Guard-specific parameters."}}
 
+    PostTransitionAction:
+      type: object
+      description: One ordered action run in the transition's transaction; the first failure rolls the whole transition back.
+      required: [type]
+      properties: {type: {type: string, enum: [assign, set_fields, add_tags, remove_tags, comment, notify, create_link]}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "assign: identities to add."}, fields: {type: object, additionalProperties: true, description: "set_fields: title, description, priority and due_date are task fields; other keys merge into attributes."}, tags: {type: array, items: {type: string}, description: "add_tags/remove_tags: tag keys."}, body: {type: string, description: "comment/notify body."}, recipients: {type: array, items: {type: string, format: uuid}, description: "notify: recipient identities."}, title: {type: string, description: "notify title."}, to_task_id: {type: string, format: uuid, description: "create_link: target task."}, link_type: {type: string, description: "create_link: relationship type key (default related_to)."}}
+
     Transition:
       type: object
       description: Guarded transition between workflow states; also used for per-task transition affordances where available reports guard evaluation for the caller.
       required: [key, from, to]
-      properties: {key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}, from: {type: string, description: "Source state key."}, to: {type: string, description: "Target state key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, required_permissions: {type: array, items: {type: string}, description: "Permissions the actor must hold."}, required_fields: {type: array, items: {type: string}, description: "Task fields that must be present."}, guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated before applying the transition."}, assign_on_enter: {type: string, nullable: true, description: "Assignee policy applied on entry."}, notify_on_enter: {type: boolean, description: "Whether notifications fire on entry."}, automatic_actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions executed automatically after entry."}, audit_note: {type: string, nullable: true, description: "Note added to the audit trail."}, available: {type: boolean, description: "Only on transition listings; true when the caller passes all guards."}}
+      properties: {key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}, from: {type: string, description: "Source state key."}, to: {type: string, description: "Target state key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, required_permissions: {type: array, items: {type: string}, description: "Permissions the actor must hold."}, required_fields: {type: array, items: {type: string}, description: "Task fields that must be present."}, guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated before applying the transition."}, assign_on_enter: {type: string, nullable: true, description: "Assignee policy applied on entry."}, notify_on_enter: {type: boolean, description: "Whether notifications fire on entry."}, automatic_actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions executed automatically after entry."}, audit_note: {type: string, nullable: true, description: "Note added to the audit trail."}, available: {type: boolean, description: "Only on transition listings; true when the caller passes all guards."}}
 
     WorkflowDocument:
       type: object

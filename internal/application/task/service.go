@@ -114,6 +114,13 @@ type Events interface {
 	Publish(ctx context.Context, evt devent.Event) error
 }
 
+// Notifier writes in-app notifications for post-transition notify actions
+// (implemented by application/notification.Service).
+type Notifier interface {
+	NotifyTask(ctx context.Context, tenantID string, recipientIDs []string,
+		title, body, resourceType, resourceID string) error
+}
+
 // TxRunner runs fn in a database transaction.
 type TxRunner interface {
 	InTx(ctx context.Context, fn func(ctx context.Context) error) error
@@ -192,6 +199,7 @@ type Service struct {
 	types            TaskTypeReader
 	enforcer         Enforcer
 	events           Events
+	notifier         Notifier
 	tx               TxRunner
 	mentions         MentionResolver
 	blobs            BlobStore
@@ -207,6 +215,10 @@ func NewService(repo Repository, workflows WorkflowCoordinator, types TaskTypeRe
 	}
 	return s
 }
+
+// SetNotifier wires the notification sink after both services are built (the
+// composition root constructs the task service first).
+func (s *Service) SetNotifier(n Notifier) { s.notifier = n }
 
 // require converts an authorization decision into an application error.
 // The enforcer returns explainable decisions (PRD 17.4); a denial becomes
@@ -925,6 +937,9 @@ type TransitionInput struct {
 	TransitionKey string         `json:"transition_key"`
 	Note          string         `json:"note"`
 	Attributes    map[string]any `json:"attributes,omitempty"`
+	// Actions run in order after the state change, in the same transaction
+	// as the transition. Workflow-configured automatic_actions run first.
+	Actions []dworkflow.PostTransitionAction `json:"actions,omitempty"`
 }
 
 // Transition executes a guarded workflow transition atomically: guard
@@ -974,6 +989,17 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if err != nil {
 		return nil, err
 	}
+	// Workflow-configured actions run first, then the caller's ordered list.
+	actions, err := dworkflow.ParsePostTransitionActions(tr.AutomaticActions)
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("%v", err)
+	}
+	for i, action := range in.Actions {
+		if err := action.Validate(); err != nil {
+			return nil, apperrors.Validation("actions[%d]: %v", i, err)
+		}
+	}
+	actions = append(actions, in.Actions...)
 	// A blocked card may not start active work. Terminal moves (done,
 	// cancelled) and moves back to an open state stay available.
 	if t.Blocked {
@@ -995,6 +1021,9 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		payload := map[string]any{"from_state": tr.FromKey, "to_state": tr.ToKey, "transition_key": tr.Key}
 		if err := s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskTransitioned, "task", t.ID,
 			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
+			return err
+		}
+		if err := s.runPostTransitionActions(tx, tenantID, t, idn, actions); err != nil {
 			return err
 		}
 		terminal := isTerminal(wf, tr.ToKey)
@@ -1114,6 +1143,227 @@ func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in R
 		return nil, err
 	}
 	return t, nil
+}
+
+func containsString(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
+}
+
+// runPostTransitionActions applies the ordered actions inside the transition
+// transaction. Each applied action publishes an audit event; the first error
+// aborts the transaction, so the state change, history, events and every
+// earlier action roll back together.
+func (s *Service) runPostTransitionActions(ctx context.Context, tenantID string,
+	t *dtask.Task, idn appctx.IdentityContext, actions []dworkflow.PostTransitionAction) error {
+	if len(actions) == 0 {
+		return nil
+	}
+	changed := false
+	for i, action := range actions {
+		mutated, details, err := s.runPostTransitionAction(ctx, tenantID, t, idn, action)
+		if err != nil {
+			return apperrors.Validation("post-transition action %d (%s): %v", i+1, action.Type, err)
+		}
+		changed = changed || mutated
+		audit := map[string]any{
+			"index": i + 1, "action": string(action.Type),
+			"status": "applied", "details": details,
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskPostAction,
+			"task", t.ID, string(idn.Type), idn.ID, mustJSON(audit))); err != nil {
+			return err
+		}
+	}
+	if !changed {
+		return nil
+	}
+	t.Version++
+	t.UpdatedAt = clock.Now()
+	if err := s.repo.Update(ctx, t, t.Version-1); err != nil {
+		return err
+	}
+	return s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskUpdated, "task", t.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"post_actions": len(actions)})))
+}
+
+// runPostTransitionAction executes one action. mutated reports whether the
+// task itself changed (and therefore needs a second Update).
+func (s *Service) runPostTransitionAction(ctx context.Context, tenantID string,
+	t *dtask.Task, idn appctx.IdentityContext, action dworkflow.PostTransitionAction) (mutated bool, details map[string]any, err error) {
+	switch action.Type {
+	case dworkflow.PostActionAssign:
+		added := []string{}
+		for _, assignee := range action.AssigneeIDs {
+			if assignee == "" || containsString(t.AssigneeIDs, assignee) {
+				continue
+			}
+			t.AssigneeIDs = append(t.AssigneeIDs, assignee)
+			added = append(added, assignee)
+		}
+		if len(added) > 0 {
+			if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": added}))); err != nil {
+				return false, nil, err
+			}
+		}
+		return len(added) > 0, map[string]any{"assignee_ids": added}, nil
+
+	case dworkflow.PostActionSetFields:
+		attrs := map[string]any{}
+		if len(t.Attributes) > 0 {
+			_ = json.Unmarshal(t.Attributes, &attrs)
+		}
+		keys := make([]string, 0, len(action.Fields))
+		for key := range action.Fields {
+			keys = append(keys, key)
+		}
+		sort.Strings(keys)
+		changed, attrsChanged := false, false
+		for _, key := range keys {
+			value := action.Fields[key]
+			switch key {
+			case "title":
+				text, ok := value.(string)
+				if !ok || strings.TrimSpace(text) == "" {
+					return false, nil, apperrors.Validation("title must be a non-empty string")
+				}
+				t.Title = text
+			case "description":
+				text, ok := value.(string)
+				if !ok {
+					return false, nil, apperrors.Validation("description must be a string")
+				}
+				t.Description = text
+			case "priority":
+				text, ok := value.(string)
+				if !ok || !dtask.Priority(text).Valid() {
+					return false, nil, apperrors.Validation("invalid priority %v", value)
+				}
+				t.Priority = dtask.Priority(text)
+			case "due_date":
+				text, ok := value.(string)
+				if !ok {
+					return false, nil, apperrors.Validation("due_date must be an RFC3339 string or empty")
+				}
+				if text == "" {
+					t.DueDate = nil
+				} else {
+					at, parseErr := time.Parse(time.RFC3339, text)
+					if parseErr != nil {
+						return false, nil, apperrors.Validation("due_date: %v", parseErr)
+					}
+					t.DueDate = &at
+				}
+			default:
+				attrs[key] = value
+				attrsChanged = true
+			}
+			changed = true
+		}
+		if attrsChanged {
+			raw, marshalErr := json.Marshal(attrs)
+			if marshalErr != nil {
+				return false, nil, marshalErr
+			}
+			t.Attributes = raw
+		}
+		return changed, map[string]any{"fields": keys}, nil
+
+	case dworkflow.PostActionAddTags:
+		added := []string{}
+		for _, tag := range action.Tags {
+			if tag == "" || containsString(t.Tags, tag) {
+				continue
+			}
+			t.Tags = append(t.Tags, tag)
+			added = append(added, tag)
+		}
+		return len(added) > 0, map[string]any{"tags_added": added}, nil
+
+	case dworkflow.PostActionRemoveTags:
+		removed := []string{}
+		kept := t.Tags[:0]
+		for _, tag := range t.Tags {
+			if containsString(action.Tags, tag) {
+				removed = append(removed, tag)
+				continue
+			}
+			kept = append(kept, tag)
+		}
+		t.Tags = kept
+		return len(removed) > 0, map[string]any{"tags_removed": removed}, nil
+
+	case dworkflow.PostActionComment:
+		now := clock.Now()
+		c := &dtask.Comment{
+			ID: id.NewID(), TenantID: tenantID, TaskID: t.ID,
+			AuthorID: idn.ID, AuthorType: string(idn.Type),
+			Body: action.Body, CreatedAt: now, UpdatedAt: now,
+		}
+		if usernames := dtask.ParseMentions(action.Body); len(usernames) > 0 && s.mentions != nil {
+			ids, resolveErr := s.mentions.ResolveUsernames(ctx, tenantID, usernames)
+			if resolveErr != nil {
+				return false, nil, resolveErr
+			}
+			c.Mentions = dtask.MergeMentions(nil, ids, idn.ID)
+		}
+		if err := s.repo.AddComment(ctx, c); err != nil {
+			return false, nil, err
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeCommentCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"comment_id": c.ID, "mentions": c.Mentions, "body": c.Body,
+			}))); err != nil {
+			return false, nil, err
+		}
+		return false, map[string]any{"comment_id": c.ID}, nil
+
+	case dworkflow.PostActionNotify:
+		if s.notifier != nil {
+			if err := s.notifier.NotifyTask(ctx, tenantID, action.Recipients,
+				action.Title, action.Body, "task", t.ID); err != nil {
+				return false, nil, err
+			}
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeNotificationCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"recipients": action.Recipients, "title": action.Title, "body": action.Body,
+			}))); err != nil {
+			return false, nil, err
+		}
+		return false, map[string]any{"recipients": action.Recipients}, nil
+
+	case dworkflow.PostActionCreateLink:
+		if action.ToTaskID == t.ID {
+			return false, nil, apperrors.Validation("a task cannot link to itself")
+		}
+		linkType := action.LinkType
+		if linkType == "" {
+			linkType = dtask.RelRelated
+		}
+		rel := &dtask.TaskRelationship{
+			ID: id.NewID(), TenantID: tenantID, FromTaskID: t.ID,
+			ToTaskID: action.ToTaskID, TypeKey: linkType,
+			CreatedBy: idn.ID, CreatedAt: clock.Now(),
+		}
+		if err := s.repo.CreateRelationship(ctx, rel); err != nil {
+			return false, nil, err
+		}
+		if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeTaskLinkCreated, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"relationship_id": rel.ID, "to_task_id": rel.ToTaskID, "type_key": rel.TypeKey,
+			}))); err != nil {
+			return false, nil, err
+		}
+		return false, map[string]any{"relationship_id": rel.ID, "to_task_id": rel.ToTaskID}, nil
+	}
+	return false, nil, apperrors.Validation("unknown action %q", action.Type)
+
 }
 
 func isTerminal(wf *dworkflow.Definition, stateKey string) bool {
