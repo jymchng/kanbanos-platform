@@ -44,6 +44,7 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
 
   type MoveFocus = { index: number; kind: "up" | "down" | "handle" };
   const pendingFocus = useRef<MoveFocus | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
   // Index keys mean the button under the cursor would otherwise stay at the
   // old position and act on a different rule. Move focus with the rule.
@@ -51,7 +52,9 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
     const pending = pendingFocus.current;
     if (!pending) return;
     pendingFocus.current = null;
-    const scope = document.querySelector<HTMLElement>(`[data-testid="routing-rule-${pending.index}"]`);
+    // Scope to this editor: several can be mounted at once (the routing
+    // section stays behind the create-automation dialog).
+    const scope = containerRef.current?.querySelector<HTMLElement>(`[data-testid="routing-rule-${pending.index}"]`);
     if (!scope) return;
     let target: HTMLElement | null = null;
     if (pending.kind === "handle") {
@@ -106,7 +109,7 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
   };
 
   return (
-    <div className="space-y-2 rounded border border-slate-800 bg-slate-950/40 p-2">
+    <div ref={containerRef} className="space-y-2 rounded border border-slate-800 bg-slate-950/40 p-2">
       <div role="tablist" aria-label="Routing rule editor" className="flex gap-1">
         {(["rules", "json"] as const).map((tab) => (
           <button
@@ -146,8 +149,10 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
                 <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
                   <span
                     draggable
+                    tabIndex={0}
+                    role="button"
+                    aria-label={`Reorder rule ${index + 1}`}
                     data-testid={`routing-rule-handle-${index}`}
-                    aria-hidden="true"
                     title="Drag to reorder"
                     onDragStart={(event) => onDragStart(event, index)}
                     onDragEnd={() => setDragIndex(null)}
