@@ -223,6 +223,8 @@ export function BoardToolbar({
             onClick={onTogglePanel}
             aria-expanded={panelOpen}
             aria-controls="board-filter-panel"
+            aria-keyshortcuts="f"
+            title="Filters (f)"
           >
             Filters
             {activeCount > 0 ? (
