@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: the board assignee picker supports roving keyboard focus
+  (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.
