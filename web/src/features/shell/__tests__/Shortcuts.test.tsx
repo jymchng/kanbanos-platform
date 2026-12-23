@@ -2,7 +2,7 @@ import { useState } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ShortcutCheatSheet } from "../ShortcutCheatSheet";
-import { useGlobalShortcuts } from "../useGlobalShortcuts";
+import { shortcutsEnabled, useGlobalShortcuts } from "../useGlobalShortcuts";
 
 function DispatchHarness({
   onQuickAdd,
@@ -35,6 +35,14 @@ function SheetHarness() {
   );
 }
 
+describe("shortcutsEnabled", () => {
+  it("is off while any overlay is open", () => {
+    expect(shortcutsEnabled([])).toBe(true);
+    expect(shortcutsEnabled([false, false])).toBe(true);
+    expect(shortcutsEnabled([false, true, false])).toBe(false);
+  });
+});
+
 describe("global shortcuts", () => {
   it("dispatches c and ? from anywhere that is not a text field", () => {
     const onQuickAdd = vi.fn();
@@ -57,6 +65,20 @@ describe("global shortcuts", () => {
     fireEvent.keyDown(screen.getByLabelText("Title"), { key: "?" });
     expect(onQuickAdd).toHaveBeenCalledTimes(1);
     expect(onShortcutSheet).toHaveBeenCalledTimes(1);
+  });
+
+  it("does nothing when disabled", () => {
+    const onQuickAdd = vi.fn();
+    const onShortcutSheet = vi.fn();
+    function DisabledHarness() {
+      useGlobalShortcuts({ onQuickAdd, onShortcutSheet, enabled: false });
+      return <button type="button">Surface</button>;
+    }
+    render(<DisabledHarness />);
+    fireEvent.keyDown(window, { key: "c" });
+    fireEvent.keyDown(window, { key: "?" });
+    expect(onQuickAdd).not.toHaveBeenCalled();
+    expect(onShortcutSheet).not.toHaveBeenCalled();
   });
 
   it("opens the grouped cheat sheet, focuses it and restores focus on close", async () => {

@@ -6,6 +6,11 @@ export interface GlobalShortcutHandlers {
   enabled?: boolean;
 }
 
+/** Single-key shortcuts stay off while any overlay owns the screen. */
+export function shortcutsEnabled(openOverlays: boolean[]): boolean {
+  return !openOverlays.some(Boolean);
+}
+
 /** True when a key event would edit text, so single-key shortcuts must stay out. */
 export function isTypingTarget(target: EventTarget | null): boolean {
   const element = target as HTMLElement | null;
