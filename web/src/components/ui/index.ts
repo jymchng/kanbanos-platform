@@ -2,6 +2,8 @@ export { Badge, priorityVariant, stateVariant } from "./Badge";
 export type { BadgeProps, BadgeVariant } from "./Badge";
 export { Button } from "./Button";
 export type { ButtonProps, ButtonSize, ButtonVariant } from "./Button";
+export { AsyncButton } from "./AsyncButton";
+export type { AsyncButtonProps } from "./AsyncButton";
 export { Card, CardContent, CardHeader, CardMeta, CardTitle } from "./Card";
 export { cn } from "./cn";
 export { Dialog } from "./Dialog";
