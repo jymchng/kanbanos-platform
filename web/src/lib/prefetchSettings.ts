@@ -43,9 +43,18 @@ function parsePrefetchSettings(raw: string | null): PrefetchSettings {
   }
 }
 
+// Reads happen on every prefetch intent; cache the parse keyed by the raw
+// stored string so a changed value (this tab or another) is still picked up.
+let cachedRaw: string | null | undefined;
+let cachedSettings: PrefetchSettings = DEFAULT_PREFETCH_SETTINGS;
+
 /** Reads the current user settings, falling back to defaults. */
 export function readPrefetchSettings(): PrefetchSettings {
-  return parsePrefetchSettings(storage()?.getItem(STORAGE_KEY) ?? null);
+  const raw = storage()?.getItem(STORAGE_KEY) ?? null;
+  if (raw === cachedRaw) return cachedSettings;
+  cachedRaw = raw;
+  cachedSettings = parsePrefetchSettings(raw);
+  return cachedSettings;
 }
 
 export function writePrefetchSettings(next: Partial<PrefetchSettings>): PrefetchSettings {
@@ -55,7 +64,10 @@ export function writePrefetchSettings(next: Partial<PrefetchSettings>): Prefetch
     ...next,
     budget: clampPrefetchBudget(next.budget ?? current.budget),
   };
-  storage()?.setItem(STORAGE_KEY, JSON.stringify(merged));
+  const serialized = JSON.stringify(merged);
+  storage()?.setItem(STORAGE_KEY, serialized);
+  cachedRaw = serialized;
+  cachedSettings = merged;
   window.dispatchEvent(new Event(CHANGE_EVENT));
   return merged;
 }

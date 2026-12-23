@@ -29,6 +29,25 @@ describe("prefetchSettings", () => {
     expect(readPrefetchSettings().idleWarmup).toBe(true);
   });
 
+  it("parses the stored value once and re-parses only when it changes", () => {
+    writePrefetchSettings({ budget: 3 });
+    const parse = vi.spyOn(JSON, "parse");
+    try {
+      expect(readPrefetchSettings().budget).toBe(3);
+      expect(readPrefetchSettings().budget).toBe(3);
+      expect(parse).not.toHaveBeenCalled();
+
+      window.localStorage.setItem(
+        "kanbanos.prefetch.settings",
+        JSON.stringify({ budget: 4, enabled: true, idleWarmup: false }),
+      );
+      expect(readPrefetchSettings().budget).toBe(4);
+      expect(parse).toHaveBeenCalledTimes(1);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it("persists changes and falls back to defaults for corrupt data", () => {
     writePrefetchSettings({ enabled: false, budget: 5 });
     expect(readPrefetchSettings()).toEqual({ enabled: false, budget: 5, idleWarmup: false });
