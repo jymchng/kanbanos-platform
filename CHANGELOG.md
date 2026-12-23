@@ -24,6 +24,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Ergonomics: Escape in the saved-views panel closes only the panel, not a
   nested save/rename/delete dialog; the shared `useEscapeKey` hook centralizes
   the layering and editable-field rules.
+- Ergonomics: the notification panel focuses its dialog on open, closes on
+  Escape and returns focus to the bell.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
