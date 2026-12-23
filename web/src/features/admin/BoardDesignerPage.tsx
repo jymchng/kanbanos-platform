@@ -570,7 +570,7 @@ export default function BoardDesignerPage() {
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
                   Live preview
                 </h3>
-                <div className="flex gap-2 overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2">
+                <div className="flex gap-2 overflow-x-auto rounded border border-slate-800 bg-slate-950 p-2 print:flex-wrap">
                   {board.columns.map((c, i) => (
                     <div key={i} className="min-w-[130px] flex-1 rounded border border-slate-800 bg-slate-900/60">
                       <div
