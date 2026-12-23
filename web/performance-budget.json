@@ -162,6 +162,7 @@
     }
   },
   "render": {
-    "boardListView100Cards": 318
+    "boardListView100Cards": 318,
+    "commandPalette200Items": 119
   }
 }
