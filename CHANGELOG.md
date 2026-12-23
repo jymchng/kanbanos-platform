@@ -21,6 +21,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   grouping, and restored when the board remounts.
 - Ergonomics: the shared tab strip supports roving keyboard focus with
   Arrow/Home/End keys, activating the focused tab.
+- Performance: board assignee names resolve with one `GET /identities?ids=...`
+  request instead of one request per assignee. The ids filter accepts repeated
+  or comma-separated UUIDs, caps at 200 and stays tenant-scoped.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.
