@@ -221,6 +221,7 @@ GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&blocked=&include_cancelled_archived=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=&
          voted_by=&min_votes=
+         component_id=&affects_version_id=&fix_version_id=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states.
@@ -247,6 +248,9 @@ POST|DELETE /tasks/{id}/vote                # add/remove this identity's vote
 GET|POST /tasks/{id}/comments   POST /tasks/{id}/comments/{commentId}/resolve|unresolve
 GET|POST /tasks/{id}/worklogs   PUT|DELETE /tasks/{id}/worklogs/{worklogId}
 GET  /worklogs/rollup?workspace_id=&board_id=&from=&to=
+PUT  /tasks/{id}/classification  {component_ids[], affects_version_ids[], fix_version_ids[]}
+GET|POST /components            PUT|DELETE /components/{id}
+GET|POST /versions              PUT|DELETE /versions/{id}
 GET|POST /tasks/{id}/relationships     DELETE /task-relationships/{id}
                               # blocks/depends_on edges reject cycles; blocked
                               # means the other end is still unfinished

@@ -41,6 +41,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   cards, shows overdue state, and provides a release-notes view. Cards are
   assigned or removed from the task drawer, and both the board filter panel
   and the task list filter by milestone.
+- Components and release versions: configurable components (modules) with
+  owners and version catalogues, multi-select affects/fix versions and
+  components on a card, board and task-list filters, and task-list grouping by
+  component or fix version.
 
 - Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
 

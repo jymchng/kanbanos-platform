@@ -385,6 +385,9 @@ export interface Task {
   actual_minutes?: number | null;
   attributes?: Record<string, unknown>;
   tags?: string[];
+  component_ids?: string[];
+  affects_version_ids?: string[];
+  fix_version_ids?: string[];
   version: number;
   created_at: string;
   updated_at: string;
@@ -438,6 +441,9 @@ export interface Card {
   cancel_reason?: string;
   blocked?: boolean;
   milestone_id?: string | null;
+  component_ids?: string[];
+  affects_version_ids?: string[];
+  fix_version_ids?: string[];
 }
 
 /** A directed typed link between two tasks (blocks, depends_on, ...). */
@@ -1310,6 +1316,9 @@ export type TaskListParams = {
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
   blocked?: boolean;
+  component_id?: string;
+  affects_version_id?: string;
+  fix_version_id?: string;
   triage_state?: string[];
   milestone?: string[];
   due_before?: string;
@@ -1457,6 +1466,8 @@ export async function voteTask(taskId: string): Promise<TaskEngagement> {
 
 export async function unvoteTask(taskId: string): Promise<TaskEngagement> {
   return request<TaskEngagement>(`/tasks/${taskId}/vote`, { method: "DELETE" });
+}
+
 export interface Worklog {
   id: string;
   tenant_id: string;
@@ -1465,6 +1476,15 @@ export interface Worklog {
   work_date: string;
   minutes: number;
   note?: string;
+}
+
+export interface Component {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  key: string;
+  name: string;
+  owner_id?: string;
   created_at: string;
   updated_at: string;
 }
@@ -1538,6 +1558,59 @@ export async function getWorklogRollup(
   signal?: AbortSignal,
 ): Promise<WorklogRollup> {
   return request<WorklogRollup>("/worklogs/rollup", { query: params, signal });
+}
+
+export interface ReleaseVersion {
+  id: string;
+  tenant_id: string;
+  workspace_id: string;
+  name: string;
+  released: boolean;
+  release_date?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Classification {
+  component_ids: string[];
+  affects_version_ids: string[];
+  fix_version_ids: string[];
+}
+
+export async function listComponents(workspaceId: string, signal?: AbortSignal): Promise<Component[]> {
+  return request<Component[]>("/components", { query: { workspace_id: workspaceId }, signal });
+}
+
+export async function createComponent(input: Partial<Component> & { workspace_id: string; key: string; name: string }): Promise<Component> {
+  return request<Component>("/components", { method: "POST", body: input });
+}
+
+export async function updateComponent(id: string, input: Partial<Component>): Promise<Component> {
+  return request<Component>(`/components/${id}`, { method: "PUT", body: input });
+}
+
+export async function deleteComponent(id: string): Promise<void> {
+  await request<unknown>(`/components/${id}`, { method: "DELETE" });
+}
+
+export async function listReleaseVersions(workspaceId: string, signal?: AbortSignal): Promise<ReleaseVersion[]> {
+  return request<ReleaseVersion[]>("/versions", { query: { workspace_id: workspaceId }, signal });
+}
+
+export async function createReleaseVersion(input: Partial<ReleaseVersion> & { workspace_id: string; name: string }): Promise<ReleaseVersion> {
+  return request<ReleaseVersion>("/versions", { method: "POST", body: input });
+}
+
+export async function updateReleaseVersion(id: string, input: Partial<ReleaseVersion>): Promise<ReleaseVersion> {
+  return request<ReleaseVersion>(`/versions/${id}`, { method: "PUT", body: input });
+}
+
+export async function deleteReleaseVersion(id: string): Promise<void> {
+  await request<unknown>(`/versions/${id}`, { method: "DELETE" });
+}
+
+export async function setTaskClassification(taskId: string, input: Classification): Promise<Task> {
+  return request<Task>(`/tasks/${taskId}/classification`, { method: "PUT", body: input });
 }
 
 export interface UpdateTaskInput {

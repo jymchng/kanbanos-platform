@@ -60,7 +60,10 @@ const blockedTaskExpr = `(
 	)
 )`
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, ` + blockedTaskExpr + ` AS blocked`
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, ` + blockedTaskExpr + ` AS blocked,
+	(SELECT COALESCE(array_agg(component_id::text ORDER BY component_id), '{}') FROM task_components tc WHERE tc.task_id = tasks.id) AS component_ids,
+	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_affects_versions av WHERE av.task_id = tasks.id) AS affects_version_ids,
+	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_fix_versions fv WHERE fv.task_id = tasks.id) AS fix_version_ids`
 
 func scanTask(row pgxRow) (*dtask.Task, error) {
 	var t dtask.Task
@@ -69,11 +72,13 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	var estimate, actual *int
 	var assignees, tags []byte
 	var archivedAt, cancelledAt *time.Time
+	var componentIDs, affectsVersionIDs, fixVersionIDs []string
 	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &t.Number, &t.TypeKey, &t.Title, &t.Description,
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
 		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
-		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &t.Blocked); err != nil {
+		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &t.Blocked,
+		&componentIDs, &affectsVersionIDs, &fixVersionIDs); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
 	t.BoardID = boardID
@@ -91,6 +96,9 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	t.TriagedAt = triagedAt
 	t.DuplicateOfTaskID = duplicateOf
 	t.MilestoneID = milestoneID
+	t.ComponentIDs = componentIDs
+	t.AffectsVersionIDs = affectsVersionIDs
+	t.FixVersionIDs = fixVersionIDs
 	return &t, nil
 }
 
@@ -251,6 +259,18 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	if f.MinVotes > 0 {
 		args = append(args, f.MinVotes)
 		where += ` AND (SELECT count(*) FROM task_votes tv WHERE tv.task_id = tasks.id) >= $` + itoaArg(len(args))
+	}
+	if f.ComponentID != "" {
+		args = append(args, f.ComponentID)
+		where += ` AND EXISTS (SELECT 1 FROM task_components tc WHERE tc.task_id = tasks.id AND tc.component_id = $` + itoaArg(len(args)) + `::uuid)`
+	}
+	if f.AffectsVersionID != "" {
+		args = append(args, f.AffectsVersionID)
+		where += ` AND EXISTS (SELECT 1 FROM task_affects_versions av WHERE av.task_id = tasks.id AND av.version_id = $` + itoaArg(len(args)) + `::uuid)`
+	}
+	if f.FixVersionID != "" {
+		args = append(args, f.FixVersionID)
+		where += ` AND EXISTS (SELECT 1 FROM task_fix_versions fv WHERE fv.task_id = tasks.id AND fv.version_id = $` + itoaArg(len(args)) + `::uuid)`
 	}
 	if f.DueBefore != nil {
 		args = append(args, *f.DueBefore)

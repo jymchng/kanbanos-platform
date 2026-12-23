@@ -30,6 +30,8 @@ function filters(overrides: Partial<BoardFilters> = {}): BoardFilters {
     typeKeys: [],
     priorities: [],
     assigneeIds: [],
+    componentIds: [],
+    fixVersionIds: [],
     tags: [],
     cancelled: "any",
     milestoneIds: [],

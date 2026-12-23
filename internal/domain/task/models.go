@@ -130,6 +130,42 @@ type Task struct {
 	// task (an incoming blocks edge or an outgoing depends_on edge). It is
 	// computed by the repository and is not persisted on the task row.
 	Blocked bool `json:"blocked,omitempty"`
+
+	// Classification catalogs (card #166).
+	ComponentIDs      []string `json:"component_ids,omitempty"`
+	AffectsVersionIDs []string `json:"affects_version_ids,omitempty"`
+	FixVersionIDs     []string `json:"fix_version_ids,omitempty"`
+}
+
+// Component is a configurable module with an owner.
+type Component struct {
+	ID          string    `json:"id"`
+	TenantID    string    `json:"tenant_id"`
+	WorkspaceID string    `json:"workspace_id"`
+	Key         string    `json:"key"`
+	Name        string    `json:"name"`
+	OwnerID     string    `json:"owner_id,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// Version is a release train for affects/fix classification.
+type Version struct {
+	ID          string     `json:"id"`
+	TenantID    string     `json:"tenant_id"`
+	WorkspaceID string     `json:"workspace_id"`
+	Name        string     `json:"name"`
+	Released    bool       `json:"released"`
+	ReleaseDate *time.Time `json:"release_date,omitempty"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Classification is the multi-select set attached to one card.
+type Classification struct {
+	ComponentIDs      []string `json:"component_ids"`
+	AffectsVersionIDs []string `json:"affects_version_ids"`
+	FixVersionIDs     []string `json:"fix_version_ids"`
 }
 
 // Engagement is one identity's relationship with a card plus the aggregate
@@ -432,6 +468,10 @@ type Filter struct {
 	DueAfter     *time.Time      `json:"due_after,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
 	TriageStates []string        `json:"triage_states,omitempty"`
+	// Classification filters (card #166).
+	ComponentID      string          `json:"-"`
+	AffectsVersionID string          `json:"-"`
+	FixVersionID     string          `json:"-"`
 
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".

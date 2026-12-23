@@ -8,7 +8,7 @@ function view(overrides: Partial<BoardViewOption> = {}): BoardViewOption {
   return {
     id: "view-1",
     name: "High priority bugs",
-    filters: { text: "", typeKeys: ["bug"], priorities: ["high"], assigneeIds: [], tags: [], cancelled: "any" },
+    filters: { text: "", typeKeys: ["bug"], priorities: ["high"], assigneeIds: [], componentIds: [], fixVersionIds: [], tags: [], cancelled: "any" },
     source: "api",
     ownerId: "me",
     sharing: "private",
