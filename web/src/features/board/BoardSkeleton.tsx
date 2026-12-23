@@ -82,7 +82,7 @@ export function BoardSkeleton({ columns = 4, cardsPerColumn = 4 }: BoardSkeleton
     <div className="min-h-0 flex-1" role="status" aria-busy="true" aria-label="Loading board">
       <span className="sr-only">Loading board…</span>
       <div className="h-full overflow-x-auto p-4">
-        <div className="flex h-full min-w-max gap-4">
+        <div className="flex h-full min-w-max gap-4 print:h-auto print:min-w-0 print:flex-wrap">
           {Array.from({ length: columns }).map((_, index) => (
             <BoardColumnSkeleton key={index} cards={cardsPerColumn} />
           ))}

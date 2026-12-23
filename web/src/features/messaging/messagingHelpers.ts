@@ -6,6 +6,7 @@
  * acknowledged messages and the receipts of what it sent for the life of the
  * view, and these helpers fold all three sources into one conversation model.
  */
+import { isUuidShape } from "@/lib/uuid";
 import type {
   AgentEndpoint,
   AgentMessage,
@@ -110,10 +111,8 @@ export interface BuildConversationsInput {
   sent: SentRecord[];
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 export function isUuid(value: string): boolean {
-  return UUID_RE.test(value.trim());
+  return isUuidShape(value);
 }
 
 export function conversationKeyOf(message: AgentMessage): string {

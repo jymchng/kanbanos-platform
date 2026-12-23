@@ -5,30 +5,27 @@ import {
   KeyboardEvent,
   MouseEvent as ReactMouseEvent,
   memo,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
 import { Card } from "@/lib/api";
+import { formatDate } from "@/lib/format";
 import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
 import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 import type { QuickEditPatch } from "./useQuickEditCard";
 import { agingInfo, AgingThresholds, DEFAULT_AGING_THRESHOLDS } from "./aging";
+import { BOARD_CARD_ARIA_KEYSHORTCUTS, BOARD_CARD_HELP } from "./boardCardShortcuts";
 
 export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
-const noop = () => {};
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString();
-}
 
 /** yyyy-mm-dd for <input type="date">, using the same local date the card shows. */
 function formatDateInput(iso?: string | null): string {
@@ -88,7 +85,7 @@ export interface BoardCardProps {
   onCancel: (card: Card) => void;
   onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
   /** Warm the task drawer's data when the card is hovered or focused. */
-  onIntentPrefetch?: () => void;
+  onIntentPrefetch?: (cardId: string) => void;
   agingThresholds?: AgingThresholds;
 }
 
@@ -106,7 +103,8 @@ function BoardCardComponent({
   onIntentPrefetch,
   agingThresholds = DEFAULT_AGING_THRESHOLDS,
 }: BoardCardProps) {
-  const intent = usePrefetchOnIntent(onIntentPrefetch ?? noop, { enabled: Boolean(onIntentPrefetch) });
+  const prefetch = useCallback(() => onIntentPrefetch?.(card.id), [onIntentPrefetch, card.id]);
+  const intent = usePrefetchOnIntent(prefetch, { enabled: Boolean(onIntentPrefetch) });
   const [menuOpen, setMenuOpen] = useState(false);
   const [draft, setDraft] = useState<{ title: string; priority: string; dueDate: string } | null>(null);
   const [editError, setEditError] = useState<string | null>(null);
@@ -336,8 +334,8 @@ function BoardCardComponent({
       aria-roledescription="draggable card"
       aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
       aria-describedby="board-card-help"
-      aria-keyshortcuts="Enter E P D O M ArrowLeft ArrowRight"
-      title="Drag to move, Enter/E to edit title, P priority, D due date, O to open, M for the move menu"
+      aria-keyshortcuts={BOARD_CARD_ARIA_KEYSHORTCUTS}
+      title={`Drag to move. ${BOARD_CARD_HELP}`}
       onKeyDown={handleKeyDown}
       {...intent}
       onDragStart={(event) => onDragStart(event, card.id)}

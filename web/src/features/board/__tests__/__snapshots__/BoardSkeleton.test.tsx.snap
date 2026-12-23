@@ -17,11 +17,11 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
       class="h-full overflow-x-auto p-4"
     >
       <div
-        class="flex h-full min-w-max gap-4"
+        class="flex h-full min-w-max gap-4 print:h-auto print:min-w-0 print:flex-wrap"
       >
         <section
           aria-hidden="true"
-          class="flex h-full flex-col rounded border border-slate-800 bg-slate-900/40 w-[min(17rem,85vw)] shrink-0 sm:w-72"
+          class="flex h-full flex-col rounded border border-slate-800 bg-slate-900/40 w-[min(17rem,85vw)] shrink-0 sm:w-72 print:w-full"
           data-testid="board-column-skeleton"
         >
           <div
@@ -157,7 +157,7 @@ exports[`BoardSkeleton > matches the rendered board skeleton snapshot 1`] = `
         </section>
         <section
           aria-hidden="true"
-          class="flex h-full flex-col rounded border border-slate-800 bg-slate-900/40 w-[min(17rem,85vw)] shrink-0 sm:w-72"
+          class="flex h-full flex-col rounded border border-slate-800 bg-slate-900/40 w-[min(17rem,85vw)] shrink-0 sm:w-72 print:w-full"
           data-testid="board-column-skeleton"
         >
           <div
