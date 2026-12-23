@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 
 export interface PrefetchSettings {
   /** When false, intent prefetching is a no-op everywhere. */
@@ -76,5 +76,7 @@ export function usePrefetchSettings(): PrefetchSettings {
     () => storage()?.getItem(STORAGE_KEY) ?? "",
     () => "",
   );
-  return parsePrefetchSettings(raw);
+  // Same stored value => same object, so consumers can use it in dependency
+  // arrays and memo comparisons.
+  return useMemo(() => parsePrefetchSettings(raw), [raw]);
 }
