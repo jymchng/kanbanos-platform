@@ -49,11 +49,12 @@ describe("BoardActivityFeed", () => {
     expect(await screen.findByText("No activity yet")).toBeTruthy();
   });
 
-  it("wraps its toolbar and caps the board select for 200% text", async () => {
+  it("wraps its toolbar and sizes the board select in rem for 200% text", async () => {
     vi.mocked(listBoardActivity).mockResolvedValue(feedPage([], 0));
     renderFeed();
     const select = await screen.findByLabelText("Board");
-    expect(select.className).toContain("max-w-[192px]");
+    expect(select.className).toContain("w-48");
+    expect(select.className).not.toMatch(/max-w-\[\d+px\]/);
     expect(select.parentElement?.parentElement?.className).toContain("flex-wrap");
   });
 

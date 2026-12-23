@@ -91,7 +91,7 @@ export function BoardActivityFeed({
             Board
             <Select
               aria-label="Board"
-              className="w-48 max-w-[192px]"
+              className="w-48"
               value={boardId}
               onChange={(event) => onBoardChange(event.target.value)}
               disabled={boardsLoading || boards.length === 0}
