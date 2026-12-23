@@ -47,17 +47,20 @@ func addMigration(byVersion map[int64]*migration, version int64, kind, content s
 
 // resolveDirection lets a positional up/down override the -dir flag.
 func resolveDirection(flagValue string, args []string) (string, error) {
-	if len(args) == 0 {
-		return flagValue, nil
-	}
+	direction := flagValue
 	if len(args) > 1 {
 		return "", fmt.Errorf("expected at most one direction argument, got %d", len(args))
 	}
-	switch args[0] {
+	if len(args) == 1 {
+		direction = args[0]
+	}
+	// The flag default is "up"; anything else must be a real direction or the
+	// loop would silently treat it as up.
+	switch direction {
 	case "up", "down":
-		return args[0], nil
+		return direction, nil
 	default:
-		return "", fmt.Errorf("unknown direction %q (want up or down)", args[0])
+		return "", fmt.Errorf("unknown direction %q (want up or down)", direction)
 	}
 }
 
