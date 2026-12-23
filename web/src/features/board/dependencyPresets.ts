@@ -136,11 +136,20 @@ export function removeGraphPreset(presets: GraphPreset[], id: string): GraphPres
 export function loadGraphPresets(boardId: string, storage?: PresetStorage): GraphPreset[] {
   const target = storage ?? (typeof localStorage === "undefined" ? undefined : localStorage);
   if (!boardId || !target) return [];
-  return parseGraphPresets(target.getItem(presetStorageKey(boardId)));
+  try {
+    return parseGraphPresets(target.getItem(presetStorageKey(boardId)));
+  } catch {
+    // Storage can be blocked (privacy mode, disabled cookies): no presets.
+    return [];
+  }
 }
 
 export function persistGraphPresets(boardId: string, presets: GraphPreset[], storage?: PresetStorage): void {
   const target = storage ?? (typeof localStorage === "undefined" ? undefined : localStorage);
   if (!boardId || !target) return;
-  target.setItem(presetStorageKey(boardId), serializeGraphPresets(presets));
+  try {
+    target.setItem(presetStorageKey(boardId), serializeGraphPresets(presets));
+  } catch {
+    // Quota exceeded or storage blocked: the in-memory presets still work.
+  }
 }
