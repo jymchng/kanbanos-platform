@@ -22,7 +22,7 @@ export function SearchInput({ value, onChange, onClear, className, ...rest }: Se
         type="search"
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className={cn("pr-7", className)}
+        className={cn("pe-7 [&::-webkit-search-cancel-button]:hidden", className)}
       />
       {value ? (
         <button
@@ -32,7 +32,7 @@ export function SearchInput({ value, onChange, onClear, className, ...rest }: Se
             onChange("");
             onClear?.();
           }}
-          className="absolute inset-y-0 right-1 my-auto h-5 w-5 rounded text-xs text-slate-500 hover:bg-slate-800 hover:text-slate-200"
+          className="absolute inset-y-0 end-1 my-auto h-5 w-5 rounded text-xs text-slate-500 hover:bg-slate-800 hover:text-slate-200"
         >
           ×
         </button>

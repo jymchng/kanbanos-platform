@@ -16,6 +16,21 @@ describe("SearchInput", () => {
     expect(onChange).toHaveBeenCalledWith("bug");
   });
 
+  it("uses logical placement and suppresses the native search cancel", () => {
+    render(
+      <div dir="rtl">
+        <SearchInput value="bug" onChange={() => {}} aria-label="Search" />
+      </div>,
+    );
+    const input = screen.getByLabelText("Search");
+    const clear = screen.getByRole("button", { name: "Clear search" });
+    expect(input.getAttribute("type")).toBe("search");
+    expect(input.className).toContain("pe-7");
+    expect(input.className).toContain("[&::-webkit-search-cancel-button]:hidden");
+    expect(clear.className).toContain("end-1");
+    expect(clear.className).not.toContain("right-1");
+  });
+
   it("clears the value and runs the clear callback", () => {
     const onChange = vi.fn();
     const onClear = vi.fn();
