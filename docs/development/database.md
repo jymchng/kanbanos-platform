@@ -111,7 +111,7 @@ subtree in one transaction. Rationale and trade-offs:
 ```bash
 make migrate         # apply pending
 make migrate-down    # step back one
-make seed            # demo seed; currently passes an undefined -seed, plain `make migrate` applies it
+make seed            # demo seed; 000002_seed_demo is part of a plain `make migrate`
 ```
 
 Migrations: `000001_init` (schema), `000002_seed_demo`, then feature
