@@ -136,6 +136,36 @@ describe("CommandPalette", () => {
     expect(screen.getByRole("status").textContent).toContain("No matching commands");
   });
 
+  it("announces the number of matching commands", async () => {
+    const user = userEvent.setup();
+    render(<Harness items={buildItems()} />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = screen.getByRole("combobox", { name: "Command search" });
+
+    await user.type(input, "sett");
+    expect(screen.getByRole("status").textContent).toBe("1 command");
+
+    await user.clear(input);
+    await user.type(input, "zzzz");
+    expect(screen.getByRole("status").textContent).toBe("No matching commands");
+  });
+
+  it("keeps the empty message outside the listbox", async () => {
+    const user = userEvent.setup();
+    render(<Harness items={buildItems()} />);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    const input = screen.getByRole("combobox", { name: "Command search" });
+    expect(input.getAttribute("aria-haspopup")).toBe("listbox");
+
+    await user.type(input, "zzzz");
+
+    const listbox = screen.getByRole("listbox", { name: "Commands" });
+    const message = screen.getByText("No matching commands.");
+    // A listbox may only contain options/groups, so the message lives beside it.
+    expect(listbox.children.length).toBe(0);
+    expect(listbox.contains(message)).toBe(false);
+  });
+
   it("prefetches a result row once on hover and cancels on leave", () => {
     vi.useFakeTimers();
     try {
