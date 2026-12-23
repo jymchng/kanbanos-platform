@@ -117,6 +117,8 @@ function BoardCardComponent({
   const dueRef = useRef<HTMLInputElement | null>(null);
   const clickTimer = useRef<number | null>(null);
   const escapeRef = useRef(false);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const editing = draft !== null;
   const isCancelled = Boolean(card.cancelled_at);
   const assigneeNames = useMemo(
@@ -157,6 +159,42 @@ function BoardCardComponent({
     }, 0);
   };
 
+  // A menu opened from the keyboard should hand focus to its first item,
+  // and Escape should give it back to the trigger.
+  useEffect(() => {
+    if (!menuOpen) return;
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [menuOpen]);
+
+  const closeMenu = () => {
+    setMenuOpen(false);
+    menuButtonRef.current?.focus();
+  };
+
+  const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      closeMenu();
+      return;
+    }
+    if (items.length === 0) return;
+    const index = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown") {
+      event.preventDefault();
+      items[(index + 1) % items.length].focus();
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(index - 1 + items.length) % items.length].focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0].focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1].focus();
+    }
+  };
   // Return keyboard focus to the card when the editor closes on purpose
   // (Escape or Enter). A blur-save must not steal focus from the next target.
   useEffect(() => {
@@ -349,6 +387,7 @@ function BoardCardComponent({
           ) : null}
           <div className="relative">
             <button
+              ref={menuButtonRef}
               type="button"
               aria-label={`Card menu for #${card.number}`}
               aria-haspopup="menu"
@@ -377,8 +416,10 @@ function BoardCardComponent({
                   }}
                 />
                 <div
+                  ref={menuRef}
                   role="menu"
                   aria-label={`Actions for card #${card.number}`}
+                  onKeyDown={handleMenuKeyDown}
                   className="absolute end-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
                 >
                   <button
