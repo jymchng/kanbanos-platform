@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: opening the board filter panel moves focus into it and closing
+  it returns focus to the Filters button.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
