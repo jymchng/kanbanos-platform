@@ -312,7 +312,7 @@ export default function BoardDesignerPage() {
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Board Designer</h1>
         <div className="ml-auto flex w-full flex-wrap items-center gap-2 sm:w-auto">
           <span className="shrink-0 text-sm text-slate-400">Workspace</span>
-          <Select className="min-w-0 flex-1 sm:w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
+          <Select aria-label="Workspace" className="min-w-0 flex-1 sm:w-52" value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)}>
             {workspaces.map((w) => (
               <option key={w.id} value={w.id}>{w.name}</option>
             ))}

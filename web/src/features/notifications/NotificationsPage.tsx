@@ -266,6 +266,7 @@ export default function NotificationsPage() {
           ))}
         </Select>
         <Input
+          aria-label="Search notifications"
           className="w-56"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
