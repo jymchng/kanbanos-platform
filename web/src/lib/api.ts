@@ -505,6 +505,7 @@ export interface BoardSnapshot {
   definition: BoardDefinition;
   columns: ColumnWithCards[];
   dependencies?: TaskDependency[];
+  links?: TaskDependency[];
   total: number;
 }
 

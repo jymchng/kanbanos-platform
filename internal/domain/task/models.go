@@ -17,6 +17,8 @@ const (
 	RelDependsOn   = "depends_on"
 	RelRelated     = "related_to"
 	RelDuplicates  = "duplicates"
+	RelClones      = "clones"
+	RelCausedBy    = "caused_by"
 	RelImplements  = "implements"
 	RelTests       = "tests"
 	RelReferences  = "references"

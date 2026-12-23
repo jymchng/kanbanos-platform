@@ -798,7 +798,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "create_task_relationship",
-			Description: "Link two tasks with a typed relationship: parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references.",
+			Description: "Link two tasks with a typed relationship: parent_child, blocks, depends_on, related_to, duplicates, clones, caused_by, implements, tests, references. The response and list tools expose both ends, so clients can show the forward or inverse label.",
 			InputSchema: schema(map[string]any{
 				"from_task_id": strProp("source task id"),
 				"to_task_id":   strProp("target task id"),
