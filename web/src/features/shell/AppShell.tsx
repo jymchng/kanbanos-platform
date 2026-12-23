@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ReactNode, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -18,6 +18,7 @@ import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
 import { useFeatureFlag } from "@/lib/featureFlags";
+import { currentTextDirection, drawerEnterOffset } from "./drawerMotion";
 import { rememberWorkspaceId } from "@/lib/workspace";
 import { RECENT_TASKS_EVENT, readRecentTasks, type RecentTask } from "@/lib/recentTasks";
 import { requestToggleBoardFilters } from "@/lib/commandEvents";
@@ -443,6 +444,7 @@ export default function AppShell() {
 
       <aside
         ref={mobileNavRef}
+        style={{ "--drawer-enter-x": drawerEnterOffset(currentTextDirection()) } as CSSProperties}
         className={cn(
           "z-40 flex w-[min(18rem,86vw)] shrink-0 flex-col border-e border-slate-800 bg-slate-900 md:w-64",
           mobileNavOpen ? "fixed inset-y-0 start-0 animate-drawer-in" : "hidden md:flex",

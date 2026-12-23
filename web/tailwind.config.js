@@ -162,7 +162,7 @@ export default {
           "100%": { opacity: "1", transform: "translateY(0)" },
         },
         "drawer-in": {
-          "0%": { opacity: "0", transform: "translateX(-8px)" },
+          "0%": { opacity: "0", transform: "translateX(var(--drawer-enter-x, -8px))" },
           "100%": { opacity: "1", transform: "translateX(0)" },
         },
       },
