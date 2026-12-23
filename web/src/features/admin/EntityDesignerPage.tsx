@@ -375,7 +375,7 @@ function TypeEditor(props: {
               <th className="py-1 pr-2 font-medium">Options (comma sep.)</th>
               <th className="py-1 pr-2 font-medium">Search.</th>
               <th className="py-1 pr-2 font-medium">Filt.</th>
-              <th className="py-1 font-medium" />
+              <th className="py-1 font-medium"><span className="sr-only">Remove</span></th>
             </tr>
           </thead>
           <tbody>
