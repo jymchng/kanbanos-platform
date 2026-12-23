@@ -497,6 +497,8 @@ export default function BoardPage() {
     return names;
   }, [identitiesQuery.data]);
 
+  const assigneeName = useEvent((id: string) => nameById.get(id) ?? id);
+
   const priorityOptions = useMemo(() => {
     const values = new Set<string>(PRIORITIES);
     for (const card of allCards) if (card.priority) values.add(card.priority.toLowerCase());
@@ -1162,7 +1164,7 @@ export default function BoardPage() {
       ) : activeView === "workload" ? (
         <WorkloadView
           cards={allFilteredCards}
-          assigneeName={(id) => nameById.get(id) ?? id}
+          assigneeName={assigneeName}
           filtersActive={filtersActive}
           onOpenCard={(cardId) => setDrawerTaskId(cardId)}
           onClearFilters={() => changeFilters(emptyFilters())}
@@ -1175,7 +1177,7 @@ export default function BoardPage() {
           filtersActive={filtersActive}
           onClearFilters={() => changeFilters(emptyFilters())}
           boardId={boardId}
-          assigneeName={(id) => nameById.get(id) ?? id}
+          assigneeName={assigneeName}
           authorId={identityId}
           authorName={sessionIdentity?.display_name || sessionIdentity?.username || identityId}
         />
@@ -1195,7 +1197,7 @@ export default function BoardPage() {
           group={swimlaneBy}
           boardId={boardId}
           viewId={swimlaneViewKey}
-          assigneeName={(id) => nameById.get(id) ?? id}
+          assigneeName={assigneeName}
           selectedAssigneeIds={filters.assigneeIds}
           selectedPriorities={filters.priorities}
           selectedTypeKeys={filters.typeKeys}
