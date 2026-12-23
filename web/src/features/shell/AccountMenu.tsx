@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { SessionIdentity } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 
@@ -26,7 +26,7 @@ export function AccountMenu({ identity, onLogout }: { identity: SessionIdentity 
     return () => window.removeEventListener("keydown", onKey);
   }, [open]);
 
-  const onMenuKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = [...(panelRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
     if (items.length === 0) return;
     const index = items.indexOf(document.activeElement as HTMLElement);
