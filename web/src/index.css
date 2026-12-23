@@ -356,6 +356,16 @@
     background: #fff !important;
   }
 
+  /* The dark theme sets light ink on a dark page; paper is white in both. */
+  html,
+  .dark {
+    color-scheme: light;
+  }
+
+  body {
+    color: #000 !important;
+  }
+
   aside,
   header,
   [data-tour],
@@ -377,6 +387,7 @@
     overflow: visible !important;
   }
 
+  main,
   main * {
     overflow: visible !important;
     background: transparent !important;
