@@ -1,6 +1,9 @@
 package automation
 
-import "testing"
+import (
+	"fmt"
+	"testing"
+)
 
 func routeRecipients(id string) []string { return []string{id} }
 
@@ -114,5 +117,29 @@ func TestAnalyzeAlertRoutingMessagesNameRules(t *testing.T) {
 	}
 	if warnings[0].Message == "" || warnings[1].Code != WarningMissingCatchAll {
 		t.Errorf("warnings = %+v", warnings)
+	}
+}
+
+func TestAnalyzeAlertRoutingCapsRules(t *testing.T) {
+	routes := make([]AlertRoute, MaxAlertRoutingRules+1)
+	for i := range routes {
+		routes[i] = AlertRoute{Priorities: []string{fmt.Sprintf("p%d", i)}, Recipients: []string{"a"}}
+	}
+	warnings := AnalyzeAlertRouting(ExecutionPolicy{AlertRouting: routes})
+	found := false
+	for _, warning := range warnings {
+		if warning.Code == WarningTooManyRules {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("warnings = %v, want %s", warningCodes(warnings), WarningTooManyRules)
+	}
+
+	routes = routes[:MaxAlertRoutingRules]
+	for _, warning := range AnalyzeAlertRouting(ExecutionPolicy{AlertRouting: routes}) {
+		if warning.Code == WarningTooManyRules {
+			t.Errorf("cap warning at exactly the limit: %+v", warning)
+		}
 	}
 }
