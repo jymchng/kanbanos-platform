@@ -52,6 +52,8 @@ const TourOverlay = lazy(() => import("./TourOverlay").then((m) => ({ default: m
 import { useTour } from "./useTour";
 import { shortcutsEnabled, useGlobalShortcuts } from "./useGlobalShortcuts";
 import { useRouteAnnouncement } from "./useRouteAnnouncement";
+import { useThemePreference } from "@/lib/useTheme";
+import { nextThemePreference } from "@/lib/theme";
 import type { CommandItem } from "./commandPalette";
 import { OfflineBanner } from "./OfflineBanner";
 import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
@@ -163,9 +165,15 @@ export default function AppShell() {
   useCommandPaletteHotkey(togglePalette);
   const openQuickAdd = useCallback(() => setCreateTaskOpen(true), []);
   const toggleShortcutSheet = useCallback(() => setShortcutSheetOpen((open) => !open), []);
+  const [themePreference, setThemePreference] = useThemePreference();
+  const cycleTheme = useCallback(
+    () => setThemePreference(nextThemePreference(themePreference)),
+    [setThemePreference, themePreference],
+  );
   useGlobalShortcuts({
     onQuickAdd: openQuickAdd,
     onShortcutSheet: toggleShortcutSheet,
+    onToggleTheme: cycleTheme,
     // While any overlay owns the screen its own keys (and text fields) win.
     enabled: shortcutsEnabled([
       paletteOpen,
@@ -335,6 +343,15 @@ export default function AppShell() {
       run: () => setPrefetchSettingsOpen(true),
     });
     items.push({
+      id: "action:theme",
+      label: "Switch theme",
+      group: "Actions",
+      hint: `Theme: ${themePreference}`,
+      shortcut: "T",
+      keywords: ["theme", "dark", "light", "appearance", "system"],
+      run: cycleTheme,
+    });
+    items.push({
       id: "action:shortcuts",
       label: "Keyboard shortcuts",
       group: "Actions",
@@ -413,7 +430,7 @@ export default function AppShell() {
     }
 
     return items;
-  }, [workspaceId, terms.task, terms.board, isBoardRoute, boardsQuery.data, recentTasks, navigate]);
+  }, [workspaceId, terms.task, terms.board, isBoardRoute, boardsQuery.data, recentTasks, navigate, themePreference, cycleTheme]);
 
   const handleWorkspaceChange = (nextId: string) => {
     if (!nextId) return;

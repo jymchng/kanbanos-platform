@@ -7,11 +7,13 @@ import { shortcutsEnabled, useGlobalShortcuts } from "../useGlobalShortcuts";
 function DispatchHarness({
   onQuickAdd,
   onShortcutSheet,
+  onToggleTheme = () => {},
 }: {
   onQuickAdd: () => void;
   onShortcutSheet: () => void;
+  onToggleTheme?: () => void;
 }) {
-  useGlobalShortcuts({ onQuickAdd, onShortcutSheet });
+  useGlobalShortcuts({ onQuickAdd, onShortcutSheet, onToggleTheme });
   return (
     <div>
       <input aria-label="Title" />
@@ -25,6 +27,7 @@ function SheetHarness() {
   useGlobalShortcuts({
     onQuickAdd: () => {},
     onShortcutSheet: () => setOpen(true),
+    onToggleTheme: () => {},
     enabled: !open,
   });
   return (
@@ -47,13 +50,23 @@ describe("global shortcuts", () => {
   it("dispatches c and ? from anywhere that is not a text field", () => {
     const onQuickAdd = vi.fn();
     const onShortcutSheet = vi.fn();
-    render(<DispatchHarness onQuickAdd={onQuickAdd} onShortcutSheet={onShortcutSheet} />);
+    const onToggleTheme = vi.fn();
+    render(
+      <DispatchHarness
+        onQuickAdd={onQuickAdd}
+        onShortcutSheet={onShortcutSheet}
+        onToggleTheme={onToggleTheme}
+      />,
+    );
 
     fireEvent.keyDown(window, { key: "c" });
     expect(onQuickAdd).toHaveBeenCalledTimes(1);
 
     fireEvent.keyDown(window, { key: "?" });
     expect(onShortcutSheet).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(window, { key: "T" });
+    expect(onToggleTheme).toHaveBeenCalledTimes(1);
 
     // Modified keys belong to the browser or a page-level handler.
     fireEvent.keyDown(window, { key: "c", ctrlKey: true });
@@ -63,15 +76,17 @@ describe("global shortcuts", () => {
     // Typing in a field must not trigger the shortcuts.
     fireEvent.keyDown(screen.getByLabelText("Title"), { key: "c" });
     fireEvent.keyDown(screen.getByLabelText("Title"), { key: "?" });
+    fireEvent.keyDown(screen.getByLabelText("Title"), { key: "T" });
     expect(onQuickAdd).toHaveBeenCalledTimes(1);
     expect(onShortcutSheet).toHaveBeenCalledTimes(1);
+    expect(onToggleTheme).toHaveBeenCalledTimes(1);
   });
 
   it("does nothing when disabled", () => {
     const onQuickAdd = vi.fn();
     const onShortcutSheet = vi.fn();
     function DisabledHarness() {
-      useGlobalShortcuts({ onQuickAdd, onShortcutSheet, enabled: false });
+      useGlobalShortcuts({ onQuickAdd, onShortcutSheet, onToggleTheme: vi.fn(), enabled: false });
       return <button type="button">Surface</button>;
     }
     render(<DisabledHarness />);
