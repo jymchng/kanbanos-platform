@@ -1,0 +1,87 @@
+import { useState } from "react";
+import { Badge } from "@/components/ui/Badge";
+import { Button } from "@/components/ui/Button";
+import { Input } from "@/components/ui/Input";
+import type { GraphAnnotation } from "./dependencyAnnotations";
+
+export interface GraphNoteThreadProps {
+  note: GraphAnnotation;
+  onReply: (text: string) => void;
+  onToggleResolved: () => void;
+}
+
+/**
+ * Reply thread under a graph note: a collapsed reply count, the replies when
+ * expanded, a reply composer and resolve/unresolve. The parent decides whether
+ * a resolved thread is shown at all.
+ */
+export function GraphNoteThread({ note, onReply, onToggleResolved }: GraphNoteThreadProps) {
+  const [expanded, setExpanded] = useState(false);
+  const [draft, setDraft] = useState("");
+  const count = note.replies.length;
+
+  const submit = (event: React.FormEvent) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text) return;
+    onReply(text);
+    setDraft("");
+  };
+
+  return (
+    <div className="mt-1 basis-full space-y-1">
+      <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
+        {note.resolved ? (
+          <Badge variant="green" className="normal-case">
+            resolved
+          </Badge>
+        ) : null}
+        {count > 0 ? (
+          <button
+            type="button"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((value) => !value)}
+            className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-slate-500 hover:text-slate-300"
+          >
+            {count} {count === 1 ? "reply" : "replies"}
+          </button>
+        ) : null}
+        <button
+          type="button"
+          onClick={onToggleResolved}
+          className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-slate-500 hover:text-slate-300"
+        >
+          {note.resolved ? "Unresolve" : "Resolve"}
+        </button>
+      </div>
+
+      {expanded && count > 0 ? (
+        <ul aria-label="Replies" className="space-y-1 border-s border-slate-800 ps-2">
+          {note.replies.map((reply) => (
+            <li key={reply.id} className="text-[11px]">
+              <p dir="auto" className="break-words text-slate-300">
+                {reply.text}
+              </p>
+              <span className="text-[10px] text-slate-500">
+                {reply.authorName || reply.authorId || "unknown"} · {reply.createdAt.slice(0, 10)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <form onSubmit={submit} className="flex items-center gap-1.5">
+        <Input
+          value={draft}
+          onChange={(event) => setDraft(event.target.value)}
+          aria-label={`Reply to note by ${note.authorName || note.authorId || "unknown"}`}
+          placeholder="Reply…"
+          className="h-6 min-w-0 flex-1 py-0 text-xs"
+        />
+        <Button type="submit" size="sm" variant="outline" disabled={!draft.trim()}>
+          Reply
+        </Button>
+      </form>
+    </div>
+  );
+}
