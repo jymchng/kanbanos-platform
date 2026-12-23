@@ -128,6 +128,11 @@ type Task struct {
 	// MilestoneID groups the card into a release (card #165).
 	MilestoneID *string `json:"milestone_id,omitempty"`
 
+	// Resolution metadata (card #175). Terminal transitions can record why a
+	// card closed and, for duplicates, which card it was folded into.
+	Resolution string     `json:"resolution,omitempty"`
+	ResolvedAt *time.Time `json:"resolved_at,omitempty"`
+
 	// Blocked is true when an unfinished blocker task still points at this
 	// task (an incoming blocks edge or an outgoing depends_on edge). It is
 	// computed by the repository and is not persisted on the task row.
@@ -485,6 +490,8 @@ type Filter struct {
 	LinkedTaskID *string         `json:"linked_task_id,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
 	TriageStates []string        `json:"triage_states,omitempty"`
+	Resolutions  []string        `json:"resolutions,omitempty"`
+	DuplicateOf  *string         `json:"duplicate_of,omitempty"`
 	// Classification filters (card #166).
 	ComponentID      string `json:"-"`
 	AffectsVersionID string `json:"-"`
