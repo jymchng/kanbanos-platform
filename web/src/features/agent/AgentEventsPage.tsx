@@ -368,7 +368,7 @@ export default function AgentEventsPage() {
   if (loading) {
     return (
       <div className="flex items-center gap-2 p-6 text-sm text-slate-400">
-        <Spinner /> Loading event subscriptions...
+        <Spinner label="" /> Loading event subscriptions...
       </div>
     );
   }

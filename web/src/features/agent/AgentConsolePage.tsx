@@ -292,7 +292,7 @@ export default function AgentConsolePage() {
   if (loading && !identity) {
     return (
       <div className="flex items-center gap-2 p-6 text-sm text-slate-400">
-        <Spinner /> Loading console...
+        <Spinner label="" /> Loading console...
       </div>
     );
   }
@@ -368,7 +368,7 @@ export default function AgentConsolePage() {
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Loading tasks...
+              <Spinner label="" /> Loading tasks...
             </div>
           ) : tasks.length === 0 ? (
             <EmptyState

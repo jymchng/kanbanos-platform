@@ -264,6 +264,7 @@ export default function AppShell() {
     ? [
         { to: `/workspaces/${workspaceId}/tasks`, label: `${terms.task}s` },
         { to: `/workspaces/${workspaceId}/triage`, label: "Triage Inbox" },
+        { to: `/workspaces/${workspaceId}/milestones`, label: "Milestones" },
       ]
     : [];
   const boardEntries: NavEntry[] = workspaceId

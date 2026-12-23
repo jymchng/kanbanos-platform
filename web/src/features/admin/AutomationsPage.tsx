@@ -443,7 +443,7 @@ export default function AutomationsPage() {
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-              <Spinner /> Loading...
+              <Spinner label="" /> Loading...
             </div>
           ) : automations.length === 0 ? (
             <EmptyState title="No automation rules" description="Create the first automation rule." />
@@ -836,7 +836,7 @@ function RunsCard(props: { automationId: string; name: string }) {
       {notice ? <Banner kind="notice" text={notice} /> : null}
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner /> Loading runs...
+          <Spinner label="" /> Loading runs...
         </div>
       ) : runs.length === 0 ? (
         <p className="text-sm text-slate-500">No runs match these filters.</p>
@@ -1146,7 +1146,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
       </div>
 
       {loading ? (
-        <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner /> Loading alerts...</div>
+        <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner label="" /> Loading alerts...</div>
       ) : history.length === 0 ? (
         <p className="text-sm text-slate-500">No alert history yet.</p>
       ) : (
