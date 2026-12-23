@@ -53,7 +53,7 @@ export function CancelTaskDialog({
           aria-label="Cancellation reason"
           aria-describedby="cancellation-reason-help"
           aria-invalid={trimmed.length > 0 && !valid ? true : undefined}
-          autoFocus
+          data-autofocus
           onChange={(event) => setReason(event.target.value)}
         />
         <div className="flex items-center justify-between gap-3">

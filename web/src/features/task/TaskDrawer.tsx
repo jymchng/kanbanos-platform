@@ -419,7 +419,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </button>
                 ) : (
                   <div className="flex gap-2">
-                    <Input value={titleDraft} onChange={(event) => setTitleDraft(event.target.value)} autoFocus />
+                    <Input value={titleDraft} onChange={(event) => setTitleDraft(event.target.value)} data-autofocus />
                     <Button
                       size="sm"
                       disabled={saveMutation.isPending || titleDraft === task.title}
@@ -450,7 +450,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                       rows={5}
                       value={descriptionDraft}
                       onChange={(event) => setDescriptionDraft(event.target.value)}
-                      autoFocus
+                      data-autofocus
                     />
                     <div className="flex gap-2">
                       <Button
