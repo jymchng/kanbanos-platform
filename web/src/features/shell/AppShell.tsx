@@ -1,4 +1,4 @@
-import { ReactNode, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -30,7 +30,9 @@ import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
 import { CreateBoardDialog } from "@/features/board/CreateBoardDialog";
-import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
+const CreateTaskDialog = lazy(() =>
+  import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
+);
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
 import { CommandPalette, useCommandPaletteHotkey } from "./CommandPalette";
@@ -730,15 +732,17 @@ export default function AppShell() {
           onCreated={handleBoardCreated}
         />
       ) : null}
-      {workspaceId ? (
-        <CreateTaskDialog
-          open={createTaskOpen}
-          onClose={() => setCreateTaskOpen(false)}
-          workspaceId={workspaceId}
-          onCreated={(task) =>
-            setToast({ id: Date.now(), kind: "success", message: `${terms.task} #${task.number} created` })
-          }
-        />
+      {workspaceId && createTaskOpen ? (
+        <Suspense fallback={null}>
+          <CreateTaskDialog
+            open
+            onClose={() => setCreateTaskOpen(false)}
+            workspaceId={workspaceId}
+            onCreated={(task) =>
+              setToast({ id: Date.now(), kind: "success", message: `${terms.task} #${task.number} created` })
+            }
+          />
+        </Suspense>
       ) : null}
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} items={commandItems} />
       <ShortcutCheatSheet open={shortcutSheetOpen} onClose={() => setShortcutSheetOpen(false)} />
