@@ -13,8 +13,35 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Performance: the shared date/time display helpers reuse cached
+  `Intl.DateTimeFormat` instances instead of constructing one per rendered
+  card, row or notification.
+- Performance: swimlane grouping is memoized and the board passes a stable
+  assignee-name resolver, so ordinary board re-renders no longer rebuild every
+  lane.
+- Ergonomics: opening the board filter panel moves focus into it and closing
+  it returns focus to the Filters button.
+- Ergonomics: Escape in the saved-views panel closes only the panel, not a
+  nested save/rename/delete dialog; the shared `useEscapeKey` hook centralizes
+  the layering and editable-field rules.
+- Ergonomics: the notification panel focuses its dialog on open, closes on
+  Escape and returns focus to the bell.
+- Ergonomics: the command palette supports PageUp/PageDown in addition to the
+  arrow, Home and End keys.
+- Board read benchmark suite: one large-board fixture measures snapshot,
+  list, cursor, activity, dependencies, comment and identity reads with
+  statement counts and timings. A query-budget guard fails on extra
+  statements, and the measured baseline is recorded in
+  `docs/development/board-read-benchmarks.md`.
+- Performance: ordered alert routing rules are capped at 100. Create/update
+  rejects larger sets and the conflict analyzer truncates with a
+  `too_many_rules` warning, keeping its quadratic comparison bounded.
+- Performance: the board text filter is debounced (150 ms) while the input
+  stays immediate, so typing does not re-filter every card on each keystroke.
 - Ergonomics: the board assignee picker supports roving keyboard focus
   (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
+- Ergonomics: board cards support `E`, `P` and `D` shortcuts to quick-edit the
+  title, priority and due date, alongside Enter for the title.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
   open or focus is inside an editable control.
 - Ergonomics: collapsed swimlanes are remembered per board, saved view and
