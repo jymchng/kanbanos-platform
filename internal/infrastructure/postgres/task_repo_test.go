@@ -12,7 +12,7 @@ import (
 func TestBuildTaskWhereKeepsArgPositions(t *testing.T) {
 	boardID := "board-1"
 	where, args := buildTaskWhere("tenant-1", dtask.Filter{BoardID: &boardID, Search: "login"})
-	want := `tenant_id=$1 AND archived_at IS NULL AND board_id=$2 AND title ILIKE $3`
+	want := `tenant_id=$1 AND archived_at IS NULL AND board_id=$2 AND (title ILIKE $3 OR description ILIKE $3)`
 	if where != want {
 		t.Fatalf("where = %q, want %q", where, want)
 	}
@@ -28,7 +28,7 @@ func TestAppendTaskCursor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append cursor: %v", err)
 	}
-	want := `tenant_id=$1 AND archived_at IS NULL AND title ILIKE $2 AND (number, id) < ($3::bigint, $4::uuid)`
+	want := `tenant_id=$1 AND archived_at IS NULL AND (title ILIKE $2 OR description ILIKE $2) AND (number, id) < ($3::bigint, $4::uuid)`
 	if where != want {
 		t.Fatalf("where = %q, want %q", where, want)
 	}

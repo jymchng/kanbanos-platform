@@ -343,21 +343,36 @@ func (t Task) SortKey(sort ListSort) string {
 
 // Filter is the query filter for task search/listing (PRD 11.6 subset).
 type Filter struct {
-	WorkspaceID  string          `json:"workspace_id,omitempty"`
-	BoardID      *string         `json:"board_id,omitempty"`
-	NodeID       *string         `json:"node_id,omitempty"`
-	NodeIDs      []string        `json:"node_ids,omitempty"` // scope-restricted node set
-	TypeKeys     []string        `json:"type_keys,omitempty"`
-	StateKeys    []string        `json:"state_keys,omitempty"`
-	Priorities   []string        `json:"priorities,omitempty"`
-	AssigneeIDs  []string        `json:"assignee_ids,omitempty"`
-	Unassigned   bool            `json:"unassigned,omitempty"`
-	CreatorID    string          `json:"creator_id,omitempty"`
-	ParentID     *string         `json:"parent_id,omitempty"`
-	Tags         []string        `json:"tags,omitempty"`
-	Search       string          `json:"search,omitempty"`
-	DueBefore    *time.Time      `json:"due_before,omitempty"`
-	DueAfter     *time.Time      `json:"due_after,omitempty"`
+	WorkspaceID string     `json:"workspace_id,omitempty"`
+	BoardID     *string    `json:"board_id,omitempty"`
+	NodeID      *string    `json:"node_id,omitempty"`
+	NodeIDs     []string   `json:"node_ids,omitempty"` // scope-restricted node set
+	TypeKeys    []string   `json:"type_keys,omitempty"`
+	StateKeys   []string   `json:"state_keys,omitempty"`
+	Priorities  []string   `json:"priorities,omitempty"`
+	AssigneeIDs []string   `json:"assignee_ids,omitempty"`
+	Unassigned  bool       `json:"unassigned,omitempty"`
+	CreatorID   string     `json:"creator_id,omitempty"`
+	ParentID    *string    `json:"parent_id,omitempty"`
+	Tags        []string   `json:"tags,omitempty"`
+	Search      string     `json:"search,omitempty"`
+	DueBefore   *time.Time `json:"due_before,omitempty"`
+	DueAfter    *time.Time `json:"due_after,omitempty"`
+
+	// Negated predicates from the query language. They are kept separate so
+	// `state = x AND state != y` stays a conjunction instead of collapsing
+	// into one ANY list.
+	ExcludeTypeKeys    []string   `json:"exclude_type_keys,omitempty"`
+	ExcludeStateKeys   []string   `json:"exclude_state_keys,omitempty"`
+	ExcludePriorities  []string   `json:"exclude_priorities,omitempty"`
+	ExcludeAssigneeIDs []string   `json:"exclude_assignee_ids,omitempty"`
+	ExcludeTags        []string   `json:"exclude_tags,omitempty"`
+	CreatedBefore      *time.Time `json:"created_before,omitempty"`
+	CreatedAfter       *time.Time `json:"created_after,omitempty"`
+	UpdatedBefore      *time.Time `json:"updated_before,omitempty"`
+	UpdatedAfter       *time.Time `json:"updated_after,omitempty"`
+	// LinkedTaskID matches cards related to this task in either direction.
+	LinkedTaskID *string         `json:"linked_task_id,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
 	TriageStates []string        `json:"triage_states,omitempty"`
 

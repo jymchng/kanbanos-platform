@@ -424,7 +424,6 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	q := r.URL.Query()
 	f := dtask.Filter{
 		WorkspaceID: q.Get("workspace_id"),
-		Search:      q.Get("q"),
 	}
 	f.TypeKeys = q["type"]
 	f.StateKeys = q["state"]
@@ -478,6 +477,19 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	}
 	if !f.Sort.Order.Valid() {
 		return f, apperrors.Validation("order must be asc or desc")
+	}
+	// q is the card query language when it looks structured, and the plain
+	// title/description search otherwise (the pre-query behavior).
+	if raw := strings.TrimSpace(q.Get("q")); raw != "" {
+		if dtask.LooksStructuredQuery(raw) {
+			parsed, err := dtask.ParseQuery(raw)
+			if err != nil {
+				return f, apperrors.Validation("%v", err)
+			}
+			mergeTaskQuery(&f, parsed)
+		} else {
+			f.Search = raw
+		}
 	}
 	// A board listing is board work: cards still in triage are excluded
 	// unless the caller explicitly asks for a triage state.
@@ -989,4 +1001,76 @@ func (s *Server) handleDeleteAttachment(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
+}
+
+// mergeTaskQuery applies the parsed card predicates on top of the URL
+// filters. Scope (workspace/board/node) is never replaced by a query.
+func mergeTaskQuery(f *dtask.Filter, q *dtask.Query) {
+	qf := q.Filter
+	if len(qf.TypeKeys) > 0 {
+		f.TypeKeys = qf.TypeKeys
+	}
+	if len(qf.ExcludeTypeKeys) > 0 {
+		f.ExcludeTypeKeys = qf.ExcludeTypeKeys
+	}
+	if len(qf.StateKeys) > 0 {
+		f.StateKeys = qf.StateKeys
+	}
+	if len(qf.ExcludeStateKeys) > 0 {
+		f.ExcludeStateKeys = qf.ExcludeStateKeys
+	}
+	if len(qf.Priorities) > 0 {
+		f.Priorities = qf.Priorities
+	}
+	if len(qf.ExcludePriorities) > 0 {
+		f.ExcludePriorities = qf.ExcludePriorities
+	}
+	if len(qf.AssigneeIDs) > 0 {
+		f.AssigneeIDs = qf.AssigneeIDs
+	}
+	if len(qf.ExcludeAssigneeIDs) > 0 {
+		f.ExcludeAssigneeIDs = qf.ExcludeAssigneeIDs
+	}
+	if qf.Unassigned {
+		f.Unassigned = true
+	}
+	if len(qf.Tags) > 0 {
+		f.Tags = qf.Tags
+	}
+	if len(qf.ExcludeTags) > 0 {
+		f.ExcludeTags = qf.ExcludeTags
+	}
+	if qf.Search != "" {
+		f.Search = qf.Search
+	}
+	if qf.ParentID != nil {
+		f.ParentID = qf.ParentID
+	}
+	if qf.LinkedTaskID != nil {
+		f.LinkedTaskID = qf.LinkedTaskID
+	}
+	if qf.Blocked != nil {
+		f.Blocked = qf.Blocked
+	}
+	if qf.DueBefore != nil {
+		f.DueBefore = qf.DueBefore
+	}
+	if qf.DueAfter != nil {
+		f.DueAfter = qf.DueAfter
+	}
+	if qf.CreatedBefore != nil {
+		f.CreatedBefore = qf.CreatedBefore
+	}
+	if qf.CreatedAfter != nil {
+		f.CreatedAfter = qf.CreatedAfter
+	}
+	if qf.UpdatedBefore != nil {
+		f.UpdatedBefore = qf.UpdatedBefore
+	}
+	if qf.UpdatedAfter != nil {
+		f.UpdatedAfter = qf.UpdatedAfter
+	}
+	if q.Sort.Field.Valid() {
+		f.Sort = q.Sort.Normalize()
+	}
 }
