@@ -19,7 +19,18 @@ export function Drawer({ open, onClose, title, children, footer, widthClassName 
   useEffect(() => {
     if (!open) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) {
+        return;
+      }
+      // The drawer itself is a dialog; any other modal dialog on top owns
+      // Escape (attachment lightbox, cancel/reopen/conflict dialogs, ...).
+      const nestedDialog = Array.from(
+        document.querySelectorAll<HTMLElement>('[role="dialog"][aria-modal="true"]'),
+      ).some((dialog) => dialog !== panelRef.current);
+      if (nestedDialog) return;
+      onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

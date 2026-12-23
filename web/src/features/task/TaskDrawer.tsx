@@ -152,19 +152,6 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     setTab("details");
   }, [taskId]);
 
-  // Escape closes the drawer, except while one of its own dialogs is open;
-  // those handle Escape themselves. defaultPrevented lets an inner editor
-  // cancel its own edit first.
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
-      if (cancelOpen || reopenOpen || conflictOpen) return;
-      onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose, cancelOpen, reopenOpen, conflictOpen]);
-
   const nameById = useMemo(() => {
     const map = new Map<string, string>();
     for (const identity of identitiesQuery.data ?? []) {
