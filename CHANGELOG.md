@@ -16,6 +16,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: relative times for future timestamps read “in 30m/3h/3d” instead of “just now”.
+
 - Performance: feature-flag rollout bucketing computes FNV-1a directly over
   the strings, removing the per-resolution byte-slice allocations.
 - Ergonomics: `kanbanos-migrate` supports `-dry-run` and `-dir status`, so an

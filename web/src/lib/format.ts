@@ -32,7 +32,15 @@ export function formatRelative(iso?: string | null): string {
   if (!iso) return "";
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return "";
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
+  const diffSeconds = Math.floor((Date.now() - then) / 1000);
+  if (diffSeconds < 0) {
+    const ahead = -diffSeconds;
+    if (ahead < 60) return "in a moment";
+    if (ahead < 3600) return `in ${Math.floor(ahead / 60)}m`;
+    if (ahead < 86400) return `in ${Math.floor(ahead / 3600)}h`;
+    if (ahead < 86400 * 30) return `in ${Math.floor(ahead / 86400)}d`;
+    return formatDate(iso);
+  }
   if (diffSeconds < 60) return "just now";
   if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}m ago`;
   if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}h ago`;

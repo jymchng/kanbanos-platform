@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   addGraphReply,
+  deleteGraphReply,
   annotationsFor,
   createGraphReply,
   createGraphAnnotation,
@@ -13,6 +14,7 @@ import {
   replyCount,
   setGraphAnnotationResolved,
   updateGraphAnnotation,
+  updateGraphReply,
   visibleAnnotationThreads,
 } from "../dependencyAnnotations";
 
@@ -152,5 +154,18 @@ describe("visibleAnnotationThreads", () => {
     )[0];
     expect(visibleAnnotationThreads([open, resolved], false)).toEqual([open]);
     expect(visibleAnnotationThreads([open, resolved], true)).toEqual([open, resolved]);
+  });
+});
+
+describe("reply editing", () => {
+  it("updates and deletes a reply", () => {
+    const note = createGraphAnnotation("b1", "node", "t1", "root", "2026-01-01T00:00:00Z", "n1");
+    const replied = addGraphReply([note], "n1", createGraphReply("first", "2026-01-02T00:00:00Z", "r1"));
+
+    const edited = updateGraphReply(replied, "n1", "r1", "  second  ", "2026-01-03T00:00:00Z");
+    expect(edited[0].replies[0].text).toBe("second");
+    expect(edited[0].updatedAt).toBe("2026-01-03T00:00:00Z");
+
+    expect(deleteGraphReply(edited, "n1", "r1")[0].replies).toEqual([]);
   });
 });

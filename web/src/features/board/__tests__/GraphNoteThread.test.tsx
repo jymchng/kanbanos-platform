@@ -28,7 +28,7 @@ function note(overrides: Partial<GraphAnnotation> = {}): GraphAnnotation {
 describe("GraphNoteThread", () => {
   it("collapses replies by default and toggles them open and closed", async () => {
     const user = userEvent.setup();
-    render(<GraphNoteThread note={note()} onReply={vi.fn()} onToggleResolved={vi.fn()} />);
+    render(<GraphNoteThread note={note()} onReply={vi.fn()} onEditReply={vi.fn()} onDeleteReply={vi.fn()} onToggleResolved={vi.fn()} />);
 
     const toggle = screen.getByRole("button", { name: "2 replies" });
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
@@ -46,7 +46,7 @@ describe("GraphNoteThread", () => {
   it("submits a reply and clears the draft", async () => {
     const user = userEvent.setup();
     const onReply = vi.fn();
-    render(<GraphNoteThread note={note()} onReply={onReply} onToggleResolved={vi.fn()} />);
+    render(<GraphNoteThread note={note()} onReply={onReply} onEditReply={vi.fn()} onDeleteReply={vi.fn()} onToggleResolved={vi.fn()} />);
 
     const input = screen.getByLabelText("Reply to note by Alice");
     await user.type(input, "  Looks good  ");
@@ -61,7 +61,7 @@ describe("GraphNoteThread", () => {
 
   it("does not submit an empty reply", () => {
     const onReply = vi.fn();
-    render(<GraphNoteThread note={note()} onReply={onReply} onToggleResolved={vi.fn()} />);
+    render(<GraphNoteThread note={note()} onReply={onReply} onEditReply={vi.fn()} onDeleteReply={vi.fn()} onToggleResolved={vi.fn()} />);
     fireEvent.submit(screen.getByRole("button", { name: "Reply" }).closest("form")!);
     expect(onReply).not.toHaveBeenCalled();
   });
@@ -70,15 +70,57 @@ describe("GraphNoteThread", () => {
     const user = userEvent.setup();
     const onToggleResolved = vi.fn();
     const { rerender } = render(
-      <GraphNoteThread note={note()} onReply={vi.fn()} onToggleResolved={onToggleResolved} />,
+      <GraphNoteThread note={note()} onReply={vi.fn()} onEditReply={vi.fn()} onDeleteReply={vi.fn()} onToggleResolved={onToggleResolved} />,
     );
 
     expect(screen.queryByText("resolved")).toBeNull();
     await user.click(screen.getByRole("button", { name: "Resolve" }));
     expect(onToggleResolved).toHaveBeenCalledTimes(1);
 
-    rerender(<GraphNoteThread note={note({ resolved: true })} onReply={vi.fn()} onToggleResolved={onToggleResolved} />);
+    rerender(<GraphNoteThread note={note({ resolved: true })} onReply={vi.fn()} onEditReply={vi.fn()} onDeleteReply={vi.fn()} onToggleResolved={onToggleResolved} />);
     expect(screen.getByText("resolved")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Unresolve" })).toBeTruthy();
+  });
+
+  it("edits a reply inline", async () => {
+    const user = userEvent.setup();
+    const onEditReply = vi.fn();
+    render(
+      <GraphNoteThread
+        note={note()}
+        onReply={vi.fn()}
+        onEditReply={onEditReply}
+        onDeleteReply={vi.fn()}
+        onToggleResolved={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "2 replies" }));
+    await user.click(screen.getAllByRole("button", { name: "Edit reply by Bob" })[0]);
+
+    const input = screen.getByLabelText("Edit reply");
+    await user.clear(input);
+    await user.type(input, "Updated reply");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(onEditReply).toHaveBeenCalledWith("r1", "Updated reply");
+    expect(screen.queryByLabelText("Edit reply")).toBeNull();
+  });
+
+  it("deletes a reply", async () => {
+    const user = userEvent.setup();
+    const onDeleteReply = vi.fn();
+    render(
+      <GraphNoteThread
+        note={note()}
+        onReply={vi.fn()}
+        onEditReply={vi.fn()}
+        onDeleteReply={onDeleteReply}
+        onToggleResolved={vi.fn()}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "2 replies" }));
+    await user.click(screen.getAllByRole("button", { name: "Delete reply by Bob" })[1]);
+
+    expect(onDeleteReply).toHaveBeenCalledWith("r2");
   });
 });
