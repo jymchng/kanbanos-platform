@@ -1597,7 +1597,6 @@ export function CreateAutomationDialog(props: {
   const [routingWarnings, setRoutingWarnings] = useState<RoutingWarning[]>([]);
   const [routingChecked, setRoutingChecked] = useState(false);
   const [routingError, setRoutingError] = useState<string | null>(null);
-  const errorId = useId();
   const [routingBusy, setRoutingBusy] = useState(false);
 
   // Every routing edit (textarea or structured panel) goes through here so
