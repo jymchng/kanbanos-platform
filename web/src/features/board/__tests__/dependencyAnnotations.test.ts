@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  addGraphReply,
   annotationsFor,
+  createGraphReply,
   createGraphAnnotation,
   annotationAuthors,
   deleteGraphAnnotation,
@@ -8,6 +10,8 @@ import {
   filterAnnotations,
   loadGraphAnnotations,
   persistGraphAnnotations,
+  replyCount,
+  setGraphAnnotationResolved,
   updateGraphAnnotation,
 } from "../dependencyAnnotations";
 
@@ -62,7 +66,7 @@ describe("annotation filters", () => {
   });
 
   it("combines text, author, date and target filters", () => {
-    expect(filterAnnotations(notes, { search: "api", authorId: "u2", since: "2026-01-10", targetType: "edge" })).toEqual([
+    expect(filterAnnotations(notes, { search: "api", authorId: "u2", since: "2026-01-10", targetType: "edge", includeResolved: false })).toEqual([
       notes[1],
     ]);
     expect(filterAnnotations(notes, { ...emptyAnnotationFilters(), authorId: "u1" })).toEqual([notes[0], notes[2]]);
@@ -79,5 +83,60 @@ describe("annotation filters", () => {
       { id: "u1", name: "Ada" },
       { id: "u2", name: "Grace" },
     ]);
+  });
+});
+
+describe("graph note replies", () => {
+  it("persists replies and resolved state per board", () => {
+    const note = createGraphAnnotation("b1", "node", "t1", "root", "2026-01-01T00:00:00Z", "n1", "u1", "Alice");
+    const replied = addGraphReply([note], "n1", createGraphReply("agreed", "2026-01-02T00:00:00Z", "r1", "u2", "Bob"));
+    expect(replyCount(replied[0])).toBe(1);
+    expect(replied[0].replies[0]).toMatchObject({ text: "agreed", authorName: "Bob" });
+
+    const resolved = setGraphAnnotationResolved(replied, "n1", true, "2026-01-03T00:00:00Z");
+    expect(resolved[0].resolved).toBe(true);
+    expect(resolved[0].resolvedAt).toBe("2026-01-03T00:00:00Z");
+
+    persistGraphAnnotations("b1", resolved);
+    const reloaded = loadGraphAnnotations("b1");
+    expect(reloaded[0].replies).toHaveLength(1);
+    expect(reloaded[0].resolved).toBe(true);
+  });
+
+  it("ignores empty replies", () => {
+    const note = createGraphAnnotation("b1", "node", "t1", "root", "2026-01-01T00:00:00Z", "n1");
+    expect(addGraphReply([note], "n1", createGraphReply("   ", "2026-01-02T00:00:00Z", "r1"))).toEqual([note]);
+  });
+
+  it("sanitizes malformed replies", () => {
+    localStorage.setItem(
+      "kanbanos:graph-annotations:b1",
+      JSON.stringify([
+        {
+          id: "n1", boardId: "b1", targetType: "node", targetId: "t1", text: "root",
+          replies: [
+            { id: "r1", text: "keep" },
+            { id: "r1", text: "duplicate" },
+            { id: "r2", text: "  " },
+            "nope",
+          ],
+        },
+      ]),
+    );
+    expect(loadGraphAnnotations("b1")[0].replies.map((reply) => reply.id)).toEqual(["r1"]);
+  });
+
+  it("hides resolved threads unless show-resolved is on", () => {
+    const open = createGraphAnnotation("b1", "node", "t1", "open", "2026-01-01T00:00:00Z", "n1");
+    const resolved = setGraphAnnotationResolved(
+      [createGraphAnnotation("b1", "node", "t1", "done", "2026-01-01T00:00:00Z", "n2")],
+      "n2",
+      true,
+    )[0];
+    const filters = emptyAnnotationFilters();
+    expect(filterAnnotations([open, resolved], filters).map((note) => note.id)).toEqual(["n1"]);
+    expect(
+      filterAnnotations([open, resolved], { ...filters, includeResolved: true }).map((note) => note.id),
+    ).toEqual(["n1", "n2"]);
   });
 });

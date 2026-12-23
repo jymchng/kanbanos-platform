@@ -124,7 +124,8 @@ export function buildGraphSVG(input: GraphExportInput): string {
           x = (from.x + GRAPH_NODE_WIDTH + to.x) / 2;
           y = (from.y + to.y) / 2 + GRAPH_NODE_HEIGHT / 2 + slot * 16;
         }
-        const text = note.text.length > 42 ? `${note.text.slice(0, 41)}…` : note.text;
+        const thread = `${note.text}${note.resolved ? " [resolved]" : ""}${note.replies.length > 0 ? ` (+${note.replies.length} ${note.replies.length === 1 ? "reply" : "replies"})` : ""}`;
+        const text = thread.length > 42 ? `${thread.slice(0, 41)}…` : thread;
         const chipWidth = Math.min(240, Math.max(48, text.length * 5.5 + 10));
         return `<g><rect x="${x}" y="${y}" width="${chipWidth}" height="14" rx="3" fill="#1e293b" stroke="#64748b"/><text x="${x + 5}" y="${y + 10}" fill="#cbd5e1" font-size="9">${escapeXML(text)}</text></g>`;
       })

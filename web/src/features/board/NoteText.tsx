@@ -17,7 +17,8 @@ export interface NoteTextProps {
  */
 export function NoteText({ text, mentionOf, cardOf, onMention, onCard, className }: NoteTextProps) {
   return (
-    <span className={className}>
+    <span
+      dir="auto" className={className}>
       {parseNoteTokens(text).map((token, index) => {
         if (token.kind === "text") return <span key={index}>{token.text}</span>;
         if (token.kind === "mention") {
