@@ -80,7 +80,7 @@ Error semantics for `transition_task`:
 | `add_task_comment` | `task_id`, `body` (required), `internal?`, `parent_comment_id?` | Add a comment or reply; `@username` mentions are resolved to tenant identities and notify them (self-mentions are skipped). |
 | `list_task_comments` | `task_id` | Threaded comments, replies nested under parents. |
 | `resolve_task_comment` | `task_id`, `comment_id`, `resolved?`, `note?` | Resolve (default) or reopen a comment; records who and when. |
-| `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, implements, tests, references`. |
+| `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, clones, caused_by, implements, tests, references`. |
 | `list_task_relationships` | `task_id` | Relationships in both directions. |
 
 `create_task` creates a task directly; `file_card` (O) is the agent-facing

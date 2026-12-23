@@ -60,7 +60,7 @@ const blockedTaskExpr = `(
 	)
 )`
 
-const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, ` + blockedTaskExpr + ` AS blocked,
+const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, resolution, resolved_at, ` + blockedTaskExpr + ` AS blocked,
 	(SELECT COALESCE(array_agg(component_id::text ORDER BY component_id), '{}') FROM task_components tc WHERE tc.task_id = tasks.id) AS component_ids,
 	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_affects_versions av WHERE av.task_id = tasks.id) AS affects_version_ids,
 	(SELECT COALESCE(array_agg(version_id::text ORDER BY version_id), '{}') FROM task_fix_versions fv WHERE fv.task_id = tasks.id) AS fix_version_ids`
@@ -71,13 +71,14 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	var startDate, dueDate, triagedAt *time.Time
 	var estimate, actual *int
 	var assignees, tags []byte
-	var archivedAt, cancelledAt *time.Time
+	var archivedAt, cancelledAt, resolvedAt *time.Time
+	var resolution *string
 	var componentIDs, affectsVersionIDs, fixVersionIDs []string
 	if err := row.Scan(&t.ID, &t.TenantID, &t.WorkspaceID, &t.Number, &t.TypeKey, &t.Title, &t.Description,
 		&t.WorkflowKey, &t.WorkflowVersion, &t.StateKey, &t.Priority, &assignees, &t.ReporterID, &t.CreatorID,
 		&boardID, &nodeID, &parentID, &startDate, &dueDate, &estimate, &actual, &t.Attributes, &tags,
 		&t.Version, &t.CreatedAt, &t.UpdatedAt, &archivedAt, &cancelledAt, &t.CancelledBy, &t.CancelReason,
-		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &t.Blocked,
+		&t.CancelledFromState, &t.TriageState, &triagedAt, &t.TriagedBy, &t.TriageNote, &duplicateOf, &milestoneID, &resolution, &resolvedAt, &t.Blocked,
 		&componentIDs, &affectsVersionIDs, &fixVersionIDs); err != nil {
 		return nil, wrapQuery(err, "task")
 	}
@@ -95,11 +96,22 @@ func scanTask(row pgxRow) (*dtask.Task, error) {
 	t.CancelledAt = cancelledAt
 	t.TriagedAt = triagedAt
 	t.DuplicateOfTaskID = duplicateOf
+	t.ResolvedAt = resolvedAt
+	if resolution != nil {
+		t.Resolution = *resolution
+	}
 	t.MilestoneID = milestoneID
 	t.ComponentIDs = componentIDs
 	t.AffectsVersionIDs = affectsVersionIDs
 	t.FixVersionIDs = fixVersionIDs
 	return &t, nil
+}
+
+func emptyToNil(value string) any {
+	if value == "" {
+		return nil
+	}
+	return value
 }
 
 func orDefaultJSON(b []byte) []byte {
@@ -124,14 +136,14 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
                 INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version,
                         state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date,
                         estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at,
-                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32)`,
+                        triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, resolution, resolved_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34)`,
 		t.ID, t.TenantID, t.WorkspaceID, t.Number, t.TypeKey, t.Title, t.Description, t.WorkflowKey, t.WorkflowVersion,
 		t.StateKey, t.Priority, jsonArray(mustJSON(t.AssigneeIDs)), t.ReporterID, t.CreatorID,
 		interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID), timePtr(t.StartDate), timePtr(t.DueDate),
 		intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes), jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)),
 		t.Version, t.CreatedAt, t.UpdatedAt,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID), emptyToNil(t.Resolution), timePtr(t.ResolvedAt))
 	if uniqueViolation(err) {
 		return apperrors.Conflict("task conflicts with an existing record")
 	}
@@ -153,14 +165,15 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
                         version=$17, updated_at=$18,
                         cancelled_at=$20, cancelled_by=$21, cancel_reason=$22, cancelled_from_state=$23,
                         triage_state=$24, triaged_at=$25, triaged_by=$26, triage_note=$27, duplicate_of_task_id=$28,
-                        milestone_id=$29
+                        milestone_id=$29, resolution=$30, resolved_at=$31
                 WHERE tenant_id=$1 AND id=$2 AND version=$19`,
 		t.TenantID, t.ID, t.Title, t.Description, t.StateKey, t.Priority,
 		jsonArray(mustJSON(t.AssigneeIDs)), interfaceOrNil(t.BoardID), interfaceOrNil(t.NodeID), interfaceOrNil(t.ParentID),
 		timePtr(t.StartDate), timePtr(t.DueDate), intPtrAny(t.EstimateMinutes), intPtrAny(t.ActualMinutes),
 		jsonOrObject(t.Attributes), jsonArray(mustJSON(t.Tags)), t.Version, t.UpdatedAt, expectedVersion,
 		timePtr(t.CancelledAt), t.CancelledBy, t.CancelReason, t.CancelledFromState,
-		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID))
+		t.TriageState, timePtr(t.TriagedAt), t.TriagedBy, t.TriageNote, interfaceOrNil(t.DuplicateOfTaskID), interfaceOrNil(t.MilestoneID),
+		emptyToNil(t.Resolution), timePtr(t.ResolvedAt))
 	if err != nil {
 		return wrapQuery(err, "update task")
 	}
@@ -224,6 +237,14 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	if len(f.TriageStates) > 0 {
 		args = append(args, f.TriageStates)
 		where += ` AND triage_state = ANY($` + itoaArg(len(args)) + `)`
+	}
+	if len(f.Resolutions) > 0 {
+		args = append(args, f.Resolutions)
+		where += ` AND resolution = ANY($` + itoaArg(len(args)) + `)`
+	}
+	if f.DuplicateOf != nil && *f.DuplicateOf != "" {
+		args = append(args, *f.DuplicateOf)
+		where += ` AND duplicate_of_task_id=$` + itoaArg(len(args))
 	}
 	if len(f.Priorities) > 0 {
 		args = append(args, f.Priorities)
@@ -785,15 +806,16 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 	return out, rows.Err()
 }
 
-// ListBoardDependencies returns blocks/depends_on edges whose two task ends
-// both belong to the board.
+// ListBoardDependencies returns relationship edges whose two task ends both
+// belong to the board. The board service splits dependency types from named
+// links.
 func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
 		FROM task_relationships rel
 		JOIN tasks a ON a.id = rel.from_task_id AND a.tenant_id = rel.tenant_id
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
-		WHERE rel.tenant_id = $1 AND rel.type_key IN ('blocks', 'depends_on')
+		WHERE rel.tenant_id = $1
 		  AND a.board_id = $2 AND b.board_id = $2
 		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
 	if err != nil {
