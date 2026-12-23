@@ -138,3 +138,41 @@ func TestMuteExpiryAllowsNextDispatch(t *testing.T) {
 		t.Errorf("expired mute still suppressed: %+v", dispatcher.alerts)
 	}
 }
+
+func TestFlushDigestsLoadsOnlyPendingStates(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 30, 0, 0, time.UTC)
+	last := now.Add(-time.Minute)
+	due := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	due.ID, due.Key = "auto-due", "due"
+	notDue := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+	notDue.ID, notDue.Key = "auto-not-due", "not-due"
+
+	repo := &fakeAutoRepo{
+		enabled:     []dautomation.Definition{due, notDue},
+		digestOK:    true,
+		digestCount: 3,
+		pendingDigests: []dautomation.AlertState{
+			{AutomationID: "auto-due", TenantID: "t1", Status: "open", PendingAlerts: 3},
+			{AutomationID: "auto-not-due", TenantID: "t1", Status: "open", PendingAlerts: 1, LastDigestAt: &last},
+		},
+	}
+	dispatcher := &fakeAlertDispatcher{}
+	svc := appautomation.NewService(repo, policytest.AllowAll{}, &fakeExecutor{}).WithAlerts(dispatcher)
+
+	sent, err := svc.FlushDigests(context.Background(), now)
+	if err != nil {
+		t.Fatalf("FlushDigests: %v", err)
+	}
+	if sent != 1 || len(dispatcher.alerts) != 1 || dispatcher.alerts[0].Kind != "digest" {
+		t.Fatalf("sent=%d alerts=%+v, want one digest", sent, dispatcher.alerts)
+	}
+	if dispatcher.alerts[0].Count != 3 {
+		t.Errorf("digest count = %d, want 3", dispatcher.alerts[0].Count)
+	}
+	if repo.listPendingCalls != 1 {
+		t.Errorf("pending state query calls = %d, want 1", repo.listPendingCalls)
+	}
+	if repo.digestCalls != 1 {
+		t.Errorf("digest claims = %d, want only the due state", repo.digestCalls)
+	}
+}

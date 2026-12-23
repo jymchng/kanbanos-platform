@@ -665,6 +665,30 @@ func (r *AutomationRepo) TaskAlertContext(ctx context.Context, tenantID, taskID 
 	return &task, nil
 }
 
+// ListPendingDigestStates returns only states with batched notices waiting.
+func (r *AutomationRepo) ListPendingDigestStates(ctx context.Context) ([]dautomation.AlertState, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT automation_id, tenant_id, status, consecutive_failures, last_run_id,
+		       opened_at, last_notified_at, resolved_at, muted_until, mute_reason,
+		       pending_alerts, last_digest_at, escalated_at, updated_at
+		FROM automation_alert_state
+		WHERE pending_alerts > 0 AND status='open'
+		ORDER BY updated_at`)
+	if err != nil {
+		return nil, wrapQuery(err, "list pending digest states")
+	}
+	defer rows.Close()
+	out := []dautomation.AlertState{}
+	for rows.Next() {
+		state, err := scanAlertState(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *state)
+	}
+	return out, rows.Err()
+}
+
 // NotificationRepo implements application/notification.Repository.
 type NotificationRepo struct {
 	store *Store

@@ -59,6 +59,9 @@ type Repository interface {
 	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time) (int, bool, error)
 	ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error)
 	ListAlerting(ctx context.Context) ([]dautomation.Definition, error)
+	// ListPendingDigestStates returns only alert states with batched notices,
+	// so the digest flusher does not walk every automation.
+	ListPendingDigestStates(ctx context.Context) ([]dautomation.AlertState, error)
 	// TaskAlertContext loads the attributes alert routing matches on.
 	TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error)
 }
@@ -483,19 +486,19 @@ func (s *Service) maybeEscalate(
 // called by the worker even when no new run happened, so a digest is not held
 // until the next failure.
 func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) {
-	defs, err := s.repo.ListAlerting(ctx)
+	states, err := s.repo.ListPendingDigestStates(ctx)
 	if err != nil {
 		return 0, err
 	}
 	sent := 0
-	for i := range defs {
-		def := &defs[i]
-		digest := def.Policy.AlertDigest
-		if digest == "" || quietNow(def.Policy, now) {
+	for i := range states {
+		state := &states[i]
+		def, err := s.repo.GetDefinition(ctx, state.TenantID, state.AutomationID)
+		if err != nil || !def.Enabled {
 			continue
 		}
-		state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID)
-		if err != nil || state == nil || state.PendingAlerts == 0 || state.Muted(now) {
+		digest := def.Policy.AlertDigest
+		if digest == "" || quietNow(def.Policy, now) || state.Muted(now) {
 			continue
 		}
 		if !dautomation.DigestDue(state.LastDigestAt, now, digest) {
