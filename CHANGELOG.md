@@ -19,6 +19,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   open or focus is inside an editable control.
 - Ergonomics: collapsed swimlanes are remembered per board, saved view and
   grouping, and restored when the board remounts.
+- Ergonomics: the shared tab strip supports roving keyboard focus with
+  Arrow/Home/End keys, activating the focused tab.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move
   up/down, kept in sync with the raw JSON tab. Validation runs live and a
   catch-all cannot be dropped above another enabled rule.
