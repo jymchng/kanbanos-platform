@@ -13,6 +13,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Ergonomics: the board assignee picker supports roving keyboard focus
+  (arrow keys, Home/End, Enter to toggle) with an sr-only hint.
 - Ergonomics: Escape closes the task drawer, except while a modal dialog is
   open or focus is inside an editable control.
 - Routing rule editor: an ordered list with drag-and-drop and keyboard move

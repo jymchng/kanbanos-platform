@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -57,6 +58,8 @@ export function AssigneeSearchStatus({
 export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerProps) {
   const [term, setTerm] = useState("");
   const [search, setSearch] = useState("");
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const hintId = useId();
 
   useEffect(() => {
     if (!open) {
@@ -92,23 +95,81 @@ export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerPr
     return out;
   }, [matches.data]);
 
+  const resultButtons = () =>
+    Array.from(resultsRef.current?.querySelectorAll<HTMLButtonElement>("[data-assignee-result]") ?? []);
+
+  const focusResult = (target: number | "first" | "last") => {
+    const buttons = resultButtons();
+    if (buttons.length === 0) return;
+    const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+    let next: number;
+    if (target === "first") next = 0;
+    else if (target === "last") next = buttons.length - 1;
+    else if (current < 0) next = target > 0 ? 0 : buttons.length - 1;
+    else next = (current + target + buttons.length) % buttons.length;
+    buttons[next]?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (resultButtons().length === 0) return;
+    const onResult = event.target instanceof HTMLElement && event.target.hasAttribute("data-assignee-result");
+    switch (event.key) {
+      case "ArrowDown":
+        event.preventDefault();
+        focusResult(1);
+        break;
+      case "ArrowUp":
+        event.preventDefault();
+        focusResult(-1);
+        break;
+      case "ArrowRight":
+        if (!onResult) return;
+        event.preventDefault();
+        focusResult(1);
+        break;
+      case "ArrowLeft":
+        if (!onResult) return;
+        event.preventDefault();
+        focusResult(-1);
+        break;
+      case "Home":
+        if (!onResult) return;
+        event.preventDefault();
+        focusResult("first");
+        break;
+      case "End":
+        if (!onResult) return;
+        event.preventDefault();
+        focusResult("last");
+        break;
+      default:
+        break;
+    }
+  };
+
   if (!open) return null;
 
   return (
-    <div className="mt-1 w-full space-y-1.5">
+    <div className="mt-1 w-full space-y-1.5" onKeyDown={onKeyDown}>
       <Input
         value={term}
         onChange={(event) => setTerm(event.target.value)}
         placeholder="Search all members…"
         aria-label="Search assignees"
+        aria-describedby={hintId}
         className="h-7 text-xs"
       />
-      <div className="flex flex-wrap items-center gap-1.5" aria-live="polite">
+      <span id={hintId} className="sr-only">
+        Use the arrow keys to move through members, Home and End for the first and last, and Enter to
+        select.
+      </span>
+      <div ref={resultsRef} className="flex flex-wrap items-center gap-1.5" aria-live="polite">
         {results.map((identity) => {
           const active = selectedIds.includes(identity.id);
           return (
             <Button
               key={identity.id}
+              data-assignee-result
               size="sm"
               variant={active ? "primary" : "secondary"}
               aria-pressed={active}
