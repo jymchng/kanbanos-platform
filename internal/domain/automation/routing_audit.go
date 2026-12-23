@@ -1,7 +1,7 @@
 package automation
 
 import (
-	"encoding/json"
+	"reflect"
 	"time"
 )
 
@@ -25,11 +25,10 @@ func RoutingSnapshotOf(policy ExecutionPolicy) RoutingSnapshot {
 	return RoutingSnapshot{Routing: routing, FallbackRecipients: fallback}
 }
 
-// Equal compares the snapshots as JSON, so rule order and every field count.
+// Equal compares the normalized snapshots directly: rule order and every
+// field still count, but no JSON is allocated on each automation update.
 func (s RoutingSnapshot) Equal(other RoutingSnapshot) bool {
-	left, _ := json.Marshal(s)
-	right, _ := json.Marshal(other)
-	return string(left) == string(right)
+	return reflect.DeepEqual(s, other)
 }
 
 // RoutingAudit is one recorded routing/fallback change.
