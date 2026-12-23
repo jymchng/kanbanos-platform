@@ -20,6 +20,28 @@ function DialogHarness() {
   );
 }
 
+function StackedHarness() {
+  const [drawer, setDrawer] = useState(false);
+  const [dialog, setDialog] = useState(false);
+  return (
+    <div>
+      <button type="button" onClick={() => setDrawer(true)}>
+        Open drawer
+      </button>
+      <Drawer open={drawer} onClose={() => setDrawer(false)} title="Test drawer">
+        <button type="button">Drawer action</button>
+        <button type="button" onClick={() => setDialog(true)}>
+          Open nested dialog
+        </button>
+      </Drawer>
+      <Dialog open={dialog} onClose={() => setDialog(false)} title="Nested dialog">
+        <button type="button">Dialog first</button>
+        <button type="button">Dialog last</button>
+      </Dialog>
+    </div>
+  );
+}
+
 function DrawerHarness() {
   const [open, setOpen] = useState(false);
   return (
@@ -83,5 +105,21 @@ describe("modal focus management", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);
+  });
+
+  it("keeps Tab inside a dialog opened over a drawer", async () => {
+    const user = userEvent.setup();
+    render(<StackedHarness />);
+    await user.click(screen.getByRole("button", { name: "Open drawer" }));
+    await user.click(screen.getByRole("button", { name: "Open nested dialog" }));
+
+    const dialog = screen.getByRole("dialog", { name: "Nested dialog" });
+    const last = screen.getByRole("button", { name: "Dialog last" });
+    last.focus();
+    await user.tab();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+
+    await user.tab({ shift: true });
+    expect(dialog.contains(document.activeElement)).toBe(true);
   });
 });
