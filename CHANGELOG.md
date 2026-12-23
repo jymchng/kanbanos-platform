@@ -46,6 +46,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - API ergonomics: API responses default to `Cache-Control: no-store`, while
   explicit policies (immutable attachments, ETag-revalidated snapshots) are
   preserved.
+- Code ergonomics: the web UUID checks now live in one `lib/uuid` module with
+  explicit shape vs v4 predicates; routing and messaging use it instead of
+  three private regexes.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a
