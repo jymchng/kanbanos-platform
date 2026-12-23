@@ -413,7 +413,7 @@ func (s *Server) Handler() http.Handler {
 	// outside recover so a panic's error response is written through the
 	// compressor rather than after a partially written stream.
 	handler := requestIDMiddleware(gzipMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
-		corsMiddleware(s.authMiddleware(mux))))))
+		noStoreMiddleware(corsMiddleware(s.authMiddleware(mux)))))))
 	// Observability wraps the whole chain: the span covers auth, routing and
 	// the handler; the metrics recorder sits just inside it.
 	if s.config.Metrics != nil {

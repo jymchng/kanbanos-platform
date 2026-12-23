@@ -43,6 +43,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Web/API ergonomics: CORS responses expose `ETag`, `Retry-After`,
   `X-Request-ID` and `Content-Disposition`, which the SPA reads for conditional
   requests, rate-limit backoff, support correlation and attachment downloads.
+- API ergonomics: API responses default to `Cache-Control: no-store`, while
+  explicit policies (immutable attachments, ETag-revalidated snapshots) are
+  preserved.
 - Ergonomics: after moving a routing rule with the keyboard or drag, focus
   follows the moved rule so a repeated keypress keeps acting on the same rule.
 - Performance: the feature-flag admin listing seeds the resolver cache, so a

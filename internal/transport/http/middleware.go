@@ -104,6 +104,18 @@ func corsMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+// noStoreMiddleware keeps authenticated API payloads out of browser and
+// shared caches unless the handler sets an explicit policy (attachments are
+// immutable, board snapshots are ETag-revalidated).
+func noStoreMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if w.Header().Get("Cache-Control") == "" {
+			w.Header().Set("Cache-Control", "no-store")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // authMiddleware authenticates bearer tokens and installs the identity in
 // the request context. The caller identity always comes from the
 // authenticated session, never from tool arguments (PRD 19.4).
