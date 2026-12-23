@@ -859,6 +859,15 @@ export function DependencyGraphView({
                 onToggleResolved={() =>
                   changeAnnotations(setGraphAnnotationResolved(annotations, note.id, !note.resolved))
                 }
+                renderText={(text) => (
+                  <NoteText
+                    text={text}
+                    mentionOf={mentionOf}
+                    cardOf={cardOf}
+                    onMention={navigateMention}
+                    onCard={navigateCard}
+                  />
+                )}
               />
             </li>
           ))}

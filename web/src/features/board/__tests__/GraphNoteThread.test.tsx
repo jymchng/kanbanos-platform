@@ -123,4 +123,20 @@ describe("GraphNoteThread", () => {
 
     expect(onDeleteReply).toHaveBeenCalledWith("r2");
   });
+
+  it("renders reply text through the shared rich renderer", async () => {
+    const user = userEvent.setup();
+    render(
+      <GraphNoteThread
+        note={note()}
+        onReply={vi.fn()}
+        onEditReply={vi.fn()}
+        onDeleteReply={vi.fn()}
+        onToggleResolved={vi.fn()}
+        renderText={(text) => <mark>{text.toUpperCase()}</mark>}
+      />,
+    );
+    await user.click(screen.getByRole("button", { name: "2 replies" }));
+    expect(screen.getByText("FIRST REPLY")).toBeTruthy();
+  });
 });
