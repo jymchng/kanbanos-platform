@@ -80,6 +80,7 @@ export function BoardColumn({
     >
       <div className="flex items-center gap-2 border-b border-slate-800 bg-slate-950/40 px-3 py-2">
         <span
+          aria-hidden="true"
           className="h-2 w-2 shrink-0 border border-slate-950"
           style={column.column.color ? { backgroundColor: column.column.color } : undefined}
         />

@@ -1,6 +1,8 @@
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 import type { Notification } from "@/lib/api";
-import { isReviewNotification, notificationLink } from "../NotificationItem";
+import { NotificationItem, isReviewNotification, notificationLink } from "../NotificationItem";
 
 function notification(overrides: Partial<Notification> = {}): Notification {
   return {
@@ -45,5 +47,21 @@ describe("notification links", () => {
     expect(
       notificationLink(notification({ resource_type: "hierarchy_node", resource_id: "h1" }), "ws-1"),
     ).toBe("/workspaces/ws-1/hierarchy?node=h1");
+  });
+
+  it("announces unread state in text, not only colour", () => {
+    const { unmount } = render(
+      <MemoryRouter>
+        <NotificationItem notification={notification()} />
+      </MemoryRouter>,
+    );
+    expect(screen.getByText("Unread:")).toBeTruthy();
+    unmount();
+    render(
+      <MemoryRouter>
+        <NotificationItem notification={notification({ read: true })} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByText("Unread:")).toBeNull();
   });
 });

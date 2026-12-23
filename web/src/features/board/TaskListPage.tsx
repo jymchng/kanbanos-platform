@@ -274,6 +274,9 @@ export default function TaskListPage() {
                   </div>
                 </TableCell>
                 <TableCell className={isOverdue(task.due_date) ? "text-xs text-red-400" : "text-xs text-slate-500"}>
+                  {isOverdue(task.due_date) ? (
+                    <span className="mr-1 font-mono text-[10px] uppercase tracking-wide">overdue</span>
+                  ) : null}
                   {formatDate(task.due_date) || "-"}
                 </TableCell>
               </TableRow>
