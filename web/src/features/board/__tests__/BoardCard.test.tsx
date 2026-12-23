@@ -259,3 +259,27 @@ describe("BoardCard", () => {
     }
   });
 });
+
+describe("BoardCard quick-edit shortcuts", () => {
+  it.each([
+    ["e", "Card title"],
+    ["p", "Card priority"],
+    ["d", "Card due date"],
+  ])("opens the %s quick-edit field", (key, label) => {
+    render(
+      <BoardCard
+        card={makeCard("a", { priority: "high", due_date: "2026-12-01T00:00:00Z" })}
+        nameById={nameById}
+        dragging={false}
+        onOpen={noop}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onKeyboardMove={noop}
+        onCancel={noop}
+        onQuickEdit={noop}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole("button", { name: /Task #1/ }), { key });
+    expect(screen.getByLabelText(label)).toBeTruthy();
+  });
+});

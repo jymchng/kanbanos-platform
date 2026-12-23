@@ -25,8 +25,12 @@ function isRecentTask(value: unknown): value is RecentTask {
     typeof entry.id === "string" &&
     entry.id !== "" &&
     typeof entry.number === "number" &&
+    Number.isInteger(entry.number) &&
+    entry.number > 0 &&
     typeof entry.title === "string" &&
-    typeof entry.stateKey === "string"
+    entry.title !== "" &&
+    typeof entry.stateKey === "string" &&
+    entry.stateKey !== ""
   );
 }
 

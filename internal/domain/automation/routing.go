@@ -81,7 +81,11 @@ const (
 	WarningOverlapping     = "overlapping_rules"
 	WarningMissingCatchAll = "missing_catch_all"
 	WarningMisplacedCatch  = "misplaced_catch_all"
+	WarningTooManyRules    = "too_many_rules"
 )
+
+// MaxAlertRoutingRules bounds the O(n^2) conflict analysis and the policy JSON.
+const MaxAlertRoutingRules = 100
 
 func stringSet(values []string) map[string]bool {
 	set := map[string]bool{}
@@ -173,12 +177,21 @@ func criteriaOverlap(a, b AlertRoute) bool {
 // rules, exact duplicates, overlapping matches and catch-all problems. It is
 // advisory only: the returned warnings never block saving.
 func AnalyzeAlertRouting(policy ExecutionPolicy) []RoutingWarning {
+	warnings := []RoutingWarning{}
+	rules := policy.AlertRouting
+	if len(rules) > MaxAlertRoutingRules {
+		warnings = append(warnings, RoutingWarning{
+			Code: WarningTooManyRules, RuleIndex: -1, RelatedIndex: -1,
+			Message: fmt.Sprintf("only the first %d rules are analyzed; split the rule set", MaxAlertRoutingRules),
+		})
+		rules = rules[:MaxAlertRoutingRules]
+	}
 	type indexed struct {
 		index int
 		route AlertRoute
 	}
 	enabled := []indexed{}
-	for index, route := range policy.AlertRouting {
+	for index, route := range rules {
 		if route.IsEnabled() {
 			enabled = append(enabled, indexed{index: index, route: route})
 		}
@@ -186,9 +199,8 @@ func AnalyzeAlertRouting(policy ExecutionPolicy) []RoutingWarning {
 	// An empty or fully disabled list has nothing to conflict: fallback
 	// recipients are the normal outcome, so do not nag about a catch-all.
 	if len(enabled) == 0 {
-		return []RoutingWarning{}
+		return warnings
 	}
-	warnings := []RoutingWarning{}
 	seenPairs := map[[2]int]bool{}
 
 	for position, current := range enabled {

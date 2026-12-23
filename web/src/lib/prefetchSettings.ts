@@ -29,9 +29,7 @@ export function clampPrefetchBudget(value: number): number {
   return Math.min(PREFETCH_BUDGET_MAX, Math.max(PREFETCH_BUDGET_MIN, Math.round(value)));
 }
 
-/** Reads the current user settings, falling back to defaults. */
-export function readPrefetchSettings(): PrefetchSettings {
-  const raw = storage()?.getItem(STORAGE_KEY);
+function parsePrefetchSettings(raw: string | null): PrefetchSettings {
   if (!raw) return DEFAULT_PREFETCH_SETTINGS;
   try {
     const parsed = JSON.parse(raw) as Partial<PrefetchSettings>;
@@ -45,11 +43,17 @@ export function readPrefetchSettings(): PrefetchSettings {
   }
 }
 
+/** Reads the current user settings, falling back to defaults. */
+export function readPrefetchSettings(): PrefetchSettings {
+  return parsePrefetchSettings(storage()?.getItem(STORAGE_KEY) ?? null);
+}
+
 export function writePrefetchSettings(next: Partial<PrefetchSettings>): PrefetchSettings {
+  const current = readPrefetchSettings();
   const merged: PrefetchSettings = {
-    ...readPrefetchSettings(),
+    ...current,
     ...next,
-    budget: clampPrefetchBudget(next.budget ?? readPrefetchSettings().budget),
+    budget: clampPrefetchBudget(next.budget ?? current.budget),
   };
   storage()?.setItem(STORAGE_KEY, JSON.stringify(merged));
   window.dispatchEvent(new Event(CHANGE_EVENT));
@@ -72,15 +76,5 @@ export function usePrefetchSettings(): PrefetchSettings {
     () => storage()?.getItem(STORAGE_KEY) ?? "",
     () => "",
   );
-  if (!raw) return DEFAULT_PREFETCH_SETTINGS;
-  try {
-    const parsed = JSON.parse(raw) as Partial<PrefetchSettings>;
-    return {
-      enabled: parsed.enabled !== false,
-      budget: clampPrefetchBudget(parsed.budget ?? DEFAULT_PREFETCH_SETTINGS.budget),
-      idleWarmup: parsed.idleWarmup === true,
-    };
-  } catch {
-    return DEFAULT_PREFETCH_SETTINGS;
-  }
+  return parsePrefetchSettings(raw);
 }

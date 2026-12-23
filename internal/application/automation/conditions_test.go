@@ -797,6 +797,12 @@ func TestAutomationCreateValidatesInput(t *testing.T) {
 			}
 			return in
 		}, apperrors.CodeValidation},
+		{"too many routing rules", "", func(in appautomation.CreateInput) appautomation.CreateInput {
+			in.Policy = &dautomation.ExecutionPolicy{
+				AlertRouting: make([]dautomation.AlertRoute, dautomation.MaxAlertRoutingRules+1),
+			}
+			return in
+		}, apperrors.CodeValidation},
 		{"routing recipient is not a UUID", "", func(in appautomation.CreateInput) appautomation.CreateInput {
 			in.Policy = &dautomation.ExecutionPolicy{
 				AlertRouting: []dautomation.AlertRoute{{Priorities: []string{"high"}, Recipients: []string{"nope"}}},
