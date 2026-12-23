@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, createTask, listBoards, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
 import { useOfflineMutation } from "@/lib/offline";
@@ -29,6 +29,8 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
   const [nodeId, setNodeId] = useState("");
   const [attributesText, setAttributesText] = useState("{}");
   const [error, setError] = useState<string | null>(null);
+  const errorId = useId();
+  const titleRef = useRef<HTMLInputElement>(null);
 
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
@@ -107,10 +109,12 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
     event.preventDefault();
     if (!title.trim()) {
       setError("Title is required");
+      titleRef.current?.focus();
       return;
     }
     if (!typeKey) {
       setError("Select a task type");
+      document.getElementById("ct-type")?.focus();
       return;
     }
     createMutation.mutate();
@@ -124,7 +128,13 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
             <label htmlFor="ct-type" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
               Type
             </label>
-            <Select id="ct-type" value={typeKey} onChange={(event) => setTypeKey(event.target.value)}>
+            <Select
+              id="ct-type"
+              aria-invalid={error === "Select a task type" ? true : undefined}
+              aria-describedby={error === "Select a task type" ? errorId : undefined}
+              value={typeKey}
+              onChange={(event) => setTypeKey(event.target.value)}
+            >
               {taskTypesQuery.isLoading ? <option value="">Loading...</option> : null}
               {(taskTypesQuery.data ?? []).map((type) => (
                 <option key={type.key} value={type.key}>
@@ -153,6 +163,9 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
           </label>
           <Input
             id="ct-title"
+            ref={titleRef}
+            aria-invalid={error === "Title is required" ? true : undefined}
+            aria-describedby={error === "Title is required" ? errorId : undefined}
             value={title}
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Short summary"
@@ -223,7 +236,7 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
         </div>
 
         {error ? (
-          <div className="rounded border border-red-700 bg-red-950 px-3 py-2 text-xs leading-5 text-red-300">
+          <div id={errorId} role="alert" className="rounded border border-red-700 bg-red-950 px-3 py-2 text-xs leading-5 text-red-300">
             {error}
           </div>
         ) : null}
