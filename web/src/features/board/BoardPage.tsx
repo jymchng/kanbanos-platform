@@ -85,7 +85,13 @@ const SwimlaneBoard = lazy(() => import("./SwimlaneBoard").then((m) => ({ defaul
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
 import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
-import { allowedViewModes, resolveViewMode, BoardViewMode } from "./boardViews";
+import {
+  allowedViewModes,
+  resolveViewMode,
+  readPresentation,
+  writePresentation,
+  BoardViewMode,
+} from "./boardViews";
 const CalendarView = lazy(() => import("@/features/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
@@ -254,8 +260,16 @@ export default function BoardPage() {
 
   const views = allowedViewModes(snapshotQuery.data?.definition);
   // `view` is the saved-view id in the board page; the presentation is separate.
-  const activeView = resolveViewMode(searchParams.get("presentation"), snapshotQuery.data?.definition);
+  const persistedView = useMemo(
+    () => readPresentation(boardId, identityId),
+    [boardId, identityId],
+  );
+  const activeView = resolveViewMode(
+    searchParams.get("presentation") ?? persistedView,
+    snapshotQuery.data?.definition,
+  );
   const changeView = (view: BoardViewMode) => {
+    writePresentation(boardId, identityId, view);
     const next = new URLSearchParams(searchParams);
     next.set("presentation", view);
     setSearchParams(next, { replace: true });
