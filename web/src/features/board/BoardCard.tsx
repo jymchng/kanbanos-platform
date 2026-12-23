@@ -332,7 +332,7 @@ function BoardCardComponent({
       data-card-id={card.id}
       role="group"
       aria-roledescription="draggable card"
-      aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}`}
+      aria-label={`Task #${card.number}: ${card.title}. ${card.state_key}.${isCancelled ? " Cancelled." : ""}${selected ? " Selected." : ""}`}
       aria-describedby="board-card-help"
       aria-keyshortcuts={BOARD_CARD_ARIA_KEYSHORTCUTS}
       title={`Drag to move. ${BOARD_CARD_HELP}`}
@@ -342,7 +342,6 @@ function BoardCardComponent({
       onDragEnd={onDragEnd}
       onClick={handleClick}
       onDoubleClick={handleDoubleClick}
-      aria-pressed={selected}
       className={cn(
         "cursor-grab rounded border p-3 shadow-sm transition-colors hover:border-slate-600 active:cursor-grabbing",
         isCancelled ? "border-red-900/70 bg-red-950/20" : "border-slate-800 bg-slate-900",
