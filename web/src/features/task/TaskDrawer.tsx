@@ -50,6 +50,7 @@ import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
 import { ReactionBar } from "./ReactionBar";
+import { Closing, closingComplete, initialClosing, ResolutionFields } from "./ResolutionFields";
 import { TransitionDialog } from "./TransitionDialog";
 import { RevertTaskDialog } from "./RevertTaskDialog";
 import type { TimelineEntry } from "./taskDetailHelpers";
@@ -353,24 +354,21 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   }, [queryClient, taskId, toast]);
 
   const [resolutionFor, setResolutionFor] = useState<WorkflowTransition | null>(null);
-  const [resolution, setResolution] = useState("completed");
-  const [duplicateOf, setDuplicateOf] = useState("");
+  const [closing, setClosing] = useState<Closing>({ resolution: "", duplicateOf: "" });
   const transitionMutation = useMutation({
     mutationFn: (input: {
       key: string;
-      resolution?: string;
-      duplicateOfTaskId?: string;
+      closing?: Closing;
       attributes?: Record<string, unknown>;
     }) => {
       if (!task) throw new Error("Task is not loaded");
       return transitionTask(task.id, input.key, undefined, input.attributes, undefined, {
-        resolution: input.resolution,
-        duplicateOfTaskId: input.duplicateOfTaskId,
+        resolution: input.closing?.resolution,
+        duplicateOfTaskId: input.closing?.duplicateOf.trim() || undefined,
       });
     },
     onSuccess: (updated: Task) => {
       setResolutionFor(null);
-      setDuplicateOf("");
       queryClient.setQueryData(["task", taskId], updated);
       toast({ variant: "success", title: `Moved to ${updated.state_key}` });
       setTransitionDialog(null);
@@ -791,14 +789,15 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                             setReopenOpen(true);
                             return;
                           }
-                          if (transition.to_terminal) {
-                            setResolutionFor(transition);
-                            setResolution(transition.require_resolution ? "" : "completed");
-                            return;
-                          }
                           if ((transition.required_fields ?? []).length > 0) {
+                            setResolutionFor(null);
                             setTransitionError(null);
                             setTransitionDialog(transition);
+                            return;
+                          }
+                          if (transition.to_terminal) {
+                            setResolutionFor(transition);
+                            setClosing(initialClosing(transition));
                             return;
                           }
                           transitionMutation.mutate({ key: transition.key });
@@ -816,40 +815,12 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                         <p className="text-[11px] text-slate-400">
                           Closing this card with “{resolutionFor.label || resolutionFor.key}”.
                         </p>
-                        <Select
-                          aria-label="Resolution"
-                          value={resolution}
-                          onChange={(event) => setResolution(event.target.value)}
-                        >
-                          <option value="">Choose a resolution…</option>
-                          <option value="completed">Completed</option>
-                          <option value="duplicate">Duplicate</option>
-                          <option value="wont_do">Won’t do</option>
-                          <option value="cancelled">Cancelled</option>
-                        </Select>
-                        {resolution === "duplicate" || resolutionFor.require_duplicate_of ? (
-                          <Input
-                            aria-label="Duplicate of task id"
-                            placeholder="Original task id"
-                            value={duplicateOf}
-                            onChange={(event) => setDuplicateOf(event.target.value)}
-                          />
-                        ) : null}
+                        <ResolutionFields transition={resolutionFor} value={closing} onChange={setClosing} />
                         <div className="flex gap-2">
                           <Button
                             size="sm"
-                            disabled={
-                              transitionMutation.isPending ||
-                              (resolutionFor.require_resolution && !resolution) ||
-                              ((resolution === "duplicate" || resolutionFor.require_duplicate_of) && !duplicateOf.trim())
-                            }
-                            onClick={() =>
-                              transitionMutation.mutate({
-                                key: resolutionFor.key,
-                                resolution,
-                                duplicateOfTaskId: duplicateOf.trim() || undefined,
-                              })
-                            }
+                            disabled={transitionMutation.isPending || !closingComplete(resolutionFor, closing)}
+                            onClick={() => transitionMutation.mutate({ key: resolutionFor.key, closing })}
                           >
                             Confirm
                           </Button>
@@ -984,49 +955,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 pending={transitionMutation.isPending}
                 error={transitionError}
                 onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
-                onSubmit={(attributes) =>
-                  transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
-                }
-              />
-
-              <RevertTaskDialog
-                open={revertTarget !== null}
-                cardLabel={`#${task.number} ${task.title}`}
-                fromState={task.state_key}
-                toState={revertTarget?.fromState ?? ""}
-                expectedVersion={task.version}
-                pending={revertMutation.isPending}
-                error={
-                  revertMutation.error instanceof ApiError
-                    ? revertMutation.error.message
-                    : revertMutation.error
-                      ? "Could not revert the card"
-                      : null
-                }
-                onClose={() => {
-                  if (!revertMutation.isPending) {
-                    setRevertTarget(null);
-                    revertMutation.reset();
-                  }
-                }}
-                onConfirm={(reason) =>
-                  revertTarget?.historyId &&
-                  revertMutation.mutate({
-                    history_id: revertTarget.historyId,
-                    expected_version: task.version,
-                    reason,
-                  })
-                }
-              />
-
-              <TransitionDialog
-                task={task ?? null}
-                transition={transitionDialog}
-                pending={transitionMutation.isPending}
-                error={transitionError}
-                onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
-                onSubmit={(attributes) =>
-                  transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes })
+                onSubmit={(attributes, closing) =>
+                  transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes, closing })
                 }
               />
 
@@ -1048,6 +978,37 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               />
             </div>
           ) : null}
+
+          {/* Outside the tab panels: the Activity tab opens it. */}
+          <RevertTaskDialog
+            open={revertTarget !== null}
+            cardLabel={`#${task.number} ${task.title}`}
+            fromState={task.state_key}
+            toState={revertTarget?.fromState ?? ""}
+            expectedVersion={task.version}
+            pending={revertMutation.isPending}
+            error={
+              revertMutation.error instanceof ApiError
+                ? revertMutation.error.message
+                : revertMutation.error
+                  ? "Could not revert the card"
+                  : null
+            }
+            onClose={() => {
+              if (!revertMutation.isPending) {
+                setRevertTarget(null);
+                revertMutation.reset();
+              }
+            }}
+            onConfirm={(reason) =>
+              revertTarget?.historyId &&
+              revertMutation.mutate({
+                history_id: revertTarget.historyId,
+                expected_version: task.version,
+                reason,
+              })
+            }
+          />
 
           {tab === "handoffs" ? (
             <Suspense fallback={<SkeletonList rows={4} />}>

@@ -42,6 +42,34 @@ func BoardTriageStates() []string {
 	return []string{string(TriageAccepted), string(TriageAssigned)}
 }
 
+// ApplyBoardTriageDefault narrows a board listing that names no triage state
+// to BoardTriageStates and remembers that the caller did not ask for it, so
+// the listing can say how many pending cards the default left out. Listings
+// without a board, or with an explicit triage state, are unchanged.
+func (f *Filter) ApplyBoardTriageDefault() {
+	if f.BoardID == nil || len(f.TriageStates) > 0 {
+		return
+	}
+	f.TriageStates = BoardTriageStates()
+	f.TriageDefaulted = true
+}
+
+// HiddenPendingFilter selects the pending cards that the implicit board
+// default removed from this listing. Every other filter still applies, so the
+// count answers "how many more cards would match if pending ones were
+// included". Archived cards are never counted, even when the listing keeps
+// cancelled ones: they are not in the triage inbox either. ok is false when
+// the default was not applied and nothing is implicitly hidden.
+func (f Filter) HiddenPendingFilter() (hidden Filter, ok bool) {
+	if !f.TriageDefaulted {
+		return Filter{}, false
+	}
+	f.TriageStates = []string{string(TriagePending)}
+	f.TriageDefaulted = false
+	f.IncludeCancelledArchived = false
+	return f, true
+}
+
 // AwaitingTriage reports whether the card still needs a decision.
 func (t *Task) AwaitingTriage() bool { return t.TriageState == TriagePending }
 

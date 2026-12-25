@@ -212,6 +212,16 @@ GET|POST /tasks/{id}/reactions  # POST {target_type: task|comment, target_id, em
 GET|POST /task-types
 ```
 
+`GET /tasks/{id}/transitions` entries carry `allowed` and, when the caller may
+not execute the transition, `denied_reason`. Executing it anyway returns 403:
+
+```json
+{"data": {"error": {"code": "forbidden",
+  "message": "forbidden: transition \"approve\": denied for assignees of the task",
+  "details": {"transition_key": "approve", "matched_rules": ["deny:assignee"],
+              "reason": "denied for assignees of the task"}}}}
+```
+
 Workflow definition document shape: see
 [workflow engine](../architecture/workflow-engine.md). Task types carry
 `workflow_key`, `required_capabilities`, `attribute_schema`.
@@ -226,7 +236,8 @@ GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          component_id=&affects_version_id=&fix_version_id=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
-         # board_id listings default to accepted+assigned triage states.
+         # board_id listings default to accepted+assigned triage states;
+         # meta.hidden_pending_triage counts the pending cards left out.
          # sort=number|created_at|priority|votes, order=asc|desc (default number desc).
          # votes is offset-only (rejected with a cursor); voted_by=<identity id>
          # and min_votes=<n> filter by card votes.
@@ -240,8 +251,11 @@ POST /tasks   {workspace_id, template_id?, type_key, title, description, priorit
                # template_id merges the template's type/priority/attributes/
                # labels/assignees and seeds its checklist into the description
 GET|POST /card-templates?workspace_id=   GET|PUT|DELETE /card-templates/{id}
-GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
-POST /tasks/{id}/transitions    {transition_key, note}
+GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version; DELETE archives
+                               # the card and requires the archive permission)
+POST /tasks/{id}/transitions    {transition_key, note, resolution, duplicate_of_task_id, attributes, actions}
+                               # each action needs the permission of its direct
+                               # equivalent, see [authorization](authorization.md)
 POST /tasks/{id}/revert         {history_id, expected_version, reason}
                                # undo one history entry's state change
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
@@ -266,7 +280,17 @@ GET  /tasks/{id}/reviews
 POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summary}
 GET  /review-queue                     (pending reviews for the caller)
 GET|POST /tasks/{id}/handoffs
+GET  /milestones?workspace_id=           POST /milestones {workspace_id, name, version, description, due_date}
+GET|DELETE /milestones/{id}             GET /milestones/{id}/release-notes
+PUT  /milestones/{id}                   {name, version, description, due_date, closed?}
+PUT|DELETE /milestones/{id}/tasks/{taskId}
 ```
+
+**`PUT /milestones/{id}` replaces the milestone.** An omitted `version`,
+`description` or `due_date` is cleared, so send the current values with
+every update, including one that only changes `closed`. Two fields are
+exceptions: an empty `name` keeps the current name, and an omitted `closed`
+leaves the milestone open or closed as it was.
 
 Board task listings (`board_id=...`) may report a planner-estimated
 `meta.total`; pass `count=exact` to force an exact `COUNT(*)`. A short page
@@ -276,6 +300,21 @@ or any narrowing filter still reports an exact total.
 and are listed by `GET /triage`; board listings exclude them until
 `POST /triage/actions` accepts or assigns them. A card can also be marked
 `duplicate` (with `duplicate_of_task_id`) or `declined` (with a note).
+
+`GET /tasks?board_id=...` without `triage_state` returns only `accepted` and
+`assigned` cards, so a card just created through the API is not in it. When
+that default hides pending cards, `meta.hidden_pending_triage` says how many;
+the field is absent when none are hidden, when the request names any
+`triage_state`, and when there is no `board_id`. The count respects every other
+filter of the request (it is the number of pending cards that would also have
+matched), ignores paging, and never includes archived cards. `duplicate` and
+`declined` cards are also left out but are not counted, because a decision was
+already made on them. To list pending cards, pass `triage_state=pending`; to
+list them with the board's cards, repeat the parameter:
+`triage_state=accepted&triage_state=assigned&triage_state=pending`.
+`GET /boards/{id}/snapshot` applies the same default and reports the board's
+count as `data.hidden_pending_triage`.
+
 `accept`, `assign`, `duplicate` and `decline` all work on a `task_ids`
 selection; the response reports each card's outcome separately.
 
@@ -587,7 +626,11 @@ endpoints receive no deliveries), `POST /webhooks/{id}/test` queues a
 delivery records (status, attempts, response, error) for auditing and
 debugging. The worker delivers each event to every active endpoint that
 subscribed to it, retries with exponential backoff, and dead-letters after
-the attempt budget. Requests carry `X-KanbanOS-Signature`
+the attempt budget. Deliveries can arrive in any order, also at one endpoint,
+and more than once: order by `occurred_at` and discard a repeated
+`X-KanbanOS-Delivery`. The first 4096 bytes of the response are recorded as text:
+bytes that are not UTF-8 are replaced by `U+FFFD`, NUL bytes are dropped, and
+the text is never cut inside a character. Requests carry `X-KanbanOS-Signature`
 (`sha256=HMAC(secret, "<timestamp>.<body>")`), `X-KanbanOS-Timestamp`,
 `X-KanbanOS-Delivery` and `X-KanbanOS-Event`.
 
@@ -626,6 +669,10 @@ The response is `{from, to, states, summary, cards, flow}`: `cards` carries
 to done), `flow` has one point per day with counts per state, and `summary`
 aggregates completed cards. Results are cached per tenant and range for 30
 seconds.
+
+A run stopped by loop protection has status `failed`, no `action_results` and an
+`error` starting with `loop protection:` that names the rules involved (see
+[event architecture](../architecture/event-architecture.md)).
 
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,

@@ -507,6 +507,8 @@ export interface BoardSnapshot {
   dependencies?: TaskDependency[];
   links?: TaskDependency[];
   total: number;
+  /** Cards awaiting triage, which are in no column. Absent when there are none. */
+  hidden_pending_triage?: number;
 }
 
 export interface Cycle {

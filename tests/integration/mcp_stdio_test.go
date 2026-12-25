@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +16,7 @@ import (
 	"time"
 
 	"github.com/kanbanos/platform/internal/shared/authx"
+	"github.com/kanbanos/platform/tests/testdb"
 )
 
 const (
@@ -24,39 +24,11 @@ const (
 	authSecret     = "dev-secret-change-me"
 )
 
-// deployedDatabaseURL is the long-lived database the dev stack uses. Tests
-// must never write to it: they create cards, tenants and boards.
-const deployedDatabaseURL = "postgres://kanbanos:kanbanos@127.0.0.1:5432/kanbanos?sslmode=disable"
-
-// databaseURL returns the explicit database the integration suite may use.
-// It refuses the deployed database (by name) unless the caller deliberately
-// overrides the guard, and it never silently falls back to it.
+// databaseURL returns the explicit throwaway database the integration suite
+// may use; the shared guard refuses the deployed one.
 func databaseURL(tb testing.TB) string {
 	tb.Helper()
-	raw := os.Getenv("DATABASE_URL")
-	allowDeployed := os.Getenv("KANBANOS_ALLOW_DEPLOYED_DB") == "1"
-	if raw == "" {
-		if allowDeployed {
-			return deployedDatabaseURL
-		}
-		tb.Fatalf("DATABASE_URL is required for integration tests; point it at a throwaway database "+
-			"(the default %q is the deployed database). Set KANBANOS_ALLOW_DEPLOYED_DB=1 only when that database is disposable.",
-			deployedDatabaseURL)
-	}
-	if !allowDeployed && databaseName(raw) == "kanbanos" {
-		tb.Fatalf("refusing DATABASE_URL %q: it points at the deployed %q database; use a throwaway database "+
-			"or set KANBANOS_ALLOW_DEPLOYED_DB=1 when it is disposable", raw, "kanbanos")
-	}
-	return raw
-}
-
-// databaseName extracts the database path from a PostgreSQL URL.
-func databaseName(raw string) string {
-	parsed, err := url.Parse(raw)
-	if err != nil {
-		return ""
-	}
-	return strings.TrimPrefix(parsed.Path, "/")
+	return testdb.URL(tb)
 }
 
 // Seed identities (migrations/000002_seed_demo.up.sql):

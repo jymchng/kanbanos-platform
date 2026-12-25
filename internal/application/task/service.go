@@ -63,6 +63,8 @@ type Repository interface {
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
+	// Count returns the exact number of tasks matching f.
+	Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
 	SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error)
 	// StateEnteredAt reports when each task entered its current workflow
@@ -182,6 +184,8 @@ type AttachmentStore interface {
 	GetAttachment(ctx context.Context, tenantID, attachmentID string) (*dtask.Attachment, error)
 	DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (storageKey string, err error)
 	StorageKeyReferenced(ctx context.Context, storageKey string) (bool, error)
+	// LockStorageKey holds the key until the caller's transaction ends.
+	LockStorageKey(ctx context.Context, storageKey string) error
 	StorageUsage(ctx context.Context, tenantID string) (bytes int64, count int, err error)
 	TaskAttachmentCount(ctx context.Context, tenantID, taskID string) (int, error)
 }
@@ -1185,6 +1189,13 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if IsCancelledTask(wf, t) {
 		return s.Reopen(ctx, tenantID, taskID, ReopenInput{Note: in.Note, TransitionKey: in.TransitionKey})
 	}
+	// Who may execute it is decided before guards and fields, so a denied
+	// caller learns nothing about them.
+	if selected := dworkflow.SelectTransition(wf, t.StateKey, in.TransitionKey); selected != nil {
+		if err := transitionDenied(selected.Key, s.transitionGate(ctx, t).check(selected)); err != nil {
+			return nil, err
+		}
+	}
 	gc, err := s.buildGuardContext(ctx, tenantID, t)
 	if err != nil {
 		return nil, err
@@ -1202,6 +1213,9 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		if err := action.Validate(); err != nil {
 			return nil, apperrors.Validation("actions[%d]: %v", i, err)
 		}
+	}
+	if err := s.checkCallerActions(ctx, t, actions, in.Actions); err != nil {
+		return nil, err
 	}
 	actions = append(actions, in.Actions...)
 	// A blocked card may not start active work. Terminal moves (done,
@@ -1247,19 +1261,15 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		t.StateKey = tr.ToKey
 		t.Version++
 		t.UpdatedAt = clock.Now()
+		t.ClearResolution()
+		if terminal {
+			t.Resolve(dtask.Resolution(resolution), duplicateOf, t.UpdatedAt)
+		}
 		if err := s.repo.Update(tx, t, t.Version-1); err != nil {
 			return err
 		}
 		if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, tr.FromKey, tr.ToKey, tr.Key, string(idn.Type), idn.ID, in.Note); err != nil {
 			return err
-		}
-		if terminal {
-			t.Resolution = resolution
-			resolvedAt := t.UpdatedAt
-			t.ResolvedAt = &resolvedAt
-			if duplicateOf != "" {
-				t.DuplicateOfTaskID = &duplicateOf
-			}
 		}
 		payload := map[string]any{"from_state": tr.FromKey, "to_state": tr.ToKey, "transition_key": tr.Key}
 		if terminal {
@@ -1425,7 +1435,7 @@ func allowedTransitions(wf *dworkflow.Definition, currentState string) []dworkfl
 // transition. It is optimistic (expected_version), authorized like a
 // transition, requires a reason and writes history plus an event. Normal
 // transition guards are intentionally bypassed: this is an explicit repair
-// path, not a workflow move.
+// path, not a workflow move. Permission rules are not (see checkRevert).
 func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in RevertInput) (*dtask.Task, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
@@ -1484,12 +1494,21 @@ func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in R
 		}
 	}
 	from := t.StateKey
+	if key, dec := s.transitionGate(ctx, t).checkRevert(wf, from, target); !dec.Allowed {
+		return nil, transitionDenied(key, dec)
+	}
 	err = s.tx.InTx(ctx, func(tx context.Context) error {
 		t.StateKey = target
 		t.Version++
 		t.UpdatedAt = clock.Now()
 		if t.IsCancelled() {
 			t.CancelledAt, t.CancelledBy, t.CancelReason, t.CancelledFromState = nil, "", "", ""
+		}
+		// History does not record the earlier resolution, so a card put back
+		// into a closed state gets that state's default.
+		t.ClearResolution()
+		if st := findWorkflowState(wf, target); st.IsTerminal {
+			t.Resolve(dtask.DefaultResolutionFor(string(st.Category)), "", t.UpdatedAt)
 		}
 		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
 			return err
@@ -1929,8 +1948,12 @@ func (s *Service) Cancel(ctx context.Context, tenantID, taskID string, in Cancel
 	target := terminalCancelledState(wf)
 	transitionKey := ""
 	if target != nil {
+		key, dec := s.transitionGate(ctx, t).checkMove(wf, fromState, target.Key)
+		if err := transitionDenied(key, dec); err != nil {
+			return nil, err
+		}
 		t.StateKey = target.Key
-		transitionKey = transitionKeyTo(wf, fromState, target.Key)
+		transitionKey = key
 		if transitionKey == "" {
 			transitionKey = "cancel"
 		}
@@ -1940,6 +1963,7 @@ func (s *Service) Cancel(ctx context.Context, tenantID, taskID string, in Cancel
 	t.CancelledBy = idn.ID
 	t.CancelReason = reason
 	t.CancelledFromState = fromState
+	t.Resolve(dtask.ResolutionCancelled, "", now)
 	t.Version++
 	t.UpdatedAt = now
 
@@ -2025,8 +2049,15 @@ func (s *Service) Restore(ctx context.Context, tenantID, taskID string) (*dtask.
 		if err != nil {
 			return nil, err
 		}
+		if key, dec := s.transitionGate(ctx, t).checkMove(wf, fromState, restoreState); !dec.Allowed {
+			return nil, transitionDenied(key, dec)
+		}
 	}
 	now := clock.Now()
+	// Unarchiving a card that was closed normally keeps its resolution.
+	if t.IsCancelled() {
+		t.ClearResolution()
+	}
 	t.CancelledAt = nil
 	t.CancelledBy = ""
 	t.CancelReason = ""
@@ -2104,22 +2135,14 @@ func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in Reopen
 		return nil, apperrors.Conflict("task is not cancelled")
 	}
 	fromState := t.StateKey
-	target := ""
-	if in.TransitionKey != "" {
-		for _, tr := range wf.Document.Transitions {
-			if tr.FromKey == fromState && tr.Key == in.TransitionKey && reopenableState(wf, tr.ToKey) {
-				target = tr.ToKey
-				break
-			}
-		}
-	}
-	if target == "" {
-		target = ReopenTarget(wf, t)
-	}
+	target := reopenDestination(wf, t, in.TransitionKey)
 	if target == "" {
 		return nil, apperrors.Conflict("no state available to reopen the task into")
 	}
-	transitionKey := transitionKeyTo(wf, fromState, target)
+	transitionKey, dec := s.transitionGate(ctx, t).checkMove(wf, fromState, target)
+	if err := transitionDenied(transitionKey, dec); err != nil {
+		return nil, err
+	}
 	if transitionKey == "" {
 		transitionKey = "reopen"
 	}
@@ -2129,6 +2152,7 @@ func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in Reopen
 	cancelReason, cancelledBy, cancelledAt := t.CancelReason, t.CancelledBy, t.CancelledAt
 	now := clock.Now()
 	t.StateKey = target
+	t.ClearResolution()
 	t.CancelledAt = nil
 	t.CancelledBy = ""
 	t.CancelReason = ""
@@ -2213,16 +2237,22 @@ func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in Reopen
 	return t, nil
 }
 
-// AvailableTransitions returns the workflow transitions allowed from the
-// task's current state. A cancelled card additionally gets a synthetic
-// "reopen" transition pointing at the state a reopen would return it to, so
-// agents and the UI discover the reopen flow the same way as any move.
+// AvailableTransition is one transition out of a task's current state.
 type AvailableTransition struct {
 	dworkflow.Transition
 	// ToTerminal lets the client ask for a resolution before submitting.
 	ToTerminal bool `json:"to_terminal"`
+	// Allowed says whether the caller may execute the transition, and
+	// DeniedReason why not. TransitionsFor fills both.
+	Allowed      bool   `json:"allowed"`
+	DeniedReason string `json:"denied_reason,omitempty"`
 }
 
+// AvailableTransitions returns the transitions out of the task's current
+// state, without judging the caller. A cancelled card additionally gets a
+// synthetic "reopen" transition pointing at the state a reopen would return
+// it to, so agents and the UI discover the reopen flow the same way as any
+// move.
 func AvailableTransitions(wf *dworkflow.Definition, t *dtask.Task) []AvailableTransition {
 	out := []AvailableTransition{}
 	if wf == nil || t == nil {
@@ -2283,6 +2313,20 @@ func ReopenTarget(wf *dworkflow.Definition, t *dtask.Task) string {
 	return ""
 }
 
+// reopenDestination is where a reopen leads: the target of the configured
+// transition transitionKey names, when it can receive the card, else
+// ReopenTarget.
+func reopenDestination(wf *dworkflow.Definition, t *dtask.Task, transitionKey string) string {
+	if transitionKey != "" {
+		for _, tr := range wf.Document.Transitions {
+			if tr.FromKey == t.StateKey && tr.Key == transitionKey && reopenableState(wf, tr.ToKey) {
+				return tr.ToKey
+			}
+		}
+	}
+	return ReopenTarget(wf, t)
+}
+
 // reopenableState reports whether a state can receive a reopened card: it
 // must exist, not be cancelled and not be terminal.
 func reopenableState(wf *dworkflow.Definition, key string) bool {
@@ -2331,16 +2375,6 @@ func terminalCancelledState(wf *dworkflow.Definition) *dworkflow.State {
 		}
 	}
 	return nil
-}
-
-// transitionKeyTo finds a configured transition between two states.
-func transitionKeyTo(wf *dworkflow.Definition, from, to string) string {
-	for _, tr := range wf.Document.Transitions {
-		if tr.FromKey == from && tr.ToKey == to {
-			return tr.Key
-		}
-	}
-	return ""
 }
 
 // Comments, relationships, attachments.
@@ -2582,8 +2616,9 @@ func relationshipEdge(rel dtask.TaskRelationship) (from, to string, ok bool) {
 }
 
 // dependencyWouldCycle reports whether adding the requested edge closes a
-// cycle in the existing graph for a cycle-rejecting relationship type.
-func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string) (bool, error) {
+// cycle in the existing graph for a cycle-rejecting relationship type. pending
+// adds edges that are not stored yet.
+func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string, pending ...dtask.TaskRelationship) (bool, error) {
 	var edgeFrom, edgeTo string
 	switch typeKey {
 	case dtask.RelBlocks:
@@ -2608,7 +2643,7 @@ func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID
 		if err != nil {
 			return false, err
 		}
-		for _, rel := range rels {
+		for _, rel := range append(rels, pending...) {
 			from, to, ok := relationshipEdge(rel)
 			if !ok || from != current || seen[to] {
 				continue
@@ -2625,31 +2660,18 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	if in.FromTaskID == in.ToTaskID {
-		return nil, apperrors.Validation("a task cannot relate to itself")
-	}
-	if !knownRelTypes[in.TypeKey] {
-		// Custom relationship types must be declared by configuration.
-		return nil, apperrors.Validation("unknown relationship type %q; custom types must be registered in configuration", in.TypeKey)
+	if err := validateRelationshipType(in.FromTaskID, in.ToTaskID, in.TypeKey); err != nil {
+		return nil, err
 	}
 	from, err := s.repo.Get(ctx, tenantID, in.FromTaskID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.Get(ctx, tenantID, in.ToTaskID); err != nil {
-		return nil, err
-	}
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(from)); err != nil {
 		return nil, err
 	}
-	if dtask.RelationshipRejectsCycle(in.TypeKey) {
-		cycle, err := s.dependencyWouldCycle(ctx, tenantID, in.FromTaskID, in.ToTaskID, in.TypeKey)
-		if err != nil {
-			return nil, err
-		}
-		if cycle {
-			return nil, apperrors.Validation("dependency would create a cycle")
-		}
+	if err := s.validateRelationshipTarget(ctx, tenantID, in.FromTaskID, in.ToTaskID, in.TypeKey); err != nil {
+		return nil, err
 	}
 	rel := &dtask.TaskRelationship{
 		ID:         id.NewID(),
@@ -2755,71 +2777,6 @@ func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string
 		return err
 	}
 	return s.repo.DeleteRelationship(ctx, tenantID, relID)
-}
-
-type AddAttachmentInput struct {
-	TaskID      string `json:"task_id"`
-	FileName    string `json:"file_name"`
-	ContentType string `json:"content_type"`
-	SizeBytes   int64  `json:"size_bytes"`
-	StorageKey  string `json:"storage_key"`
-	Checksum    string `json:"checksum"`
-}
-
-// AddAttachment registers attachment metadata for bytes stored elsewhere.
-// Byte-backed uploads go through UploadAttachment.
-func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAttachmentInput) (*dtask.Attachment, error) {
-	idn, ok := appctx.IdentityFrom(ctx)
-	if !ok {
-		return nil, apperrors.Unauthorized("authentication required")
-	}
-	t, err := s.repo.Get(ctx, tenantID, in.TaskID)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.require(ctx, dpolicy.ActionAttach, taskResource(t)); err != nil {
-		return nil, err
-	}
-	if err := validateRequired("file_name", in.FileName); err != nil {
-		return nil, err
-	}
-	if err := validateRequired("storage_key", in.StorageKey); err != nil {
-		return nil, err
-	}
-	if in.SizeBytes < 0 {
-		return nil, apperrors.Validation("size_bytes must not be negative")
-	}
-	if err := s.checkAttachmentLimits(ctx, tenantID, in.TaskID, in.SizeBytes); err != nil {
-		return nil, err
-	}
-	contentType := normalizeMediaType(in.ContentType)
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	checksum := strings.TrimSpace(in.Checksum)
-	if checksum == "" && isSHA256Hex(in.StorageKey) {
-		checksum = in.StorageKey
-	}
-	a := &dtask.Attachment{
-		ID:          id.NewID(),
-		TenantID:    tenantID,
-		TaskID:      in.TaskID,
-		FileName:    in.FileName,
-		ContentType: contentType,
-		SizeBytes:   in.SizeBytes,
-		StorageKey:  in.StorageKey,
-		Checksum:    checksum,
-		UploadedBy:  idn.ID,
-		CreatedAt:   clock.Now(),
-	}
-	if err := s.repo.AddAttachment(ctx, a); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAttachmentCreated, "task", in.TaskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"attachment_id": a.ID, "file_name": a.FileName}))); err != nil {
-		return nil, err
-	}
-	return a, nil
 }
 
 func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
@@ -2985,8 +2942,31 @@ func (s *Service) CountByStates(ctx context.Context, tenantID, boardID string, s
 	return s.repo.CountByStates(ctx, tenantID, boardID, stateKeys)
 }
 
+// Archive takes a card off the boards; Restore brings it back. It requires the
+// archive permission on the card, like Cancel. The write and its event share
+// one transaction. Archiving an archived card changes nothing.
 func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
-	return s.repo.Archive(ctx, tenantID, taskID, clock.Now())
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionArchive, taskResource(t)); err != nil {
+		return err
+	}
+	if t.ArchivedAt != nil {
+		return nil
+	}
+	return s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.Archive(tx, tenantID, taskID, clock.Now()); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskArchived, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "state_key": t.StateKey})))
+	})
 }
 
 func taskResource(t *dtask.Task) dpolicy.Resource {

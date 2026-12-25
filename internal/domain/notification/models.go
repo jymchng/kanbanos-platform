@@ -157,3 +157,13 @@ type InboxGroup struct {
 	Unread       int64     `json:"unread"`
 	LatestAt     time.Time `json:"latest_at"`
 }
+
+// DueReminder is one assignee's reminder of one due date. ID is derived from
+// both and the card, so the same reminder always has the same id.
+type DueReminder struct {
+	ID          string
+	TenantID    string
+	TaskID      string
+	TaskTitle   string
+	RecipientID string
+}

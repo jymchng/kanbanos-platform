@@ -146,6 +146,7 @@ answer with the same `forbidden` error.
 | `POST /task-types`, `POST /entity-types` | `configure` | tenant |
 | `POST /tags`, `POST /tag-categories` | `configure` | tenant |
 | `POST /tags/bind`, `POST /tags/unbind` | `edit` | the tagged task, entity or node |
+| `DELETE /tasks/{id}` (archive), `POST /tasks/{id}/cancel` | `archive` | the card |
 | `POST /entities` | `create` | the node in `hierarchy_node_id` |
 | `PUT /entities/{id}`, `DELETE /entities/{id}`, restore | `edit`, `archive`, `restore` | the entity's node |
 | Entity relationships | `edit` on the source, `view` on the target | their nodes |
@@ -154,10 +155,13 @@ answer with the same `forbidden` error.
 | `POST /hierarchy-nodes/{id}/move` | `move` | the node and its new parent; for a move to the root, the tenant |
 | `POST /hierarchy-node-relationships` | `edit` on the source, `view` on the target | the nodes |
 | `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
+| `actions` on `POST /tasks/{id}/transitions` (MCP `transition_task`) | `transition`, plus per action: `assign` for `assign`; `edit` for `set_fields`, `add_tags`, `remove_tags`, `create_link`; `comment` for `comment`, `notify` | the card; the workflow's published `automatic_actions` need only `transition` |
 
 An entity on no node can be reached from any membership in its workspace, like
 an unplaced task.
-The seeded `member` role has no `archive`, `restore` or `configure`.
+The seeded `member` role has no `archive`, `restore` or `configure`, so members
+cannot archive or cancel cards. A tenant that wants this grants `archive` to the
+role.
 
 Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,
 because `Publish` did. Automation actions run in the worker as the system

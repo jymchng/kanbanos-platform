@@ -349,10 +349,20 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		writeTaskCursorPage(w, result, total)
+		hidden, err := s.tasks.CountHiddenPending(r.Context(), tenantID, f)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeTaskCursorPage(w, result, total, hidden)
 		return
 	}
 	result, err := s.tasks.List(r.Context(), tenantID, f, page)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	hidden, err := s.tasks.CountHiddenPending(r.Context(), tenantID, f)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -369,7 +379,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 			Sort: string(f.Sort.Field), Order: string(f.Sort.Order), Key: last.SortKey(f.Sort),
 		}.Encode()
 	}
-	writeTaskPage(w, result, next)
+	writeTaskPage(w, result, next, hidden)
 }
 
 // Triage inbox (card #47): pending cards plus one bulk decision endpoint.
@@ -509,9 +519,7 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	}
 	// A board listing is board work: cards still in triage are excluded
 	// unless the caller explicitly asks for a triage state.
-	if f.BoardID != nil && len(f.TriageStates) == 0 {
-		f.TriageStates = dtask.BoardTriageStates()
-	}
+	f.ApplyBoardTriageDefault()
 	// Board listings may report a planner-estimated total: the page is what
 	// the board renders, and an exact COUNT(*) over a large board doubles the
 	// work. The repository still counts exactly whenever a narrowing filter
@@ -813,17 +821,12 @@ func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	task, err := s.tasks.Get(r.Context(), tenantID, pathValue(r, "id"))
+	transitions, err := s.tasks.TransitionsFor(r.Context(), tenantID, pathValue(r, "id"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	wf, err := s.workflows.GetPublished(r.Context(), tenantID, task.WorkflowKey)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, apptask.AvailableTransitions(wf, task))
+	writeJSON(w, http.StatusOK, transitions)
 }
 
 func (s *Server) handleListTaskReactions(w http.ResponseWriter, r *http.Request) {
@@ -1104,26 +1107,14 @@ func (s *Server) handleAddAttachment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		FileName    string `json:"file_name"`
 		ContentType string `json:"content_type"`
-		SizeBytes   int64  `json:"size_bytes"`
-		StorageKey  string `json:"storage_key"`
-		Checksum    string `json:"checksum"`
 		DataBase64  string `json:"data_base64"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, apperrors.Validation("invalid JSON body: %v", err))
 		return
 	}
-	// Backward-compatible metadata registration for externally stored bytes.
 	if in.DataBase64 == "" {
-		att, err := s.tasks.AddAttachment(r.Context(), tenantID, apptask.AddAttachmentInput{
-			TaskID: taskID, FileName: in.FileName, ContentType: in.ContentType,
-			SizeBytes: in.SizeBytes, StorageKey: in.StorageKey, Checksum: in.Checksum,
-		})
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeCreated(w, att)
+		writeError(w, apperrors.Validation("data_base64 is required: an attachment is created from its bytes"))
 		return
 	}
 
@@ -1151,9 +1142,9 @@ func (s *Server) handleAddAttachment(w http.ResponseWriter, r *http.Request) {
 	writeCreated(w, att)
 }
 
-// handleGetAttachmentContent streams stored bytes with their validated
-// content type. Content is immutable (content-addressed), so it is cacheable
-// privately for a year.
+// handleGetAttachmentContent streams stored bytes: allowed image types inline,
+// anything else as a download. Content is immutable (content-addressed), so it
+// is cacheable privately for a year.
 func (s *Server) handleGetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -1167,9 +1158,14 @@ func (s *Server) handleGetAttachmentContent(w http.ResponseWriter, r *http.Reque
 	}
 	defer func() { _ = content.Close() }()
 
-	w.Header().Set("Content-Type", att.ContentType)
+	contentType, inline := apptask.ServedAttachmentType(att.ContentType)
+	disposition := "attachment"
+	if inline {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(att.SizeBytes, 10))
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": att.FileName}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": att.FileName}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	if att.Checksum != "" {

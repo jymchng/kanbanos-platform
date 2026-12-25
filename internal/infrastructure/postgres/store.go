@@ -145,7 +145,7 @@ func (p *OutboxPublisher) Publish(ctx context.Context, evt devent.Event) error {
                         RETURNING seq)
                 SELECT pg_notify('`+EventsChannel+`', '') FROM inserted`,
 		evt.ID, evt.TenantID, workspaceID, evt.Type, evt.AggregateType, evt.AggregateID,
-		evt.ActorType, evt.ActorID, jsonOrObject(evt.Payload), evt.OccurredAt)
+		evt.ActorType, evt.ActorID, jsonOrObject(devent.StampAutomationCause(ctx, evt.Payload)), evt.OccurredAt)
 	if err != nil {
 		return apperrors.Internal("publish event: %v", err)
 	}

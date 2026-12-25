@@ -6,9 +6,8 @@ import (
 )
 
 // TestTaskTitleSearchIndex guards the pg_trgm GIN index behind /tasks?q=.
-// TaskRepo.buildTaskWhere filters with `title ILIKE '%q%'`, which no btree
-// index can serve, so without this index every search sequentially scans
-// tasks. Needs a migrated database; skips otherwise like the other
+// TaskRepo.buildTaskWhere filters title and description with ILIKE '%q%', which
+// no btree index can serve; TestTaskFiltersUseTheirGinIndexes covers the plan. Needs a migrated database; skips otherwise like the other
 // integration tests.
 func TestTaskTitleSearchIndex(t *testing.T) {
 	ctx, store := requireDatabase(t)

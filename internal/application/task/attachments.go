@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -84,10 +85,8 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 		return nil, err
 	}
 
-	key, err := s.blobs.Put(ctx, in.Data)
-	if err != nil {
-		return nil, apperrors.Internal("failed to store attachment: %v", err)
-	}
+	sum := sha256.Sum256(in.Data)
+	key := hex.EncodeToString(sum[:])
 	a := &dtask.Attachment{
 		ID:          id.NewID(),
 		TenantID:    tenantID,
@@ -100,9 +99,19 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 		UploadedBy:  idn.ID,
 		CreatedAt:   clock.Now(),
 	}
-	// Metadata and the attachment.created event commit together; the blob is
-	// removed again if the transaction fails.
+	// Metadata and the attachment.created event commit together. The lock
+	// keeps releaseBlob from removing the bytes before this row is visible.
 	if err := s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.attachments.LockStorageKey(ctx, key); err != nil {
+			return err
+		}
+		stored, err := s.blobs.Put(ctx, in.Data)
+		if err != nil {
+			return apperrors.Internal("failed to store attachment: %v", err)
+		}
+		if stored != key {
+			return apperrors.Internal("attachment stored under an unexpected key")
+		}
 		if err := s.repo.AddAttachment(ctx, a); err != nil {
 			return err
 		}
@@ -111,8 +120,7 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 				"attachment_id": a.ID, "file_name": a.FileName, "content_type": a.ContentType, "size_bytes": a.SizeBytes,
 			})))
 	}); err != nil {
-		// Do not leak bytes when the metadata insert fails.
-		_ = s.blobs.Delete(ctx, key)
+		s.releaseBlob(ctx, key)
 		return nil, err
 	}
 	return a, nil
@@ -181,15 +189,37 @@ func (s *Service) DeleteAttachment(ctx context.Context, tenantID, attachmentID s
 	}); err != nil {
 		return err
 	}
-	// The blob is content-addressed and shared, so it is removed only after
-	// the metadata transaction committed and no reference remains.
-	if s.blobs != nil && key != "" {
-		referenced, refErr := s.attachments.StorageKeyReferenced(ctx, key)
-		if refErr == nil && !referenced {
-			_ = s.blobs.Delete(ctx, key)
-		}
-	}
+	s.releaseBlob(ctx, key)
 	return nil
+}
+
+// releaseBlob removes stored bytes that no attachment of any tenant
+// references. Call it after the metadata transaction ended. Bytes it fails to
+// remove are left to the worker's garbage collection.
+func (s *Service) releaseBlob(ctx context.Context, key string) {
+	if s.blobs == nil || key == "" {
+		return
+	}
+	_ = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.attachments.LockStorageKey(ctx, key); err != nil {
+			return err
+		}
+		referenced, err := s.attachments.StorageKeyReferenced(ctx, key)
+		if err != nil || referenced {
+			return err
+		}
+		return s.blobs.Delete(ctx, key)
+	})
+}
+
+// ServedAttachmentType is the content type to send for a stored one, and
+// whether a browser may show it inline. Older rows can hold a type that was
+// never checked; those are sent as a plain download.
+func ServedAttachmentType(stored string) (contentType string, inline bool) {
+	if allowedImageTypes[stored] {
+		return stored, true
+	}
+	return "application/octet-stream", false
 }
 
 // checkAttachmentLimits enforces the configured per-task count and tenant
@@ -227,15 +257,6 @@ func (s *Service) checkAttachmentLimits(ctx context.Context, tenantID, taskID st
 		}
 	}
 	return nil
-}
-
-// isSHA256Hex reports whether value is a lowercase sha256 hex digest.
-func isSHA256Hex(value string) bool {
-	if len(value) != 64 {
-		return false
-	}
-	_, err := hex.DecodeString(value)
-	return err == nil
 }
 
 // normalizeMediaType lowercases a media type and drops parameters.

@@ -41,6 +41,7 @@ type Repository interface {
 // task engine via this narrow interface).
 type TaskSource interface {
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
+	CountHiddenPending(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
 	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
 }
@@ -349,11 +350,16 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	}
 	// The snapshot derives its own total from the cards below, so it never
 	// needs the exact COUNT(*) for a large board.
-	tasksPage, err := s.tasks.List(ctx, tenantID, dtask.Filter{
+	filter := dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
-		TriageStates:             dtask.BoardTriageStates(),
 		IncludeCancelledArchived: opts.IncludeCancelled, ApproximateTotal: true,
-	}, pagination.PageRequest{Limit: limit})
+	}
+	filter.ApplyBoardTriageDefault()
+	tasksPage, err := s.tasks.List(ctx, tenantID, filter, pagination.PageRequest{Limit: limit})
+	if err != nil {
+		return nil, err
+	}
+	hiddenPending, err := s.tasks.CountHiddenPending(ctx, tenantID, filter)
 	if err != nil {
 		return nil, err
 	}
@@ -370,7 +376,7 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		}
 	}
 
-	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{}}
+	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{}, HiddenPendingTriage: hiddenPending}
 	byState := map[string][]dboard.Card{}
 	for _, t := range tasks {
 		var since *time.Time

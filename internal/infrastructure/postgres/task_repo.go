@@ -201,7 +201,20 @@ func (r *TaskRepo) Restore(ctx context.Context, tenantID, taskID string) error {
 	return wrapQuery(err, "restore task")
 }
 
-// buildTaskWhere constructs the WHERE clause and args for task filtering.
+// containsAnyArg turns values into the one-element JSON arrays that
+// `column @> ANY($n::jsonb[])` expects. On a JSON array of strings that selects
+// the same rows as `column ?| values`, but the jsonb_path_ops GIN indexes on
+// assignee_ids and tags support only the containment form.
+func containsAnyArg(values []string) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = string(mustJSON([]string{value}))
+	}
+	return out
+}
+
+// buildTaskWhere constructs the WHERE clause and args for task filtering. The
+// exclusions keep ?|: no index serves a negated condition.
 func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	where := `tenant_id=$1 AND archived_at IS NULL`
 	if f.IncludeCancelledArchived {
@@ -251,8 +264,8 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		where += ` AND priority = ANY($` + itoaArg(len(args)) + `)`
 	}
 	if len(f.AssigneeIDs) > 0 {
-		args = append(args, f.AssigneeIDs)
-		where += ` AND assignee_ids ?| $` + itoaArg(len(args))
+		args = append(args, containsAnyArg(f.AssigneeIDs))
+		where += ` AND assignee_ids @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
 	}
 	if f.Unassigned {
 		where += ` AND assignee_ids = '[]'::jsonb`
@@ -266,8 +279,8 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		where += ` AND parent_id=$` + itoaArg(len(args))
 	}
 	if len(f.Tags) > 0 {
-		args = append(args, f.Tags)
-		where += ` AND tags ?| $` + itoaArg(len(args))
+		args = append(args, containsAnyArg(f.Tags))
+		where += ` AND tags @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
 	}
 	if f.Search != "" {
 		args = append(args, "%"+f.Search+"%")
@@ -390,6 +403,12 @@ func (r *TaskRepo) exactTaskCount(ctx context.Context, db dbtx, where string, ar
 		return 0, wrapQuery(err, "count tasks")
 	}
 	return total, nil
+}
+
+// Count returns the exact number of tasks matching f.
+func (r *TaskRepo) Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error) {
+	where, args := buildTaskWhere(tenantID, f)
+	return r.exactTaskCount(ctx, r.store.db(ctx), where, args)
 }
 
 func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
@@ -1210,6 +1229,14 @@ func (r *TaskRepo) StorageKeyReferenced(ctx context.Context, storageKey string) 
 	return exists, wrapQuery(err, "reference attachment storage key")
 }
 
+// LockStorageKey takes a transaction-scoped advisory lock on one stored
+// object. It spans tenants, as the object does.
+func (r *TaskRepo) LockStorageKey(ctx context.Context, storageKey string) error {
+	_, err := r.store.db(ctx).Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('attachment-blob:' || $1::text, 0))`, storageKey)
+	return wrapQuery(err, "lock attachment storage key")
+}
+
 // StorageUsage returns a tenant's logical attachment bytes and row count.
 // Identical content is deduplicated on disk but counted once per attachment
 // here, which is the quota the uploader sees.
@@ -1475,6 +1502,9 @@ func (r *TaskRepo) ListReactions(ctx context.Context, tenantID, taskID string) (
 }
 
 // Timeline unions the card's subsystems into one normalized event stream.
+// domain_events.aggregate_id is text while every other branch compares $2 as a
+// uuid, so the event branches cast the parameter; the column stays bare to keep
+// domain_events_aggregate_idx usable.
 func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtask.TimelineFilter,
 	page pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
 	page = page.Normalize()
@@ -1522,12 +1552,12 @@ func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtas
 			SELECT 'automation', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
 			       'Automation event', ev.type, ev.payload
 			FROM domain_events ev
-			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.type LIKE 'automation.%'
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2::text AND ev.type LIKE 'automation.%'
 			UNION ALL
 			SELECT 'assignee', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
 			       'Assignee changed', '', ev.payload
 			FROM domain_events ev
-			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.aggregate_type='task'
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2::text AND ev.aggregate_type='task'
 			  AND (ev.type='task.assigned'
 			       OR (ev.type='task.updated' AND ev.payload->'changed_fields' ? 'assignee_ids'))
 		)

@@ -345,7 +345,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "get_available_transitions",
-			Description: "List the workflow transitions currently available on a task. Call this before transition_task.",
+			Description: "List the workflow transitions out of a task's current state. allowed=false means you may not execute it; denied_reason says why. Call this before transition_task.",
 			InputSchema: schema(map[string]any{"task_id": strProp("task id")}, "task_id"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -358,15 +358,11 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				task, err := d.Tasks.Get(ctx, idn.TenantID, taskID)
+				transitions, err := d.Tasks.TransitionsFor(ctx, idn.TenantID, taskID)
 				if err != nil {
 					return nil, err
 				}
-				wf, err := d.Workflows.GetPublished(ctx, idn.TenantID, task.WorkflowKey)
-				if err != nil {
-					return nil, err
-				}
-				return transitionsToMaps(apptask.AvailableTransitions(wf, task)), nil
+				return transitionsToMaps(transitions), nil
 			},
 		},
 		Tool{
@@ -378,7 +374,7 @@ func BuildTools(d ToolDeps) []Tool {
 				"note":                 strProp("optional transition note"),
 				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
 				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
-				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link)",
+				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link); each needs the permission of doing it directly",
 					"items": map[string]any{"type": "object", "additionalProperties": true}},
 			}, "task_id", "transition_key"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {

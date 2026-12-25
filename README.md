@@ -253,7 +253,8 @@ kanbanos/
   api/openapi/      OpenAPI 3.0 specification (openapi.yaml)
   docs/             this documentation tree
   tests/            integration/ (repository, migrations, agent IPC/messages, live updates,
-                    MCP, analytics, triage, auth, query budgets and performance); e2e planned
+                    MCP, analytics, triage, auth, query budgets and performance), performance/ (opt-in API latency
+                    harness); e2e planned
   web/              React 18 + TypeScript SPA (Vite, strict TS)
   Makefile, docker-compose.yml, Dockerfile, .env.example
 ```
