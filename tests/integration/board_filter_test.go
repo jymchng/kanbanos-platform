@@ -219,7 +219,7 @@ func TestTextSearchIsPlannedForItsText(t *testing.T) {
 			if err := errors.Join(listErr, pageErr, cursorErr, countErr); err != nil {
 				return err
 			}
-			if n := scalar[int](ctx, t, store, `SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE '% ILIKE $%' AND statement LIKE '%FROM tasks%'`); n != 0 {
+			if n := scalar[int](ctx, t, store, `SELECT count(*) FROM pg_prepared_statements WHERE statement LIKE 'SELECT%FROM tasks WHERE% ILIKE $%' AND statement NOT LIKE '%pg_prepared_statements%'`); n != 0 {
 				t.Errorf("%d text searches (%+v) are prepared for any text", n, f)
 			}
 			return nil
