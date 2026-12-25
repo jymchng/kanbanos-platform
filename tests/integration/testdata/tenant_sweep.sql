@@ -65,6 +65,7 @@ BEGIN
                     ('identities', 'type', '''agent'''),
                     ('notifications', 'channel', '''in_app'''),
                     ('notifications', 'created_at', 'now() + interval ''1 hour'''),
+                    ('roles', 'permissions', '''["view"]'''),
                     ('task_reactions', 'target_type', '''task'''),
                     ('task_reviews', 'status', '''pending'''),
                     ('tasks', 'triage_state', '''accepted'''),
@@ -91,8 +92,8 @@ BEGIN
     -- Children of the rows above, and a published version next to the draft.
     INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, parent_id, name, path, created_by)
     VALUES (gen_random_uuid(), owner::uuid, owner::uuid, owner::uuid, owner, owner::uuid, 'child', owner || '/child', owner);
-    INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id, parent_id)
-    VALUES (gen_random_uuid(), owner::uuid, owner::uuid, 2, owner, 'child', owner, 1, owner, owner, owner::uuid);
+    INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id, parent_id, due_date)
+    VALUES (gen_random_uuid(), owner::uuid, owner::uuid, 2, owner, 'child', owner, 1, 'open', owner, owner::uuid, now());
     INSERT INTO configuration_versions (id, definition_id, tenant_id, version, status, document, created_by)
     VALUES (gen_random_uuid(), owner::uuid, owner::uuid, 2, 'published', '{}', owner);
 END $$;

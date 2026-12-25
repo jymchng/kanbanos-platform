@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { cn } from "@/components/ui/cn";
+import { formatDateWith, formatNumber } from "@/lib/format";
 import { CalendarChip, priorityDotClass, priorityShapeClass } from "./CalendarChip";
 import {
   addDays,
@@ -265,7 +266,7 @@ export function CalendarView({
         tabIndex={effectiveRoving === key ? 0 : -1}
         aria-label={`${formatDayLong(day)}${
           dayCards.length > 0
-            ? `, ${dayCards.length} task${dayCards.length === 1 ? "" : "s"}`
+            ? `, ${formatNumber(dayCards.length)} task${dayCards.length === 1 ? "" : "s"}`
             : ", no tasks"
         }${outside ? ", outside the current month" : ""}`}
         aria-current={isToday ? "date" : undefined}
@@ -297,11 +298,11 @@ export function CalendarView({
                   : "text-slate-400",
             )}
           >
-            {weekLayout ? `${day.toLocaleDateString(undefined, { weekday: "short" })} ` : ""}
-            {day.getDate()}
+            {weekLayout ? `${formatDateWith(day, { weekday: "short" })} ` : ""}
+            {formatNumber(day.getDate())}
           </time>
           {dayCards.length > 0 ? (
-            <span className="text-[10px] text-slate-500">{dayCards.length}</span>
+            <span className="text-[10px] text-slate-500">{formatNumber(dayCards.length)}</span>
           ) : null}
         </div>
 
@@ -317,7 +318,7 @@ export function CalendarView({
               />
             ))}
             {dayCards.length > 3 ? (
-              <span className="text-[9px] text-slate-500">+{dayCards.length - 3}</span>
+              <span className="text-[9px] text-slate-500">+{formatNumber(dayCards.length - 3)}</span>
             ) : null}
           </div>
         ) : (
@@ -337,7 +338,7 @@ export function CalendarView({
                   }}
                   className="w-full rounded px-1 py-0.5 text-left text-[10px] text-indigo-300 hover:bg-indigo-500/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
                 >
-                  +{hidden} more
+                  +{formatNumber(hidden)} more
                 </button>
               </li>
             ) : null}
@@ -357,7 +358,7 @@ export function CalendarView({
       <div className="flex flex-wrap items-center gap-2 border-b border-slate-800 px-4 py-2.5">
         <h2 className="text-sm font-semibold text-slate-100">{rangeTitle}</h2>
         <Badge variant="slate">
-          {rangeCount} in range{unscheduled.length > 0 ? ` · ${unscheduled.length} unscheduled` : ""}
+          {formatNumber(rangeCount)} in range{unscheduled.length > 0 ? ` · ${formatNumber(unscheduled.length)} unscheduled` : ""}
         </Badge>
         <div className="ml-auto flex flex-wrap items-center gap-1.5">
           <Button size="sm" variant="outline" onClick={() => step(-1)} aria-label={`Previous ${span}`}>
@@ -495,7 +496,7 @@ export function CalendarView({
               >
                 <div className="mb-2 flex flex-wrap items-center gap-2">
                   <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">Unscheduled</h2>
-                  <Badge variant="slate">{unscheduled.length}</Badge>
+                  <Badge variant="slate">{formatNumber(unscheduled.length)}</Badge>
                   <span className="hidden text-[11px] text-slate-500 sm:inline">
                     Drag onto a day, or focus a task and press Alt+Right to schedule it for today.
                   </span>

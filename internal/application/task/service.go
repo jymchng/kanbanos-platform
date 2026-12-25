@@ -63,6 +63,10 @@ type Repository interface {
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
+	// ListForBoard returns up to limit tasks, newest first, and ignores the
+	// public page limit; the caller owns the bound.
+	ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error)
+	CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error)
 	// Count returns the exact number of tasks matching f.
 	Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
@@ -302,7 +306,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 			return nil, err
 		}
 	}
-	if err := s.validateBoardWorkspace(ctx, idn.TenantID, in.WorkspaceID, in.BoardID); err != nil {
+	if err := s.validatePlacement(ctx, idn.TenantID, in.WorkspaceID, in.NodeID, in.BoardID); err != nil {
 		return nil, err
 	}
 	if err := validateTitle(in.Title); err != nil {
@@ -325,9 +329,24 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	}); !dec.Allowed {
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
+	// That check passes with a role at one of the two places.
+	if named(in.NodeID) && named(in.BoardID) {
+		if err := s.requireDestination(ctx, dpolicy.Resource{
+			Type: "task", TenantID: idn.TenantID,
+			Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
+			AnyMembership: true,
+		}, in.NodeID, in.BoardID); err != nil {
+			return nil, err
+		}
+	}
 
 	if in.ParentID != nil && !tt.AllowChildren {
 		return nil, apperrors.ConfigurationInvalid("task type %q does not allow nesting", in.TypeKey)
+	}
+	if in.ParentID != nil {
+		if _, err := s.requireParent(ctx, idn.TenantID, *in.ParentID); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateAttributes(tt.AttributeSchema, in.Attributes); err != nil {
 		return nil, err
@@ -521,6 +540,17 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 // keeps deep pages as cheap as the first one.
 func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
+}
+
+// ListForBoard returns up to limit board cards, newest first. It is internal
+// to the board snapshot: public lists go through List and its page limit.
+func (s *Service) ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error) {
+	return s.repo.ListForBoard(ctx, tenantID, f, limit)
+}
+
+// CountPerState counts the matching cards by workflow state.
+func (s *Service) CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error) {
+	return s.repo.CountPerState(ctx, tenantID, f)
 }
 
 // StateEnteredAt reports when each task entered its current workflow state.
@@ -910,7 +940,14 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	if in.Attributes != nil {
 		t.Attributes = in.Attributes
 	}
-	if in.BoardID != nil {
+	if in.BoardID != nil && (t.BoardID == nil || *t.BoardID != *in.BoardID) {
+		// A move: edit where the card is was checked above, create where it goes.
+		if err := s.validatePlacement(ctx, tenantID, t.WorkspaceID, nil, in.BoardID); err != nil {
+			return nil, err
+		}
+		if err := s.requireDestination(ctx, taskResource(&before), nil, in.BoardID); err != nil {
+			return nil, err
+		}
 		t.BoardID = in.BoardID
 	}
 	if in.Tags != nil {
@@ -1089,7 +1126,7 @@ func sameValue(a, b any) bool {
 }
 
 // setParent points t at a new parent, or clears it when parentID is empty.
-// The parent must exist in the tenant and must not be t or one of its
+// The parent must pass requireParent and must not be t or one of its
 // descendants, and t's type must allow nesting. It must run in the
 // transaction that writes t: the tree lock keeps two concurrent moves from
 // each passing the check and closing a cycle together.
@@ -1104,16 +1141,10 @@ func (s *Service) setParent(ctx context.Context, t *dtask.Task, tt *dtask.TaskTy
 	if !tt.AllowChildren {
 		return apperrors.ConfigurationInvalid("task type %q does not allow nesting", t.TypeKey)
 	}
-	if !id.IsValid(parentID) {
-		return apperrors.Validation("parent_id %q is not a valid task id", parentID)
-	}
 	if err := s.repo.LockTaskTree(ctx, t.TenantID); err != nil {
 		return err
 	}
-	parent, err := s.repo.Get(ctx, t.TenantID, parentID)
-	if apperrors.Is(err, apperrors.CodeNotFound) {
-		return apperrors.Validation("parent task %q does not exist", parentID)
-	}
+	parent, err := s.requireParent(ctx, t.TenantID, parentID)
 	if err != nil {
 		return err
 	}
@@ -1165,21 +1196,6 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
 		return nil, err
 	}
-	// A transition screen may collect attributes the workflow requires.
-	// Merge them into the in-memory task and persist them with the state
-	// change only if the transition succeeds.
-	if len(in.Attributes) > 0 {
-		attrs := map[string]any{}
-		if len(t.Attributes) > 0 {
-			_ = json.Unmarshal(t.Attributes, &attrs)
-		}
-		for k, v := range in.Attributes {
-			attrs[k] = v
-		}
-		if raw, err := json.Marshal(attrs); err == nil {
-			t.Attributes = raw
-		}
-	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
 	if err != nil {
 		return nil, err
@@ -1192,7 +1208,14 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	// Who may execute it is decided before guards and fields, so a denied
 	// caller learns nothing about them.
 	if selected := dworkflow.SelectTransition(wf, t.StateKey, in.TransitionKey); selected != nil {
-		if err := transitionDenied(selected.Key, s.transitionGate(ctx, t).check(selected)); err != nil {
+		gate := s.transitionGate(ctx, t)
+		if err := transitionDenied(selected.Key, gate.check(selected)); err != nil {
+			return nil, err
+		}
+		// A transition screen may collect attributes the workflow requires.
+		// They change only the in-memory task here and are stored with the
+		// state change, if the transition succeeds.
+		if t.Attributes, err = gate.mergeAttributes(selected, in.Attributes); err != nil {
 			return nil, err
 		}
 	}
@@ -1866,30 +1889,6 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 	return t, nil
 }
 
-// CompleteTask moves a task to its terminal state via the first available
-// transition (convenience for agent completion flows).
-func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note string) (*dtask.Task, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
-	if err != nil {
-		return nil, err
-	}
-	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
-	if err != nil {
-		return nil, err
-	}
-	key := ""
-	for _, tr := range allowedTransitions(wf, t.StateKey) {
-		if isTerminal(wf, tr.ToKey) {
-			key = tr.Key
-			break
-		}
-	}
-	if key == "" {
-		return nil, apperrors.InvalidTransition("no transition to a terminal state from %q", t.StateKey)
-	}
-	return s.Transition(ctx, tenantID, taskID, TransitionInput{TransitionKey: key, Note: note})
-}
-
 // Cancellation bounds, in characters of the trimmed reason.
 const (
 	MinCancelReasonLength = 3
@@ -2378,6 +2377,68 @@ func terminalCancelledState(wf *dworkflow.Definition) *dworkflow.State {
 }
 
 // Comments, relationships, attachments.
+
+// AssignUser adds identityID to the card's assignees and keeps the others. It
+// needs the assign permission and does nothing if the person is assigned.
+func (s *Service) AssignUser(ctx context.Context, tenantID, taskID, identityID string) error {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionAssign, taskResource(t)); err != nil {
+		return err
+	}
+	if containsString(t.AssigneeIDs, identityID) {
+		return nil
+	}
+	expectedVersion := t.Version
+	t.AssigneeIDs = append(t.AssigneeIDs, identityID)
+	t.Version++
+	t.UpdatedAt = clock.Now()
+	return s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.Update(tx, t, expectedVersion); err != nil {
+			return err
+		}
+		if err := s.publishUpdated(tx, idn, t, []string{"assignee_ids"}); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": []string{identityID}})))
+	})
+}
+
+// AddSystemComment writes an automation's comment on a card, authored by the
+// system. It needs the comment permission of whoever the automation runs as.
+// marker starts the comment and identifies it: a card that already has a
+// comment starting with marker is left alone. Like the automation comments
+// before it, it publishes no event, so it cannot trigger notifications.
+func (s *Service) AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return err
+	}
+	comments, err := s.repo.ListComments(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	for _, c := range comments {
+		if strings.HasPrefix(c.Body, marker) {
+			return nil
+		}
+	}
+	now := clock.Now()
+	return s.repo.AddComment(ctx, &dtask.Comment{
+		ID: id.NewID(), TenantID: tenantID, TaskID: taskID, AuthorID: "system", AuthorType: "system",
+		Body: marker + " " + body, CreatedAt: now, UpdatedAt: now,
+	})
+}
 
 // CommentInput creates a comment or a reply. ParentCommentID is optional:
 // empty keeps the flat (pre-threading) shape.

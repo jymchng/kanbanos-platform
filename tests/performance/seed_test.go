@@ -18,8 +18,8 @@ const (
 
 const (
 	seedBoards = 10
-	// minCards gives each board 200 cards, a full board snapshot, and keeps
-	// every state, filter and search term of the benchmark populated.
+	// minCards keeps every state, filter and search term of the benchmark
+	// populated.
 	minCards = 2000
 )
 

@@ -55,6 +55,9 @@ var withoutTenant = map[string]string{
 	"IdentityRepo.TouchCredential":             "authentication: the credential determines the tenant",
 	"TaskRepo.StorageKeyReferenced":            "blob storage: keys are shared by all tenants",
 	"TaskRepo.LockStorageKey":                  "blob storage: keys are shared by all tenants",
+	"TaskRepo.RemoveUnreferenced":              "blob storage: keys are shared by all tenants",
+	"PolicyRepo.ScopedIdentities":              "access report of the operator, all tenants",
+	"PolicyRepo.StaleMemberships":              "access report of the operator, all tenants",
 	"TaskRepo.ReferencedStorageKeys":           "blob storage: keys are shared by all tenants",
 	"TenantRepo.CreateTenant":                  "the tenant record itself",
 	"TenantRepo.GetTenantBySlug":               "the tenant record itself",
@@ -75,6 +78,7 @@ var notReached = map[string]string{
 var sweepArguments = map[string]map[int]any{
 	"AgentEventRepo.CountPushTargets": {3: id.NewID()}, // the subscription to leave out
 	"AgentEventRepo.PendingPushes":    {2: []string{}}, // the deliveries to leave out
+	"AutomationRepo.ListDueTasks":     {3: time.Now().Add(-time.Hour), 4: time.Now().Add(time.Hour)},
 	"TagRepo.TargetResource":          {2: "task"},
 	"TaskRepo.Watch":                  {3: id.NewID()}, // the shared identity watches already
 	"TaskRepo.Vote":                   {3: id.NewID()},

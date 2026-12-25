@@ -13,6 +13,7 @@ import {
 } from "react";
 import { Card } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { useLocale } from "@/lib/locale";
 import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
 import { cn } from "@/components/ui/cn";
 import { recordCardRender } from "@/lib/renderStats";
@@ -103,6 +104,7 @@ function BoardCardComponent({
   onIntentPrefetch,
   agingThresholds = DEFAULT_AGING_THRESHOLDS,
 }: BoardCardProps) {
+  const locale = useLocale();
   const prefetch = useCallback(() => onIntentPrefetch?.(card.id), [onIntentPrefetch, card.id]);
   const intent = usePrefetchOnIntent(prefetch, { enabled: Boolean(onIntentPrefetch) });
   const [menuOpen, setMenuOpen] = useState(false);
@@ -125,7 +127,9 @@ function BoardCardComponent({
   );
   const aging = useMemo(
     () => agingInfo(card.state_entered_at, Date.now(), card.state_key, agingThresholds),
-    [card.state_entered_at, card.state_key, agingThresholds],
+    // The labels are formatted in the current locale.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [card.state_entered_at, card.state_key, agingThresholds, locale],
   );
 
   useEffect(

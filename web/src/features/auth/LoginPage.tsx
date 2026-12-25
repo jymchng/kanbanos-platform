@@ -1,6 +1,8 @@
 import { FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ApiError, getConfigEffective, listConfigs, listWorkspaces, login, setSessionIdentity, setToken } from "@/lib/api";
+import { setLocale } from "@/lib/locale";
+import { loadTenantLocale } from "@/lib/tenantLocale";
 import { storeTerminology, Terminology } from "@/lib/terminology";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -24,6 +26,16 @@ async function tryLoadTerminology(): Promise<void> {
     storeTerminology(overrides);
   } catch {
     // terminology overrides are optional; ignore any failure here
+  }
+}
+
+async function tryLoadLocale(tenantId: string): Promise<void> {
+  // Never keep the locale of a previously signed-in tenant.
+  setLocale(null);
+  try {
+    await loadTenantLocale(tenantId);
+  } catch {
+    // formatting falls back to the browser locale
   }
 }
 
@@ -80,7 +92,7 @@ export default function LoginPage() {
       const result = await login(tenantSlug.trim(), username.trim(), password);
       setToken(result.token);
       setSessionIdentity(result.identity);
-      await tryLoadTerminology();
+      await Promise.all([tryLoadTerminology(), tryLoadLocale(result.identity.tenant_id)]);
       const workspaces = await listWorkspaces();
       if (workspaces.length > 0) {
         navigate(`/workspaces/${workspaces[0].id}`, { replace: true });

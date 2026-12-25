@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
@@ -29,6 +30,8 @@ type Repository interface {
 	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	ArchiveDefinition(ctx context.Context, tenantID, boardID string) error
+	// NodeWorkspace returns the workspace of a hierarchy node, or NotFound.
+	NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error)
 
 	CreateView(ctx context.Context, v *dboard.SavedView) error
 	GetView(ctx context.Context, tenantID, viewID string) (*dboard.SavedView, error)
@@ -40,7 +43,10 @@ type Repository interface {
 // TaskSource supplies tasks for the board snapshot (implemented by the
 // task engine via this narrow interface).
 type TaskSource interface {
-	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
+	// ListForBoard returns up to limit tasks, newest first, without the
+	// public page limit.
+	ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error)
+	CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error)
 	CountHiddenPending(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
 	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
@@ -92,6 +98,26 @@ func boardResource(tenantID, boardID, workspaceID string) dpolicy.Resource {
 	}
 }
 
+// requireOwnerNode checks a node before it is made the owner of a board, which
+// opens the board to the node's members: it must be in the board's workspace
+// and the caller needs configure on it.
+func (s *Service) requireOwnerNode(ctx context.Context, tenantID, workspaceID, nodeID string) error {
+	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, nodeID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return apperrors.Validation("owner_node_id does not reference a node in this tenant")
+	}
+	if err != nil {
+		return err
+	}
+	if nodeWorkspace != workspaceID {
+		return apperrors.Validation("owner_node_id belongs to another workspace")
+	}
+	return apppolicy.Require(ctx, s.enforcer, dpolicy.ActionConfigure, dpolicy.Resource{
+		Type: "hierarchy_node", ID: nodeID, TenantID: tenantID, NodeID: &nodeID,
+		Attributes: map[string]any{"workspace_id": workspaceID},
+	})
+}
+
 // CreateInput is the validated input for board creation.
 type CreateInput struct {
 	WorkspaceID  string                 `json:"workspace_id"`
@@ -131,6 +157,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 	}
 	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(idn.TenantID, "", in.WorkspaceID)); err != nil {
 		return nil, err
+	}
+	if in.OwnerNodeID != nil {
+		if err := s.requireOwnerNode(ctx, idn.TenantID, in.WorkspaceID, *in.OwnerNodeID); err != nil {
+			return nil, err
+		}
 	}
 	if in.WorkflowKey == "" {
 		return nil, apperrors.Validation("workflow_key is required")
@@ -251,7 +282,7 @@ func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.Bo
 
 // RequireContentAccess authorizes reading what is on a board: its tasks,
 // comments and history. On top of the check Get makes, which any membership in
-// the tenant can pass, the caller's scope must cover this board or its owner
+// its workspace can pass, the caller's scope must cover this board or its owner
 // node, as it must for a task on the board.
 func (s *Service) RequireContentAccess(ctx context.Context, tenantID, boardID string) error {
 	b, err := s.Get(ctx, tenantID, boardID)
@@ -324,6 +355,13 @@ func (s *Service) Archive(ctx context.Context, tenantID, boardID string) error {
 	return s.repo.ArchiveDefinition(ctx, tenantID, boardID)
 }
 
+// Snapshot card limits. They are independent of pagination.MaxLimit, which
+// caps public list pages: a board needs all its cards at once.
+const (
+	DefaultSnapshotLimit = 1000
+	MaxSnapshotLimit     = 2000
+)
+
 // SnapshotOptions configures the board snapshot query.
 type SnapshotOptions struct {
 	BoardID    string  `json:"board_id"`
@@ -335,7 +373,8 @@ type SnapshotOptions struct {
 }
 
 // Snapshot builds the kanban payload: columns with their card projections
-// and WIP usage (PRD 11.4, 11.7).
+// and WIP usage (PRD 11.4, 11.7). A board with more cards than the limit keeps
+// its newest ones and is marked truncated; its counts still cover every card.
 func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOptions) (*dboard.BoardSnapshot, error) {
 	b, err := s.repo.GetDefinition(ctx, tenantID, opts.BoardID)
 	if err != nil {
@@ -345,25 +384,42 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		return nil, err
 	}
 	limit := opts.Limit
-	if limit <= 0 || limit > 2000 {
-		limit = 1000
+	if limit <= 0 {
+		limit = DefaultSnapshotLimit
 	}
-	// The snapshot derives its own total from the cards below, so it never
-	// needs the exact COUNT(*) for a large board.
+	limit = min(limit, MaxSnapshotLimit)
 	filter := dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
-		IncludeCancelledArchived: opts.IncludeCancelled, ApproximateTotal: true,
+		IncludeCancelledArchived: opts.IncludeCancelled,
 	}
 	filter.ApplyBoardTriageDefault()
-	tasksPage, err := s.tasks.List(ctx, tenantID, filter, pagination.PageRequest{Limit: limit})
-	if err != nil {
-		return nil, err
-	}
 	hiddenPending, err := s.tasks.CountHiddenPending(ctx, tenantID, filter)
 	if err != nil {
 		return nil, err
 	}
-	tasks := tasksPage.Items
+	// One card beyond the limit tells whether any were left out, so only a
+	// truncated board pays for counting the rest.
+	tasks, err := s.tasks.ListForBoard(ctx, tenantID, filter, limit+1)
+	if err != nil {
+		return nil, err
+	}
+	truncated := len(tasks) > limit
+	counts := map[string]dtask.StateCount{}
+	if truncated {
+		tasks = tasks[:limit]
+		if counts, err = s.tasks.CountPerState(ctx, tenantID, filter); err != nil {
+			return nil, err
+		}
+	} else {
+		for _, t := range tasks {
+			c := counts[t.StateKey]
+			c.Total++
+			if t.CancelledAt == nil {
+				c.Active++
+			}
+			counts[t.StateKey] = c
+		}
+	}
 	enteredAt := map[string]time.Time{}
 	if len(tasks) > 0 {
 		ids := make([]string, len(tasks))
@@ -376,7 +432,11 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		}
 	}
 
-	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{}, HiddenPendingTriage: hiddenPending}
+	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{},
+		Limit: limit, Truncated: truncated, HiddenPendingTriage: hiddenPending}
+	for _, c := range counts {
+		snapshot.Total += c.Total
+	}
 	byState := map[string][]dboard.Card{}
 	for _, t := range tasks {
 		var since *time.Time
@@ -389,30 +449,27 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	used := map[string]bool{}
 	for _, col := range b.Columns {
 		cards := []dboard.Card{}
+		cardCount, wipUsage := 0, 0
 		for _, sk := range col.StateKeys {
 			cards = append(cards, byState[sk]...)
+			cardCount += counts[sk].Total
+			// Cancelled cards stay visible but do not consume WIP capacity:
+			// they are no longer active work.
+			wipUsage += counts[sk].Active
 			used[sk] = true
 		}
-		// Cancelled cards stay visible but do not consume WIP capacity:
-		// they are no longer active work.
-		wipUsage := 0
-		for _, card := range cards {
-			if card.CancelledAt == nil {
-				wipUsage++
-			}
-		}
 		cwc := dboard.ColumnWithCards{
-			Column:   col,
-			Cards:    cards,
-			WIPUsage: wipUsage,
-			WIPLimit: col.WIPLimit,
+			Column:    col,
+			Cards:     cards,
+			CardCount: cardCount,
+			WIPUsage:  wipUsage,
+			WIPLimit:  col.WIPLimit,
 		}
 		if col.WIPLimit != nil && wipUsage > *col.WIPLimit {
 			cwc.OverLimit = true
 		}
 		snapshot.Columns = append(snapshot.Columns, cwc)
 	}
-	snapshot.Total = len(tasks)
 	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID)
 	if err != nil {
 		return nil, err

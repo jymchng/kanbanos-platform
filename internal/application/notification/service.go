@@ -36,9 +36,10 @@ type Repository interface {
 	DeleteRule(ctx context.Context, tenantID, ruleID string) error
 	ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error)
 
-	// ListDueReminders returns the reminders not yet in an inbox for open
-	// cards of all tenants that are due from now until the given time.
-	ListDueReminders(ctx context.Context, now, until time.Time) ([]dnotification.DueReminder, error)
+	// ListDueReminders returns the reminders of a kind (EventDueApproaching or
+	// EventDueExceeded) not yet in an inbox, for open cards of all tenants
+	// that are due in [from, until).
+	ListDueReminders(ctx context.Context, kind string, from, until time.Time) ([]dnotification.DueReminder, error)
 
 	WebhookRepository
 	EmailRepository

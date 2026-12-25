@@ -6,6 +6,7 @@ import { SkeletonList } from "@/components/ui/Skeleton";
 import { cn } from "@/components/ui/cn";
 import { useToast } from "@/components/feedback/Toast";
 import { lastWorkspaceId } from "@/lib/workspace";
+import { formatNumber } from "@/lib/format";
 import {
   useMarkAllNotificationsRead,
   useMarkNotificationRead,
@@ -74,7 +75,7 @@ export function NotificationBell() {
         toast({
           variant: result.failed ? "error" : "success",
           title: result.failed ? "Some notifications could not be marked" : "All notifications marked read",
-          description: `${result.total - result.failed} of ${result.total} updated`,
+          description: `${formatNumber(result.total - result.failed)} of ${formatNumber(result.total)} updated`,
         });
       },
       onError: (error: unknown) => {
@@ -92,7 +93,7 @@ export function NotificationBell() {
       <button
         ref={bellRef}
         type="button"
-        aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ""}`}
+        aria-label={`Notifications${unreadCount ? ` (${formatNumber(unreadCount)} unread)` : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
@@ -107,7 +108,7 @@ export function NotificationBell() {
         </svg>
         {unreadCount > 0 ? (
           <span className="absolute -right-1 -top-1 flex h-4 min-w-4 -rotate-3 items-center justify-center rounded-sm border border-slate-950 bg-indigo-600 px-1 font-mono text-[9px] font-bold text-white">
-            {unreadCount > 99 ? "99+" : unreadCount}
+            {unreadCount > 99 ? "99+" : formatNumber(unreadCount)}
           </span>
         ) : null}
       </button>
@@ -124,7 +125,7 @@ export function NotificationBell() {
           >
             <div className="flex items-center gap-2 border-b border-slate-800 px-3 py-2">
               <span className="font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">Notifications</span>
-              <Badge variant="slate">{unreadCount}</Badge>
+              <Badge variant="slate">{formatNumber(unreadCount)}</Badge>
               <span
                 title={
                   liveStatus === "live"
@@ -169,7 +170,7 @@ export function NotificationBell() {
 
             {unreadInList.length > 0 ? (
               <div className="flex items-center justify-between border-b border-slate-800/70 px-3 py-1.5">
-                <span className="text-[10px] text-slate-500">{unreadInList.length} unread in view</span>
+                <span className="text-[10px] text-slate-500">{formatNumber(unreadInList.length)} unread in view</span>
                 <button
                   type="button"
                   onClick={handleMarkAll}

@@ -3,23 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 
-	appagent "github.com/kanbanos/platform/internal/application/agent"
-	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
-	appnotification "github.com/kanbanos/platform/internal/application/notification"
-	apptag "github.com/kanbanos/platform/internal/application/tag"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
-	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
-	devent "github.com/kanbanos/platform/internal/domain/event"
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
@@ -50,59 +43,6 @@ func (a searchAdapters) Nodes(ctx context.Context, tenantID, workspaceID, query 
 
 func (a searchAdapters) Boards(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
 	return a.boards.List(ctx, tenantID, workspaceID, page)
-}
-
-// actionExecutor bridges declarative automation actions to services
-// (PRD 22.4). Loop protection and rate limiting live in the automation
-// engine; permission checks live in the services.
-type actionExecutor struct {
-	tags          *apptag.Service
-	notifications *appnotification.Service
-}
-
-func newActionExecutor(tasks *apptask.Service, tags *apptag.Service, notifications *appnotification.Service, agents *appagent.Service) appautomation.ActionExecutor {
-	return &actionExecutor{tags: tags, notifications: notifications}
-}
-
-func (e *actionExecutor) Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error {
-	switch action.Type {
-	case dautomation.ActionAddTag:
-		tagKey, _ := jsonStr(action.Config, "tag_key")
-		if tagKey != "" {
-			return e.tags.TagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
-		}
-		return nil
-	case dautomation.ActionRemoveTag:
-		tagKey, _ := jsonStr(action.Config, "tag_key")
-		if tagKey != "" {
-			return e.tags.UntagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
-		}
-		return nil
-	case dautomation.ActionCreateComment:
-		// Comment actions are executed by the worker through the task
-		// service; wired in cmd/worker where the task service is present.
-		return nil
-	case dautomation.ActionSendNotification:
-		title, _ := jsonStr(action.Config, "title")
-		if title == "" {
-			title = fmt.Sprintf("Automation: %s", def.Name)
-		}
-		return e.notifications.DispatchEvent(ctx, map[string]any{
-			"automation": def.Key, "title": title,
-			"assignee_ids": []any{evt.ActorID},
-		}, evt.TenantID, "task.assigned", evt.AggregateType, evt.AggregateID)
-	default:
-		return nil
-	}
-}
-
-func jsonStr(raw json.RawMessage, key string) (string, error) {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return "", err
-	}
-	v, _ := m[key].(string)
-	return v, nil
 }
 
 // mcpRecorder implements mcpserver.ToolRecorder over the MCP audit tables.

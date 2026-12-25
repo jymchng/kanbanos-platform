@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
+import { formatDate, formatNumber, formatPercent } from "@/lib/format";
 import {
   GRAPH_NODE_HEIGHT,
   GRAPH_NODE_WIDTH,
@@ -523,19 +524,19 @@ export function DependencyGraphView({
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 p-4">
       <div className="flex flex-wrap items-center gap-2">
-        <Badge variant="indigo">{shownGraph.nodes.length} cards</Badge>
-        <Badge variant="slate">{shownGraph.edges.length} dependency links</Badge>
-        {cycles.nodeIds.size > 0 ? <Badge variant="red">{cycles.nodeIds.size} in cycles</Badge> : null}
+        <Badge variant="indigo">{formatNumber(shownGraph.nodes.length)} cards</Badge>
+        <Badge variant="slate">{formatNumber(shownGraph.edges.length)} dependency links</Badge>
+        {cycles.nodeIds.size > 0 ? <Badge variant="red">{formatNumber(cycles.nodeIds.size)} in cycles</Badge> : null}
         {selectedId && chain.nodeIds.size > 1 ? (
-          <Badge variant="amber">{chain.nodeIds.size - 1} upstream blockers</Badge>
+          <Badge variant="amber">{formatNumber(chain.nodeIds.size - 1)} upstream blockers</Badge>
         ) : null}
-        {focusRootId ? <Badge variant="purple">{visible.hidden} hidden by focus</Badge> : null}
+        {focusRootId ? <Badge variant="purple">{formatNumber(visible.hidden)} hidden by focus</Badge> : null}
         <div className="ml-auto flex items-center gap-1">
           <Button size="sm" variant="outline" aria-label="Zoom out" onClick={() => zoom(0.8)}>
             −
           </Button>
           <span className="w-12 text-center font-mono text-[11px] text-slate-400">
-            {Math.round(view.scale * 100)}%
+            {formatPercent(Math.round(view.scale * 100))}
           </span>
           <Button size="sm" variant="outline" aria-label="Zoom in" onClick={() => zoom(1.25)}>
             +
@@ -619,7 +620,7 @@ export function DependencyGraphView({
               >
                 {[1, 2, 3, 4, 5].map((value) => (
                   <option key={value} value={value}>
-                    {value} hop{value === 1 ? "" : "s"}
+                    {formatNumber(value)} hop{value === 1 ? "" : "s"}
                   </option>
                 ))}
                 <option value={99}>All hops</option>
@@ -711,7 +712,7 @@ export function DependencyGraphView({
           Clear graph filters
         </Button>
         <span className="ml-auto text-[11px] text-slate-500">
-          {filterResult.matchedNodeIds.size} of {shownGraph.nodes.length} match
+          {formatNumber(filterResult.matchedNodeIds.size)} of {formatNumber(shownGraph.nodes.length)} match
         </span>
       </div>
 
@@ -927,7 +928,7 @@ export function DependencyGraphView({
             Clear
           </Button>
           <span className="ml-auto text-[11px] text-slate-500">
-            {filteredNotes.length} of {annotations.length}
+            {formatNumber(filteredNotes.length)} of {formatNumber(annotations.length)}
           </span>
         </div>
         {annotations.length === 0 ? (
@@ -954,11 +955,11 @@ export function DependencyGraphView({
                 ) : null}
                 {note.replies.length > 0 ? (
                   <span className="text-[10px] text-slate-500">
-                    {note.replies.length} {note.replies.length === 1 ? "reply" : "replies"}
+                    {formatNumber(note.replies.length)} {note.replies.length === 1 ? "reply" : "replies"}
                   </span>
                 ) : null}
                 <span className="text-[10px] text-slate-500">
-                  {note.authorName || note.authorId || "unknown"} · {note.createdAt.slice(0, 10)}
+                  {note.authorName || note.authorId || "unknown"} · {formatDate(note.createdAt)}
                 </span>
                 <Button size="sm" variant="outline" onClick={() => jumpToNote(note)}>
                   Jump
@@ -971,7 +972,7 @@ export function DependencyGraphView({
 
       {visible.capped ? (
         <p className="rounded border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
-          Showing {shownGraph.nodes.length} of {graph.totalNodes} cards (the graph is capped). Use the board filters or
+          Showing {formatNumber(shownGraph.nodes.length)} of {formatNumber(graph.totalNodes)} cards (the graph is capped). Use the board filters or
           collapse expansions to narrow it.
         </p>
       ) : null}

@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { useToast } from "@/components/feedback/Toast";
-import { formatRelative } from "@/lib/format";
+import { formatNumber, formatRelative } from "@/lib/format";
 import { lastWorkspaceId } from "@/lib/workspace";
 import {
   useInboxGroups,
@@ -141,7 +141,7 @@ export default function NotificationsPage() {
         { resourceType: group.resourceType, resourceId: group.resourceId },
         {
           onSuccess: (result) =>
-            toast({ variant: "success", title: `Marked ${result.marked_read} notification(s) read` }),
+            toast({ variant: "success", title: `Marked ${formatNumber(result.marked_read)} notification(s) read` }),
         },
       );
       return;
@@ -181,7 +181,7 @@ export default function NotificationsPage() {
         toast({
           variant: result.failed ? "error" : "success",
           title: result.failed ? "Some notifications could not be marked" : "All notifications marked read",
-          description: `${result.total - result.failed} of ${result.total} updated`,
+          description: `${formatNumber(result.total - result.failed)} of ${formatNumber(result.total)} updated`,
         });
       },
       onError: (error: unknown) => {
@@ -198,10 +198,10 @@ export default function NotificationsPage() {
     <div className="mx-auto max-w-4xl space-y-4 p-6">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-base font-semibold text-slate-100">Notifications</h1>
-        <Badge variant="slate">{unreadCount} unread</Badge>
+        <Badge variant="slate">{formatNumber(unreadCount)} unread</Badge>
         {groupsQuery.data ? (
           <span className="text-xs text-slate-500">
-            {groupsQuery.data.length} group{groupsQuery.data.length === 1 ? "" : "s"}
+            {formatNumber(groupsQuery.data.length)} group{groupsQuery.data.length === 1 ? "" : "s"}
           </span>
         ) : null}
         <div className="ml-auto flex items-center gap-2">
@@ -278,7 +278,7 @@ export default function NotificationsPage() {
           </Button>
         ) : null}
         <span className="ml-auto text-xs text-slate-500">
-          {filtered.length} of {all.length}
+          {formatNumber(filtered.length)} of {formatNumber(all.length)}
         </span>
       </div>
 
@@ -328,12 +328,12 @@ export default function NotificationsPage() {
                         {groupLabel(group)}
                       </span>
                       {group.unread > 0 ? (
-                        <Badge variant="indigo">{group.unread} unread</Badge>
+                        <Badge variant="indigo">{formatNumber(group.unread)} unread</Badge>
                       ) : (
                         <Badge variant="slate">read</Badge>
                       )}
                       <span className="shrink-0 text-[10px] text-slate-500">
-                        {group.items.length} item{group.items.length === 1 ? "" : "s"} ·{" "}
+                        {formatNumber(group.items.length)} item{group.items.length === 1 ? "" : "s"} ·{" "}
                         {formatRelative(group.latestAt)}
                       </span>
                     </button>
@@ -403,7 +403,7 @@ export default function NotificationsPage() {
 
       {listQuery.data && listQuery.data.total > all.length ? (
         <p className="text-xs text-slate-500">
-          Showing the newest {all.length} of {listQuery.data.total} notifications.
+          Showing the newest {formatNumber(all.length)} of {formatNumber(listQuery.data.total)} notifications.
         </p>
       ) : null}
     </div>

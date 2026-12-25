@@ -5,6 +5,7 @@ import { CreateAutomationDialog } from "../AutomationsPage";
 const mocks = vi.hoisted(() => ({
   post: vi.fn(),
   getRoutingRuleSchema: vi.fn(),
+  getAutomationCatalog: vi.fn(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -12,6 +13,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     getRoutingRuleSchema: mocks.getRoutingRuleSchema,
+    getAutomationCatalog: mocks.getAutomationCatalog,
     api: { ...actual.api, post: mocks.post },
   };
 });
@@ -19,10 +21,12 @@ vi.mock("@/lib/api", async (importOriginal) => {
 describe("CreateAutomationDialog validation accessibility", () => {
   it("announces a rejected rule and moves focus to the first empty field", async () => {
     mocks.getRoutingRuleSchema.mockResolvedValue({});
+    mocks.getAutomationCatalog.mockResolvedValue({ triggers: [], actions: [] });
     mocks.post.mockRejectedValue(new Error("key already exists"));
     render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
 
     const submit = screen.getByRole("button", { name: "Create" });
+    await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));
     submit.focus();
     expect(document.activeElement).toBe(submit);
     fireEvent.click(submit);

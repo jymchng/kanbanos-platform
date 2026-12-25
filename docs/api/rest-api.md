@@ -73,7 +73,8 @@ is reserved for the platform operator. Required permissions for this section
 and the next: [authorization](authorization.md#tenant-administration).
 
 Tenant shape: `{id, name, slug, description, status, config}` -- `config`
-carries the terminology map/locale. Workspace: `{id, tenant_id, name, slug,
+carries the terminology map, `locale` (a BCP 47 tag the web app formats dates
+and numbers with; stored as given, not validated) and `timezone`. Workspace: `{id, tenant_id, name, slug,
 description}`.
 
 ## Identities, credentials, memberships
@@ -145,7 +146,7 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
-GET /boards/{id}/snapshot
+GET /boards/{id}/snapshot?limit=&include_cancelled=
 GET /boards/{id}/export              # portable JSON: board + your saved views
 POST /boards/import                 # {workspace_id, conflict, dry_run, document}
 GET|POST /views                     PUT|DELETE /views/{id}
@@ -178,6 +179,10 @@ the policy reason in `details`.
 `name`, a published `workflow_key`, columns that project known workflow
 states, and `default_view`/`allowed_views`. A duplicate key in the workspace
 returns `409 conflict`.
+An `owner_node_id` must be a node of the same workspace on which the caller has
+`configure`. An import follows the same rule, but leaves out an owner node that
+the target workspace does not have and says so in the action's `reason`; a
+replaced board then keeps its owner.
 
 Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
 view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
@@ -198,9 +203,17 @@ Snapshot:
                           "agent_id": null, "tags": ["go"],
                           "due_date": "...", "fields": {"pr_url": "..."},
                           "position": 1.0, "version": 7}],
-               "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
-  "total": 9}}
+               "card_count": 3, "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
+  "total": 9, "limit": 1000, "truncated": false}}
 ```
+
+A snapshot holds up to `limit` cards: 1000 by default, 2000 at most (larger
+values are lowered to 2000). The 200-row page limit of `GET /tasks` does not
+apply. When the board has more cards, `truncated` is `true` and only the newest
+`limit` cards (highest number first) are in `columns`. `total`, `card_count`,
+`wip_usage` and `over_limit` always cover every card on the board;
+`wip_usage` leaves out cancelled cards. Cards that await triage are not board
+cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
 
 ## Workflows and task types
 
@@ -356,12 +369,19 @@ curl -s -X POST .../api/v1/tasks/d1000000-.../transitions \
 
 ```json
 {"data": {"error": {"code": "invalid_transition",
-  "message": "guard failed on transition submit_review",
-  "details": {"failures": ["required field pr_url is missing"]}}}}
+  "message": "guard failed for transition \"submit_review\": required field pr_url is missing",
+  "details": null}}}
 ```
 
-Set `attributes.pr_url` and the same call succeeds, returning the updated
-task (state `review`) and appending history.
+Send `"attributes": {"pr_url": "..."}` with the call and it succeeds, returning
+the updated task (state `review`) and appending history. `attributes` are merged
+into the card's existing ones. Each one that changes a stored value must match
+the task type's schema (`400 validation_failed`) and, unless the transition
+asks for it, needs the `edit` permission (`403 forbidden`). A transition asks
+for its `required_fields` and for the fields of its `field_exists` and
+`field_not_empty` guards. The field of a `field_equals` or `field_not_equals`
+guard on the same transition always needs `edit`, unless it is also in
+`required_fields`: the guard is there to check that value.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
 duplicates, clones, caused_by, implements, tests, references`. Lineage and
@@ -460,7 +480,7 @@ POST /agent/tasks   {title, description, type_key, priority, board_id,
 GET  /agent/tasks/filed?limit=&offset=
 POST /agent/tasks/{id}/claim    {expected_version}   -> {task, execution}
 POST /agent/tasks/{id}/release  {expected_version}
-POST /agent/tasks/{id}/complete {note}
+POST /agent/tasks/{id}/complete {note, resolution, duplicate_of_task_id}
 POST /agent/tasks/{id}/comments {body}
 GET  /agent/tasks/{id}/transitions
 POST /agent/tasks/{id}/delegate {delegate_agent_id, note}
@@ -516,6 +536,7 @@ POST     /agent/tickets          POST /agent/tickets/verify
 
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
+GET      /automations/catalog          # supported triggers and actions with their config
 GET      /automations/routing-schema   # published JSON schema for routing rules
 GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
@@ -556,9 +577,20 @@ A `task_stale` automation's trigger config is
 states optional; without states, cards in every open state match). The worker
 scans every minute; a rule fires once per card and state entry, on at most 100
 cards per scan, oldest first, and `POST /automations/{id}/dry-run` previews matches without
-recording runs or executing actions. A `change_status` action config is
-`{"transition_key":"..."}`, for example the transition that moves a card to
-triage.
+executing actions (each match is recorded in the run history as a dry run). A
+`change_status` action config is `{"transition_key":"..."}`, for example the
+transition that moves a card to triage.
+
+`due_date_approaching` and `due_date_exceeded` rules need no trigger config.
+Every minute the worker runs them for open cards that are due within the next
+24 hours, or whose due date passed within the last 24 hours. Cards overdue for
+longer are left alone, also when a rule is new. A rule runs once per card and
+due date, and again when the due date changes. The run is recorded before its
+actions start, so a worker that dies in between does not repeat it; use
+`/replay`. Cards held back by the conditions or by `max_runs_per_hour` are tried
+again by later scans while they are in the window. Conditions see `task_id`,
+`board_id`, `state_key`, `title`, `type_key`, `priority`, `assignee_ids`, `tags`
+and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
@@ -568,6 +600,41 @@ error and timestamps) and the run's started/finished times. `POST
 run, and `/replay` re-executes all of them: it is a dry run unless
 `?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
 and `kind`, and action side effects reuse the original run's idempotency keys.
+Retries and replays perform actions exactly as the worker does, but as the
+caller: besides `configure` on the tenant, the caller needs the permission for
+each action on the card (`transition`, including the workflow's transition
+rules, `assign`, `comment`, or `edit` for tags). An action they may not
+perform fails.
+
+`GET /automations/catalog` lists every supported trigger and action. It is the
+list that saving a rule is checked against and that the web form offers.
+
+| Trigger | Fires when |
+|---|---|
+| `workflow_transition` | a card changes state |
+| `task_assigned` | a card's assignees are set by an edit, triage, a transition action or `assign_user` (not on creation or an agent's claim) |
+| `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
+| `task_stale` | a card stays in one state longer than the threshold |
+| `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
+| `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` can follow, because the event is not about a card |
+
+| Action | Config | Effect |
+|---|---|---|
+| `change_status` | `transition_key` (required), `note` | Applies the transition |
+| `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
+| `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
+
+An action that is unsupported, lacks required config or has no card to act on
+is recorded as `failed` with the reason, and so is the run.
+
+Creating or updating a rule that can never run is refused with `400`: an
+unsupported trigger or action, missing required config, an `identity_id` that is
+not an ID, or a card action after a trigger that is not about a card. Every rule
+carries `problems[]`, which says why it cannot run and is empty when it can.
+Rules saved before this check stay readable and deletable, and can be saved with
+`enabled: false`.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.

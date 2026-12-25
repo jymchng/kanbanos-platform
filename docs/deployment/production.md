@@ -49,7 +49,9 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
 - **Workers**: run any number concurrently. Batch consumption uses
   `SELECT ... FOR UPDATE SKIP LOCKED`, so batches are distributed, never
   double-processed. Due-date scans run per worker, but each reminder has a
-  fixed id and is stored once.
+  fixed id and is stored once, and each due-date rule records one run per card
+  and due date before it acts. Due dates that passed more than 24 hours ago are
+  left alone, so what fell due during a longer worker outage is not caught up.
 - **Migrations**: run once per release by a job/pipeline step
   (`kanbanos-migrate`), never concurrently; the `schema_migrations` bookkeeping
   makes reruns safe.
@@ -110,8 +112,10 @@ Current reality (honest):
 1. CI: `gofmt`, `go vet`, `go test` and the web build
    (see [testing](../development/testing.md)).
 2. Build and push images (multi-stage Dockerfile, static binaries).
-3. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
-4. Rolling-restart servers, then workers (both tolerate old/new mix; the
+3. When the changelog has an upgrade note for it, run
+   `kanbanos-access-report -database "$DSN"` and settle the access it lists.
+4. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
+5. Rolling-restart servers, then workers (both tolerate old/new mix; the
    outbox decouples them).
-5. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
+6. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
    MCP `initialize` round-trip.

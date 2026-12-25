@@ -490,6 +490,8 @@ export interface BoardDefinition {
 export interface ColumnWithCards {
   column: Column;
   cards: Card[];
+  /** All cards in the column, including any a truncated snapshot left out. */
+  card_count?: number;
   wip_usage: number;
   wip_limit: number | null;
   over_limit: boolean;
@@ -504,6 +506,9 @@ export interface TaskDependency {
 export interface BoardSnapshot {
   definition: BoardDefinition;
   columns: ColumnWithCards[];
+  /** The board has more cards than `limit`; only the newest are in `columns`. */
+  truncated?: boolean;
+  limit?: number;
   dependencies?: TaskDependency[];
   links?: TaskDependency[];
   total: number;
@@ -796,7 +801,7 @@ export interface EntityAttribute {
   type: string;
   required?: boolean;
   default_value?: unknown;
-  options?: string[];
+  options?: { value: string; label: string; color?: string }[];
   placeholder?: string;
   description?: string;
   section?: string;
@@ -874,6 +879,19 @@ export interface AutomationDef {
   actions: { type: string; config?: Record<string, unknown> }[];
   execution_policy?: { max_runs_per_hour?: number; debounce?: number; stop_on_action_error?: boolean };
   created_by?: string;
+  /** Why the rule cannot run; empty when it can. */
+  problems?: string[];
+}
+
+/** The triggers and actions the server can run, from GET /automations/catalog. */
+export interface AutomationCatalog {
+  triggers: { type: string; description: string; about_card: boolean }[];
+  actions: {
+    type: string;
+    description: string;
+    needs_card: boolean;
+    config: { key: string; description: string; required: boolean }[];
+  }[];
 }
 
 export interface Notification {
@@ -1133,6 +1151,16 @@ export interface MeResponse {
 
 export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
   return request<MeResponse>("/me", { signal });
+}
+
+export interface TenantSettings {
+  id: string;
+  config?: { locale?: string };
+}
+
+/** The caller's own tenant; every authenticated member may read it. */
+export async function getTenant(tenantId: string): Promise<TenantSettings> {
+  return request<TenantSettings>(`/tenants/${tenantId}`);
 }
 
 export async function listWorkspaces(): Promise<Page<Workspace>> {
@@ -2004,6 +2032,11 @@ export async function listBoardActivity(
 
 export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
+}
+
+/** Lists the trigger and action types that automation rules can use. */
+export async function getAutomationCatalog(): Promise<AutomationCatalog> {
+  return request<AutomationCatalog>("/automations/catalog");
 }
 
 /** Published JSON schema for the ordered alert routing rules. */

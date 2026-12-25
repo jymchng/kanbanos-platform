@@ -23,6 +23,7 @@ import {
   analyzeAutomationRouting,
   api,
   getAutomationAlertState,
+  getAutomationCatalog,
   getSessionIdentity,
   getAutomationRun,
   getRoutingRuleSchema,
@@ -39,6 +40,7 @@ import {
 import type {
   AutomationAlertHistory,
   AutomationAlertState,
+  AutomationCatalog,
   AutomationDef,
   AutomationRun,
   RoutingSimulation,
@@ -85,26 +87,14 @@ import {
   Spinner,
   Textarea,
 } from "@/components/ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
-
-const TRIGGER_TYPES = [
-  "entity_created", "entity_updated", "entity_archived", "task_assigned",
-  "workflow_transition", "due_date_approaching", "due_date_exceeded",
-  "wip_limit_exceeded", "agent_execution_started", "agent_execution_completed",
-  "agent_execution_failed", "scheduled", "webhook_received", "task_stale",
-] as const;
 
 const CONDITION_TYPES = ["field", "tag_present", "assignee_is", "state_in"] as const;
 
 const CONDITION_OPS = [
   "equals", "not_equals", "greater_than", "less_than", "contains", "empty", "not_empty", "in",
-] as const;
-
-const ACTION_TYPES = [
-  "update_entity", "change_status", "assign_user", "assign_agent", "add_tag", "remove_tag",
-  "create_task", "create_comment", "send_notification", "trigger_webhook",
-  "start_agent_execution", "request_approval", "move_entity",
 ] as const;
 
 interface ConditionRow {
@@ -144,6 +134,7 @@ interface AutomationLocal {
   quiet_start: string;
   quiet_end: string;
   quiet_timezone: string;
+  problems: string[];
   created_at?: string;
 }
 
@@ -231,6 +222,7 @@ function asAutomation(v: unknown): AutomationLocal | null {
       ? String((policy.quiet_hours as Record<string, unknown>).end) : "",
     quiet_timezone: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.timezone === "string"
       ? String((policy.quiet_hours as Record<string, unknown>).timezone) : "",
+    problems: Array.isArray(a.problems) ? a.problems.map(String) : [],
     created_at: a.created_at ? String(a.created_at) : undefined,
   };
 }
@@ -261,6 +253,7 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     quiet_start: "",
     quiet_end: "",
     quiet_timezone: "",
+    problems: [],
   };
 }
 
@@ -439,7 +432,7 @@ export default function AutomationsPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(280px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Rules ({automations.length})
+            Rules ({formatNumber(automations.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -460,10 +453,13 @@ export default function AutomationsPage() {
                     }
                   >
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-sm text-slate-200">{a.name}</span>
+                      <span className="mr-auto truncate text-sm text-slate-200">{a.name}</span>
+                      {a.problems.length > 0 ? (
+                        <Badge className="shrink-0 border-amber-700 text-amber-300">cannot run</Badge>
+                      ) : null}
                       <Badge
                         className={
-                          "ml-auto shrink-0 " +
+                          "shrink-0 " +
                           (a.enabled ? "border-emerald-700 text-emerald-300" : "text-slate-400")
                         }
                       >
@@ -506,6 +502,15 @@ export default function AutomationsPage() {
                   </Button>
                 </span>
               </div>
+              {selected.problems.length > 0 ? (
+                <div className="mb-3 rounded border border-amber-700 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
+                  <p className="font-semibold">This rule cannot run as configured</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {selected.problems.map((problem) => <li key={problem} className="break-words">{problem}</li>)}
+                  </ul>
+                  <p className="mt-1">Disable it here, or correct or delete it through the API.</p>
+                </div>
+              ) : null}
               {selected.description ? (
                 <p className="mb-3 text-sm text-slate-400">{selected.description}</p>
               ) : null}
@@ -523,21 +528,21 @@ export default function AutomationsPage() {
                 <div className="rounded border border-slate-800 bg-slate-900/50 p-3">
                   <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Policy</h3>
                   <p className="text-sm text-slate-300">
-                    Max runs per hour: {selected.max_runs_per_hour ?? "unlimited"}
+                    Max runs per hour: {formatNumber(selected.max_runs_per_hour, "unlimited")}
                   </p>
                   <p className="text-sm text-slate-300">
                     Alerts: {selected.alert_channels.length > 0 ? selected.alert_channels.join(", ") : "disabled"}
-                    {selected.alert_after_failures ? ` after ${selected.alert_after_failures} failure(s)` : ""}
+                    {selected.alert_after_failures ? ` after ${formatNumber(selected.alert_after_failures)} failure(s)` : ""}
                     {selected.alert_cooldown ? ` · cooldown ${selected.alert_cooldown}` : ""}
                     {selected.alert_digest ? ` · digest ${selected.alert_digest}` : ""}
-                    {selected.alert_escalation_after ? ` · escalate after ${selected.alert_escalation_after}` : ""}
+                    {selected.alert_escalation_after ? ` · escalate after ${formatNumber(selected.alert_escalation_after)}` : ""}
                     {selected.quiet_start && selected.quiet_end
                       ? ` · quiet ${selected.quiet_start}-${selected.quiet_end}`
                       : ""}
                   </p>
                   {selected.created_at ? (
                     <p className="mt-1 text-xs text-slate-500">
-                      Created {selected.created_at.slice(0, 19).replace("T", " ")}
+                      Created {formatDateTime(selected.created_at)}
                     </p>
                   ) : null}
                 </div>
@@ -759,7 +764,7 @@ function RunsCard(props: { automationId: string; name: string }) {
   };
 
   const shortTime = (value?: string | null) =>
-    value ? String(value).slice(0, 19).replace("T", " ") : "-";
+    formatDateTime(value) || "-";
 
   return (
     <Card className="p-4">
@@ -890,7 +895,7 @@ function RunsCard(props: { automationId: string; name: string }) {
                     ) : null}
                   </td>
                   <td className="py-1.5 pr-3 text-slate-300">
-                    {(r.actions_run ?? 0)}/{attempted}
+                    {formatNumber(r.actions_run ?? 0)}/{formatNumber(attempted)}
                     {r.action_results && r.action_results.length > 0 ? (
                       <details className="mt-1">
                         <summary className="cursor-pointer text-[10px] uppercase tracking-wide text-slate-500">
@@ -938,7 +943,7 @@ function RunsCard(props: { automationId: string; name: string }) {
                           disabled={busyRunId !== null}
                           onClick={() => void confirmReplay()}
                         >
-                          Confirm replay ({replayPreview.actions})
+                          Confirm replay ({formatNumber(replayPreview.actions)})
                         </Button>
                       ) : null}
                       {r.origin_run_id ? (
@@ -983,7 +988,7 @@ function RunsCard(props: { automationId: string; name: string }) {
 
       <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
         <span>
-          {total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}
+          {total === 0 ? 0 : formatNumber(page * pageSize + 1)}-{formatNumber(Math.min(total, (page + 1) * pageSize))} of {formatNumber(total)}
         </span>
         <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
           Previous
@@ -1051,7 +1056,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
         reason: reason.trim() || undefined,
       });
       setState(next);
-      setNotice(`Alerts muted until ${next.muted_until ?? "the snooze ends"}.`);
+      setNotice(`Alerts muted until ${formatDateTime(next.muted_until) || "the snooze ends"}.`);
       await load();
     } catch (e) {
       setError(errText(e));
@@ -1111,11 +1116,11 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
 
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>Status: <span className="text-slate-200">{state?.status ?? "no alerts yet"}</span></span>
-        <span>· Consecutive failures: {state?.consecutive_failures ?? 0}</span>
+        <span>· Consecutive failures: {formatNumber(state?.consecutive_failures ?? 0)}</span>
         {state?.last_run_id ? <span>· Last run <code>{state.last_run_id.slice(0, 8)}</code></span> : null}
         {muted ? (
           <Badge className="border-amber-700 text-amber-300">
-            muted until {String(state?.muted_until).slice(0, 19).replace("T", " ")}
+            muted until {formatDateTime(state?.muted_until)}
           </Badge>
         ) : null}
       </div>
@@ -1165,7 +1170,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
             {history.map((entry) => (
               <tr key={entry.id} className="border-b border-slate-900 align-top">
                 <td className="py-1.5 pr-3 text-xs text-slate-500">
-                  {String(entry.created_at).slice(0, 19).replace("T", " ")}
+                  {formatDateTime(entry.created_at)}
                 </td>
                 <td className="py-1.5 pr-3">
                   <Badge className={entry.kind === "resolved" ? "border-emerald-700 text-emerald-300" : entry.kind === "test" ? "border-indigo-700 text-indigo-300" : "border-red-800 text-red-300"}>
@@ -1177,7 +1182,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
                   {entry.channels.length > 0 ? entry.channels.join(", ") : "-"}
                 </td>
                 <td className="py-1.5 pr-3 text-xs text-slate-400" title={entry.recipients.join(", ")}>
-                  {entry.recipients.length}
+                  {formatNumber(entry.recipients.length)}
                 </td>
                 <td className="py-1.5 pr-3 text-xs">
                   {entry.run_id ? (
@@ -1200,7 +1205,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
       )}
 
       <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
-        <span>{total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}</span>
+        <span>{total === 0 ? 0 : formatNumber(page * pageSize + 1)}-{formatNumber(Math.min(total, (page + 1) * pageSize))} of {formatNumber(total)}</span>
         <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
         <Button size="sm" variant="ghost" disabled={(page + 1) * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</Button>
       </div>
@@ -1557,7 +1562,14 @@ function RunDiffPanel(props: {
 
 // ---------------------------------------------------------------- create
 
-/** Exported for the focused accessibility tests. */
+/** A config with every required key, or the first optional one. */
+function configExample(fields: AutomationCatalog["actions"][number]["config"]): string {
+  const required = fields.filter((field) => field.required);
+  const shown = required.length > 0 ? required : fields.slice(0, 1);
+  return JSON.stringify(Object.fromEntries(shown.map((field) => [field.key, "..."])));
+}
+
+/** Exported for the focused tests. */
 export function CreateAutomationDialog(props: {
   onClose: () => void;
   onCreated: (msg: string) => void | Promise<void>;
@@ -1585,6 +1597,8 @@ export function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [catalog, setCatalog] = useState<AutomationCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [routingSchema, setRoutingSchema] = useState<Record<string, unknown> | null>(null);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState<ImportMode>("merge");
@@ -1670,7 +1684,7 @@ export function CreateAutomationDialog(props: {
     setAlertRouting(exportRoutingRules(importPreview.rules));
     setImportPreview(null);
     setImportText("");
-    setImportNotice(`Applied ${importMode} import (${importPreview.rules.length} rules).`);
+    setImportNotice(`Applied ${importMode} import (${formatNumber(importPreview.rules.length)} rules).`);
   };
 
   const exportRouting = async () => {
@@ -1680,6 +1694,30 @@ export function CreateAutomationDialog(props: {
     } catch {
       setImportNotice("Clipboard unavailable; use the JSON field directly.");
     }
+  };
+
+  useEffect(() => {
+    let active = true;
+    getAutomationCatalog()
+      .then((loaded) => { if (active) setCatalog(loaded); })
+      .catch((e) => { if (active) setCatalogError(errText(e)); });
+    return () => { active = false; };
+  }, []);
+
+  // Actions on a card are no use after a trigger that is not about one.
+  const actionsFor = (trigger: string) => {
+    const aboutCard = catalog?.triggers.find((t) => t.type === trigger)?.about_card ?? true;
+    return (catalog?.actions ?? []).filter((action) => aboutCard || !action.needs_card);
+  };
+  const actionOptions = actionsFor(triggerType);
+
+  const changeTrigger = (next: string) => {
+    setTriggerType(next);
+    const allowed = actionsFor(next);
+    setActions(actions.map((a) =>
+      allowed.length === 0 || allowed.some((option) => option.type === a.type)
+        ? a
+        : { type: allowed[0].type, config: "" }));
   };
 
   useEffect(() => {
@@ -1785,6 +1823,9 @@ export function CreateAutomationDialog(props: {
     >
       <div className="space-y-3">
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
+        {catalogError ? (
+          <Banner kind="error" text={`Could not load the available triggers and actions: ${catalogError}`} />
+        ) : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Key (stable identifier)">
             <Input
@@ -1811,9 +1852,9 @@ export function CreateAutomationDialog(props: {
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Trigger type">
-            <Select value={triggerType} onChange={(e) => setTriggerType(e.target.value)}>
-              {TRIGGER_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
+            <Select value={triggerType} onChange={(e) => changeTrigger(e.target.value)} disabled={!catalog}>
+              {(catalog?.triggers ?? []).map((t) => (
+                <option key={t.type} value={t.type}>{t.type}</option>
               ))}
             </Select>
           </Field>
@@ -2002,8 +2043,8 @@ export function CreateAutomationDialog(props: {
                     </p>
                   ) : (
                     <p className="text-[11px] text-slate-400">
-                      {importPreview.rules.length} rules after {importPreview.mode};{" "}
-                      {importPreview.conflicts.length} conflict(s) to review.
+                      {formatNumber(importPreview.rules.length)} rules after {importPreview.mode};{" "}
+                      {formatNumber(importPreview.conflicts.length)} conflict(s) to review.
                     </p>
                   )}
                   {importPreview.conflicts.length > 0 ? (
@@ -2098,9 +2139,13 @@ export function CreateAutomationDialog(props: {
         <div>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Actions</h3>
           <div className="space-y-2">
-            {actions.map((a, i) => (
+            {actions.map((a, i) => {
+              const fields = catalog?.actions.find((option) => option.type === a.type)?.config ?? [];
+              return (
               <div key={i} className="flex flex-wrap items-start gap-2">
                 <Select
+                  aria-label={`Action ${i + 1} type`}
+                  disabled={!catalog}
                   className="w-52"
                   value={a.type}
                   onChange={(e) => {
@@ -2109,14 +2154,16 @@ export function CreateAutomationDialog(props: {
                     setActions(next);
                   }}
                 >
-                  {ACTION_TYPES.map((t) => (
-                    <option key={t} value={t}>{t}</option>
+                  {actionOptions.map((option) => (
+                    <option key={option.type} value={option.type}>{option.type}</option>
                   ))}
                 </Select>
                 <Textarea
                   rows={2}
+                  aria-label={`Action ${i + 1} config`}
+                  aria-describedby={fields.length > 0 ? `${errorId}-action-${i}` : undefined}
                   className="w-72 font-mono"
-                  placeholder='{"state": "in_review"}'
+                  placeholder={configExample(fields)}
                   value={a.config}
                   onChange={(e) => {
                     const next = [...actions];
@@ -2131,14 +2178,26 @@ export function CreateAutomationDialog(props: {
                 >
                   remove
                 </button>
+                {fields.length > 0 ? (
+                  <p id={`${errorId}-action-${i}`} className="w-full text-xs text-slate-400">
+                    {fields.map((field) => (
+                      <span key={field.key} className="mr-3">
+                        <span className="font-mono">{field.key}</span>
+                        {field.required ? " (required)" : " (optional)"}: {field.description}
+                      </span>
+                    ))}
+                  </p>
+                ) : null}
               </div>
-            ))}
+              );
+            })}
           </div>
           <Button
             size="sm"
             variant="secondary"
             className="mt-2"
-            onClick={() => setActions([...actions, { type: "create_comment", config: "" }])}
+            disabled={!catalog}
+            onClick={() => setActions([...actions, { type: actionOptions[0]?.type ?? "", config: "" }])}
           >
             + Add action
           </Button>
@@ -2146,7 +2205,7 @@ export function CreateAutomationDialog(props: {
       </div>
             <>
           <Button variant="secondary" onClick={props.onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={busy}>Create</Button>
+          <Button onClick={submit} disabled={busy || !catalog}>Create</Button>
         </>
 </Dialog>
   );

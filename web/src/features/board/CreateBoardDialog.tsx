@@ -15,6 +15,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatNumber } from "@/lib/format";
 
 const KEY_PATTERN = /^[a-z][a-z0-9_]{1,63}$/;
 
@@ -321,7 +322,7 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
 
         <div>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Columns ({columns.length})
+            Columns ({formatNumber(columns.length)})
           </h3>
           {columns.length === 0 ? (
             <p className="text-xs text-amber-300">Select a workflow with states to preview the initial columns.</p>

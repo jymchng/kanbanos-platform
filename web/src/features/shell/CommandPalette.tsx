@@ -4,6 +4,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { cn } from "@/components/ui/cn";
 import { useListPrefetch } from "@/lib/useListPrefetch";
+import { formatNumber } from "@/lib/format";
 import { CommandItem, groupCommands } from "./commandPalette";
 
 export interface CommandPaletteProps {
@@ -116,7 +117,7 @@ export function CommandPalette({
           <p role="status" aria-live="polite" className="sr-only">
             {visible.length === 0
               ? "No matching commands"
-              : `${visible.length} command${visible.length === 1 ? "" : "s"}`}
+              : `${formatNumber(visible.length)} command${visible.length === 1 ? "" : "s"}`}
           </p>
         ) : null}
 

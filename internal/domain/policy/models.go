@@ -31,6 +31,13 @@ const (
 	ActionClaim            = "claim"
 )
 
+// Actions lists the built-in vocabulary.
+var Actions = []string{
+	ActionView, ActionCreate, ActionEdit, ActionDelete, ActionArchive, ActionRestore,
+	ActionAssign, ActionMove, ActionComment, ActionAttach, ActionTransition, ActionConfigure,
+	ActionManagePerms, ActionExecuteAutomaton, ActionDelegate, ActionApprove, ActionExecute, ActionClaim,
+}
+
 // BuiltinRoleKeys are seeded system roles; tenants may define custom roles.
 const (
 	RoleTenantAdmin      = "tenant_admin"
@@ -109,8 +116,10 @@ type Resource struct {
 	NodeID     *string        `json:"node_id,omitempty"` // owning hierarchy node
 	BoardID    *string        `json:"board_id,omitempty"`
 	Attributes map[string]any `json:"attributes,omitempty"` // assignee_ids, creator_id, ...
-	// AnyMembership lets a membership of any scope reach a resource that names
-	// no node and no board. It has no effect when NodeID or BoardID is set.
+	// AnyMembership lets a membership narrower than the tenant reach a resource
+	// that names no node and no board. Roles count from memberships in the same
+	// workspace (Attributes["workspace_id"]); a board or task given by ID is
+	// located first. It has no effect when NodeID or BoardID is set.
 	AnyMembership bool `json:"-"`
 }
 

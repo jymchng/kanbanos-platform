@@ -41,7 +41,7 @@ maps to a concrete type or table it is noted; deep dives live in
   `websocket`, `worker`) and IP. Exposed through `GET /api/v1/activity`.
 - **Automation / notification** -- a configured trigger, condition tree and
   declarative actions (`add_tag`, `remove_tag`, `create_comment`,
-  `send_notification`) with a rate-limited execution policy, plus the in-app
+  `send_notification`, `change_status`, `assign_user`) with a rate-limited execution policy, plus the in-app
   notification inbox it feeds. Webhook delivery is implemented; the email
   channel is modeled, not sent.
 - **Board, column, card** -- a board definition projects a workflow: columns
@@ -165,7 +165,8 @@ maps to a concrete type or table it is noted; deep dives live in
   Every query is tenant-scoped from the token's `tid`.
 - **Terminology map** -- a key-to-label map in tenant config (for example
   `{"task": "Task", "board": "Board"}`), seeded per tenant. It is stored and
-  served; full localization plumbing is a documented partial area.
+  served; the tenant locale formats dates and numbers in the web app, while
+  string translation is a documented partial area.
 - **Web app** -- the React 18 + TypeScript SPA under `web/` (Vite, TanStack
   Query, React Router, Tailwind). It is a separate deployable frontend that
   talks to `/api/v1` and `/api/v1/ws`; the Go backend never serves HTML.

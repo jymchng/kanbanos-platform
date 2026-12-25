@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,6 +47,9 @@ type Repository interface {
 	// ListStaleTasks returns non-archived tasks whose current workflow state
 	// began at or before cutoff, optionally scoped to a board and state keys.
 	ListStaleTasks(ctx context.Context, tenantID string, cutoff time.Time, boardID string, stateKeys []string) ([]dautomation.StaleTask, error)
+	// ListDueTasks returns the open cards due in [from, until) that the rule
+	// has not run for, in a fixed order.
+	ListDueTasks(ctx context.Context, def *dautomation.Definition, eventType string, from, until time.Time) ([]dautomation.DueTask, error)
 
 	// Failure alerting state (one row per automation, transitioned atomically
 	// so several workers cannot notify twice).
@@ -67,8 +71,8 @@ type Repository interface {
 	TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error)
 }
 
-// ActionExecutor executes one declarative action. Implemented in the
-// composition root, bridging to the task/tag/notification/agent engines.
+// ActionExecutor executes one declarative action, or returns why it could not.
+// NewExecutor builds the implementation.
 type ActionExecutor interface {
 	Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error
 }
@@ -132,16 +136,8 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
-	if !in.Trigger.Type.Valid() {
-		return nil, apperrors.Validation("unsupported trigger type %q", string(in.Trigger.Type))
-	}
-	if len(in.Actions) == 0 {
-		return nil, apperrors.Validation("at least one action is required")
-	}
-	for i, a := range in.Actions {
-		if !a.Type.Valid() {
-			return nil, apperrors.Validation("actions[%d] has unsupported action type %q", i, string(a.Type))
-		}
+	if err := checkRunnable(&dautomation.Definition{Trigger: in.Trigger, Actions: in.Actions}, nil); err != nil {
+		return nil, err
 	}
 	if err := validateConditions(in.Conditions, 0); err != nil {
 		return nil, err
@@ -170,6 +166,21 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		return nil, err
 	}
 	return a, nil
+}
+
+// checkRunnable refuses a rule that cannot run. Problems that the stored rule
+// already has are tolerated while the rule is saved as disabled.
+func checkRunnable(rule, stored *dautomation.Definition) error {
+	known := []string{}
+	if stored != nil && !rule.Enabled {
+		known = stored.Problems()
+	}
+	for _, problem := range rule.Problems() {
+		if !slices.Contains(known, problem) {
+			return apperrors.Validation("%s", problem)
+		}
+	}
+	return nil
 }
 
 func orPolicy(p *dautomation.ExecutionPolicy) dautomation.ExecutionPolicy {
@@ -1285,6 +1296,9 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
+	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Actions: in.Actions}, a); err != nil {
+		return nil, err
+	}
 	a.Name = in.Name
 	a.Description = in.Description
 	a.Enabled = in.Enabled
@@ -1343,6 +1357,11 @@ func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, f
 		return pagination.Page[dautomation.Run]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
+}
+
+// Catalog returns the triggers and actions that rules can use.
+func (s *Service) Catalog() dautomation.Catalog {
+	return dautomation.SupportedTypes()
 }
 
 // RoutingSchema returns the published JSON schema for routing rules.

@@ -231,8 +231,9 @@ func main() {
 	// engine runtime tables (PRD 8.2); validators are domain-specific (8.5).
 	wireConfigurationEngine(configSvc, hierarchySvc, workflowSvc, taskTypeSvc)
 
-	// Automation action executor: bridges declarative actions to services.
-	executor := newActionExecutor(taskSvc, tagSvc, notificationSvc, agentSvc)
+	// Retries and replays run through the same executor as the worker, but as
+	// the caller: taskSvc and tagSvc check the caller's permissions.
+	executor := appautomation.NewExecutor(taskSvc, tagSvc, notificationSvc, identitySvc)
 	automationSvc = appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	go listener.Run(ctx)

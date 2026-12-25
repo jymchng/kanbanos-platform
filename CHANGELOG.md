@@ -5,8 +5,46 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Scoped roles now stay in their scope; some people may lose access.** A role
+  held on a workspace, node or board used to count on other nodes and boards
+  the same identity could reach. Before upgrading, run the read-only access
+  report from the new release against your current database and re-grant what
+  is still needed on the right scope:
+  `kanbanos-access-report -database "$DATABASE_URL"` (in the image:
+  `/app/kanbanos-access-report`). It lists, per identity, the resources and
+  actions that end. No role or membership data changes, and no access is added.
+  See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
+
+- **Moving a card, and giving a board an owner node, now need permission at the
+  destination.** Tenant-wide roles, including all seeded accounts, keep what they
+  have inside a workspace. The access report does not list these changes. Who
+  loses what:
+  - Holders of `create` or `edit` on only a workspace, node or board can no longer
+    move a card to a board, or put it under a parent card, where they lack
+    `create`, or create one there by also naming a place of their own.
+  - A role with `edit` but not `create` (no seeded role is like that) can no longer
+    move cards at all.
+  - Holders of `configure` on only a node or board can no longer make an unrelated
+    node the owner of a board, by creating or importing it.
+  - Nobody, whatever the role, can put a card on a board of another workspace, own
+    a board with a node of another workspace, or move or create a node under a
+    parent in another workspace. Existing data that does so is left as it is.
+
 ### Fixed
 
+- The task list search and the dependency picker wait for a short pause in
+  typing (or Enter) instead of sending a request per keystroke, and keep the
+  previous results on screen, marked as updating, until the new ones arrive
+  (card #270).
+- Overdue notifications and the `due_date_approaching` and `due_date_exceeded`
+  automation triggers now work; the settings offered them, but nothing fired
+  them. Assignees of an open card are told once per due date that it is
+  overdue, and a rule runs once per card and due date. Only due dates that
+  passed within the last 24 hours count, so an upgrade does not announce or act
+  on old cards. Existing enabled rules with these triggers start to run: review
+  them before upgrading. Includes migration 000049 (card #293).
 - Automations: muting and unmuting alerts applies only to the automations of
   the caller's tenant; any other id, also one that does not exist, returns
   `404`. Migration 51 moves alert states that were stored under another tenant
@@ -34,10 +72,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   is an `application/octet-stream` download. A delete or a failed upload no
   longer removes stored bytes that another attachment uses, also when the two
   happen at the same time.
-- The task list search and the dependency picker wait for a short pause in
-  typing (or Enter) instead of sending a request per keystroke, and keep the
-  previous results on screen, marked as updating, until the new ones arrive
-  (card #270).
+- Attachments: the worker's garbage collection checks each file again and
+  removes it under the same per-file lock, so a file uploaded again during a
+  run is kept. Uploads write their bytes before the database transaction, so
+  slow storage no longer holds database connections that other requests need.
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
   that hangs no longer delays events, notifications, automations and due scans.
   Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
@@ -65,9 +103,90 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   transition opens one dialog instead of two stacked ones, and a closing
   transition with required fields collects the fields and the resolution
   together. Task list cells line up with their headers again (card #221).
+- Boards with more than 200 cards no longer lose the older ones: the snapshot
+  returns up to 1,000 cards (`limit` up to 2,000) instead of being cut to the
+  public page size. Beyond that it reports `truncated`, and `total`, the new
+  per-column `card_count` and WIP usage cover every card. The web board says
+  when older cards are not shown.
+- Retrying or replaying an automation run now performs `change_status` and
+  `create_comment`; both were skipped and reported as completed. The worker and
+  the API share one executor, and a retry or replay acts with the caller's own
+  permissions on the card. Actions that are unsupported (`update_entity`,
+  `assign_user`, `assign_agent`, `create_task`, `trigger_webhook`,
+  `start_agent_execution`, `request_approval`, `move_entity`) or lack required
+  config now fail the run with the reason instead of doing nothing (card #280).
+- Automations no longer offer types that never worked. Saving a rule with an
+  unsupported trigger (`wip_limit_exceeded`, `scheduled`, `webhook_received`) or
+  action, or without an action's required config, is refused with the reason.
+  Existing rules like that stay readable, say why they cannot run (`problems`)
+  and can be disabled or deleted. The web form takes its types from the new
+  `GET /automations/catalog` (card #294).
+- `POST /hierarchy-nodes` looked up the node type without a tenant and always
+  failed, and `add_tag` automations always failed because the worker has no
+  identity; both work (KOS-IMP-31).
+- WebSocket live updates work (KOS-IMP-34). Every upgrade of `/api/v1/ws`
+  failed with a 500 because the logging, metrics and tracing wrappers hid the
+  connection, and nothing fed the hub. The server now tails `domain_events`
+  and `notifications`, woken by `LISTEN/NOTIFY`, so boards and the
+  notification bell update without a reload. Event messages carry ids and
+  types but no `payload`. Replay after a reconnect works, a slow client is
+  dropped instead of delaying the others, presence is per tenant, and a
+  connection ends within a minute of its credential being revoked or its
+  token expiring. `GET /agent/events/stream` is flushed per event, and the
+  MCP `GET /mcp` stream no longer fails, when metrics are enabled.
+- `GET /boards/{id}/activity` no longer fails with a 500 on every request
+  (KOS-IMP-35). Each source of the feed is now limited to the requested page
+  and read through the board's tasks, and the caller needs `view` on that
+  board; migration
+  `000012_domain_events_aggregate_idx` adds the index this needs.
+- `POST /boards` (and board update/archive) now authorize through the policy
+  service instead of being open to any authenticated identity; reads require
+  `view`, writes require `configure`/`archive`. Duplicate board keys and view
+  configuration are validated with actionable errors.
+- Task updates enforce `expected_version` (KOS-IMP-33): `PUT /tasks/{id}` and
+  `parent_child` relationships now increment the task version, so a second
+  write with the same version returns 409 `concurrency_conflict` instead of
+  silently overwriting. Clients must use the `version` from each response.
+  Task updates, claims, comments, comment resolution and `parent_child`
+  relationships commit with their events in one transaction. `parent_id: ""`
+  clears the parent; other values must name an existing task in the tenant and
+  may not create a cycle. `DELETE /task-relationships/{id}` requires `edit` on
+  the source task. The calendar, task drawer and agent console send the latest
+  version and explain a conflict.
+- The web client reads the server's error envelope (`{"data": {"error": ...}}`),
+  so error messages and codes such as `concurrency_conflict` reach the UI
+  instead of a generic "Request failed (409)" (KOS-IMP-33).
+- The shared `Select` no longer clips its label text: a fixed `h-9` combined
+  with the forms plugin's vertical padding left an 18px content box for a
+  20px line. It also respects caller widths such as `w-56` instead of always
+  stretching to `w-full` (`web/docs/board-ux.md`).
 
 ### Security
 
+- Card moves are authorized at both ends: `edit` where the card is, `create` on
+  the new board or parent. A card created on a node and a board needs `create` on
+  both, and a board's owner node needs `configure`. Board imports leave out an
+  owner node that is not in the target workspace (card #319).
+- Authorization counts only roles from memberships that cover the resource:
+  tenant-wide, its workspace, its node or a node above it, its board, or the
+  node that owns its board. A task or board named only by id is located first.
+  A failed scope or capability lookup denies the request.
+- Transition rules of type `role` count exactly the roles that permissions
+  count, including one held on the node that owns the card's board or above it
+  and, for a card on no node or board, one held inside its workspace. Such a role
+  satisfies an `allow` rule and triggers a `deny` rule.
+- Creating a card or entity on a node of another workspace is a validation error.
+- Attachments: an attachment is always created from the bytes in the request.
+  The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
+  without `data_base64`), which no KanbanOS client used, now returns `400`.
+  Downloads send only PNG, JPEG, WebP and GIF inline; any other recorded type
+  is an `application/octet-stream` download. A delete or a failed upload no
+  longer removes stored bytes that another attachment uses, also when the two
+  happen at the same time.
+- `required_permissions` on a workflow transition is now enforced. It was
+  documented and stored, but never checked. Workflows that declare it deny
+  callers who lack one of the permissions; workflows that do not are
+  unaffected.
 - Archiving a card (`DELETE /tasks/{id}`) now requires the `archive` permission
   on the card, like cancelling. The seeded `member`, `viewer` and agent roles do
   not have it and get `403`; `tenant_admin` and `workspace_admin` do. Grant
@@ -79,6 +198,39 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the rule and chain depth, so rules that trigger each other stop after 5 runs
   and a rule no longer reacts to its own action. The stop appears as a failed
   run that names the rules. Clients cannot set these markers.
+- Configuration, automation, task type, entity, hierarchy, tag and agent
+  profile writes are authorized (KOS-IMP-31). Before, any authenticated
+  identity, including a `viewer`, could rewrite workflows, automations and the
+  hierarchy. Configuration, automations, types and the tag vocabulary need
+  `configure` on the tenant; entity and node writes need the matching
+  permission on the node, so node-scoped memberships work; tagging needs `edit`
+  on the target. An agent may only change its own status and endpoint. See
+  `docs/api/authorization.md`.
+- Webhook administration is authorized and deliveries can no longer reach
+  internal services (KOS-IMP-32). Before, any authenticated identity could
+  register a receiver for every tenant event, and could make the worker request
+  internal addresses and read the answer. All `/webhooks` routes and other
+  owners' notification rules now need `configure`. The worker checks the
+  address it connects to and refuses everything that is not public, does not
+  follow redirects and ignores proxy variables. **Upgrade note:** receivers on
+  an internal network stop getting deliveries until their range is listed in
+  the new worker setting `WEBHOOK_ALLOWED_CIDRS`.
+- Identity, credential, membership, tenant and workspace administration is now
+  authorized (KOS-IMP-30). Before, any authenticated identity, including a
+  `viewer`, could grant itself `tenant_admin`. Identity, credential and
+  membership writes, and reading another identity's credentials or
+  memberships, need `manage_permissions`; tenant and workspace writes need
+  `configure`. Nobody can grant a role that carries permissions they do not
+  hold, and unknown role keys are rejected. Self-service on your own profile
+  and credentials stays.
+- `GET /tenants` and `GET|PUT /tenants/{id}` are limited to the caller's own
+  tenant (others are `404`); `POST /tenants` is refused through REST.
+- Policy engine: a failure to load rules or roles now denies instead of
+  skipping deny rules, and a role held on a workspace, node or board no longer
+  authorizes tenant-level actions. `POST /agents` now also needs
+  `manage_permissions`.
+- Session tokens are bound to the password credential that was verified at
+  login.
 
 ### Changed
 
@@ -88,6 +240,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   50k cards (see `docs/development/database.md`). Assignee and tag filters now
   use their existing GIN indexes. On 45k cards a selective search drops from
   about 320 ms to 5 ms and an assignee count from about 33 ms to 3 ms.
+- The web app writes dates, times, relative times, durations and numbers in the
+  tenant's configured locale, falling back to the browser's locale when it is
+  missing or invalid. Admins can change the locale in settings and see it apply
+  without a reload. Timestamps in the designers, automations, hierarchy and agent
+  console, which were raw UTC text, now show in the browser's time zone like the
+  rest of the app. UI text is not translated.
+- The board activity feed reads only rows that can be on the requested page,
+  instead of the newest rows of every card, and the snapshot's dependency query
+  looks up the board's own cards instead of scanning every relationship of the
+  tenant. Same rows in the same order (card #286).
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
   active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the
@@ -101,17 +263,72 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   transition request, transition listing, history entries and task fields match
   what the server accepts and returns. A Go test now compares the REST route
   table with the spec, so a new undocumented route fails CI.
+- OpenAPI: the remaining 45 routes (milestones, components, versions, card
+  templates, triage, feature flags, analytics, board import and export, saved
+  view updates, automation runs, routing and alerts) are documented, so the spec
+  now covers every REST route. The saved view and automation run schemas match
+  what the server returns, and a Go test compares schema fields with the JSON
+  tags of the structs behind them (card #273).
 
-- `required_permissions` on a workflow transition is now enforced. It was
-  documented and stored, but never checked. Workflows that declare it deny
-  callers who lack one of the permissions; workflows that do not are
-  unaffected.
+- REST and MCP: `attributes` sent with a transition are now authorized and
+  validated. Changing a field the transition does not ask for needs the `edit`
+  permission (`403`), and a changed value must match the task type's schema
+  (`400`). Both were accepted before. A transition asks for its
+  `required_fields` and for the fields of its `field_exists` and
+  `field_not_empty` guards, but not for a field whose value a guard checks.
+  Values equal to the stored ones are ignored.
+- The web transition dialog sends only the fields that changed, and sends
+  multi-select, user, agent and entity fields as lists. Fields with options no
+  longer break the dialog.
+- Completing a card (`complete_task`, `POST /agent/tasks/{id}/complete`) accepts
+  `resolution` and `duplicate_of_task_id`, prefers a done state, and returns
+  `invalid_transition` instead of cancelling the card.
+- MCP errors carry the application error `code` and `details` in `data`;
+  unclassified errors are no longer shown verbatim. `get_available_transitions`
+  returns `required_fields` and `guards`, `transition_task` accepts `attributes`
+  and rejects unknown arguments, and `release_task` requires `expected_version`.
 - Due-date reminders are now sent. The worker scanned for cards due within 24
   hours, but `task.due_date_approaching` had no recipients. Assignees get one
   reminder per card and due date, subject to their preferences and mutes.
+- The unread inbox keeps its type-filtered reads ordered by `created_at` from
+  a partial composite index, `notifications_recipient_unread_type_idx` on
+  `notifications(tenant_id, recipient_id, type, created_at DESC) WHERE read =
+  FALSE` (migration `000031_notification_inbox_unread_type_idx`). The plain
+  unread index from `000003_agent_comms` still serves the unfiltered unread
+  page.
+- Task title search (`/tasks?q=`) keeps its `pg_trgm` GIN index on every
+  database (migration `000017_task_title_trgm_index`). The index shipped with
+  the init schema, but an applied migration is never re-run, so databases
+  migrated before it existed never got it; 000017 re-asserts the extension and
+  the index idempotently. On a 100k-task table a selective 3-char search drops
+  from a ~38 ms sequential scan to a ~0.3 ms bitmap index scan.
+- Board reads keep their newest-first order from a new partial composite
+  index, `tasks_board_column_idx` on `tasks(tenant_id, board_id, number DESC)
+  WHERE archived_at IS NULL` (migration `000020_board_column_index`). The
+  existing board index cannot order by card number, and a `state_key` column
+  before `number` cannot satisfy the production `state_key = ANY($n)` filter
+  without a sort. Integration EXPLAIN tests assert neither page sorts, and
+  that the `ANY` page uses the index.
+- The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
+  event issues `pg_notify` in the same statement; the worker blocks on a
+  dedicated `LISTEN` connection, drains full batches without pausing and
+  polls every `WORKER_POLL_INTERVAL` (default `2s`, now honored) as a
+  fallback. `postgres.Listener` is reusable: several channels and waiters
+  share one connection, with reconnect and backoff.
+- Authorization loads memberships, rules and roles once per request
+  (KOS-IMP-35). Nothing is kept between requests, MCP messages or event
+  stream rounds, so revocations apply immediately.
+- Marking a notification read now requires it to belong to the caller;
+  notification listing/counting is always recipient-scoped.
+- Documentation refresh (KOS-IMP-26): README, the new docs index, COVERAGE
+  statuses, MCP tool counts, development/setup/deployment/testing pages and
+  AGENTS.md now describe the merged 1.x platform; every internal Markdown
+  link is checked.
 
 ### Added
 
+- Automation action `assign_user` adds a person (`identity_id`) to a card's
+  assignees, with the usual history and `task.assigned` event (card #294).
 - API performance harness: `tests/performance` seeds a sized, deterministic
   dataset in a database it creates and drops, and reports p50/p95/p99 latency
   and throughput for the board snapshot, board list, filtered list, search and
@@ -736,121 +953,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   workflow instances, history and comments. The demo tenants, boards,
   workflows, identities and configuration stay, and a workspace with no
   tasks left restarts numbering at 1.
-
-### Changed
-
-- The unread inbox keeps its type-filtered reads ordered by `created_at` from
-  a partial composite index, `notifications_recipient_unread_type_idx` on
-  `notifications(tenant_id, recipient_id, type, created_at DESC) WHERE read =
-  FALSE` (migration `000031_notification_inbox_unread_type_idx`). The plain
-  unread index from `000003_agent_comms` still serves the unfiltered unread
-  page.
-- Task title search (`/tasks?q=`) keeps its `pg_trgm` GIN index on every
-  database (migration `000017_task_title_trgm_index`). The index shipped with
-  the init schema, but an applied migration is never re-run, so databases
-  migrated before it existed never got it; 000017 re-asserts the extension and
-  the index idempotently. On a 100k-task table a selective 3-char search drops
-  from a ~38 ms sequential scan to a ~0.3 ms bitmap index scan.
-- Board reads keep their newest-first order from a new partial composite
-  index, `tasks_board_column_idx` on `tasks(tenant_id, board_id, number DESC)
-  WHERE archived_at IS NULL` (migration `000020_board_column_index`). The
-  existing board index cannot order by card number, and a `state_key` column
-  before `number` cannot satisfy the production `state_key = ANY($n)` filter
-  without a sort. Integration EXPLAIN tests assert neither page sorts, and
-  that the `ANY` page uses the index.
-- The worker no longer spins on an empty outbox (KOS-IMP-35). Publishing an
-  event issues `pg_notify` in the same statement; the worker blocks on a
-  dedicated `LISTEN` connection, drains full batches without pausing and
-  polls every `WORKER_POLL_INTERVAL` (default `2s`, now honored) as a
-  fallback. `postgres.Listener` is reusable: several channels and waiters
-  share one connection, with reconnect and backoff.
-- Authorization loads memberships, rules and roles once per request
-  (KOS-IMP-35). Nothing is kept between requests, MCP messages or event
-  stream rounds, so revocations apply immediately.
-- Marking a notification read now requires it to belong to the caller;
-  notification listing/counting is always recipient-scoped.
-- Documentation refresh (KOS-IMP-26): README, the new docs index, COVERAGE
-  statuses, MCP tool counts, development/setup/deployment/testing pages and
-  AGENTS.md now describe the merged 1.x platform; every internal Markdown
-  link is checked.
-
-### Security
-
-- Configuration, automation, task type, entity, hierarchy, tag and agent
-  profile writes are authorized (KOS-IMP-31). Before, any authenticated
-  identity, including a `viewer`, could rewrite workflows, automations and the
-  hierarchy. Configuration, automations, types and the tag vocabulary need
-  `configure` on the tenant; entity and node writes need the matching
-  permission on the node, so node-scoped memberships work; tagging needs `edit`
-  on the target. An agent may only change its own status and endpoint. See
-  `docs/api/authorization.md`.
-- Webhook administration is authorized and deliveries can no longer reach
-  internal services (KOS-IMP-32). Before, any authenticated identity could
-  register a receiver for every tenant event, and could make the worker request
-  internal addresses and read the answer. All `/webhooks` routes and other
-  owners' notification rules now need `configure`. The worker checks the
-  address it connects to and refuses everything that is not public, does not
-  follow redirects and ignores proxy variables. **Upgrade note:** receivers on
-  an internal network stop getting deliveries until their range is listed in
-  the new worker setting `WEBHOOK_ALLOWED_CIDRS`.
-- Identity, credential, membership, tenant and workspace administration is now
-  authorized (KOS-IMP-30). Before, any authenticated identity, including a
-  `viewer`, could grant itself `tenant_admin`. Identity, credential and
-  membership writes, and reading another identity's credentials or
-  memberships, need `manage_permissions`; tenant and workspace writes need
-  `configure`. Nobody can grant a role that carries permissions they do not
-  hold, and unknown role keys are rejected. Self-service on your own profile
-  and credentials stays.
-- `GET /tenants` and `GET|PUT /tenants/{id}` are limited to the caller's own
-  tenant (others are `404`); `POST /tenants` is refused through REST.
-- Policy engine: a failure to load rules or roles now denies instead of
-  skipping deny rules, and a role held on a workspace, node or board no longer
-  authorizes tenant-level actions. `POST /agents` now also needs
-  `manage_permissions`.
-- Session tokens are bound to the password credential that was verified at
-  login.
-
-### Fixed
-
-- `POST /hierarchy-nodes` looked up the node type without a tenant and always
-  failed, and `add_tag` automations always failed because the worker has no
-  identity; both work (KOS-IMP-31).
-- WebSocket live updates work (KOS-IMP-34). Every upgrade of `/api/v1/ws`
-  failed with a 500 because the logging, metrics and tracing wrappers hid the
-  connection, and nothing fed the hub. The server now tails `domain_events`
-  and `notifications`, woken by `LISTEN/NOTIFY`, so boards and the
-  notification bell update without a reload. Event messages carry ids and
-  types but no `payload`. Replay after a reconnect works, a slow client is
-  dropped instead of delaying the others, presence is per tenant, and a
-  connection ends within a minute of its credential being revoked or its
-  token expiring. `GET /agent/events/stream` is flushed per event, and the
-  MCP `GET /mcp` stream no longer fails, when metrics are enabled.
-- `GET /boards/{id}/activity` no longer fails with a 500 on every request
-  (KOS-IMP-35). Each source of the feed is now limited to the requested page
-  and read through the board's tasks, and the caller needs `view` on that
-  board; migration
-  `000012_domain_events_aggregate_idx` adds the index this needs.
-- `POST /boards` (and board update/archive) now authorize through the policy
-  service instead of being open to any authenticated identity; reads require
-  `view`, writes require `configure`/`archive`. Duplicate board keys and view
-  configuration are validated with actionable errors.
-- Task updates enforce `expected_version` (KOS-IMP-33): `PUT /tasks/{id}` and
-  `parent_child` relationships now increment the task version, so a second
-  write with the same version returns 409 `concurrency_conflict` instead of
-  silently overwriting. Clients must use the `version` from each response.
-  Task updates, claims, comments, comment resolution and `parent_child`
-  relationships commit with their events in one transaction. `parent_id: ""`
-  clears the parent; other values must name an existing task in the tenant and
-  may not create a cycle. `DELETE /task-relationships/{id}` requires `edit` on
-  the source task. The calendar, task drawer and agent console send the latest
-  version and explain a conflict.
-- The web client reads the server's error envelope (`{"data": {"error": ...}}`),
-  so error messages and codes such as `concurrency_conflict` reach the UI
-  instead of a generic "Request failed (409)" (KOS-IMP-33).
-- The shared `Select` no longer clips its label text: a fixed `h-9` combined
-  with the forms plugin's vertical padding left an 18px content box for a
-  20px line. It also respects caller widths such as `w-56` instead of always
-  stretching to `w-full` (`web/docs/board-ux.md`).
 
 ## [1.0.0] - 2026-12-01
 

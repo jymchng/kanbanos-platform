@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -507,14 +508,18 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	}
 	ReportProgress(ctx, 0, 1, "started "+tool.Name)
 
-	result, err := tool.Handler(ctx, params.Arguments)
+	var result any
+	err := tool.checkArgs(params.Arguments)
+	if err == nil {
+		result, err = tool.Handler(ctx, params.Arguments)
+	}
 	duration := time.Since(start)
 	status, errMsg := "ok", ""
 	if err != nil {
 		status = "error"
 		errMsg = err.Error()
 		ReportProgress(ctx, 1, 1, "failed "+tool.Name)
-		s.Log(ctx, "error", map[string]any{"tool": tool.Name, "error": errMsg})
+		s.Log(ctx, "error", map[string]any{"tool": tool.Name, "error": publicMessage(err)})
 		span.RecordError(err)
 	} else {
 		ReportProgress(ctx, 1, 1, "completed "+tool.Name)
@@ -526,7 +531,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 		_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, tool.auditInput(params.Arguments), status, errMsg, int(duration.Milliseconds()))
 	}
 	if err != nil {
-		return errorResponse(req.ID, codeInternalError, err.Error(), map[string]any{"tool": tool.Name})
+		return s.failureResponse(req.ID, err, "tool", tool.Name)
 	}
 	return okResponse(req.ID, map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": marshalText(result)}},
@@ -551,7 +556,7 @@ func (s *Server) handleResourcesRead(ctx context.Context, req rpcRequest) *rpcRe
 		if s.deps.Recorder != nil {
 			_ = s.deps.Recorder.RecordResourceAccess(ctx, idn.TenantID, idn.ID, "", params.URI, "denied")
 		}
-		return errorResponse(req.ID, codeInternalError, err.Error(), map[string]any{"uri": params.URI})
+		return s.failureResponse(req.ID, err, "uri", params.URI)
 	}
 	if s.deps.Recorder != nil {
 		_ = s.deps.Recorder.RecordResourceAccess(ctx, idn.TenantID, idn.ID, "", params.URI, "ok")
@@ -594,6 +599,32 @@ func errorResponse(id json.RawMessage, code int, message string, data any) *rpcR
 		id = json.RawMessage("null")
 	}
 	return &rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message, Data: data}}
+}
+
+// publicMessage is the error text a client may see. Like the REST transport,
+// it hides errors the application did not classify.
+func publicMessage(err error) string {
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		return err.Error()
+	}
+	return "internal server error"
+}
+
+// failureResponse reports a failed tool call or resource read. data names the
+// subject and carries the application error code and details, so an agent can
+// decide how to recover without parsing the message.
+func (s *Server) failureResponse(id json.RawMessage, err error, subject, name string) *rpcResponse {
+	data := map[string]any{subject: name, "code": apperrors.CodeOf(err)}
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) {
+		if len(appErr.Details) > 0 {
+			data["details"] = appErr.Details
+		}
+	} else if s.deps.Logger != nil {
+		s.deps.Logger.Error("mcp request failed", subject, name, "error", err)
+	}
+	return errorResponse(id, codeInternalError, publicMessage(err), data)
 }
 
 func marshalText(v any) string {

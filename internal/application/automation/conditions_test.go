@@ -22,6 +22,7 @@ import (
 type fakeAutoRepo struct {
 	enabled            []dautomation.Definition
 	staleTasks         []dautomation.StaleTask
+	dueTasks           []dautomation.DueTask
 	runs               map[string]*dautomation.Run
 	runOrder           []string
 	runsSince          int
@@ -137,6 +138,10 @@ func (f *fakeAutoRepo) ListStaleTasks(_ context.Context, tenantID string, cutoff
 	}
 	return out, nil
 }
+func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, string, time.Time, time.Time) ([]dautomation.DueTask, error) {
+	return f.dueTasks, nil
+}
+
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
 	cp := *r
 	if f.runs == nil {
@@ -688,7 +693,7 @@ func TestAutomationRunRecordLifecycle(t *testing.T) {
 func TestAutomationActionFailureMarksRunFailed(t *testing.T) {
 	def := autoDef("failing", nil)
 	def.Actions = []dautomation.Action{
-		{Type: dautomation.ActionAddTag},
+		{Type: dautomation.ActionAddTag, Config: json.RawMessage(`{"tag_key":"bug"}`)},
 		{Type: dautomation.ActionCreateComment},
 	}
 	def.Policy = dautomation.ExecutionPolicy{}
@@ -720,7 +725,7 @@ func TestAutomationActionFailureMarksRunFailed(t *testing.T) {
 func TestAutomationStopOnActionError(t *testing.T) {
 	def := autoDef("stop_on_error", nil)
 	def.Actions = []dautomation.Action{
-		{Type: dautomation.ActionAddTag},
+		{Type: dautomation.ActionAddTag, Config: json.RawMessage(`{"tag_key":"bug"}`)},
 		{Type: dautomation.ActionCreateComment},
 	}
 	def.Policy = dautomation.ExecutionPolicy{StopOnActionError: true}
@@ -799,7 +804,7 @@ func TestAutomationCreateValidatesInput(t *testing.T) {
 		Name:    "Auto",
 		Enabled: true,
 		Trigger: dautomation.TriggerSpec{Type: dautomation.TriggerWorkflowTransition},
-		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag}},
+		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag, Config: json.RawMessage(`{"tag_key":"bug"}`)}},
 	}
 
 	if _, err := svc.Create(ctx, base); err != nil {

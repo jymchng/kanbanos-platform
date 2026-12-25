@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// TriggerType enumerates supported event/schedule triggers (PRD 22.2).
+// TriggerType enumerates the event/schedule triggers of PRD 22.2. Not all of
+// them are implemented: SupportedTypes lists those that fire.
 type TriggerType string
 
 const (
@@ -29,18 +30,6 @@ const (
 	TriggerWebhookReceived    TriggerType = "webhook_received"
 	TriggerTaskStale          TriggerType = "task_stale"
 )
-
-func (t TriggerType) Valid() bool {
-	switch t {
-	case TriggerEntityCreated, TriggerEntityUpdated, TriggerEntityArchived,
-		TriggerTaskAssigned, TriggerWorkflowTransition, TriggerDueDateApproaching,
-		TriggerDueDateExceeded, TriggerWIPLimitExceeded, TriggerAgentExecStarted,
-		TriggerAgentExecCompleted, TriggerAgentExecFailed, TriggerScheduled,
-		TriggerWebhookReceived, TriggerTaskStale:
-		return true
-	}
-	return false
-}
 
 // TriggerSpec selects when an automation fires.
 type TriggerSpec struct {
@@ -71,7 +60,8 @@ type Condition struct {
 	Children []Condition     `json:"children,omitempty"`
 }
 
-// ActionType enumerates declarative actions (PRD 22.4).
+// ActionType enumerates the declarative actions of PRD 22.4. Not all of them
+// are implemented: SupportedTypes lists those that run.
 type ActionType string
 
 const (
@@ -89,17 +79,6 @@ const (
 	ActionRequestApproval  ActionType = "request_approval"
 	ActionMoveEntity       ActionType = "move_entity"
 )
-
-func (a ActionType) Valid() bool {
-	switch a {
-	case ActionUpdateEntity, ActionChangeState, ActionAssignUser, ActionAssignAgent,
-		ActionAddTag, ActionRemoveTag, ActionCreateTask, ActionCreateComment,
-		ActionSendNotification, ActionTriggerWebhook, ActionStartAgentExec,
-		ActionRequestApproval, ActionMoveEntity:
-		return true
-	}
-	return false
-}
 
 // Action is one declarative side effect.
 type Action struct {
@@ -294,4 +273,21 @@ type StaleTask struct {
 	AssigneeIDs []string  `json:"assignee_ids,omitempty"`
 	Tags        []string  `json:"tags,omitempty"`
 	EnteredAt   time.Time `json:"entered_at"`
+}
+
+// DueTask is the card a due-date rule evaluates. Its JSON form is the payload
+// that conditions and actions see.
+type DueTask struct {
+	// TriggerEvent identifies the rule's run for this card and due date.
+	TriggerEvent string    `json:"-"`
+	ID           string    `json:"task_id"`
+	TenantID     string    `json:"-"`
+	BoardID      string    `json:"board_id"`
+	StateKey     string    `json:"state_key"`
+	Title        string    `json:"title"`
+	TypeKey      string    `json:"type_key"`
+	Priority     string    `json:"priority"`
+	AssigneeIDs  []string  `json:"assignee_ids"`
+	Tags         []string  `json:"tags"`
+	DueDate      time.Time `json:"due_date"`
 }
