@@ -26,6 +26,7 @@ func TestResolveSubjectCountsOnlyCoveringMemberships(t *testing.T) {
 		roles:     map[string]dpolicy.Role{},
 		ancestors: map[string][]string{"n1": {"root"}},
 		caps:      map[string][]string{"u1": {"review"}},
+		places:    map[string]apppolicy.Placement{"b1": {BoardID: "b1", WorkspaceID: "w1"}},
 	}
 	for _, k := range []string{"tenant_role", "workspace_role", "other_workspace", "node_role", "ancestor_role", "other_node", "board_role", "other_board"} {
 		repo.roles[k] = dpolicy.Role{Key: k}

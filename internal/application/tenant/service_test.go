@@ -86,8 +86,8 @@ func (policyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpo
 	return out, nil
 }
 func (policyRepo) ListRules(context.Context, string) ([]dpolicy.Rule, error) { return nil, nil }
-func (policyRepo) SubtreeIDs(_ context.Context, _, root string, _ int) ([]string, error) {
-	return []string{root}, nil
+func (policyRepo) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+	return apppolicy.Placement{NodePath: []string{ref.NodeID}, BoardID: ref.BoardID}, nil
 }
 
 func fixture() (*apptenant.Service, *memRepo) {

@@ -148,8 +148,8 @@ curl -s -X POST http://localhost:8081/mcp \
 
 Errors: HTTP 401 with `{"error":"..."}` for bad tokens; JSON-RPC error
 objects (`-32600/-32601/-32602/-32603`) for protocol problems; tool/domain
-failures come back as JSON-RPC errors with the application error message in
-`data` (see [authentication](authentication.md) and [tools](tools.md)).
+failures come back as JSON-RPC errors with the application error code and
+details in `data` (see [authentication](authentication.md) and [tools](tools.md)).
 
 ## Compose note
 

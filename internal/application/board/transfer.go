@@ -140,6 +140,13 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		}
 	}
 
+	if boardAction.Action != dboard.TransferActionSkip {
+		exported.OwnerNodeID, boardAction.Reason, err = s.importedOwner(ctx, tenantID, in.WorkspaceID, targetBoard, exported.OwnerNodeID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Plan saved views. A replaced board reuses its existing view namespace;
 	// created/renamed boards start empty.
 	existingViews := map[string]*dboard.SavedView{}
@@ -241,6 +248,27 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		}
 	}
 	return result, nil
+}
+
+// importedOwner decides the owner node of an imported board. Documents travel
+// between workspaces and installations, so an owner this workspace does not have
+// is left out, with a note; a replaced board then keeps the one it has.
+func (s *Service) importedOwner(ctx context.Context, tenantID, workspaceID string, replaced *dboard.BoardDefinition, owner *string) (*string, string, error) {
+	var current *string
+	if replaced != nil {
+		current = replaced.OwnerNodeID
+	}
+	if owner == nil || current != nil && *current == *owner {
+		return owner, "", nil
+	}
+	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, *owner)
+	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, "", err
+	}
+	if err != nil || nodeWorkspace != workspaceID {
+		return current, "the owner node is not in this workspace and was left out", nil
+	}
+	return owner, "", s.requireOwnerNode(ctx, tenantID, workspaceID, *owner)
 }
 
 func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, error) {

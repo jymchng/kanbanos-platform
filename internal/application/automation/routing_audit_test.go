@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestRoutingAuditOnlyWhenRoutingChanges(t *testing.T) {
 	input := appautomation.CreateInput{
 		Name: "rule", Enabled: true,
 		Trigger: dautomation.TriggerSpec{Type: dautomation.TriggerWorkflowTransition},
-		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag}},
+		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag, Config: json.RawMessage(`{"tag_key":"bug"}`)}},
 		Policy:  &base,
 	}
 
