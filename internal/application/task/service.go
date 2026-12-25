@@ -184,6 +184,8 @@ type AttachmentStore interface {
 	GetAttachment(ctx context.Context, tenantID, attachmentID string) (*dtask.Attachment, error)
 	DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (storageKey string, err error)
 	StorageKeyReferenced(ctx context.Context, storageKey string) (bool, error)
+	// LockStorageKey holds the key until the caller's transaction ends.
+	LockStorageKey(ctx context.Context, storageKey string) error
 	StorageUsage(ctx context.Context, tenantID string) (bytes int64, count int, err error)
 	TaskAttachmentCount(ctx context.Context, tenantID, taskID string) (int, error)
 }
@@ -2776,71 +2778,6 @@ func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string
 		return err
 	}
 	return s.repo.DeleteRelationship(ctx, tenantID, relID)
-}
-
-type AddAttachmentInput struct {
-	TaskID      string `json:"task_id"`
-	FileName    string `json:"file_name"`
-	ContentType string `json:"content_type"`
-	SizeBytes   int64  `json:"size_bytes"`
-	StorageKey  string `json:"storage_key"`
-	Checksum    string `json:"checksum"`
-}
-
-// AddAttachment registers attachment metadata for bytes stored elsewhere.
-// Byte-backed uploads go through UploadAttachment.
-func (s *Service) AddAttachment(ctx context.Context, tenantID string, in AddAttachmentInput) (*dtask.Attachment, error) {
-	idn, ok := appctx.IdentityFrom(ctx)
-	if !ok {
-		return nil, apperrors.Unauthorized("authentication required")
-	}
-	t, err := s.repo.Get(ctx, tenantID, in.TaskID)
-	if err != nil {
-		return nil, err
-	}
-	if err := s.require(ctx, dpolicy.ActionAttach, taskResource(t)); err != nil {
-		return nil, err
-	}
-	if err := validateRequired("file_name", in.FileName); err != nil {
-		return nil, err
-	}
-	if err := validateRequired("storage_key", in.StorageKey); err != nil {
-		return nil, err
-	}
-	if in.SizeBytes < 0 {
-		return nil, apperrors.Validation("size_bytes must not be negative")
-	}
-	if err := s.checkAttachmentLimits(ctx, tenantID, in.TaskID, in.SizeBytes); err != nil {
-		return nil, err
-	}
-	contentType := normalizeMediaType(in.ContentType)
-	if contentType == "" {
-		contentType = "application/octet-stream"
-	}
-	checksum := strings.TrimSpace(in.Checksum)
-	if checksum == "" && isSHA256Hex(in.StorageKey) {
-		checksum = in.StorageKey
-	}
-	a := &dtask.Attachment{
-		ID:          id.NewID(),
-		TenantID:    tenantID,
-		TaskID:      in.TaskID,
-		FileName:    in.FileName,
-		ContentType: contentType,
-		SizeBytes:   in.SizeBytes,
-		StorageKey:  in.StorageKey,
-		Checksum:    checksum,
-		UploadedBy:  idn.ID,
-		CreatedAt:   clock.Now(),
-	}
-	if err := s.repo.AddAttachment(ctx, a); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAttachmentCreated, "task", in.TaskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"attachment_id": a.ID, "file_name": a.FileName}))); err != nil {
-		return nil, err
-	}
-	return a, nil
 }
 
 func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {

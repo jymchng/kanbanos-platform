@@ -1216,6 +1216,14 @@ func (r *TaskRepo) StorageKeyReferenced(ctx context.Context, storageKey string) 
 	return exists, wrapQuery(err, "reference attachment storage key")
 }
 
+// LockStorageKey takes a transaction-scoped advisory lock on one stored
+// object. It spans tenants, as the object does.
+func (r *TaskRepo) LockStorageKey(ctx context.Context, storageKey string) error {
+	_, err := r.store.db(ctx).Exec(ctx,
+		`SELECT pg_advisory_xact_lock(hashtextextended('attachment-blob:' || $1::text, 0))`, storageKey)
+	return wrapQuery(err, "lock attachment storage key")
+}
+
 // StorageUsage returns a tenant's logical attachment bytes and row count.
 // Identical content is deduplicated on disk but counted once per attachment
 // here, which is the quota the uploader sees.
