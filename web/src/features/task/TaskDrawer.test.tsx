@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskComment } from "@/lib/api";
@@ -21,6 +21,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
     updateTask: vi.fn(),
     listTasks: vi.fn(),
     transitionTask: vi.fn(),
+    listTaskTypes: vi.fn(),
+    revertTaskState: vi.fn(),
     api: { get: vi.fn() },
   };
 });
@@ -36,6 +38,8 @@ import {
   listTaskHistory,
   listTaskReviews,
   listTasks,
+  listTaskTypes,
+  revertTaskState,
   transitionTask,
   updateTask,
 } from "@/lib/api";
@@ -85,6 +89,7 @@ describe("TaskDrawer data loading", () => {
     vi.mocked(getTaskTransitions).mockResolvedValue([]);
     vi.mocked(listTasks).mockResolvedValue(Object.assign([], { total: 0, items: [], limit: 5, offset: 0 }) as never);
     vi.mocked(transitionTask).mockResolvedValue(task);
+    vi.mocked(listTaskTypes).mockResolvedValue([] as never);
     vi.mocked(listIdentitiesByIds).mockResolvedValue([] as never);
     vi.mocked(listTaskReviews).mockResolvedValue([]);
     vi.mocked(listTaskHandoffs).mockResolvedValue([]);
@@ -264,5 +269,123 @@ describe("TaskDrawer data loading", () => {
         duplicateOfTaskId: "task-2",
       }),
     );
+  });
+
+  it("opens one dialog for a transition with required fields", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getTaskTransitions).mockResolvedValue([
+      { key: "send", from: "ready", to: "qa", label: "Send", required_fields: ["summary"] },
+    ]);
+    renderDrawer();
+
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+
+    expect(screen.getAllByRole("dialog", { name: "Send" })).toHaveLength(1);
+  });
+
+  describe("closing transition with required fields", () => {
+    const finish = {
+      key: "finish",
+      from: "ready",
+      to: "done",
+      label: "Finish",
+      to_terminal: true,
+      require_resolution: true,
+      required_fields: ["summary"],
+    };
+
+    it("sends the fields and the resolution in one request", async () => {
+      const user = userEvent.setup();
+      vi.mocked(getTaskTransitions).mockResolvedValue([finish]);
+      renderDrawer();
+
+      await user.click(await screen.findByRole("button", { name: "Finish" }));
+      await user.type(screen.getByLabelText(/summary/), "Shipped");
+      await user.selectOptions(screen.getByLabelText("Resolution"), "duplicate");
+      await user.type(screen.getByLabelText("Duplicate of task id"), " task-2 ");
+      await user.click(screen.getByRole("button", { name: "Confirm move" }));
+
+      await waitFor(() => expect(transitionTask).toHaveBeenCalledTimes(1));
+      expect(transitionTask).toHaveBeenCalledWith("task-1", "finish", undefined, { summary: "Shipped" }, undefined, {
+        resolution: "duplicate",
+        duplicateOfTaskId: "task-2",
+      });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Finish" })).toBeNull());
+    });
+
+    it("keeps the typed input when the server rejects the move", async () => {
+      const user = userEvent.setup();
+      vi.mocked(getTaskTransitions).mockResolvedValue([finish]);
+      vi.mocked(transitionTask).mockRejectedValueOnce(
+        new ApiError("duplicate_of_task_id does not reference a task in this tenant", "validation_failed", 422),
+      );
+      renderDrawer();
+
+      await user.click(await screen.findByRole("button", { name: "Finish" }));
+      await user.type(screen.getByLabelText(/summary/), "Shipped");
+      await user.selectOptions(screen.getByLabelText("Resolution"), "duplicate");
+      await user.type(screen.getByLabelText("Duplicate of task id"), "nope");
+      await user.click(screen.getByRole("button", { name: "Confirm move" }));
+
+      const dialog = await screen.findByRole("dialog", { name: "Finish" });
+      expect((await within(dialog).findByRole("alert")).textContent).toContain("does not reference a task");
+      expect((screen.getByLabelText(/summary/) as HTMLInputElement).value).toBe("Shipped");
+      expect((screen.getByLabelText("Resolution") as HTMLSelectElement).value).toBe("duplicate");
+      expect((screen.getByLabelText("Duplicate of task id") as HTMLInputElement).value).toBe("nope");
+    });
+  });
+
+  describe("revert from the Activity tab", () => {
+    async function openRevert(user: ReturnType<typeof userEvent.setup>) {
+      vi.mocked(listTaskHistory).mockResolvedValue({
+        items: [
+          {
+            id: "h1",
+            task_id: "task-1",
+            from_state: "backlog",
+            to_state: "ready",
+            transition_key: "start",
+            actor_type: "human",
+            actor_id: "u1",
+            at: "2026-01-01T00:00:00Z",
+          },
+        ],
+        nextCursor: null,
+        hasMore: false,
+        limit: 30,
+      } as never);
+      renderDrawer();
+      await user.click(await screen.findByRole("tab", { name: /Activity/ }));
+      const opener = await screen.findByRole("button", { name: "Revert to backlog" });
+      await user.click(opener);
+      return { opener, dialog: await screen.findByRole("dialog", { name: /^Revert #57/ }) };
+    }
+
+    it("opens at once and returns focus to its button on cancel", async () => {
+      const user = userEvent.setup();
+      const { opener, dialog } = await openRevert(user);
+      expect(document.activeElement).toBe(within(dialog).getByLabelText("Revert reason"));
+
+      await user.click(within(dialog).getByRole("button", { name: "Keep card" }));
+
+      expect(screen.queryByRole("dialog", { name: /^Revert #57/ })).toBeNull();
+      expect(document.activeElement).toBe(opener);
+    });
+
+    it("returns focus to its button after the revert", async () => {
+      const user = userEvent.setup();
+      vi.mocked(revertTaskState).mockResolvedValue({ ...task, state_key: "backlog", version: 2 });
+      const { opener, dialog } = await openRevert(user);
+      await user.type(within(dialog).getByLabelText("Revert reason"), "Moved too early");
+      await user.click(within(dialog).getByRole("button", { name: "Revert to backlog" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: /^Revert #57/ })).toBeNull());
+      expect(revertTaskState).toHaveBeenCalledWith("task-1", {
+        history_id: "h1",
+        expected_version: 1,
+        reason: "Moved too early",
+      });
+      expect(document.activeElement).toBe(opener);
+    });
   });
 });

@@ -36,6 +36,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Closing or reopening a milestone in the web app no longer erases its version,
   description and due date, and a failed close, reopen or delete now shows an
   error (card #220).
+- Task drawer: "Revert to …" opens its dialog at once on the Activity tab, a
+  transition opens one dialog instead of two stacked ones, and a closing
+  transition with required fields collects the fields and the resolution
+  together. Task list cells line up with their headers again (card #221).
 
 ### Changed
 
