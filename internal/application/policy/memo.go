@@ -17,10 +17,11 @@ type requestMemo struct {
 	memberships map[string][]MembershipRow
 	rules       map[string][]dpolicy.Rule
 	roles       map[string][]dpolicy.Role
+	places      map[string][]Placement
 }
 
 // WithRequestMemo returns a context in which every authorization check shares
-// the memberships, rules and roles loaded by the first one. Transports install
+// the memberships, rules, roles and placements loaded by the first one. Transports install
 // it once per request, so a revocation applies from the next request on. Code
 // that serves one request for a long time (streams, long polls) must derive a
 // new memo for each round, or it would keep using revoked permissions.
@@ -29,6 +30,7 @@ func WithRequestMemo(ctx context.Context) context.Context {
 		memberships: map[string][]MembershipRow{},
 		rules:       map[string][]dpolicy.Rule{},
 		roles:       map[string][]dpolicy.Role{},
+		places:      map[string][]Placement{},
 	})
 }
 
@@ -71,4 +73,16 @@ func (r memoRepository) RolesByKeys(ctx context.Context, tenantID string, keys [
 		tenantID+"\x00"+strings.Join(keys, "\x00"), func() ([]dpolicy.Role, error) {
 			return r.Repository.RolesByKeys(ctx, tenantID, keys)
 		})
+}
+
+func (r memoRepository) Placement(ctx context.Context, tenantID string, ref PlaceRef) (Placement, error) {
+	places, err := memoized(ctx, func(m *requestMemo) map[string][]Placement { return m.places },
+		strings.Join([]string{tenantID, ref.TaskID, ref.NodeID, ref.BoardID}, "\x00"), func() ([]Placement, error) {
+			at, err := r.Repository.Placement(ctx, tenantID, ref)
+			return []Placement{at}, err
+		})
+	if err != nil {
+		return Placement{}, err
+	}
+	return places[0], nil
 }

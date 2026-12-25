@@ -41,7 +41,7 @@ maps to a concrete type or table it is noted; deep dives live in
   `websocket`, `worker`) and IP. Exposed through `GET /api/v1/activity`.
 - **Automation / notification** -- a configured trigger, condition tree and
   declarative actions (`add_tag`, `remove_tag`, `create_comment`,
-  `send_notification`) with a rate-limited execution policy, plus the in-app
+  `send_notification`, `change_status`, `assign_user`) with a rate-limited execution policy, plus the in-app
   notification inbox it feeds. Webhook delivery is implemented; the email
   channel is modeled, not sent.
 - **Board, column, card** -- a board definition projects a workflow: columns

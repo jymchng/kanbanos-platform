@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
@@ -29,12 +30,19 @@ type Repository interface {
 	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	ArchiveDefinition(ctx context.Context, tenantID, boardID string) error
+	// NodeWorkspace returns the workspace of a hierarchy node, or NotFound.
+	NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error)
 
 	CreateView(ctx context.Context, v *dboard.SavedView) error
 	GetView(ctx context.Context, tenantID, viewID string) (*dboard.SavedView, error)
 	ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error)
 	UpdateView(ctx context.Context, v *dboard.SavedView) error
 	DeleteView(ctx context.Context, tenantID, viewID string) error
+
+	// HasCards reports whether any card, archived ones included, is on the board.
+	HasCards(ctx context.Context, tenantID, boardID string) (bool, error)
+	// InTx runs fn in one transaction that the other methods join through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 // TaskSource supplies tasks for the board snapshot (implemented by the
@@ -95,6 +103,26 @@ func boardResource(tenantID, boardID, workspaceID string) dpolicy.Resource {
 	}
 }
 
+// requireOwnerNode checks a node before it is made the owner of a board, which
+// opens the board to the node's members: it must be in the board's workspace
+// and the caller needs configure on it.
+func (s *Service) requireOwnerNode(ctx context.Context, tenantID, workspaceID, nodeID string) error {
+	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, nodeID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return apperrors.Validation("owner_node_id does not reference a node in this tenant")
+	}
+	if err != nil {
+		return err
+	}
+	if nodeWorkspace != workspaceID {
+		return apperrors.Validation("owner_node_id belongs to another workspace")
+	}
+	return apppolicy.Require(ctx, s.enforcer, dpolicy.ActionConfigure, dpolicy.Resource{
+		Type: "hierarchy_node", ID: nodeID, TenantID: tenantID, NodeID: &nodeID,
+		Attributes: map[string]any{"workspace_id": workspaceID},
+	})
+}
+
 // CreateInput is the validated input for board creation.
 type CreateInput struct {
 	WorkspaceID  string                 `json:"workspace_id"`
@@ -134,6 +162,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 	}
 	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(idn.TenantID, "", in.WorkspaceID)); err != nil {
 		return nil, err
+	}
+	if in.OwnerNodeID != nil {
+		if err := s.requireOwnerNode(ctx, idn.TenantID, in.WorkspaceID, *in.OwnerNodeID); err != nil {
+			return nil, err
+		}
 	}
 	if in.WorkflowKey == "" {
 		return nil, apperrors.Validation("workflow_key is required")
@@ -225,17 +258,14 @@ func validateColumns(wf *dworkflow.Definition, columns []dboard.Column) error {
 // validateViews checks the view configuration: every view must be a known
 // view type and the default view must be one of the allowed views.
 func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error {
-	known := map[dboard.ViewType]bool{
-		dboard.ViewKanban: true, dboard.ViewTable: true, dboard.ViewList: true, dboard.ViewCalendar: true,
-	}
 	allowedSet := map[dboard.ViewType]bool{}
 	for i, v := range allowed {
-		if !known[v] {
+		if !v.Known() {
 			return apperrors.Validation("allowed_views[%d] is not a supported view type (got %q)", i, v)
 		}
 		allowedSet[v] = true
 	}
-	if !known[defaultView] {
+	if !defaultView.Known() {
 		return apperrors.Validation("default_view is not a supported view type (got %q)", defaultView)
 	}
 	if !allowedSet[defaultView] {
@@ -254,7 +284,7 @@ func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.Bo
 
 // RequireContentAccess authorizes reading what is on a board: its tasks,
 // comments and history. On top of the check Get makes, which any membership in
-// the tenant can pass, the caller's scope must cover this board or its owner
+// its workspace can pass, the caller's scope must cover this board or its owner
 // node, as it must for a task on the board.
 func (s *Service) RequireContentAccess(ctx context.Context, tenantID, boardID string) error {
 	b, err := s.Get(ctx, tenantID, boardID)
@@ -342,11 +372,19 @@ type SnapshotOptions struct {
 	// IncludeCancelled keeps cancelled cards in the snapshot even when the
 	// cancellation archived them, so the board filter can select them.
 	IncludeCancelled bool `json:"include_cancelled"`
+	// Filter narrows the cards; nil returns the whole board. Its board,
+	// workspace and cancelled-archived scope is set by Snapshot.
+	Filter *dtask.Filter `json:"-"`
 }
 
 // Snapshot builds the kanban payload: columns with their card projections
 // and WIP usage (PRD 11.4, 11.7). A board with more cards than the limit keeps
 // its newest ones and is marked truncated; its counts still cover every card.
+//
+// With a filter, cards, card counts and the total describe the matching cards,
+// searched among all cards of the board. WIP usage still covers the whole
+// board, because a limit applies to all work in a column. The parts that do not
+// depend on the filter (edges and pending triage) are left out.
 func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOptions) (*dboard.BoardSnapshot, error) {
 	b, err := s.repo.GetDefinition(ctx, tenantID, opts.BoardID)
 	if err != nil {
@@ -360,13 +398,19 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		limit = DefaultSnapshotLimit
 	}
 	limit = min(limit, MaxSnapshotLimit)
-	filter := dtask.Filter{
+	scope := dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
 		IncludeCancelledArchived: opts.IncludeCancelled,
 	}
-	filter.ApplyBoardTriageDefault()
-	hiddenPending, err := s.tasks.CountHiddenPending(ctx, tenantID, filter)
-	if err != nil {
+	scope.ApplyBoardTriageDefault()
+	filter := scope
+	hiddenPending := int64(0)
+	if opts.Filter != nil {
+		filter = *opts.Filter
+		filter.BoardID, filter.WorkspaceID = scope.BoardID, scope.WorkspaceID
+		filter.IncludeCancelledArchived = scope.IncludeCancelledArchived
+		filter.ApplyBoardTriageDefault()
+	} else if hiddenPending, err = s.tasks.CountHiddenPending(ctx, tenantID, scope); err != nil {
 		return nil, err
 	}
 	// One card beyond the limit tells whether any were left out, so only a
@@ -390,6 +434,12 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 				c.Active++
 			}
 			counts[t.StateKey] = c
+		}
+	}
+	wipCounts := counts
+	if opts.Filter != nil {
+		if wipCounts, err = s.tasks.CountPerState(ctx, tenantID, scope); err != nil {
+			return nil, err
 		}
 	}
 	enteredAt := map[string]time.Time{}
@@ -427,7 +477,7 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 			cardCount += counts[sk].Total
 			// Cancelled cards stay visible but do not consume WIP capacity:
 			// they are no longer active work.
-			wipUsage += counts[sk].Active
+			wipUsage += wipCounts[sk].Active
 			used[sk] = true
 		}
 		cwc := dboard.ColumnWithCards{
@@ -441,6 +491,9 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 			cwc.OverLimit = true
 		}
 		snapshot.Columns = append(snapshot.Columns, cwc)
+	}
+	if opts.Filter != nil {
+		return snapshot, nil
 	}
 	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID)
 	if err != nil {
@@ -485,6 +538,8 @@ func taskToCard(t dtask.Task, stateEnteredAt *time.Time) dboard.Card {
 		CancelReason:   t.CancelReason,
 		Blocked:        t.Blocked,
 		MilestoneID:    t.MilestoneID,
+		ComponentIDs:   t.ComponentIDs,
+		FixVersionIDs:  t.FixVersionIDs,
 	}
 }
 
@@ -516,13 +571,20 @@ func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in Sav
 	default:
 		return nil, apperrors.Validation("sharing must be private|users|team|workspace|tenant")
 	}
+	viewType, err := savedViewType(in.ViewType)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateViewConfig(in.Config); err != nil {
+		return nil, err
+	}
 	v := &dboard.SavedView{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
 		BoardID:    in.BoardID,
 		OwnerID:    ownerID,
 		Name:       in.Name,
-		ViewType:   in.ViewType,
+		ViewType:   viewType,
 		Config:     in.Config,
 		Sharing:    orDefaultStr(in.Sharing, "private"),
 		SharedWith: in.SharedWith,
@@ -537,6 +599,21 @@ func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in Sav
 
 func (s *Service) ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error) {
 	return s.repo.ListViews(ctx, tenantID, ownerID, boardID)
+}
+
+func savedViewType(v dboard.ViewType) (dboard.ViewType, error) {
+	if v = v.Canonical(); !v.Known() {
+		return "", apperrors.Validation("view_type must be kanban, table, list or calendar (got %q)", v)
+	}
+	return v, nil
+}
+
+func validateViewConfig(config json.RawMessage) error {
+	var object map[string]any
+	if len(config) > 0 && (json.Unmarshal(config, &object) != nil || object == nil) {
+		return apperrors.Validation("config must be a JSON object")
+	}
+	return nil
 }
 
 // UpdateViewInput is a partial update: omitted fields keep their stored value.
@@ -564,9 +641,14 @@ func (s *Service) UpdateView(ctx context.Context, tenantID, ownerID, viewID stri
 		v.Name = in.Name
 	}
 	if in.ViewType != "" {
-		v.ViewType = in.ViewType
+		if v.ViewType, err = savedViewType(in.ViewType); err != nil {
+			return nil, err
+		}
 	}
 	if in.Config != nil {
+		if err := validateViewConfig(in.Config); err != nil {
+			return nil, err
+		}
 		v.Config = in.Config
 	}
 	if in.Sharing != "" {

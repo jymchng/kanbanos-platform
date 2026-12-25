@@ -22,23 +22,61 @@ Code: `internal/infrastructure/postgres/store.go` (outbox), `domain/event`
 ## SKIP LOCKED consumption
 
 ```sql
-SELECT ... FROM domain_events
+SELECT ... FROM domain_events e
 WHERE published_at IS NULL
+  AND NOT EXISTS (/* an earlier unpublished event of the same aggregate */)
 ORDER BY seq
-LIMIT $1
+LIMIT 1
 FOR UPDATE SKIP LOCKED
 ```
 
-`Store.ConsumeBatch(ctx, limit, handler)`:
+`Store.ConsumeNext(ctx, skip, handler)` handles one event in one transaction:
 
-1. Fetch + lock a batch with `SKIP LOCKED` (safe for N concurrent workers).
-2. Run the handler (automations + notification dispatch per event).
-3. Mark the batch published (`MarkPublished`) in the same tx.
+1. Claim and lock the oldest free event with `SKIP LOCKED` (safe for N
+   concurrent workers). Only the oldest unpublished event of an aggregate can be
+   claimed, so one card's events are handled in order, and no worker waits for
+   another: a busy card is passed over.
+2. Run the handler: automations, notifications, webhook queueing and agent
+   event subscriptions. They write through the handler's context, which carries
+   the transaction.
+3. Mark the event published and commit.
 
-Failure semantics: a handler error is logged and the batch is still marked
-published (at-least-once per batch, best-effort per event). If the batch
-itself fails, the worker waits one poll interval before it retries. This is a deliberate simplicity trade-off -- events drive
+The worker does this for up to 50 events before periodic jobs get a turn.
+
+**Exactly once in the database.** What handling an event writes and the mark
+that it is published commit together. This covers automation runs and their
+actions, notifications, queued webhook and email deliveries, agent event
+deliveries, and events published by automations. A worker that is stopped or
+killed leaves nothing of the event it was handling, and earlier events stay
+done.
+
+**At least once outside it.** Sending a queued webhook or email and pushing to
+an agent socket happen later and can be repeated; the delivery id stays the
+same. See [Webhook and email delivery](#webhook-and-email-delivery) and
+[agent events](../api/agent-events.md). The one-minute scans (stale cards,
+digests) are not events and do not use this transaction.
+
+**Failures.** A consumer that fails is logged and the event is still marked
+published: it is not retried, and its error neither stops the other consumers
+nor affects other events. Inside the handler each statement fails on its own (a
+savepoint, see `event_tx.go`), so what was written before the error stays, and a
+failed automation action is recorded on its run. A nested `InTx`, such as a
+workflow transition, is undone as a whole. This is a deliberate simplicity trade-off -- events drive
 automations/notifications, not billing.
+
+An event fails as a whole when its database connection is lost or PostgreSQL
+reports a deadlock. Nothing of it is kept; the worker logs its seq, id and type
+and tries it again after one poll interval. After three failures it is set aside
+for 30 poll intervals (1 minute by default), so that other cards' events go
+ahead, and then tried again, without end. Later events of the same card wait for
+it. Each worker counts for itself.
+
+An event that gets no database connection within `DB_ACQUIRE_TIMEOUT` is also
+undone as a whole and tried again after one poll interval, but it does not count
+as failed and is never set aside: the event is fine, the pool was exhausted.
+
+**Rule for consumers:** use the context you are given. A write outside it, or a
+call to another system, can be repeated.
 
 ## Waking the worker
 
@@ -52,7 +90,7 @@ full. Otherwise it blocks until one of these happens:
 
 - a notification arrives;
 - `WORKER_POLL_INTERVAL` (default `2s`) has passed since the last fetch, which
-  covers lost notifications and batches abandoned by a crashed worker;
+  covers lost notifications and events abandoned by a crashed worker;
 - the one-minute due-date tick fires.
 
 Webhook and email delivery do not run in this loop; see
@@ -230,11 +268,13 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
    chain. It counts as a failure for the rule's alerts.
 5. A `Run` record is created (`automation_runs`), actions execute
    (`add_tag`, `remove_tag`, `create_comment`, `send_notification`,
-   `change_status`), and the run is finalized with `automation.executed` event.
+   `change_status`, `assign_user`), and the run is finalized with `automation.executed` event.
    The worker and the API's retry and replay share one executor
    (`internal/application/automation/executor.go`). It acts as the identity in
    the context: the caller for a retry or replay, the system in the worker. An
-   action that is unsupported or incomplete fails the run.
+   action that is unsupported or incomplete fails the run. The supported types
+   are listed once, in `internal/domain/automation/catalog.go`; add a type there
+   together with the code that fires or performs it.
 
 The chain travels in the event payload: `_automation` (key of the rule that
 caused the event), `_automation_root` (rule that started the chain) and
@@ -251,7 +291,7 @@ recipients per event type (assignees on `task.assigned`, mentioned users on
 notifications. The webhook channel
 (`notification.Service.EnqueueWebhookEvent`) fans the same event out to every
 active `webhook_endpoints` row that subscribed to it, storing one delivery
-record per endpoint inside the outbox transaction; the worker then drains due
+record per endpoint inside the event's transaction; the worker then drains due
 records outside any transaction, signing each request with the endpoint's
 HMAC secret and retrying with exponential backoff until success or
 dead-letter (see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24). Email

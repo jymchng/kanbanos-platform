@@ -76,8 +76,9 @@ because a CPU profile takes as long as it is asked to.
 
 The server answers `503` with code `unavailable` and `Retry-After`. In the
 worker, events stay unpublished and deliveries stay due, so both are handled
-again. As after a crash, handling a batch of events again can repeat effects
-that it already had. Two things are not repeated: an action of a scheduled
+again. An event's effects are stored together with its published mark, so
+handling it again repeats nothing, and it does not count as failed. Two things
+are not repeated: an action of a scheduled
 automation (due date, stale card) is recorded on its run as failed and can be
 retried from there, and an alert digest that was already claimed is not sent
 again. Watch
@@ -187,6 +188,7 @@ session):
 |--------|-------|
 | `kanbanos-migrate` | `-database` (env `DATABASE_URL`), `-migrations` (env `MIGRATIONS_DIR`, default `./migrations`), `-dir up\|down` (default `up`); there is no `-seed` flag -- plain `up` applies `000002_seed_demo` |
 | `kanbanos-mcp-stdio` | `-database`, `-auth-secret`, `-token` (env fallbacks: `DATABASE_URL`, `AUTH_SECRET`, `KANBANOS_TOKEN`) |
+| `kanbanos-access-report` | `-database` (env `DATABASE_URL`, no default); read-only, see [authorization](../api/authorization.md#checking-access-before-an-upgrade) |
 | `kanbanos-bridge` | see [agent bridge](../operations/agent-bridge.md) |
 | `kanbanos-server` | env only |
 | `kanbanos-worker` | env only |

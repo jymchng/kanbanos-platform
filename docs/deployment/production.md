@@ -48,12 +48,22 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
   events are persisted to the outbox -- a client connected to server A sees
   events published by server B because the hub reads from the database
   (subscriptions + replay), and same-process publishes are pushed directly.
-- **Workers**: run any number concurrently. Batch consumption uses
-  `SELECT ... FOR UPDATE SKIP LOCKED`, so batches are distributed, never
-  double-processed. Due-date scans run per worker, but each reminder has a
-  fixed id and is stored once, and each due-date rule records one run per card
-  and due date before it acts. Due dates that passed more than 24 hours ago are
-  left alone, so what fell due during a longer worker outage is not caught up.
+- **Workers**: run any number concurrently. Each event is claimed with
+  `SELECT ... FOR UPDATE SKIP LOCKED` and handled in one transaction, so events
+  are distributed and what they write exists once, also when a worker is stopped
+  or killed. Sending webhooks and email stays at-least-once. Due-date scans run
+  per worker, but each reminder has a fixed id and is stored once, and each
+  due-date rule records one run per card and due date before it acts. Due dates
+  that passed more than 24 hours ago are left alone, so what fell due during a
+  longer worker outage is not caught up.
+  An event that fails three times to be handled as a whole (its database
+  connection is lost, or a deadlock) is set aside for 30 poll intervals and then
+  tried again; later events of the same card wait for it, others go ahead. Look
+  for `"handling an event failed"` in the log and a backlog metric that does not
+  return to 0. **Upgrading from a version before card #272:** stop the old
+  workers before starting new ones. An old worker that is still running can
+  repeat its own batch when it stops, and does not keep a card's events in
+  order with the new ones.
 - **Migrations**: run once per release by a job/pipeline step
   (`kanbanos-migrate`), never concurrently; the `schema_migrations` bookkeeping
   makes reruns safe.
@@ -114,8 +124,10 @@ Current reality (honest):
 1. CI: `gofmt`, `go vet`, `go test` and the web build
    (see [testing](../development/testing.md)).
 2. Build and push images (multi-stage Dockerfile, static binaries).
-3. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
-4. Rolling-restart servers, then workers (both tolerate old/new mix; the
+3. When the changelog has an upgrade note for it, run
+   `kanbanos-access-report -database "$DSN"` and settle the access it lists.
+4. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
+5. Rolling-restart servers, then workers (both tolerate old/new mix; the
    outbox decouples them).
-5. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
+6. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
    MCP `initialize` round-trip.

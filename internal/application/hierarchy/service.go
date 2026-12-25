@@ -239,6 +239,9 @@ func (s *Service) CreateNode(ctx context.Context, tenantID, actor string, in Cre
 		if err := s.require(ctx, dpolicy.ActionCreate, parent); err != nil {
 			return nil, err
 		}
+		if parent.WorkspaceID != in.WorkspaceID {
+			return nil, apperrors.Validation("the parent node belongs to another workspace")
+		}
 	} else if err := s.requireRoot(ctx, dpolicy.ActionCreate, tenantID); err != nil {
 		return nil, err
 	}
@@ -374,6 +377,9 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 		}
 		if err := s.require(ctx, dpolicy.ActionMove, newParent); err != nil {
 			return nil, err
+		}
+		if newParent.WorkspaceID != node.WorkspaceID {
+			return nil, apperrors.Validation("the new parent belongs to another workspace")
 		}
 		// Cycle prevention: the new parent must not be inside the subtree.
 		if strings.Contains(newParent.Path, node.Path) {

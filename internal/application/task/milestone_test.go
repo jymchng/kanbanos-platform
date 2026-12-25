@@ -64,7 +64,7 @@ func (f *fakeTaskRepo) AssignMilestone(_ context.Context, _, milestoneID, taskID
 	return nil
 }
 
-func (f *fakeTaskRepo) UnassignMilestone(_ context.Context, _, taskID string) error {
+func (f *fakeTaskRepo) UnassignMilestone(_ context.Context, _, _, taskID string) error {
 	for _, t := range f.created {
 		if t.ID == taskID {
 			t.MilestoneID = nil

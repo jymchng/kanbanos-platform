@@ -2,10 +2,12 @@ package http
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -213,4 +215,45 @@ func TestETagMatches(t *testing.T) {
 			t.Errorf("etagMatches(%q) = %v, want %v", tc.header, got, tc.want)
 		}
 	}
+}
+
+func TestBoardCardFilterFromQuery(t *testing.T) {
+	yes, no := true, false
+	for query, want := range map[string]*dtask.Filter{
+		"limit=5&include_cancelled=true":    nil,
+		"q=+&type=":                         nil,
+		"q=+login+":                         {CardText: "login"},
+		"q=state+%3D+done":                  {CardText: "state = done"}, // plain text, not the query language
+		"type=bug&type=task&priority=high":  {TypeKeys: []string{"bug", "task"}, Priorities: []string{"high"}},
+		"unassigned=true":                   {Unassigned: true},
+		"unassigned=true&assignee=u1":       {AssigneeIDs: []string{"u1"}, OrUnassigned: true},
+		"tag=a&milestone=m1":                {Tags: []string{"a"}, MilestoneIDs: []string{"m1"}},
+		"component_id=c1&fix_version_id=v1": {ComponentIDs: []string{"c1"}, FixVersionIDs: []string{"v1"}},
+		"cancelled=true":                    {Cancelled: &yes},
+		"cancelled=false":                   {Cancelled: &no},
+	} {
+		values, err := url.ParseQuery(query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := boardCardFilterFromQuery(values)
+		if (got == nil) != (want == nil) {
+			t.Errorf("%q: filter = %+v, want %+v", query, got, want)
+			continue
+		}
+		if got == nil {
+			continue
+		}
+		g, _ := json.Marshal(fields(*got))
+		w, _ := json.Marshal(fields(*want))
+		if string(g) != string(w) {
+			t.Errorf("%q:\n got %s\nwant %s", query, g, w)
+		}
+	}
+}
+
+// fields lists the filter parts the snapshot accepts; most have no JSON tag.
+func fields(f dtask.Filter) []any {
+	return []any{f.CardText, f.Search, f.StateKeys, f.Unassigned, f.OrUnassigned, f.Cancelled, len(f.TypeKeys),
+		len(f.Priorities), len(f.AssigneeIDs), len(f.Tags), len(f.MilestoneIDs), len(f.ComponentIDs), len(f.FixVersionIDs)}
 }

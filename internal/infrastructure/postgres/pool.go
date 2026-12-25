@@ -22,9 +22,10 @@ const defaultMaxConns = 20
 const retryAfterSeconds = 2
 
 // waitingPool is a pgx pool that limits how long a caller waits for a
-// connection. The limit covers only the wait, not the query that follows.
+// connection. The limit covers only the wait, not the query that follows. The
+// pgx pool is not embedded, so that nothing can wait without the limit.
 type waitingPool struct {
-	*pgxpool.Pool
+	pool     *pgxpool.Pool
 	limit    time.Duration // 0 waits as long as the caller's context allows
 	timeouts atomic.Int64
 }
@@ -70,15 +71,19 @@ func OpenFromEnv(ctx context.Context, databaseURL string, defaultWait time.Durat
 // the store is used.
 func (s *Store) LimitWait(limit time.Duration) { s.pool.limit = limit }
 
+func (p *waitingPool) Close()                  { p.pool.Close() }
+func (p *waitingPool) Stat() *pgxpool.Stat     { return p.pool.Stat() }
+func (p *waitingPool) Config() *pgxpool.Config { return p.pool.Config() }
+
 // Acquire returns a connection, or an unavailable error once the limit has
 // passed.
 func (p *waitingPool) Acquire(ctx context.Context) (*pgxpool.Conn, error) {
 	if p.limit <= 0 {
-		return p.Pool.Acquire(ctx)
+		return p.pool.Acquire(ctx)
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, p.limit)
 	defer cancel()
-	conn, err := p.Pool.Acquire(waitCtx)
+	conn, err := p.pool.Acquire(waitCtx)
 	if err != nil && waitCtx.Err() != nil && ctx.Err() == nil {
 		p.timeouts.Add(1)
 		dbwait.Report(ctx)

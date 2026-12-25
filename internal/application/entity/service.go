@@ -32,6 +32,8 @@ type Repository interface {
 	RestoreEntity(ctx context.Context, tenantID, entityID string) error
 	ListEntities(ctx context.Context, tenantID string, f Filter, page pagination.PageRequest) ([]dentity.Entity, int64, error)
 
+	NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error)
+
 	CreateRelationship(ctx context.Context, r *dentity.RelationshipInstance) error
 	ListRelationships(ctx context.Context, tenantID, entityID string) ([]dentity.RelationshipInstance, error)
 	GetRelationship(ctx context.Context, tenantID, relID string) (*dentity.RelationshipInstance, error)
@@ -266,6 +268,15 @@ func (s *Service) CreateEntity(ctx context.Context, in EntityInput) (*dentity.En
 		TenantID: idn.TenantID, WorkspaceID: in.WorkspaceID, TypeKey: in.TypeKey, HierarchyNodeID: in.HierarchyNodeID,
 	}); err != nil {
 		return nil, err
+	}
+	if in.HierarchyNodeID != nil && *in.HierarchyNodeID != "" {
+		workspaceID, err := s.repo.NodeWorkspace(ctx, idn.TenantID, *in.HierarchyNodeID)
+		if err != nil {
+			return nil, apperrors.Validation("hierarchy_node_id does not reference a node in this tenant")
+		}
+		if workspaceID != in.WorkspaceID {
+			return nil, apperrors.Validation("hierarchy_node_id belongs to another workspace")
+		}
 	}
 	if err := validate.RequiredString("title", in.Title, 300); err != nil {
 		return nil, err

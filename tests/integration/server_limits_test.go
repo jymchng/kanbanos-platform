@@ -13,13 +13,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	gorilla "github.com/gorilla/websocket"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
@@ -408,60 +408,85 @@ func TestExhaustedPoolAnswers503(t *testing.T) {
 	}
 }
 
-// A worker that cannot get a connection for an event's consumers must leave
-// the event for later instead of marking it as handled.
+// A worker whose connections are all in use leaves events for later. That is no
+// failure of the event: it is never set aside, and it takes effect once.
 func TestWorkerKeepsEventsWhenThePoolIsExhausted(t *testing.T) {
 	r := newLimitRig(t)
-	admin := appctx.WithIdentity(r.ctx, appctx.IdentityContext{ID: seedAdminID, TenantID: seedTenantID, Type: appctx.ActorHuman})
-	sub, err := r.agentEvents.Create(admin, seedTenantID, appagentevents.CreateInput{EventTypes: []string{"test.exhausted"}})
+	mustExec(r.ctx, t, r.store, `UPDATE domain_events SET published_at=now() WHERE published_at IS NULL`)
+	assignmentWebhook(r.ctx, t, r.store)
+	bin := buildWorker(r.ctx, t)
+	t.Setenv("DB_MAX_CONNS", "1")
+	t.Setenv("DB_ACQUIRE_TIMEOUT", "300ms")
+
+	// The worker's delivery job waits for this lock and so keeps the worker's
+	// only connection.
+	holder, err := pgx.Connect(r.ctx, databaseURL(t))
 	if err != nil {
 		t.Fatal(err)
 	}
-	evt := devent.New(seedTenantID, "test.exhausted", "task", r.taskID, "system", "system", json.RawMessage(`{}`))
-	t.Cleanup(func() {
-		_, _ = r.store.Exec(context.Background(), `DELETE FROM agent_event_subscriptions WHERE id=$1`, sub.ID)
-		_, _ = r.store.Exec(context.Background(), `DELETE FROM domain_events WHERE id=$1`, evt.ID)
-	})
-	mustExec(r.ctx, t, r.store, `UPDATE domain_events SET published_at=now() WHERE published_at IS NULL`)
-	if err := postgres.NewOutboxPublisher(r.store).Publish(r.ctx, evt); err != nil {
+	defer func() { _ = holder.Close(context.Background()) }()
+	if _, err := holder.Exec(r.ctx, `BEGIN; LOCK TABLE webhook_deliveries IN ACCESS EXCLUSIVE MODE`); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "worker")
-	build := exec.CommandContext(r.ctx, "go", "build", "-o", bin, "./cmd/worker")
-	build.Dir = filepath.Join("..", "..")
-	build.Env = withGoPath(os.Environ())
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	log := &syncBuffer{}
+	cmd := exec.CommandContext(r.ctx, bin)
+	cmd.Env = append(os.Environ(), "DATABASE_URL="+databaseURL(t), "METRICS_ADDR=off",
+		"STORAGE_GC_ENABLED=false", "WORKER_POLL_INTERVAL=200ms")
+	cmd.Stdout, cmd.Stderr = log, log
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
 	}
-	published := func() bool {
-		return scalar[bool](r.ctx, t, r.store, `SELECT published_at IS NOT NULL FROM domain_events WHERE id=$1`, evt.ID)
-	}
-	run := func(until func(log string) bool, env ...string) {
-		t.Helper()
-		log := filepath.Join(t.TempDir(), "log")
-		out, err := os.Create(log)
-		if err != nil {
-			t.Fatal(err)
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if t.Failed() {
+			t.Logf("worker log:\n%s", log.String())
 		}
-		defer func() { _ = out.Close() }()
-		cmd := exec.CommandContext(r.ctx, bin)
-		cmd.Env = append(os.Environ(), append(env, "DATABASE_URL="+databaseURL(t), "METRICS_ADDR=off",
-			"STORAGE_LOCAL_DIR="+t.TempDir(), "WORKER_POLL_INTERVAL=200ms")...)
-		cmd.Stdout, cmd.Stderr = out, out
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
+	})
+	waitFor(t, 30*time.Second, "the worker's connection to be in use", func() bool {
+		return scalar[bool](r.ctx, t, r.store, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname=current_database() AND wait_event_type='Lock' AND query ILIKE '%webhook_deliveries%')`)
+	})
+	evt := assignment(r.ctx, t, r.store, r.taskID, "exhausted", seedHumanID)
+	// More often than an event may fail before it is set aside.
+	seen := strings.Count(log.String(), "consume batch failed")
+	waitFor(t, 30*time.Second, "the worker to give up waiting for a connection", func() bool {
+		return strings.Count(log.String(), "consume batch failed") >= seen+5
+	})
+	if scalar[bool](r.ctx, t, r.store, `SELECT published_at IS NOT NULL FROM domain_events WHERE id=$1`, evt.ID) {
+		t.Error("the event was marked as handled without a connection")
+	}
+	if _, err := holder.Exec(r.ctx, `ROLLBACK`); err != nil {
+		t.Fatal(err)
+	}
+	waitConsumed(r.ctx, t, r.store, evt)
+	if strings.Contains(log.String(), "handling an event failed") {
+		t.Error("the shortage was counted as a failure of the event")
+	}
+	for what, n := range map[string]int{
+		"notifications":      scalar[int](r.ctx, t, r.store, `SELECT count(*)::int FROM notifications WHERE resource_id=$1 AND type='task.assigned'`, r.taskID),
+		"webhook deliveries": scalar[int](r.ctx, t, r.store, `SELECT count(*)::int FROM webhook_deliveries WHERE event_id=$1`, evt.ID),
+	} {
+		if n != 1 {
+			t.Errorf("%s = %d, want 1", what, n)
 		}
-		defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-		waitFor(t, 40*time.Second, "the worker", func() bool {
-			raw, _ := os.ReadFile(log)
-			return until(string(raw))
-		})
 	}
-	// The batch holds the only connection, so its consumers get none.
-	run(func(log string) bool { return published() || strings.Contains(log, "consume batch failed") },
-		"DB_MAX_CONNS=1", "DB_ACQUIRE_TIMEOUT=300ms")
-	run(func(string) bool { return published() })
-	if n := scalar[int64](r.ctx, t, r.store, `SELECT count(*) FROM agent_event_deliveries WHERE subscription_id=$1`, sub.ID); n != 1 {
-		t.Errorf("deliveries = %d, want 1: the event was marked as handled without its effects", n)
-	}
+}
+
+// syncBuffer is a log that can be read while the process writes it.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
