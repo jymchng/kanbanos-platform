@@ -17,6 +17,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   actions that end. No role or membership data changes, and no access is added.
   See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
 
+- **Automation rules now assign cards with the rights of whoever last saved
+  them.** An `assign_user` action fails, and its run says why, if that person is
+  no longer active or lacks the `assign` permission on the card. Somebody with
+  the permission has to save the rule again. Rules last saved before the upgrade
+  count as saved by their creator (card #403).
+
 - **Moving a card, and giving a board an owner node, now need permission at the
   destination.** Tenant-wide roles, including all seeded accounts, keep what they
   have inside a workspace. The access report does not list these changes. Who
@@ -438,6 +444,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation rules can use the trigger `wip_limit_exceeded`, for all boards, one
+  board or one column. A rule runs once when a card puts a column over its limit
+  and again only after the column was back within it. The dry run shows how full
+  the watched columns are. A rule whose board is archived, deleted or has no
+  limit shows that in its `problems` and as one failed run. Migration
+  `000052_automation_wip_over` adds a table; moving a card does no extra work
+  (card #403).
+- The automation action `assign_user` also assigns agents that have the
+  capabilities the card type requires, and the card's reporter with
+  `"identity_id":"reporter"`. The rule form has pickers for it. An assignee who
+  was deleted or is no longer active shows at the action (card #403).
 - Recurring cards: automation rules can use the trigger `scheduled` (daily,
   weekly, monthly or a cron expression, in a time zone) and the action
   `create_task`. Each due time creates one card, also with several workers,

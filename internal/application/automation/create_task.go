@@ -22,8 +22,15 @@ type actionChecker interface {
 }
 
 // checkActions refuses to save an enabled rule whose cards the caller could not
-// create. A disabled rule does nothing, so disabling is never refused here.
+// create, or that names something which does not work now. A disabled rule does
+// nothing, so its problems are only shown.
 func (s *Service) checkActions(ctx context.Context, def *dautomation.Definition) error {
+	if err := s.findUnmet(ctx, def); err != nil {
+		return err
+	}
+	if def.Enabled && len(def.Unmet) > 0 {
+		return apperrors.Validation("%s", def.Unmet[0])
+	}
 	checker, ok := s.executor.(actionChecker)
 	if !ok || !def.Enabled {
 		return nil

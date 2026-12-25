@@ -438,7 +438,7 @@ func (s *Service) DiscoverWork(ctx context.Context, tenantID, agentID string, q 
 	}
 	matched := make([]dtask.Task, 0, len(page.Items))
 	for _, t := range page.Items {
-		ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, p.Capabilities)
+		ok, err := capabilityMatch(ctx, s.types, tenantID, t.TypeKey, p.Capabilities)
 		if err != nil {
 			return pagination.Page[dtask.Task]{}, err
 		}
@@ -449,8 +449,8 @@ func (s *Service) DiscoverWork(ctx context.Context, tenantID, agentID string, q 
 	return pagination.NewPage(matched, int64(len(matched)), pagination.PageRequest{Limit: orLimit(q.Limit)}), nil
 }
 
-func (s *Service) capabilityMatch(ctx context.Context, tenantID, typeKey string, capabilities []string) (bool, error) {
-	tt, err := s.types.Get(ctx, tenantID, typeKey)
+func capabilityMatch(ctx context.Context, types TaskTypeReader, tenantID, typeKey string, capabilities []string) (bool, error) {
+	tt, err := types.Get(ctx, tenantID, typeKey)
 	if err != nil {
 		return false, err
 	}
@@ -487,7 +487,7 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, p.Capabilities); err != nil {
+	if ok, err := capabilityMatch(ctx, s.types, tenantID, t.TypeKey, p.Capabilities); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, apperrors.Forbidden("agent %s lacks required capabilities for task type %q", agentID, t.TypeKey)
@@ -677,7 +677,7 @@ func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationIn
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, delegate.Capabilities); err != nil {
+	if ok, err := capabilityMatch(ctx, s.types, tenantID, t.TypeKey, delegate.Capabilities); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, apperrors.Forbidden("delegate agent lacks required capabilities for task type %q", t.TypeKey)

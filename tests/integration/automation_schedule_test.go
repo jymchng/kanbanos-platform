@@ -47,7 +47,7 @@ func scheduleWorker(t *testing.T, store *postgres.Store, cards apppolicy.Enforce
 	tasks := apptask.NewService(postgres.NewTaskRepo(store), appworkflow.NewService(postgres.NewWorkflowRepo(store)),
 		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), all), cards, postgres.NewOutboxPublisher(store), store, identities)
 	return appautomation.NewService(postgres.NewAutomationRepo(store), all,
-		appautomation.NewExecutor(tasks, apptag.NewService(postgres.NewTagRepo(store), all), noNotifications{}, identities))
+		appautomation.NewExecutor(tasks, apptag.NewService(postgres.NewTagRepo(store), all), noNotifications{}, identities, nil, cards))
 }
 
 type scheduleFixture struct {

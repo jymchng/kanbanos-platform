@@ -19,6 +19,9 @@ import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { StaleDryRun } from "./StaleDryRun";
+import { WIPDryRun } from "./WIPDryRun";
+import { WIPLimitFields } from "./WIPLimitFields";
+import { AssignFields } from "./AssignFields";
 import { Link, useParams } from "react-router-dom";
 import {
   analyzeAutomationRouting,
@@ -580,6 +583,7 @@ export default function AutomationsPage() {
           )}
 
           {selected?.trigger_type === "task_stale" ? <StaleDryRun key={selected.id} automationId={selected.id} /> : null}
+          {selected?.trigger_type === "wip_limit_exceeded" ? <WIPDryRun key={selected.id} automationId={selected.id} /> : null}
           {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
           {alertsFor && selected ? (
             <AlertsCard
@@ -1675,6 +1679,9 @@ export function EditAutomationDialog(props: {
 }
 
 /** The rule form. Without `rule` it creates one, with it edits that one. */
+/** Actions with fields of their own instead of a JSON config. */
+const PICKER_ACTIONS = ["create_task", "assign_user"];
+
 function RuleDialog(props: {
   rule?: AutomationLocal;
   catalog?: AutomationCatalog;
@@ -1844,8 +1851,8 @@ function RuleDialog(props: {
 
   const changeTrigger = (next: string) => {
     setTriggerType(next);
-    // A schedule is no config for another trigger, nor the other way round.
-    if (next === "scheduled" || triggerType === "scheduled") {
+    // A schedule or a WIP limit is no config for another trigger, nor the other way round.
+    if ([next, triggerType].some((type) => type === "scheduled" || type === "wip_limit_exceeded")) {
       setTriggerConfig(next === rule?.trigger_type ? rule.trigger_config : next === "scheduled" ? defaultSchedule() : "");
     }
     // An existing rule's actions stay, marked as not available, for the user to change.
@@ -1870,7 +1877,9 @@ function RuleDialog(props: {
     // That one depends on the trigger as well.
     return triggerType !== rule?.trigger_type && /needs a card, but trigger|cannot be used with trigger/.test(problem ?? "") ? undefined : problem;
   };
-  const triggerProblems = triggerType === rule?.trigger_type ? stored.problems.trigger : [];
+  // Another board or column solves what is wrong with a WIP limit.
+  const triggerProblems = triggerType === rule?.trigger_type &&
+    (triggerType !== "wip_limit_exceeded" || triggerConfig === rule.trigger_config) ? stored.problems.trigger : [];
   const problemRow = triggerProblems.length > 0 ? -1 : actions.findIndex((a) => stored.actionProblems.get(a));
 
   const submit = async (over?: AutomationDef) => {
@@ -2256,6 +2265,12 @@ function RuleDialog(props: {
         </div>
         {triggerType === "scheduled" ? (
           <ScheduleFields value={triggerConfig} onChange={setTriggerConfig} />
+        ) : triggerType === "wip_limit_exceeded" ? (
+          <WIPLimitFields
+            value={triggerConfig}
+            onChange={setTriggerConfig}
+            describedBy={triggerProblems.length > 0 ? `${errorId}-trigger` : undefined}
+          />
         ) : (
           <Field label="Trigger config (JSON, optional)">
             <Textarea rows={2} className="font-mono" value={triggerConfig} onChange={(e) => setTriggerConfig(e.target.value)} />
@@ -2363,7 +2378,7 @@ function RuleDialog(props: {
                   value={a.type}
                   onChange={(e) => {
                     const next = [...actions];
-                    next[i] = { type: e.target.value, config: "create_task" === e.target.value || a.type === "create_task" ? "" : a.config };
+                    next[i] = { type: e.target.value, config: PICKER_ACTIONS.includes(e.target.value) || PICKER_ACTIONS.includes(a.type) ? "" : a.config };
                     setActions(next);
                   }}
                 >
@@ -2377,6 +2392,13 @@ function RuleDialog(props: {
                 {a.type === "create_task" ? (
                   <CreateTaskFields
                     label={`Action ${i + 1}: new card`}
+                    describedBy={problem ? problemId : undefined}
+                    value={a.config}
+                    onChange={(config) => setActions(actions.map((other, idx) => (idx === i ? { ...other, config } : other)))}
+                  />
+                ) : a.type === "assign_user" ? (
+                  <AssignFields
+                    label={`Action ${i + 1}: assignee`}
                     describedBy={problem ? problemId : undefined}
                     value={a.config}
                     onChange={(config) => setActions(actions.map((other, idx) => (idx === i ? { ...other, config } : other)))}
@@ -2404,7 +2426,7 @@ function RuleDialog(props: {
                   remove
                 </button>
                 {problem ? <Problem id={problemId} text={problem} /> : null}
-                {fields.length > 0 && a.type !== "create_task" ? (
+                {fields.length > 0 && !PICKER_ACTIONS.includes(a.type) ? (
                   <p id={`${errorId}-action-${i}`} className="w-full text-xs text-slate-400">
                     {fields.map((field) => (
                       <span key={field.key} className="mr-3">

@@ -570,7 +570,7 @@ GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
-POST     /automations/{id}/dry-run   # stale rules: preview matches, no actions
+POST     /automations/{id}/dry-run   # stale and WIP limit rules: preview, no actions
 POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
@@ -612,6 +612,29 @@ pending ones first, without executing actions. Each listed match is recorded in
 the run history as a dry run; `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
+
+A `wip_limit_exceeded` automation's trigger config is
+`{"board_id":"...","column_key":"doing"}`, both optional; `column_key` needs a
+`board_id`. Without a board, every column with a WIP limit counts, or those of
+the rule's workspace. The rule runs once when a card puts a column over its
+limit, for that card, and again only after the column was back within it. Cards
+count as on the board: cancelled, archived and pending triage cards do not. The
+worker judges a column when it handles the card's event, so changes that follow
+each other faster count as one, and moving a card does no extra work. A column
+that is over its limit when the rule is created or enabled, or when its board or
+column changes, has to be back within the limit first. Lowering a limit starts
+nothing by itself; the next card that enters the column does. Conditions see
+`task_id`, `board_id`, `column_key`, `wip_count`, `wip_limit`, `state_key`,
+`title`, `type_key`, `priority`, `assignee_ids` and `tags`. The dry run lists at
+most 100 watched columns, the fullest first, each with `count`, `limit` and
+`over`, and records no run.
+
+`assign_user` adds a person, an agent or, with `"identity_id":"reporter"`, the
+card's reporter. The assignee must exist in the tenant and be active. An agent
+needs the capabilities that the card's type requires, as for claiming the card;
+its concurrency limits apply to claims, not to assigned cards. The rule's owner,
+who is whoever last saved it, must be active and have the `assign` permission on
+the card. Otherwise the action fails and the run says why.
 
 `due_date_approaching` and `due_date_exceeded` rules need no trigger config.
 Every minute the worker runs them for open cards that are due within the next
@@ -712,13 +735,14 @@ list that saving a rule is checked against and that the web form offers.
 | `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
 | `task_stale` | a card stays in one state longer than the threshold |
 | `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
+| `wip_limit_exceeded` | a card puts a column over its WIP limit |
 | `scheduled` | a due time comes; only `create_task` and `send_notification` with an `identity_id` can follow |
 | `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` and `create_task` can follow, because the event is not about a card |
 
 | Action | Config | Effect |
 |---|---|---|
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
-| `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
+| `assign_user` | `identity_id` (required; an ID or `reporter`) | Adds that active person or agent, or the card's reporter, to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
 | `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
 | `create_task` | `title` (required), `board_id`, `type_key`, `template_id`, `description`, `priority`, `assignee_ids`, `tags` | Creates a card, once per original run and action; not with `task_stale` |
@@ -730,7 +754,11 @@ is recorded as `failed` with the reason, and so is the run.
 Creating or updating a rule that can never run is refused with `400`: an
 unsupported trigger or action, missing required config, an `identity_id` that is
 not an ID, or a card action after a trigger that is not about a card. Every rule
-carries `problems[]`, which says why it cannot run and is empty when it can.
+carries `problems[]`, which says why it cannot run and is empty when it can. It
+also names an assignee who was deleted or is no longer active, and the board of a
+`wip_limit_exceeded` rule that is archived, deleted or has no limit on the chosen
+columns; such a rule can only be saved with `enabled: false`. The worker records
+a failed run once when it finds an enabled rule with such a board.
 Rules saved before this check stay readable and deletable, and can be saved with
 `enabled: false`.
 

@@ -2972,6 +2972,29 @@ export async function dryRunStaleAutomation(automationId: string): Promise<Stale
   return request<StalePreview>(`/automations/${automationId}/dry-run`, { method: "POST" });
 }
 
+export interface WIPPreview {
+  automation_id: string;
+  /** Watched columns, and how many of them are over their limit now. */
+  total: number;
+  over: number;
+  /** At most 100 columns, the fullest first. */
+  columns: {
+    board_id: string;
+    board_name: string;
+    column_key: string;
+    column_label: string;
+    count: number;
+    limit: number;
+    over: boolean;
+  }[];
+  truncated: boolean;
+}
+
+/** Previews a wip_limit_exceeded rule; its actions are not executed. */
+export async function dryRunWIPAutomation(automationId: string): Promise<WIPPreview> {
+  return request<WIPPreview>(`/automations/${automationId}/dry-run`, { method: "POST" });
+}
+
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */
 export async function replayAutomationRun(
   automationId: string,

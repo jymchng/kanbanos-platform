@@ -3055,6 +3055,9 @@ func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
 	})
 }
 
+// ResourceOf describes a card to the policy engine.
+func ResourceOf(t *dtask.Task) dpolicy.Resource { return taskResource(t) }
+
 func taskResource(t *dtask.Task) dpolicy.Resource {
 	return dpolicy.Resource{
 		Type:     "task",

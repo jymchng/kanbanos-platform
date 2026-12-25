@@ -486,15 +486,15 @@ func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
-// handleDryRunAutomation previews a stale rule against the current board
-// without recording runs or executing actions.
+// handleDryRunAutomation previews what a stale or WIP limit rule reacts to
+// now, without executing actions.
 func (s *Server) handleDryRunAutomation(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	preview, err := s.automations.DryRunStale(r.Context(), tenantID, pathValue(r, "id"), time.Now().UTC())
+	preview, err := s.automations.DryRun(r.Context(), tenantID, pathValue(r, "id"), time.Now().UTC())
 	if err != nil {
 		writeError(w, err)
 		return

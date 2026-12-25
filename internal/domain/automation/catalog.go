@@ -59,6 +59,7 @@ func SupportedTypes() Catalog {
 			{TriggerTaskStale, "A card stays in one state for too long", true},
 			{TriggerDueDateApproaching, "A card is due soon", true},
 			{TriggerDueDateExceeded, "A card is overdue", true},
+			{TriggerWIPLimitExceeded, "A card puts a column over its WIP limit", true},
 			{TriggerScheduled, "A time comes: daily, weekly, monthly or by a cron expression", false},
 			{TriggerAgentExecStarted, "An agent execution starts", false},
 			{TriggerAgentExecCompleted, "An agent execution completes", false},
@@ -68,8 +69,8 @@ func SupportedTypes() Catalog {
 			{Type: ActionChangeState, Description: "Move the card", NeedsCard: true, Config: []ConfigField{
 				{Key: "transition_key", Description: "workflow transition to apply", Required: true},
 				{Key: "note", Description: "note for the card's history"}}},
-			{Type: ActionAssignUser, Description: "Add a person to the card's assignees", NeedsCard: true, Config: []ConfigField{
-				{Key: "identity_id", Description: "ID of the person", Required: true}}},
+			{Type: ActionAssignUser, Description: "Add a person or an agent to the card's assignees", NeedsCard: true, Config: []ConfigField{
+				{Key: "identity_id", Description: "ID of the person or agent, or \"reporter\" for the card's reporter", Required: true}}},
 			{Type: ActionAddTag, Description: "Add a tag to the card", NeedsCard: true, Config: []ConfigField{
 				{Key: "tag_key", Description: "key of the tag", Required: true}}},
 			{Type: ActionRemoveTag, Description: "Remove a tag from the card", NeedsCard: true, Config: []ConfigField{
@@ -112,7 +113,8 @@ func (a Action) Problem() string {
 			if field.Required && strings.TrimSpace(a.ConfigString(field.Key)) == "" {
 				return fmt.Sprintf("%s action requires %s (%s)", a.Type, field.Key, field.Description)
 			}
-			if value := a.ConfigString(field.Key); field.Key == "identity_id" && value != "" && !id.IsValid(value) {
+			if value := a.ConfigString(field.Key); field.Key == "identity_id" && value != "" && !id.IsValid(value) &&
+				(a.Type != ActionAssignUser || value != AssignReporter) {
 				return fmt.Sprintf("%s action has identity_id %q, which is not an identity ID", a.Type, value)
 			}
 		}
@@ -141,6 +143,11 @@ func (d *Definition) Problems() []string {
 	if d.Trigger.Type == TriggerTaskStale {
 		if _, _, err := d.Trigger.StaleConfig(); err != nil {
 			problems = append(problems, err.Error())
+		}
+	}
+	if d.Trigger.Type == TriggerWIPLimitExceeded {
+		if _, err := d.Trigger.WIPConfig(); err != nil {
+			problems = append(problems, "trigger wip_limit_exceeded: "+err.Error())
 		}
 	}
 	if d.Trigger.Type == TriggerScheduled {
@@ -173,7 +180,7 @@ func (d *Definition) Problems() []string {
 				i, action.Type, d.Trigger.Type))
 		}
 	}
-	return problems
+	return append(problems, d.Unmet...)
 }
 
 // MarshalJSON adds the rule's problems, so every reader sees why it cannot run.

@@ -1973,10 +1973,10 @@ paths:
     parameters: [{$ref: '#/components/parameters/id'}]
     post:
       tags: [automations]
-      summary: Preview a stale-card automation
-      description: "Counts the cards a task_stale automation matches now and lists at most 100 of them, without executing its actions. Each listed match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
+      summary: Preview a stale-card or WIP limit automation
+      description: "Counts the cards a task_stale automation matches now and lists at most 100 of them, without executing its actions. Each listed match is recorded in the run history as a dry run. For a wip_limit_exceeded automation it lists how full the watched columns are, at most 100, and records nothing; 400 if its board is archived, deleted or has no limit on them. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
       responses:
-        '200': {description: "The matching cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationStalePreview'}}}}}}
+        '200': {description: "The matching cards or the watched columns.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {oneOf: [{$ref: '#/components/schemas/AutomationStalePreview'}, {$ref: '#/components/schemas/AutomationWIPPreview'}]}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -3302,6 +3302,37 @@ components:
         pending: {type: integer, description: "Matching cards that the automation has not run for yet."}
         matches: {type: array, maxItems: 100, description: "Pending cards first, then the others; each group oldest first.", items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
         truncated: {type: boolean, description: "More cards match than are listed."}
+
+    AutomationWIPPreview:
+      type: object
+      description: "Columns a wip_limit_exceeded automation watches."
+      required: [automation_id, total, over, columns, truncated]
+      properties:
+        automation_id: {type: string, format: uuid}
+        total: {type: integer, description: "All watched columns."}
+        over: {type: integer, description: "Watched columns over their limit. The automation runs for them again only once they were back within it."}
+        columns: {type: array, maxItems: 100, description: "The furthest over their limit first.", items: {$ref: '#/components/schemas/AutomationWIPMatch'}}
+        truncated: {type: boolean, description: "More columns are watched than are listed."}
+
+    AutomationWIPMatch:
+      type: object
+      description: "One watched column."
+      required: [board_id, board_name, column_key, column_label, count, limit, over]
+      properties:
+        board_id: {type: string, format: uuid}
+        board_name: {type: string}
+        column_key: {type: string}
+        column_label: {type: string}
+        count: {type: integer, description: "Cards that count towards the limit."}
+        limit: {type: integer}
+        over: {type: boolean}
+
+    AutomationWIPTrigger:
+      type: object
+      description: "Config of a wip_limit_exceeded trigger. Without a board every column with a WIP limit counts."
+      properties:
+        board_id: {type: string, format: uuid}
+        column_key: {type: string, description: "Needs a board_id."}
 
     AutomationStaleMatch:
       type: object
