@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { api } from "@/lib/api";
 import { setLocale } from "@/lib/locale";
@@ -11,6 +12,13 @@ vi.mock("@/lib/api", () => ({
   listMemberships: async () => [],
   revokeMembership: vi.fn(),
 }));
+
+const renderPage = () =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <SettingsPage />
+    </QueryClientProvider>,
+  );
 
 // What the server stores: GET returns it, PUT replaces its config.
 let stored: { id: string; name: string; slug: string; config: Record<string, unknown> };
@@ -34,7 +42,7 @@ afterEach(() => setLocale(null));
 const sample = () => screen.getByTestId("locale-sample").textContent ?? "";
 
 it("applies a saved locale without a reload and keeps the rest of the config", async () => {
-  render(<SettingsPage />);
+  renderPage();
   const input = await screen.findByLabelText("Locale");
   expect(sample()).toContain("1,234,567.89");
 
@@ -52,7 +60,7 @@ it("applies a saved locale without a reload and keeps the rest of the config", a
 });
 
 it("saves only the edited keys over what someone else saved meanwhile", async () => {
-  render(<SettingsPage />);
+  renderPage();
   const locale = (await screen.findByLabelText("Locale")) as HTMLInputElement;
   const board = screen.getByLabelText("board") as HTMLInputElement;
 
@@ -81,7 +89,7 @@ it("saves only the edited keys over what someone else saved meanwhile", async ()
 });
 
 it("refuses an invalid locale and leaves the display alone when saving fails", async () => {
-  render(<SettingsPage />);
+  renderPage();
   const input = await screen.findByLabelText("Locale");
   const save = screen.getByRole("button", { name: "Save locale" }) as HTMLButtonElement;
 

@@ -630,7 +630,7 @@ Send the `version` you last read as `expected_version`; if the rule has changed
 since, nothing is saved and the answer is `409 concurrency_conflict`.
 Without it the last write wins. `DELETE /automations/{id}` also deletes the
 rule's runs, alert state and history, and routing audit; disable a rule to keep
-them.
+them. It takes the same check as `?expected_version=`.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.

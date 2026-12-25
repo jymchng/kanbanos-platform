@@ -131,6 +131,11 @@ agent service follow the same rule.
 `policy.RequireTenant(ctx, enforcer, action, resourceType, tenantID)` before
 reading or writing anything; it returns the `Forbidden` error to pass on.
 
+**In the web app.** `useMayAdminister(permission, resourceType)` decides whether
+to offer such an action, and `NeedsPermission` is the line shown in its place.
+An action is only hidden when neither a tenant-wide role nor an enabled `allow`
+rule could grant it; when that cannot be loaded, it stays and the server decides.
+
 **System actor.** A context without an identity is the platform itself (worker,
 login before authentication) and is always allowed. Every authenticated
 transport must therefore install the identity first: REST does so behind

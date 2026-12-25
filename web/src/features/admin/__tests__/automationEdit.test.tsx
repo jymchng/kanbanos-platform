@@ -13,6 +13,10 @@ const mocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   getRoutingRuleSchema: vi.fn(),
   listAutomations: vi.fn(),
+  listAutomationRuns: vi.fn(),
+  listAutomationAlerts: vi.fn(),
+  getAutomationAlertState: vi.fn(),
+  listPolicyRules: vi.fn(),
   listRoles: vi.fn(),
   listRoutingAudit: vi.fn(),
 }));
@@ -74,6 +78,7 @@ beforeEach(() => {
   vi.resetAllMocks();
   signInAs("tenant_admin");
   mocks.listRoles.mockResolvedValue([{ key: "tenant_admin", permissions: ["configure"] }, { key: "member", permissions: ["edit"] }]);
+  mocks.listPolicyRules.mockResolvedValue([]);
   mocks.getRoutingRuleSchema.mockResolvedValue({});
   mocks.listRoutingAudit.mockResolvedValue({ items: [], total: 0 });
   mocks.getAutomation.mockResolvedValue(rule);
@@ -250,18 +255,51 @@ describe("deleting an automation rule", () => {
     mocks.listAutomations.mockResolvedValue([other]);
     fireEvent.click(screen.getByRole("button", { name: "Delete rule" }));
     await waitFor(() => expect(document.activeElement?.textContent).toContain("Rules (1)"));
-    expect(mocks.del).toHaveBeenCalledWith("/automations/a1");
+    expect(mocks.del).toHaveBeenCalledWith("/automations/a1?expected_version=3");
     expect(screen.getByRole("status").textContent).toContain('"Notify" deleted');
   });
 });
 
+it("warns before deleting a rule that someone else changed", async () => {
+  await openPage();
+  await press("Delete");
+  mocks.del.mockRejectedValueOnce(stale());
+  mocks.getAutomation.mockResolvedValue({ ...rule, name: "Theirs", version: 4 });
+  fireEvent.click(screen.getByRole("button", { name: "Delete rule" }));
+  const dialog = screen.getByRole("dialog");
+  expect((await within(dialog).findByRole("alert")).textContent)
+    .toContain("Someone else changed this rule after you opened it (name). Nothing was deleted.");
+  expect(dialog.textContent).toContain("Delete Theirs");
+  fireEvent.click(screen.getByRole("button", { name: "Delete rule" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mocks.del).toHaveBeenLastCalledWith("/automations/a1?expected_version=4");
+});
+
 describe("without the configure permission", () => {
-  it.each([["member", "tenant"], ["tenant_admin", "workspace"]])("%s on a %s gets no edit or delete", async (role, resource) => {
+  it.each([["member", "tenant"], ["tenant_admin", "workspace"]])("%s on a %s can read but change nothing", async (role, resource) => {
     signInAs(role, resource);
     await openPage([broken]);
-    await waitFor(() => expect(mocks.listRoles).toHaveBeenCalled());
-    await act(async () => {});
-    for (const name of ["Edit", "Delete", "Fix this rule"]) expect(screen.queryByRole("button", { name })).toBeNull();
-    expect(screen.getByText(/has to correct or delete it/)).toBeTruthy();
+    expect((await screen.findByText(/^Changing or testing rules needs/)).textContent).toContain("configure permission for the whole tenant");
+    for (const name of ["New rule", "Edit", "Delete", "Disable", "Fix this rule", "Routing simulator"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByText("This rule cannot run as configured")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "View routing" }));
+    expect((screen.getByLabelText(/^Alert routing rules/) as HTMLTextAreaElement).readOnly).toBe(true);
+    expect(screen.queryByRole("button", { name: "Save routing" })).toBeNull();
+    expect(mocks.listRoutingAudit).not.toHaveBeenCalled();
+
+    mocks.listAutomationRuns.mockResolvedValue({ items: [{ id: "r1", status: "failed", task_id: "t1", trigger_event: "e", action_results: [{ action_type: "add_tag", status: "failed" }] }], total: 1 });
+    fireEvent.click(screen.getByRole("button", { name: "View runs" }));
+    expect(await screen.findByText("Open card")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry failed" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Replay preview" })).toBeNull();
+
+    mocks.listAutomationAlerts.mockResolvedValue({ items: [], total: 0 });
+    mocks.getAutomationAlertState.mockResolvedValue({ status: "open", consecutive_failures: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "View alerts" }));
+    expect(await screen.findByText("No alert history yet.")).toBeTruthy();
+    for (const name of ["Send test alert", "Mute alerts", "Unmute"]) expect(screen.queryByRole("button", { name })).toBeNull();
   });
 });

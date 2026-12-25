@@ -19,6 +19,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Administration pages (automations, workflow, hierarchy, entity types, agents,
+  feature flags, settings) offer an action only to people the server allows it.
+  Others can read as before and see which permission is needed. When roles
+  cannot be loaded, the actions stay and the server decides. Deleting an
+  automation rule that someone changed in the meantime warns first;
+  `DELETE /automations/{id}` accepts `expected_version` (card #375).
 - Automations page: enabling, disabling or saving the routing of a rule no
   longer drops its condition groups, `debounce` and `stop_on_action_error`, and
   the routing card can no longer save one rule's definition over another.

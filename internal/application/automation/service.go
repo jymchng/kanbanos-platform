@@ -39,6 +39,9 @@ type Repository interface {
 	UpdateDefinitionIfUnchanged(ctx context.Context, a *dautomation.Definition, expectedVersion int, entry *dautomation.RoutingAudit) error
 	ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error)
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
+	// DeleteDefinitionIfUnchanged deletes the rule, or returns a concurrency
+	// conflict when it is no longer at the expected version.
+	DeleteDefinitionIfUnchanged(ctx context.Context, tenantID, automationID string, expectedVersion int) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
 	ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error)
 
@@ -1355,9 +1358,14 @@ func (s *Service) ListRoutingAudit(ctx context.Context, tenantID, automationID s
 	return pagination.NewPage(items, total, page), nil
 }
 
-func (s *Service) Delete(ctx context.Context, tenantID, automationID string) error {
+// Delete removes the rule and its history. With an expectedVersion other than
+// 0, a rule that changed since the caller read it is kept.
+func (s *Service) Delete(ctx context.Context, tenantID, automationID string, expectedVersion int) error {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return err
+	}
+	if expectedVersion != 0 {
+		return s.repo.DeleteDefinitionIfUnchanged(ctx, tenantID, automationID, expectedVersion)
 	}
 	return s.repo.DeleteDefinition(ctx, tenantID, automationID)
 }
