@@ -34,6 +34,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Creating or importing a configuration, and changing a published one, work
+  again. Each failed with `400` because the new version was stored without its
+  tenant (card #344).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is
