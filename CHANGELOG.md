@@ -45,6 +45,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   (card #399).
 - Publishing a `task_type` configuration creates or updates the task type. It
   always failed because the new record had no id (card #399).
+### Fixed
+
+- Automation alert digests: a digest that cannot be sent, for example because
+  the database is busy or the worker stops, is sent by a later run instead of
+  being lost, and does not hold up the digests of other automations. The worker
+  logs the failure with the automation's id (card #371).
 
 ## [1.1.0] - 2026-12-25
 

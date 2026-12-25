@@ -271,13 +271,13 @@ func (f *fakeAutoRepo) IncrementPendingAlert(_ context.Context, automationID str
 	f.alertState.PendingAlerts++
 	return f.alertState.PendingAlerts, nil
 }
-func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, now time.Time) (int, bool, error) {
+func (f *fakeAutoRepo) ClaimDigest(ctx context.Context, automationID string, _, now time.Time, send func(context.Context, int) error) (bool, error) {
 	f.digestCalls++
 	if f.digestErr != nil {
-		return 0, false, f.digestErr
+		return false, f.digestErr
 	}
 	if !f.digestOK {
-		return 0, false, nil
+		return false, nil
 	}
 	count := f.digestCount
 	if f.alertState != nil {
@@ -288,9 +288,10 @@ func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, no
 		f.alertState.LastDigestAt = &now
 	}
 	if count == 0 {
-		return 0, false, nil
+		return false, nil
 	}
-	return count, true, nil
+	err := send(ctx, count)
+	return err == nil, err
 }
 func (f *fakeAutoRepo) ForEachPendingDigestState(_ context.Context, fn func(dautomation.AlertState) error) error {
 	f.listPendingCalls++
