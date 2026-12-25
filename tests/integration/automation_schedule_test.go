@@ -76,7 +76,7 @@ func newScheduleFixture(t *testing.T) *scheduleFixture {
 }
 
 func (f *scheduleFixture) input(board string) appautomation.CreateInput {
-	key := "schedule-" + id.NewID()
+	key := "schedule_" + strings.ReplaceAll(id.NewID(), "-", "_")
 	return appautomation.CreateInput{Key: key, Name: key, Enabled: true,
 		Trigger: dautomation.TriggerSpec{Type: dautomation.TriggerScheduled, Config: json.RawMessage(`{"frequency":"daily","time":"09:00","timezone":"Europe/Berlin"}`)},
 		Actions: []dautomation.Action{{Type: dautomation.ActionCreateTask,

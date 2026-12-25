@@ -54,8 +54,8 @@ describe("scheduled rules", () => {
   it("creates a weekly card, with the next runs in the rule's time zone", async () => {
     const user = userEvent.setup();
     const trigger = await openForm();
-    await user.type(screen.getByLabelText("Key (stable identifier)"), "review");
-    await user.type(screen.getByLabelText("Name"), "Review");
+    fireEvent.change(screen.getByLabelText("Key (stable identifier)"), { target: { value: "review" } });
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Review" } });
     await user.selectOptions(trigger, "scheduled");
     expect(screen.getByRole("group", { name: "Schedule" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Conditions" })).toBeNull();
@@ -72,13 +72,13 @@ describe("scheduled rules", () => {
 
     await user.selectOptions(screen.getByLabelText("Action 1 type"), "create_task");
     const card = within(screen.getByRole("group", { name: "Action 1: new card" }));
-    await user.type(card.getByLabelText("Title"), "Weekly review");
+    fireEvent.change(card.getByLabelText("Title"), { target: { value: "Weekly review" } });
     await card.findByRole("option", { name: "Team board" });
     await user.selectOptions(card.getByLabelText("Board"), "b1");
     await card.findByRole("option", { name: "Release" });
     expect(card.queryByRole("option", { name: "Old" })).toBeNull();
     await user.selectOptions(card.getByLabelText("Card type"), "task");
-    await user.type(card.getByLabelText(/^Tags/), "ops, ");
+    fireEvent.change(card.getByLabelText(/^Tags/), { target: { value: "ops, " } });
     await user.click(await card.findByRole("button", { name: "Bob" }));
     expect(mocks.searchIdentities).toHaveBeenCalledWith(expect.objectContaining({ type: "human" }), expect.anything());
 
