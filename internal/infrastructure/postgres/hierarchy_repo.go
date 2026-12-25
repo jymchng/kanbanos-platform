@@ -307,8 +307,8 @@ func (r *HierarchyRepo) NodesByIDs(ctx context.Context, tenantID string, ids []s
 	return out, rows.Err()
 }
 
-// likeEscaper makes a search text match literally in LIKE and ILIKE.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+// nodeNameEscaper makes a search text match literally in LIKE and ILIKE.
+var nodeNameEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
 	db := r.store.db(ctx)
@@ -319,7 +319,7 @@ func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, 
 		where += ` AND workspace_id=$` + itoaArg(len(args))
 	}
 	if query != "" {
-		args = append(args, "%"+likeEscaper.Replace(query)+"%")
+		args = append(args, "%"+nodeNameEscaper.Replace(query)+"%")
 		where += ` AND name ILIKE $` + itoaArg(len(args))
 	}
 	if len(typeKeys) > 0 {
