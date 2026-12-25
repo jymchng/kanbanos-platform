@@ -70,7 +70,7 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 			return err
 		}
 		if action.Type == dautomation.ActionRemoveTag {
-			return e.tags.UntagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
+			return ignoreNotTagged(e.tags.UntagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID))
 		}
 		return e.tags.TagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
 

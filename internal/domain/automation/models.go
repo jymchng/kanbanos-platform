@@ -151,7 +151,8 @@ type Run struct {
 	Error         string         `json:"error,omitempty"`
 	DryRun        bool           `json:"dry_run"`
 	ActionResults []ActionResult `json:"action_results"`
-	// OriginRunID links a retry/replay to the run it re-executes.
+	// OriginRunID links a retry/replay to the first run, also when it
+	// re-executes another retry/replay.
 	OriginRunID string     `json:"origin_run_id,omitempty"`
 	Kind        string     `json:"kind,omitempty"` // run | retry | replay
 	ActorID     string     `json:"actor_id,omitempty"`

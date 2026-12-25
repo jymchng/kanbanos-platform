@@ -53,6 +53,9 @@ BEGIN
                     ('agent_profiles', 'capabilities', '''["fixture"]'''),
                     ('automation_alert_state', 'status', '''open'''),
                     ('automation_alert_state', 'pending_alerts', '1'),
+                    -- A retry still running, which FailAbandonedRuns ends.
+                    ('automation_runs', 'status', '''running'''),
+                    ('automation_runs', 'origin_run_id', quote_literal(owner)),
                     ('board_views', 'sharing', '''private'''),
                     ('configuration_versions', 'status', '''draft'''),
                     ('cycles', 'starts_at', 'now()'),
