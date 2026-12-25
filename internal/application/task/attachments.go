@@ -70,7 +70,7 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 	if s.attachments == nil {
 		return nil, apperrors.Internal("attachment repository is not configured")
 	}
-	t, err := s.repo.Get(ctx, tenantID, in.TaskID)
+	t, err := s.card(ctx, tenantID, in.TaskID)
 	if err != nil {
 		return nil, err
 	}
@@ -185,7 +185,10 @@ func (s *Service) GetAttachment(ctx context.Context, tenantID, attachmentID stri
 	if err != nil {
 		return nil, nil, err
 	}
-	t, err := s.repo.Get(ctx, tenantID, a.TaskID)
+	t, err := s.card(ctx, tenantID, a.TaskID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		err = apperrors.NotFound("attachment not found") // like a missing one
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -219,7 +222,10 @@ func (s *Service) DeleteAttachment(ctx context.Context, tenantID, attachmentID s
 	if err != nil {
 		return err
 	}
-	t, err := s.repo.Get(ctx, tenantID, a.TaskID)
+	t, err := s.card(ctx, tenantID, a.TaskID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		err = apperrors.NotFound("attachment not found") // like a missing one
+	}
 	if err != nil {
 		return err
 	}

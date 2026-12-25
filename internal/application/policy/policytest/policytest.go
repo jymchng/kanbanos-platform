@@ -21,6 +21,10 @@ func (AllowAll) Authorize(context.Context, string, string, dpolicy.Resource) dpo
 	return dpolicy.Decision{Allowed: true}
 }
 
+func (AllowAll) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
+
 // permissions mirrors the roles seeded by migrations/000002_seed_demo.
 var permissions = map[string][]string{
 	"tenant_admin": {"*"},
@@ -37,7 +41,7 @@ type repo struct {
 }
 
 // New returns the policy engine over a node tree given as child -> parent.
-func New(parents map[string]string) apppolicy.Enforcer {
+func New(parents map[string]string) *apppolicy.Service {
 	return apppolicy.NewService(repo{parents: parents})
 }
 
@@ -66,6 +70,8 @@ func (repo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpolicy.R
 	}
 	return out, nil
 }
+
+func (repo) LimitsReading(context.Context, string) (bool, error) { return false, nil }
 
 func (repo) ListRules(context.Context, string) ([]dpolicy.Rule, error) { return nil, nil }
 

@@ -68,7 +68,17 @@ var exemptReadPaths = map[string][]string{
 }
 
 // coveredReadPaths apply ReadScope.
-var coveredReadPaths = []string{}
+var coveredReadPaths = []string{
+	"GET /tasks", "GET /tasks/{id}", "GET /tasks/{id}/attachments", "GET /attachments/{id}/content",
+	"GET /tasks/{id}/comments", "GET /tasks/{id}/engagement", "GET /tasks/{id}/handoffs", "GET /tasks/{id}/history",
+	"GET /tasks/{id}/reactions", "GET /tasks/{id}/relationships", "GET /tasks/{id}/reviews", "GET /tasks/{id}/timeline",
+	"GET /tasks/{id}/transitions", "GET /tasks/{id}/versions", "GET /tasks/{id}/worklogs", "GET /agent/tasks",
+	"GET /agent/tasks/filed", "GET /agent/tasks/{id}/transitions", "GET /triage", "GET /review-queue",
+	"tool list_my_tasks", "tool list_available_tasks", "tool search_tasks", "tool get_task",
+	"tool get_available_transitions", "tool list_task_comments", "tool list_task_relationships", "tool list_reviews",
+	"tool get_review_queue", "tool list_handoffs", "tool list_filed_cards", "resource platform://tasks/{task_id}",
+	"resource platform://tasks/{task_id}/activity",
+}
 
 // TestReadPaths compares, for every REST read, MCP tool and MCP resource, what a
 // person limited to one project gets while the rest of the tenant exists and

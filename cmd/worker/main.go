@@ -376,6 +376,10 @@ func (automationEnforcer) Authorize(context.Context, string, string, dpolicy.Res
 	return dpolicy.Decision{Allowed: true, Reason: "trusted automation worker"}
 }
 
+func (automationEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

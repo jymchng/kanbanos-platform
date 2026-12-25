@@ -103,6 +103,10 @@ func (s *Server) handleListHandoffs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if err := s.tasks.RequireReadable(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
 	handoffs, err := s.agents.ListHandoffs(r.Context(), tenantID, pathValue(r, "id"))
 	if err != nil {
 		writeError(w, err)

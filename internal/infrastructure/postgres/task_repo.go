@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
+	"github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -416,6 +417,9 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 			`(tr.from_task_id = tasks.id AND tr.to_task_id = $` + n + `) OR ` +
 			`(tr.to_task_id = tasks.id AND tr.from_task_id = $` + n + `)))`
 	}
+	if f.Readable != nil {
+		where += ReadableCards(*f.Readable, "tasks", &args)
+	}
 	return where, args
 }
 
@@ -424,7 +428,7 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 // exact total for an estimate; anything the user actually filtered on keeps
 // the exact COUNT(*).
 func hasNarrowingTaskFilters(f dtask.Filter) bool {
-	return f.NodeID != nil || len(f.NodeIDs) > 0 ||
+	return f.Readable != nil || f.NodeID != nil || len(f.NodeIDs) > 0 ||
 		len(f.TypeKeys) > 0 || len(f.StateKeys) > 0 || len(f.Priorities) > 0 ||
 		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
 		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
@@ -1247,21 +1251,22 @@ func (r *TaskRepo) ListReviews(ctx context.Context, tenantID, taskID string) ([]
 	return out, wrapQuery(rows.Err(), "list task reviews")
 }
 
-func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
+func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, scope policy.ReadScope, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
 	db := r.store.db(ctx)
-	const where = `r.tenant_id=$1 AND r.reviewer_id=$2 AND r.status='pending' AND t.archived_at IS NULL`
+	args := []any{tenantID, reviewerID}
+	where := `r.tenant_id=$1 AND r.reviewer_id=$2 AND r.status='pending' AND t.archived_at IS NULL` + ReadableCards(scope, "t", &args)
 	const from = ` FROM task_reviews r JOIN tasks t ON t.id=r.task_id AND t.tenant_id=r.tenant_id WHERE `
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*)`+from+where, tenantID, reviewerID).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count review queue")
 	}
+	args = append(args, page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
                 SELECT r.id, r.tenant_id, r.task_id, r.requested_by, r.reviewer_id, r.reviewer_type,
                         r.status, r.verdict, r.summary, r.note, r.requested_at, r.decided_at,
                         t.title, t.type_key, t.state_key, t.priority, t.board_id
                 FROM task_reviews r JOIN tasks t ON t.id=r.task_id AND t.tenant_id=r.tenant_id
-                WHERE `+where+` ORDER BY r.requested_at ASC LIMIT $3 OFFSET $4`,
-		tenantID, reviewerID, page.Limit, page.Offset)
+                WHERE `+where+` ORDER BY r.requested_at ASC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "review queue")
 	}
@@ -1279,6 +1284,18 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 		out = append(out, item)
 	}
 	return out, total, wrapQuery(rows.Err(), "review queue row")
+}
+
+// ReadableTasks returns those of the ids that name a card in the scope.
+func (r *TaskRepo) ReadableTasks(ctx context.Context, tenantID string, scope policy.ReadScope, ids []string) ([]string, error) {
+	args := []any{tenantID, ids}
+	rows, err := r.store.db(ctx).Query(ctx, `SELECT t.id::text FROM tasks t WHERE t.tenant_id=$1 AND t.id = ANY($2::uuid[])`+
+		ReadableCards(scope, "t", &args), args...)
+	if err != nil {
+		return nil, wrapQuery(err, "readable tasks")
+	}
+	readable, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return readable, wrapQuery(err, "readable tasks")
 }
 
 // BoardWorkspace returns the workspace that owns a board. Card templates (and

@@ -52,6 +52,7 @@ func (f *fakePolicyRepo) Placement(_ context.Context, _ string, ref apppolicy.Pl
 	}
 	return at, nil
 }
+func (f *fakePolicyRepo) LimitsReading(context.Context, string) (bool, error) { return false, nil }
 func (f *fakePolicyRepo) NodesAndBoardsBelow(context.Context, string, []string) (nodes, boards []string, err error) {
 	return nil, nil, nil
 }

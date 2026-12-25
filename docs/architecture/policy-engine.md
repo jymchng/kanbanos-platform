@@ -136,6 +136,12 @@ process refuses to start when the column is set by hand (see below).
   reads everything.
 - Queries apply it in SQL with `ReadableCards`, `ReadableBoards` and
   `ReadableNodes`, so that totals, pages and cursors are right.
+- A card outside the scope is not found, like one that does not exist, for reads
+  and for changes. A link from a visible card to a hidden one keeps its type, has
+  no id, and is marked `"hidden": true`. The `parent_id` and
+  `duplicate_of_task_id` of a visible card stay, as bare ids.
+- Rules that protect the board count every card: WIP limits, open subtasks and
+  blockers. Their messages name no hidden card.
 - With the setting off, a request makes no extra query. With it on, it loads the
   caller's memberships and roles if it has not done so already, and makes one more
   query when a membership is on a node.

@@ -30,7 +30,7 @@ func snapshotFixture(t *testing.T) (context.Context, *postgres.Store, *appboard.
 	mustExec(ctx, t, store, `UPDATE tasks SET state_key = 'review' WHERE id = ANY($1::uuid[])`, taskIDs[:snapshotReview])
 	mustExec(ctx, t, store, `UPDATE tasks SET cancelled_at = now() WHERE id = ANY($1::uuid[])`, taskIDs[:snapshotCancelled])
 	mustExec(ctx, t, store, `UPDATE tasks SET triage_state = 'pending' WHERE id = ANY($1::uuid[])`, taskIDs[snapshotCards:])
-	tasks := apptask.NewService(postgres.NewTaskRepo(store), nil, nil, nil, nil, nil, nil)
+	tasks := apptask.NewService(postgres.NewTaskRepo(store), nil, nil, allowBoardEnforcer{}, nil, nil, nil)
 	return ctx, store, appboard.NewService(postgres.NewBoardRepo(store), tasks, nil, allowBoardEnforcer{}), boardID
 }
 

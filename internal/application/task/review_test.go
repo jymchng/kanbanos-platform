@@ -7,6 +7,7 @@ import (
 
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -46,7 +47,7 @@ func (f *fakeTaskRepo) ListReviews(_ context.Context, _, taskID string) ([]dtask
 	return out, nil
 }
 
-func (f *fakeTaskRepo) ReviewQueue(_ context.Context, _, reviewerID string, _ pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
+func (f *fakeTaskRepo) ReviewQueue(_ context.Context, _, reviewerID string, _ dpolicy.ReadScope, _ pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
 	out := []dtask.ReviewQueueItem{}
 	for _, rr := range f.reviews {
 		if rr.ReviewerID == reviewerID && rr.Status == dtask.ReviewPending {
@@ -222,4 +223,8 @@ func TestTransitionGuardReadsApprovedReviews(t *testing.T) {
 	if _, err := f.svc.Transition(identityCtx(), "t1", "task-1", apptask.TransitionInput{TransitionKey: "finish"}); err != nil {
 		t.Fatalf("transition with one approval should pass: %v", err)
 	}
+}
+
+func (*fakeTaskRepo) ReadableTasks(_ context.Context, _ string, _ dpolicy.ReadScope, ids []string) ([]string, error) {
+	return ids, nil
 }

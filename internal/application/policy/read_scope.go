@@ -6,7 +6,6 @@ import (
 
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
-	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // ReadLimits tells which tenants limit reading to roles. An error means that
@@ -15,7 +14,8 @@ type ReadLimits interface {
 	Limited(tenantID string) (bool, error)
 }
 
-// WithReadLimits gives the service the tenants' setting. ReadScope needs it.
+// WithReadLimits gives the service the tenants' setting from memory. Without it
+// ReadScope asks the repository, one more query per request.
 func WithReadLimits(limits ReadLimits) Option {
 	return func(s *Service) { s.limits = limits }
 }
@@ -24,10 +24,7 @@ func WithReadLimits(limits ReadLimits) Option {
 // while the tenant does not limit reading. An error means that the caller may
 // read nothing.
 func (s *Service) ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error) {
-	if s.limits == nil {
-		return dpolicy.ReadScope{}, apperrors.Internal("read scope: the service has no read limits")
-	}
-	limited, err := s.limits.Limited(tenantID)
+	limited, err := s.limited(ctx, tenantID)
 	if err != nil {
 		return dpolicy.ReadScope{}, err
 	}
@@ -36,6 +33,13 @@ func (s *Service) ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadS
 		return dpolicy.ReadScope{All: true}, nil
 	}
 	return s.resolveReadScope(ctx, tenantID, idn.ID)
+}
+
+func (s *Service) limited(ctx context.Context, tenantID string) (bool, error) {
+	if s.limits == nil {
+		return s.repo.LimitsReading(ctx, tenantID)
+	}
+	return s.limits.Limited(tenantID)
 }
 
 // resolveReadScope reads the memberships and roles that authorization reads too,

@@ -32,6 +32,8 @@ type Repository interface {
 	MembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]MembershipRow, error)
 	Placement(ctx context.Context, tenantID string, ref PlaceRef) (Placement, error)
 	ProfileCapabilities(ctx context.Context, tenantID, identityID string) ([]string, error)
+	// LimitsReading reports tenants.limit_reading.
+	LimitsReading(ctx context.Context, tenantID string) (bool, error)
 	// NodesAndBoardsBelow returns the given nodes with every node below them,
 	// and the boards those nodes own.
 	NodesAndBoardsBelow(ctx context.Context, tenantID string, nodeIDs []string) (nodes, boards []string, err error)

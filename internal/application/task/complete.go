@@ -21,7 +21,7 @@ type CompleteInput struct {
 // its own permission, so it has its own operation. A cancelled or archived card
 // is refused: Transition would reopen it instead.
 func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID string, in CompleteInput) (*dtask.Task, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}

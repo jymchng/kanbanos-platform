@@ -238,6 +238,9 @@ func collabTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
+				if err := d.Tasks.RequireReadable(ctx, idn.TenantID, taskID); err != nil {
+					return nil, err
+				}
 				return d.Agents.ListHandoffs(ctx, idn.TenantID, taskID)
 			},
 		},

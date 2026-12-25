@@ -206,3 +206,7 @@ func TestCreateHandoffRequiresSummary(t *testing.T) {
 		t.Fatalf("expected validation error, got %v", err)
 	}
 }
+
+func (allowAgentEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

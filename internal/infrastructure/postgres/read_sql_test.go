@@ -17,16 +17,19 @@ import (
 // first group shrinks with policy.PendingReadPaths.
 var unlimitedReads = map[string][]string{
 	"pending": {
-		"boardFeedCount", "boardFeedPage", "feedFloor", "AgentEventRepo.PendingPushes", "AgentRepo.ListFiledCards", "BoardRepo.GetDefinition",
+		"boardFeedCount", "boardFeedPage", "feedFloor", "AgentEventRepo.PendingPushes", "BoardRepo.GetDefinition",
 		"BoardRepo.ListDefinitions", "CycleRepo.ListTasks", "HierarchyRepo.GetNode", "HierarchyRepo.ListChildren",
 		"HierarchyRepo.DescendantsByPath", "HierarchyRepo.NodesByIDs", "HierarchyRepo.SearchNodes",
-		"blockedTaskExpr", "TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState",
-		"TaskRepo.listTaskPage", "estimateTaskCount", "TaskRepo.ListCursor", "TaskRepo.ListBoardDependencies", "TaskRepo.ReviewQueue",
+		"TaskRepo.ListBoardDependencies",
 	},
 	"needs a tenant-wide view role, which reads everything": {"AnalyticsRepo.TaskEvents", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
 	"enforces a rule for changes and must count every card": {
 		"BoardRepo.HasCards", "BoardRepo.GetDefinitionByKey", "HierarchyRepo.SetNodePosition", "HierarchyRepo.CountChildren",
-		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates",
+		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates", "blockedTaskExpr",
+	},
+	"limited by buildTaskWhere, or checked by the task service": {
+		"TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState", "TaskRepo.listTaskPage", "estimateTaskCount",
+		"TaskRepo.ListCursor",
 	},
 	"locates a record for authorization": {
 		"PolicyRepo.Placement", "PolicyRepo.NodesAndBoardsBelow", "TagRepo.TargetResource", "TaskRepo.BoardWorkspace",

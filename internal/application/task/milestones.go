@@ -132,7 +132,7 @@ func (s *Service) AssignTaskToMilestone(ctx context.Context, tenantID, milestone
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}

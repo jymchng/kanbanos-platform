@@ -150,7 +150,7 @@ func (s *Service) TransitionsFor(ctx context.Context, tenantID, taskID string) (
 	if _, ok := appctx.IdentityFrom(ctx); !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}

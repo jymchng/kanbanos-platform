@@ -11,17 +11,8 @@ import (
 // covers it; TestReadPaths fails when an entry here is covered already, and
 // when a path that is not here shows something outside the caller's scope.
 var PendingReadPaths = []string{
-	// Cards.
-	"GET /tasks", "GET /tasks/{id}", "GET /tasks/{id}/attachments", "GET /attachments/{id}/content",
-	"GET /tasks/{id}/comments", "GET /tasks/{id}/engagement", "GET /tasks/{id}/handoffs", "GET /tasks/{id}/history",
-	"GET /tasks/{id}/reactions", "GET /tasks/{id}/relationships", "GET /tasks/{id}/reviews", "GET /tasks/{id}/timeline",
-	"GET /tasks/{id}/transitions", "GET /tasks/{id}/versions", "GET /tasks/{id}/worklogs", "GET /agent/tasks",
-	"GET /agent/tasks/filed", "GET /agent/tasks/{id}/transitions", "GET /search", "GET /triage", "GET /review-queue",
-	"GET /tags/for-target",
-	"tool list_my_tasks", "tool list_available_tasks", "tool search_tasks", "tool get_task", "tool get_available_transitions",
-	"tool list_task_comments", "tool list_task_relationships", "tool search_everything", "tool list_reviews",
-	"tool get_review_queue", "tool list_handoffs", "tool list_filed_cards",
-	"resource platform://tasks/{task_id}", "resource platform://tasks/{task_id}/activity",
+	// Cards apply it; these also show boards and nodes.
+	"GET /search", "GET /tags/for-target", "tool search_everything",
 	// Boards, nodes and what sums them up.
 	"GET /boards", "GET /boards/{id}", "GET /boards/{id}/activity", "GET /boards/{id}/cycles", "GET /boards/{id}/export",
 	"GET /boards/{id}/snapshot", "GET /boards/{id}/velocity", "GET /cycles/{id}/burndown", "GET /cycles/{id}/tasks",
@@ -42,7 +33,7 @@ var PendingReadPaths = []string{
 	"tool list_inbox", "tool get_inbox_counts", "tool list_agent_events",
 	"GET /ws", "GET /inbox/stream", "GET /agent/events/stream",
 	"worker: email", "worker: digests", "worker: agent push",
-	// A refused change of a card outside the scope still answers 403, not 404.
+	// A refused change of a board or node outside the scope still answers 403, not 404.
 	"refused changes",
 }
 
