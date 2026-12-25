@@ -120,16 +120,20 @@ func TestBoardDefinitionsStayReadableInTheirWorkspace(t *testing.T) {
 	}
 }
 
-// On create the workspace is what the caller typed; the node decides.
-func TestCreateIsDecidedOnTheNodeNotTheNamedWorkspace(t *testing.T) {
+// On create the workspace is what the caller typed. When the node is in another
+// one, a role in neither workspace counts.
+func TestCreateNeedsTheNodeInTheNamedWorkspace(t *testing.T) {
 	repo := scopedRepo()
 	node := "n9"
 	res := dpolicy.Resource{Type: "task", TenantID: "t1", NodeID: &node, AnyMembership: true, Attributes: map[string]any{"workspace_id": "w1"}}
 	repo.places[""] = apppolicy.Placement{WorkspaceID: "w2"} // the node is in w2
 	svc := apppolicy.NewService(repo)
-	if d := svc.Authorize(humanCtx("workspace"), "create", "task", res); d.Allowed {
-		t.Errorf("create on a node of another workspace: %+v", d)
+	for _, who := range []string{"workspace", "other-workspace"} {
+		if d := svc.Authorize(humanCtx(who), "create", "task", res); d.Allowed {
+			t.Errorf("%s creates on a node outside the named workspace: %+v", who, d)
+		}
 	}
+	res.Attributes["workspace_id"] = "w2"
 	if d := svc.Authorize(humanCtx("other-workspace"), "create", "task", res); !d.Allowed {
 		t.Errorf("create on a node of the caller's workspace: %+v", d)
 	}

@@ -69,6 +69,33 @@ func (m MembershipRow) covers(res dpolicy.Resource, at Placement, action string)
 	return false
 }
 
+// rolesOn splits the caller's existing roles into those that count for action on
+// res and those held elsewhere only. It is the one place that decides this, for
+// authorization and for ResolveSubject. All held roles are loaded, so checks on
+// different resources share one query per request.
+func (s *Service) rolesOn(ctx context.Context, action string, res dpolicy.Resource, scope ScopeInfo, at Placement, pooled bool) (here, elsewhere []dpolicy.Role, err error) {
+	counts := map[string]bool{}
+	for _, m := range scope.Memberships {
+		if m.covers(res, at, action) || pooled && !tenantLevel(res) {
+			for _, key := range m.RoleKeys {
+				counts[key] = true
+			}
+		}
+	}
+	roles, err := s.repo.RolesByKeys(ctx, res.TenantID, scope.RoleKeys)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, role := range roles {
+		if counts[role.Key] {
+			here = append(here, role)
+		} else {
+			elsewhere = append(elsewhere, role)
+		}
+	}
+	return here, elsewhere, nil
+}
+
 // nodeMembershipOn reports whether a node membership is held on path.
 func (s ScopeInfo) nodeMembershipOn(path []string) bool {
 	return slices.ContainsFunc(s.Memberships, func(m MembershipRow) bool {
@@ -127,7 +154,7 @@ func (s *Service) place(ctx context.Context, action string, res dpolicy.Resource
 		ref.TaskID = res.ID
 	}
 
-	// On create the workspace is the caller's input, so a named node decides.
+	// On create the workspace is the caller's input: check it with the node.
 	unchecked := action == dpolicy.ActionCreate && ref.NodeID != ""
 	onNode, inWorkspace := scope.holds("hierarchy_node"), scope.holds("workspace")
 	var lookup bool
@@ -148,7 +175,11 @@ func (s *Service) place(ctx context.Context, action string, res dpolicy.Resource
 	if err != nil {
 		return Placement{}, err
 	}
-	if at.WorkspaceID != "" && !unchecked {
+	switch {
+	case at.WorkspaceID == "" || unchecked && found.WorkspaceID == at.WorkspaceID:
+	case unchecked:
+		found.WorkspaceID = "" // the two disagree: no workspace role counts
+	default:
 		found.WorkspaceID = at.WorkspaceID
 	}
 	return found, nil

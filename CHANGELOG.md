@@ -64,6 +64,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   tenant-wide, its workspace, its node or a node above it, its board, or the
   node that owns its board. A task or board named only by id is located first.
   A failed scope or capability lookup denies the request.
+- Transition rules of type `role` count exactly the roles that permissions
+  count, including one held on the node that owns the card's board or above it
+  and, for a card on no node or board, one held inside its workspace. Such a role
+  satisfies an `allow` rule and triggers a `deny` rule.
+- Creating a card or entity on a node of another workspace is a validation error.
 - Archiving a card (`DELETE /tasks/{id}`) now requires the `archive` permission
   on the card, like cancelling. The seeded `member`, `viewer` and agent roles do
   not have it and get `403`; `tenant_admin` and `workspace_admin` do. Grant

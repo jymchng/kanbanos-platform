@@ -28,6 +28,23 @@ type AccessSource interface {
 	ScopedIdentities(ctx context.Context) ([]ReportIdentity, error)
 	ReportResources(ctx context.Context, tenantID string) ([]ReportResource, error)
 	RoleActions(ctx context.Context, tenantID string) ([]string, error)
+	StaleMemberships(ctx context.Context) ([]StaleMembership, error)
+}
+
+// StaleMembership is held on a node that no longer exists. It grants nothing
+// now. Its roles used to count wherever another membership gave access, and
+// what that was cannot be compared: the memberships are listed instead.
+type StaleMembership struct {
+	Identity ReportIdentity
+	NodeID   string
+	RoleKeys []string
+}
+
+// AccessChanges is the result of an access report.
+type AccessChanges struct {
+	Checked int // identities compared
+	Lost    []LostAccess
+	Stale   []StaleMembership
 }
 
 // LostAccess is what one identity may no longer do on one resource.
@@ -41,22 +58,27 @@ type LostAccess struct {
 // outside their scope, and is not allowed now that they do not. It evaluates
 // both rules with the engine Authorize uses. A lookup error fails the report:
 // a partial list would read as "nothing else changes".
-func (s *Service) AccessReport(ctx context.Context, src AccessSource) (checked int, lost []LostAccess, err error) {
+func (s *Service) AccessReport(ctx context.Context, src AccessSource) (*AccessChanges, error) {
 	identities, err := src.ScopedIdentities(ctx)
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
+	stale, err := src.StaleMemberships(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := &AccessChanges{Checked: len(identities), Stale: stale}
 	resources := map[string][]ReportResource{}
 	actions := map[string][]string{}
 	ctx = WithRequestMemo(ctx)
 	for _, who := range identities {
 		if _, ok := resources[who.TenantID]; !ok {
 			if resources[who.TenantID], err = src.ReportResources(ctx, who.TenantID); err != nil {
-				return 0, nil, err
+				return nil, err
 			}
 			granted, err := src.RoleActions(ctx, who.TenantID)
 			if err != nil {
-				return 0, nil, err
+				return nil, err
 			}
 			all := append(slices.Clone(dpolicy.Actions), granted...)
 			slices.Sort(all)
@@ -70,7 +92,7 @@ func (s *Service) AccessReport(ctx context.Context, src AccessSource) (checked i
 					before := s.decide(as, action, check.res.Type, check.res, true)
 					after := s.decide(as, action, check.res.Type, check.res, false)
 					if err := cmp.Or(before.Err, after.Err); err != nil {
-						return 0, nil, fmt.Errorf("check %s on %s %s: %w", action, r.Kind, r.Label, err)
+						return nil, fmt.Errorf("check %s on %s %s: %w", action, r.Kind, r.Label, err)
 					}
 					if before.Allowed && !after.Allowed {
 						gone = append(gone, check.name)
@@ -78,11 +100,11 @@ func (s *Service) AccessReport(ctx context.Context, src AccessSource) (checked i
 				}
 			}
 			if len(gone) > 0 {
-				lost = append(lost, LostAccess{Identity: who, Resource: r, Actions: slices.Compact(gone)})
+				out.Lost = append(out.Lost, LostAccess{Identity: who, Resource: r, Actions: slices.Compact(gone)})
 			}
 		}
 	}
-	return len(identities), lost, nil
+	return out, nil
 }
 
 type reportCheck struct {

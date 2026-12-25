@@ -94,26 +94,6 @@ func (r *PolicyRepo) MembershipsForIdentity(ctx context.Context, tenantID, ident
 	return out, rows.Err()
 }
 
-// AncestorIDs returns ancestor node IDs (excluding the node itself) by
-// splitting its materialized path (PRD 9.5).
-func (r *PolicyRepo) AncestorIDs(ctx context.Context, tenantID, nodeID string) ([]string, error) {
-	var path string
-	err := r.store.db(ctx).QueryRow(ctx,
-		`SELECT path FROM hierarchy_nodes WHERE tenant_id=$1 AND id=$2`, tenantID, nodeID).Scan(&path)
-	if err != nil {
-		if err.Error() == "no rows in result set" {
-			return []string{}, nil
-		}
-		return nil, wrapQuery(err, "hierarchy path lookup")
-	}
-	ids := splitPathIDs(path)
-	// Exclude the node itself (last element).
-	if len(ids) > 0 && ids[len(ids)-1] == nodeID {
-		ids = ids[:len(ids)-1]
-	}
-	return ids, nil
-}
-
 // Placement resolves where a task, node or board is, in one statement. A
 // placed task answers with its own node, board and workspace.
 func (r *PolicyRepo) Placement(ctx context.Context, tenantID string, ref policy.PlaceRef) (policy.Placement, error) {
