@@ -63,6 +63,10 @@ type Repository interface {
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
+	// ListForBoard returns up to limit tasks, newest first, and ignores the
+	// public page limit; the caller owns the bound.
+	ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error)
+	CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error)
 	// Count returns the exact number of tasks matching f.
 	Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
@@ -536,6 +540,17 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 // keeps deep pages as cheap as the first one.
 func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
+}
+
+// ListForBoard returns up to limit board cards, newest first. It is internal
+// to the board snapshot: public lists go through List and its page limit.
+func (s *Service) ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error) {
+	return s.repo.ListForBoard(ctx, tenantID, f, limit)
+}
+
+// CountPerState counts the matching cards by workflow state.
+func (s *Service) CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error) {
+	return s.repo.CountPerState(ctx, tenantID, f)
 }
 
 // StateEnteredAt reports when each task entered its current workflow state.
@@ -2394,6 +2409,35 @@ func terminalCancelledState(wf *dworkflow.Definition) *dworkflow.State {
 }
 
 // Comments, relationships, attachments.
+
+// AddSystemComment writes an automation's comment on a card, authored by the
+// system. It needs the comment permission of whoever the automation runs as.
+// marker starts the comment and identifies it: a card that already has a
+// comment starting with marker is left alone. Like the automation comments
+// before it, it publishes no event, so it cannot trigger notifications.
+func (s *Service) AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return err
+	}
+	comments, err := s.repo.ListComments(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	for _, c := range comments {
+		if strings.HasPrefix(c.Body, marker) {
+			return nil
+		}
+	}
+	now := clock.Now()
+	return s.repo.AddComment(ctx, &dtask.Comment{
+		ID: id.NewID(), TenantID: tenantID, TaskID: taskID, AuthorID: "system", AuthorType: "system",
+		Body: marker + " " + body, CreatedAt: now, UpdatedAt: now,
+	})
+}
 
 // CommentInput creates a comment or a reply. ParentCommentID is optional:
 // empty keeps the flat (pre-threading) shape.

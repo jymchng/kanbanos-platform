@@ -295,3 +295,20 @@ type StaleTask struct {
 	Tags        []string  `json:"tags,omitempty"`
 	EnteredAt   time.Time `json:"entered_at"`
 }
+
+// DueTask is the card a due-date rule evaluates. Its JSON form is the payload
+// that conditions and actions see.
+type DueTask struct {
+	// TriggerEvent identifies the rule's run for this card and due date.
+	TriggerEvent string    `json:"-"`
+	ID           string    `json:"task_id"`
+	TenantID     string    `json:"-"`
+	BoardID      string    `json:"board_id"`
+	StateKey     string    `json:"state_key"`
+	Title        string    `json:"title"`
+	TypeKey      string    `json:"type_key"`
+	Priority     string    `json:"priority"`
+	AssigneeIDs  []string  `json:"assignee_ids"`
+	Tags         []string  `json:"tags"`
+	DueDate      time.Time `json:"due_date"`
+}

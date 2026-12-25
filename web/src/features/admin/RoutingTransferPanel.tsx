@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Badge, Button, Select, Textarea } from "@/components/ui";
+import { formatNumber } from "@/lib/format";
 import {
   applyRoutingImport,
   exportRoutingVersions,
@@ -53,7 +54,7 @@ export function RoutingTransferPanel({ tenantId, rulesetKey }: RoutingTransferPa
       const data = parseRoutingVersionExport(importText);
       setParsed(data);
       setPlan(planRoutingImport(data, { tenantId, rulesetKey, mode }));
-      setNotice(`Dry run: ${data.versions.length} version(s) in the file. Nothing was written.`);
+      setNotice(`Dry run: ${formatNumber(data.versions.length)} version(s) in the file. Nothing was written.`);
     } catch (e) {
       setParsed(null);
       setPlan(null);
@@ -131,8 +132,8 @@ export function RoutingTransferPanel({ tenantId, rulesetKey }: RoutingTransferPa
       {plan ? (
         <div className="space-y-1 text-xs">
           <p className="text-slate-400">
-            Result: {plan.versions.length} version(s) · {plan.added.length} added · {plan.merged.length} merged ·{" "}
-            {plan.renamed.length} renamed
+            Result: {formatNumber(plan.versions.length)} version(s) · {formatNumber(plan.added.length)} added · {formatNumber(plan.merged.length)} merged ·{" "}
+            {formatNumber(plan.renamed.length)} renamed
           </p>
           {plan.renamed.map((entry) => (
             <p key={`${entry.from}-${entry.to}`} className="text-slate-500">

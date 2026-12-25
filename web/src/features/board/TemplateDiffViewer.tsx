@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import {
   diffTemplateDocument,
   upgradeTemplateDocument,
@@ -372,7 +373,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
           className="flex w-full items-center gap-2 border-b border-slate-800/70 px-2 py-1 text-left text-[11px] text-slate-500 hover:bg-slate-900/60"
         >
           <span aria-hidden="true">{item.collapsed ? "▸" : "▾"}</span>
-          {item.collapsed ? "Show" : "Hide"} {item.rows.length} unchanged paths
+          {item.collapsed ? "Show" : "Hide"} {formatNumber(item.rows.length)} unchanged paths
           <span className="truncate font-mono text-slate-600">
             {item.rows[0].path} … {item.rows[item.rows.length - 1].path}
           </span>
@@ -447,7 +448,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
           className="w-full sm:w-56"
         />
         <span className="text-[11px] text-slate-500">
-          {visibleRows.length} paths · {changes.length} changes
+          {formatNumber(visibleRows.length)} paths · {formatNumber(changes.length)} changes
         </span>
         {expanded.size > 0 ? (
           <Button size="sm" variant="ghost" onClick={() => setExpanded(new Set())}>
@@ -462,7 +463,7 @@ export function TemplateDiffViewer({ document, className }: TemplateDiffViewerPr
             Next change
           </Button>
           <span aria-live="polite" className="min-w-14 text-center text-[11px] text-slate-400">
-            {changes.length === 0 || activeChangeIndex < 0 ? `0 / ${changes.length}` : `${activeChangeIndex + 1} / ${changes.length}`}
+            {changes.length === 0 || activeChangeIndex < 0 ? `0 / ${formatNumber(changes.length)}` : `${formatNumber(activeChangeIndex + 1)} / ${formatNumber(changes.length)}`}
           </span>
         </div>
       </div>

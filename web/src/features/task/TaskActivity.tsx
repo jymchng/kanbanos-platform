@@ -6,6 +6,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
+import { useLocale } from "@/lib/locale";
 import type { TaskComment, TaskHistoryEntry, TaskReaction } from "@/lib/api";
 import { ReactionBar } from "./ReactionBar";
 import { buildTimeline, TimelineEntry } from "./taskDetailHelpers";
@@ -102,6 +103,7 @@ interface TimelineRowProps {
 }
 
 function TimelineRowInner({ entry, isLast, nameOf, reactions = [], onToggleReaction, onRevert }: TimelineRowProps) {
+  useLocale();
   const actor = entry.actorId ? nameOf(entry.actorId) : "system";
   return (
     <div className="relative flex gap-3 pb-4">

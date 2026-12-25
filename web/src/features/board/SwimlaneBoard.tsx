@@ -1,6 +1,7 @@
 import { DragEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import type { Card, ColumnWithCards } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import { BOARD_COLUMN_WIDTH_CLASS } from "./BoardColumn";
 import { VirtualizedCardList } from "./VirtualizedCardList";
 import { buildSwimlanes, readCollapsedLanes, SwimlaneGroup, writeCollapsedLanes } from "./swimlanes";
@@ -112,7 +113,7 @@ export function SwimlaneBoard({
                 <Chevron expanded={expanded} />
                 <span className="truncate text-xs font-semibold uppercase tracking-wide">{lane.label}</span>
                 <span className="rounded-sm border border-slate-700 bg-slate-900 px-1.5 py-0.5 font-mono text-[9px] tabular-nums text-slate-500">
-                  {lane.total}
+                  {formatNumber(lane.total)}
                 </span>
               </button>
 
@@ -159,7 +160,7 @@ export function SwimlaneBoard({
                             <span className="truncate font-mono text-[9px] font-bold uppercase tracking-label text-slate-400">
                               {column.column.label}
                             </span>
-                            <span className="font-mono text-[9px] tabular-nums text-slate-500">{cards.length}</span>
+                            <span className="font-mono text-[9px] tabular-nums text-slate-500">{formatNumber(cards.length)}</span>
                             {wip !== "none" ? (
                               <span
                                 title={

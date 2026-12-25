@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError, BoardSnapshot, Card, updateTask } from "@/lib/api";
+import { formatDate } from "@/lib/format";
 
 export const snapshotKey = (boardId: string) => ["board-snapshot", boardId];
 
@@ -62,7 +63,7 @@ export function useRescheduleCard({ boardId, onMoved, onFailed }: RescheduleOpti
     },
     onSuccess: (task, input) => {
       patchCard(task.id, { version: task.version });
-      const label = input.dueDate ? new Date(input.dueDate).toLocaleDateString() : "unscheduled";
+      const label = input.dueDate ? formatDate(input.dueDate) : "unscheduled";
       onMoved(`#${input.card.number} moved to ${label}.`);
     },
     onError: (error, input) => {

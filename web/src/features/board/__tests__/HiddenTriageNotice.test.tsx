@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it } from "vitest";
+import { setLocale } from "@/lib/locale";
 import { HiddenTriageNotice } from "../HiddenTriageNotice";
 
 const renderNotice = (count?: number) =>
@@ -26,5 +27,15 @@ describe("HiddenTriageNotice", () => {
   it("uses the singular for one card", () => {
     renderNotice(1);
     screen.getByText(/1 card is waiting in triage/);
+  });
+
+  it("writes the count in the tenant locale", () => {
+    setLocale("de-DE");
+    try {
+      renderNotice(1234);
+      screen.getByText(/1\.234 cards are waiting in triage/);
+    } finally {
+      setLocale(null);
+    }
   });
 });

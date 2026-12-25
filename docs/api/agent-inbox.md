@@ -173,7 +173,11 @@ three consecutive failures.
   card and due date; a new due date brings a new one. Cards that are archived,
   cancelled or in a terminal or `done`/`cancelled` state get none, and watchers
   are not reminded. While the card is muted or the type is switched off,
-  nothing is stored; if that ends before the due date, the reminder follows.
+  nothing is stored; if that ends before the due date, the reminder follows;
+- `task.due_date_exceeded` for each assignee of a card whose due date has
+  passed, with the same rules. The worker looks back 24 hours: a card that has
+  been overdue for longer is not announced, so an upgrade, or a worker that was
+  down for days, does not announce every old card.
 
 Rules created with `POST /api/v1/notification-rules` can disable or narrow
 which event types a recipient receives.

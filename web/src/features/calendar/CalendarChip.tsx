@@ -1,6 +1,7 @@
 import { DragEvent, KeyboardEvent } from "react";
 import type { Card } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
+import { formatDate, formatTime } from "@/lib/format";
 import { addDays, combineDueDate, isOverdue, parseDueDate, startOfDay } from "./calendarUtils";
 
 const PRIORITY_BORDER: Record<string, string> = {
@@ -100,7 +101,7 @@ export function CalendarChip({
   const detail = [
     card.priority ? card.priority : null,
     card.state_key,
-    due ? due.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null,
+    due ? formatTime(due, { hour: "2-digit", minute: "2-digit" }) : null,
     assigneeName ? assigneeName : null,
   ].filter(Boolean);
 
@@ -117,11 +118,11 @@ export function CalendarChip({
       onDragEnd={onDragEnd}
       onKeyDown={handleKeyDown}
       aria-label={`Task #${card.number}: ${card.title}. Due ${
-        due ? due.toLocaleDateString() : "not set"
+        due ? formatDate(due) : "not set"
       }. ${detail.join(", ")}`}
       aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight Alt+ArrowUp Alt+ArrowDown Alt+Backspace"
       title={`#${card.number} ${card.title}${
-        due ? ` · due ${due.toLocaleDateString()}` : " · no due date"
+        due ? ` · due ${formatDate(due)}` : " · no due date"
       } · drag to reschedule, or Alt+Arrow`}
       className={cn(
         "group flex w-full cursor-grab flex-col gap-0.5 rounded border border-l-2 border-slate-700/60 bg-slate-800/80 px-1.5 py-0.5 text-left text-[11px] leading-4 text-slate-200",

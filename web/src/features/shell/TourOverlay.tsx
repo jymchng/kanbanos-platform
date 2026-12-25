@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
+import { formatNumber } from "@/lib/format";
 import { TOUR_STEPS } from "./tourSteps";
 import { usePrefersReducedMotion } from "./usePrefersReducedMotion";
 
@@ -50,7 +51,7 @@ export function TourOverlay({ open, onClose }: TourOverlayProps) {
       setAnnouncement("");
       return;
     }
-    setAnnouncement(`Step ${index + 1} of ${steps.length}: ${step.title}. ${step.body}`);
+    setAnnouncement(`Step ${formatNumber(index + 1)} of ${formatNumber(steps.length)}: ${step.title}. ${step.body}`);
   }, [step, index, steps.length]);
 
   useEffect(() => {
@@ -137,7 +138,7 @@ export function TourOverlay({ open, onClose }: TourOverlayProps) {
           <div className="flex items-start gap-2">
             <div className="min-w-0 flex-1">
               <p className="font-mono text-[10px] uppercase tracking-label text-slate-500">
-                Tour {index + 1} of {steps.length}
+                Tour {formatNumber(index + 1)} of {formatNumber(steps.length)}
               </p>
               <h2 id={titleId} className="mt-0.5 text-sm font-semibold text-slate-100">
                 {step.title}

@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { cn } from "@/components/ui/cn";
-import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import {
   ACTIVITY_KIND_OPTIONS,
   ACTIVITY_PAGE_SIZE,
@@ -83,7 +83,7 @@ export function BoardActivityFeed({
         <h2 className="text-[13px] font-semibold leading-5 tracking-tight text-slate-100">Board activity</h2>
         {feedQuery.data ? (
           <Badge variant="slate" title="Entries on the board, all pages">
-            {total} total
+            {formatNumber(total)} total
           </Badge>
         ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-2">
@@ -194,7 +194,7 @@ export function BoardActivityFeed({
         ) : filtered.length === 0 ? (
           <EmptyState
             title={filters.text.trim() ? "No entries match this search" : "No entries match these filters"}
-            description={`${entries.length} loaded of ${total} entries, none matching. Clear the filters or load older entries.`}
+            description={`${formatNumber(entries.length)} loaded of ${formatNumber(total)} entries, none matching. Clear the filters or load older entries.`}
             action={
               <div className="flex flex-wrap items-center justify-center gap-2">
                 <Button size="sm" variant="outline" onClick={() => setFilters(emptyActivityFilters)}>
@@ -229,7 +229,7 @@ export function BoardActivityFeed({
 
       <div className="flex flex-wrap items-center gap-2 border-t border-slate-800 px-4 py-2">
         <p role="status" aria-live="polite" className="text-[10px] text-slate-500">
-          Showing {filtered.length} of {entries.length} loaded · {total} total
+          Showing {formatNumber(filtered.length)} of {formatNumber(entries.length)} loaded · {formatNumber(total)} total
           {filtersActive ? " · filters apply to loaded entries" : ""}
         </p>
         <div className="ml-auto flex flex-wrap items-center gap-2">
