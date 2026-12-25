@@ -49,7 +49,7 @@ func (r *TaskRepo) ListWorklogs(ctx context.Context, tenantID, taskID string, fi
 		}
 		out = append(out, *entry)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list worklogs")
 }
 
 func (r *TaskRepo) GetWorklog(ctx context.Context, tenantID, taskID, worklogID string) (*dtask.Worklog, error) {
@@ -133,7 +133,7 @@ func (r *TaskRepo) WorklogRollup(ctx context.Context, tenantID, workspaceID, boa
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return rollup, err
+		return rollup, wrapQuery(err, "worklog rollup")
 	}
 
 	rows, err = db.Query(ctx, `
@@ -152,5 +152,5 @@ func (r *TaskRepo) WorklogRollup(ctx context.Context, tenantID, workspaceID, boa
 		}
 		rollup.ByParent = append(rollup.ByParent, bucket)
 	}
-	return rollup, rows.Err()
+	return rollup, wrapQuery(rows.Err(), "parent worklog rollup")
 }

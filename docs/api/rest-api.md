@@ -9,7 +9,9 @@ Base path: `/api/v1`. All responses are enveloped:
 Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 `not_found | unauthorized | forbidden | validation_failed | conflict |
 invalid_transition | configuration_invalid | tenant_mismatch |
-concurrency_conflict | rate_limited | internal_error`.
+concurrency_conflict | rate_limited | internal_error`. For `internal_error` the
+message says nothing about the cause; the server log has the full error under
+the `X-Request-ID` of the response.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see

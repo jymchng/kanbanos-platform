@@ -64,7 +64,7 @@ func (r *SavedSearchRepo) List(ctx context.Context, tenantID, ownerID string, pa
 		}
 		out = append(out, *s)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list saved searches")
 }
 
 func (r *SavedSearchRepo) Update(ctx context.Context, s *dsearch.SavedSearch) error {

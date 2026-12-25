@@ -54,6 +54,7 @@ describe("TransitionDialog", () => {
           { key: "severity", label: "Severity", type: "single_select", options: [{ value: "low", label: "Low" }, { value: "high", label: "High" }] },
           { key: "labels", label: "Labels", type: "multi_select", options: ["a", "b", "c, d"].map((value) => ({ value, label: value.toUpperCase() })) },
           { key: "reviewers", label: "Reviewers", type: "user_reference" },
+          { key: "tested", label: "Tested", type: "boolean" },
           { key: "effort", label: "Effort", type: "decimal" },
         ],
       },
@@ -70,7 +71,7 @@ describe("TransitionDialog", () => {
   it("marks transition-required fields and blocks an empty submit", async () => {
     const onSubmit = renderDialog();
     expect(await screen.findByText("required")).toBeTruthy();
-    expect(await screen.findAllByText("optional")).toHaveLength(4);
+    expect(await screen.findAllByText("optional")).toHaveLength(5);
 
     await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
     expect(await screen.findByText("Required for this transition")).toBeTruthy();
@@ -107,6 +108,16 @@ describe("TransitionDialog", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Confirm move" }));
     expect(await screen.findByText("Required for this transition")).toBeTruthy();
     expect(onSubmit).not.toHaveBeenCalled();
+  });
+
+  it("offers yes and no for a required boolean", async () => {
+    const onSubmit = renderDialog(undefined, ["tested"]);
+    const tested = await screen.findByLabelText(/Tested/);
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    expect(onSubmit).not.toHaveBeenCalled(); // no answer is not a no
+    await userEvent.selectOptions(tested, "No");
+    await userEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+    expect(onSubmit).toHaveBeenCalledWith({ tested: false });
   });
 
   it("sends a changed decimal as a number", async () => {

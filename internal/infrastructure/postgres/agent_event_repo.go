@@ -113,7 +113,7 @@ func (r *AgentEventRepo) ListSubscriptions(ctx context.Context, tenantID, identi
 		}
 		out = append(out, *sub)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list agent event subscriptions")
 }
 
 func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription, change appagentevents.SubscriptionChange) error {
@@ -187,7 +187,7 @@ func (r *AgentEventRepo) ListDeliveries(ctx context.Context, tenantID, subscript
 		}
 		out = append(out, *d)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list agent event deliveries")
 }
 
 // AckDelivery acknowledges a delivery owned by identityID and advances the
@@ -280,7 +280,7 @@ func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, err
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, wrapQuery(err, "agent event rows")
 	}
 
 	now := clock.Now()

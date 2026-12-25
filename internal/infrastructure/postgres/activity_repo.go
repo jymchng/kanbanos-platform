@@ -192,7 +192,7 @@ func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, 
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, 0, wrapQuery(err, "list activity")
 	}
 	if skipCount {
 		total = int64(page.Offset + len(out))

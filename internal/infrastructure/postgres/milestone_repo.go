@@ -167,7 +167,7 @@ func (r *TaskRepo) MilestoneTasks(ctx context.Context, tenantID, milestoneID str
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "milestone tasks")
 }
 
 func (r *TaskRepo) MilestoneClosedTaskIDs(ctx context.Context, tenantID, milestoneID string) ([]string, error) {
@@ -187,5 +187,5 @@ func (r *TaskRepo) MilestoneClosedTaskIDs(ctx context.Context, tenantID, milesto
 		}
 		out = append(out, taskID)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "milestone closed task")
 }

@@ -77,7 +77,7 @@ func (r *NotificationRepo) ClaimWebhookDeliveries(ctx context.Context, now time.
 		d.Payload = payload
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "webhook delivery row")
 }
 
 func (r *NotificationRepo) CompleteWebhookDelivery(ctx context.Context, id string, result appnotification.WebhookAttemptResult) error {
@@ -155,5 +155,5 @@ func (r *NotificationRepo) ListWebhookDeliveries(ctx context.Context, tenantID, 
 		}
 		out = append(out, *d)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list webhook deliveries")
 }

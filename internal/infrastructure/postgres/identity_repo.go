@@ -84,7 +84,7 @@ func (r *IdentityRepo) ListIdentities(ctx context.Context, tenantID string, iden
 		}
 		out = append(out, *i)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list identities")
 }
 
 // ListIdentitiesByIDs resolves a bounded id set in one tenant-scoped query.
@@ -107,7 +107,7 @@ func (r *IdentityRepo) ListIdentitiesByIDs(ctx context.Context, tenantID string,
 		}
 		out = append(out, *i)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list identities by id")
 }
 
 // ListIdentitiesPage returns one keyset page of the identity directory,
@@ -170,7 +170,7 @@ func (r *IdentityRepo) UpdateIdentity(ctx context.Context, i *didentity.Identity
 		WHERE tenant_id=$1 AND id=$2`,
 		i.TenantID, i.ID, i.Username, i.DisplayName, i.Email, i.AvatarURL, i.Description, i.Status,
 		jsonOrObject(mustJSON(i.Metadata)), i.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("identity")
 	}
 	return wrapQuery(err, "update identity")
@@ -233,13 +233,13 @@ func (r *IdentityRepo) ListCredentials(ctx context.Context, tenantID, identityID
 		}
 		out = append(out, *c)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list credentials")
 }
 
 func (r *IdentityRepo) RevokeCredential(ctx context.Context, tenantID, credentialID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE credentials SET status='revoked' WHERE tenant_id=$1 AND id=$2`, tenantID, credentialID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("credential")
 	}
 	return wrapQuery(err, "revoke credential")
@@ -283,7 +283,7 @@ func (r *IdentityRepo) GetMembership(ctx context.Context, tenantID, membershipID
 func (r *IdentityRepo) DeleteMembership(ctx context.Context, tenantID, membershipID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM memberships WHERE tenant_id=$1 AND id=$2`, tenantID, membershipID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("membership")
 	}
 	return wrapQuery(err, "delete membership")
@@ -304,7 +304,7 @@ func (r *IdentityRepo) ListMembershipsForIdentity(ctx context.Context, tenantID,
 		}
 		out = append(out, *m)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list memberships")
 }
 
 func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, page pagination.PageRequest) ([]didentity.Membership, int64, error) {
@@ -334,7 +334,7 @@ func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID st
 		}
 		out = append(out, *m)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list tenant memberships")
 }
 
 func itoaArg(n int) string {
