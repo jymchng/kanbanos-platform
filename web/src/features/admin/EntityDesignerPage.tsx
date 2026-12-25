@@ -60,7 +60,12 @@ export interface AttributeDef {
   filterable: boolean;
 }
 
-/** Exported for the focused accessibility tests. */
+/**
+ * An entity type as this page edits it. A save replaces the whole type, so the
+ * settings that the page does not show stay on the type, its attributes and
+ * their options, and are sent back.
+ * Exported for the focused accessibility tests.
+ */
 export interface EntityTypeLocal {
   id: string;
   key: string;
@@ -79,10 +84,11 @@ function normAttrs(v: unknown): AttributeDef[] {
       ? a.options.map((o) => {
           if (typeof o === "string") return { value: o, label: o };
           const obj = (o ?? {}) as Record<string, unknown>;
-          return { value: String(obj.value ?? ""), label: String(obj.label ?? obj.value ?? "") };
+          return { ...obj, value: String(obj.value ?? ""), label: String(obj.label ?? obj.value ?? "") };
         })
       : undefined;
     return {
+      ...a,
       key: String(a.key ?? ""),
       label: String(a.label ?? a.key ?? ""),
       type: String(a.type ?? "text") as AttributeType,
@@ -98,6 +104,7 @@ function normTypes(list: EntityTypeDefinition[]): EntityTypeLocal[] {
   return list.map((t) => {
     const o = t as unknown as Record<string, unknown>;
     return {
+      ...o,
       id: String(o.id ?? ""),
       key: String(o.key ?? ""),
       name: String(o.name ?? ""),
@@ -178,11 +185,8 @@ export default function EntityDesignerPage() {
     point(null);
     try {
       await call("POST", "/entity-types", {
-        key: t.key,
-        name: t.name,
+        ...t,
         description: t.description ?? "",
-        is_hierarchy_bound: !!t.is_hierarchy_bound,
-        attributes: t.attributes,
       });
       setNotice(`Entity type "${t.key}" saved (upsert).`);
       await loadList();
@@ -405,7 +409,7 @@ function TypeEditor(props: {
                             .split(",")
                             .map((s) => s.trim())
                             .filter(Boolean)
-                            .map((v) => ({ value: v, label: v })),
+                            .map((v) => a.options?.find((o) => o.value === v) ?? { value: v, label: v }),
                         })
                       }
                     />

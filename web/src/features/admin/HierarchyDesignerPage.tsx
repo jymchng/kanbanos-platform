@@ -68,6 +68,7 @@ interface ValidationIssue {
 function asDocument(v: unknown): SchemaDocument {
   const d = (v ?? {}) as Partial<SchemaDocument>;
   return {
+    ...d,
     name: d.name ?? "",
     description: d.description ?? "",
     node_types: Array.isArray(d.node_types) ? d.node_types : [],

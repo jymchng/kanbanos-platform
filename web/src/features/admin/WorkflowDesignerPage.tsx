@@ -97,6 +97,7 @@ const PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b
 function asDocument(v: unknown): WorkflowDoc {
   const d = (v ?? {}) as Partial<WorkflowDoc>;
   return {
+    ...d,
     name: d.name ?? "",
     description: d.description ?? "",
     initial_state: d.initial_state ?? "",
@@ -460,7 +461,8 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
     const transitions = doc.transitions.map((t, i) => {
       if (i !== idx) return t;
       const merged = { ...t, ...patch };
-      merged.key = `${merged.from}_to_${merged.to}`; // key auto-generated
+      // Agents and rules use the key, so only another route generates a new one.
+      if (patch.from || patch.to) merged.key = `${merged.from}_to_${merged.to}`;
       return merged;
     });
     onChange({ ...doc, transitions });
