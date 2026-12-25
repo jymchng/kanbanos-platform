@@ -49,6 +49,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at-least-once, with an unchanged delivery id. An event that keeps
   losing its database connection is set aside for a while instead of blocking
   the others. Stop old workers before starting new ones (card #272).
+- Clicking a card or a link in the dependency graph works with a mouse and a
+  pen: the canvas took the pointer on press, so the click never reached the
+  card. It now takes it once the pointer has moved, so a drag that starts on a
+  card still pans and does not open it. A drag no longer selects text, which
+  could stop the next drag, a one-finger drag pans instead of scrolling the
+  page, and links are easier to hit (card #382).
 - The dependency graph is a named group with the number of cards and links, no
   longer an image, so assistive technology may not skip the cards and links in
   it. A link that gets keyboard focus has a visible mark and moves into view
