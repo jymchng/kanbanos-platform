@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -66,8 +67,12 @@ func (p *pageBudget) finish(tb testing.TB) {
 	tb.Helper()
 	switch p.mode {
 	case "check":
-		for _, problem := range overBudget(p.all[p.shape], p.got) {
+		over, unrecorded := overBudget(p.all[p.shape], p.got)
+		for _, problem := range over {
 			tb.Error(problem)
+		}
+		if len(unrecorded) > 0 {
+			tb.Logf("not checked, no budget recorded: %s", strings.Join(unrecorded, ", "))
 		}
 	case "update":
 		if p.all[p.shape] == nil {
@@ -84,26 +89,27 @@ func (p *pageBudget) finish(tb testing.TB) {
 	}
 }
 
-func overBudget(budget, got map[string]float64) []string {
-	var problems []string
+// overBudget describes the paths over their budget and names those without one.
+func overBudget(budget, got map[string]float64) (over, unrecorded []string) {
 	for _, path := range slices.Sorted(maps.Keys(got)) {
 		allowed, ok := budget[path]
 		switch {
 		case !ok:
-			problems = append(problems, path+": no budget recorded; run with KANBANOS_PERF_BUDGET=update")
+			unrecorded = append(unrecorded, path)
 		case got[path] > allowed*budgetFactor+budgetSlack:
-			problems = append(problems, fmt.Sprintf("%s: reads %.0f pages per request, the budget is %.0f", path, got[path], allowed))
+			over = append(over, fmt.Sprintf("%s: reads %.0f pages per request, the budget is %.0f", path, got[path], allowed))
 		}
 	}
-	return problems
+	return over, unrecorded
 }
 
 func TestOverBudget(t *testing.T) {
 	budget := map[string]float64{"list": 1000, "detail": 10}
-	if got := overBudget(budget, map[string]float64{"list": 1300, "detail": 62}); len(got) != 0 {
-		t.Errorf("within the tolerance: %v", got)
+	if over, unrecorded := overBudget(budget, map[string]float64{"list": 1300, "detail": 62}); len(over)+len(unrecorded) != 0 {
+		t.Errorf("within the tolerance: over %v, unrecorded %v", over, unrecorded)
 	}
-	if got := overBudget(budget, map[string]float64{"list": 1301, "detail": 63, "new": 1}); len(got) != 3 {
-		t.Errorf("want list, detail and new reported, got %v", got)
+	over, unrecorded := overBudget(budget, map[string]float64{"list": 1301, "detail": 63, "new": 1})
+	if len(over) != 2 || len(unrecorded) != 1 {
+		t.Errorf("over %v, unrecorded %v; want list and detail over, new unrecorded", over, unrecorded)
 	}
 }

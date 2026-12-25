@@ -88,7 +88,10 @@ Run it before a release. It fails when a path reads clearly more pages per
 request (a quarter and 50 pages more) than
 [`budget.json`](../../tests/performance/budget.json) records for the shape. It
 judges pages, not times, so the result does not depend on the machine's load.
-After an intended change, record the new numbers with
+Paths without a recorded number are listed at the end and not checked: so far
+`inbox_counts`, `inbox_groups`, `activity`, `board_activity`, `analytics`,
+`transition`, `create`, `worker_events` and the whole `large` shape. After an
+intended change, or to add these, record the new numbers with
 `KANBANOS_PERF_BUDGET=update` in place of `check` and commit the file.
 
 ## Baseline
