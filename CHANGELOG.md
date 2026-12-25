@@ -34,6 +34,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- A new hierarchy node takes the workspace of its parent when the request names
+  none, instead of being refused, and the error for another workspace says what
+  is expected. `scripts/misplaced-nodes.sql` lists nodes from earlier versions
+  that are in another workspace than their parent; it only reads (card #372).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is
