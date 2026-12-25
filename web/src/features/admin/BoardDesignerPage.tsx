@@ -6,19 +6,20 @@
  * name/key/workflow/task types/columns (key, label, state keys projected
  * from the selected workflow, WIP limit, color), swimlane mode, WIP
  * behavior and default view. Create uses POST /boards and update uses
- * PUT /boards/{id} through a local rawCall() (the scaffold client has no
- * typed helpers for board writes and no generic `api` export). A live
- * preview strip renders each column with its color.
+ * PUT /boards/{id}, with the version that was loaded so that a save over
+ * someone else's is refused. A live preview strip renders each column with
+ * its color.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
+  api,
   getBoardSnapshot,
-  getToken,
   listBoards,
   listTaskTypes,
   listWorkflows,
   listWorkspaces,
+  versionConflictDetails,
 } from "@/lib/api";
 import type { BoardDefinition, WorkflowDefinition } from "@/lib/api";
 import { readableChip } from "@/lib/color";
@@ -37,9 +38,12 @@ const CreateBoardDialog = lazy(() =>
 import { BoardTemplateGallery } from "@/features/board/BoardTemplateGallery";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { formatNumber } from "@/lib/format";
+import { SaveConflictDialog } from "./SaveConflictDialog";
+import { conflictRows, mergeEdits, type FieldTexts } from "./saveConflict";
 
 // ---------------------------------------------------------------- helpers
 
+/** A column; settings that this page does not show stay on the object. */
 interface BoardColumn {
   key: string;
   label: string;
@@ -51,6 +55,7 @@ interface BoardColumn {
 
 interface BoardDef {
   id: string;
+  version?: number;
   workspace_id: string;
   key: string;
   name: string;
@@ -61,6 +66,7 @@ interface BoardDef {
   swimlanes_mode: string;
   wip_behavior: string;
   default_view: string;
+  allowed_views: string[];
 }
 
 interface WfStateLite {
@@ -71,26 +77,10 @@ interface WfStateLite {
 
 const SWIMLANE_MODES = ["none", "assignee", "agent", "task_type", "tag", "parent", "custom_field", "state"];
 const WIP_BEHAVIORS = ["warn", "block", "require_justification"];
-const VIEW_TYPES = ["kanban", "table", "list", "calendar"];
+/** The views of a board that names none. */
+const DEFAULT_VIEWS = ["kanban", "table", "list"];
 
 const COLUMN_PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a"];
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
-    | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
 
 function errText(e: unknown): string {
   if (e instanceof Error) return e.message;
@@ -102,6 +92,7 @@ function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
   if (!b || !b.id) return null;
   return {
     id: b.id,
+    version: b.version,
     workspace_id: b.workspace_id,
     key: b.key,
     name: b.name,
@@ -109,6 +100,7 @@ function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
     workflow_key: b.workflow_key,
     task_types: b.task_types ?? [],
     columns: (b.columns ?? []).map((c, i) => ({
+      ...c,
       key: c.key,
       label: c.label,
       state_keys: c.state_keys ?? [],
@@ -119,6 +111,51 @@ function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
     swimlanes_mode: b.swimlanes?.mode ?? "none",
     wip_behavior: b.wip?.behavior ?? "warn",
     default_view: b.default_view ?? "kanban",
+    allowed_views: b.allowed_views?.length ? b.allowed_views : DEFAULT_VIEWS,
+  };
+}
+
+/**
+ * The fields edited since `base`. The server keeps what is left out, so the
+ * settings that this page does not show stay as they are.
+ */
+function changedFields(board: BoardDef, base: BoardDef, workflow?: WorkflowDefinition): Record<string, unknown> {
+  const edited = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  const body: Record<string, unknown> = {};
+  for (const key of ["name", "description", "workflow_key", "task_types", "default_view"] as const) {
+    if (edited(board[key], base[key])) body[key] = board[key];
+  }
+  let columns = board.columns;
+  if (workflow && board.workflow_key !== base.workflow_key) {
+    // States of the previous workflow have no checkbox to remove them with.
+    const states = new Set(workflowStates(workflow).map((s) => s.key));
+    columns = columns.map((c) => ({ ...c, state_keys: c.state_keys.filter((k) => states.has(k)) }));
+  }
+  if (edited(columns, base.columns)) body.columns = columns.map((c, i) => ({ ...c, position: i }));
+  if (board.swimlanes_mode !== base.swimlanes_mode) body.swimlanes = { mode: board.swimlanes_mode };
+  if (board.wip_behavior !== base.wip_behavior) body.wip = { behavior: board.wip_behavior };
+  return body;
+}
+
+/** The board as the texts shown when someone else changed it. */
+function boardTexts(b: BoardDef): FieldTexts {
+  return {
+    Name: b.name,
+    Description: b.description ?? "",
+    Workflow: b.workflow_key,
+    "Task types": b.task_types.join(", "),
+    "Column order": b.columns.map((c) => c.label).join(", "),
+    ...Object.fromEntries(
+      b.columns.map((c) => [
+        `Column ${c.key}`,
+        [c.label, `states: ${c.state_keys.join(", ") || "none"}`, `WIP: ${c.wip_limit ?? "none"}`, c.color ?? ""]
+          .filter(Boolean)
+          .join("; "),
+      ]),
+    ),
+    Swimlanes: b.swimlanes_mode,
+    "WIP behavior": b.wip_behavior,
+    "Default view": b.default_view,
   };
 }
 
@@ -171,6 +208,7 @@ export default function BoardDesignerPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<BoardDef | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -250,35 +288,28 @@ export default function BoardDesignerPage() {
     if (selectedId) void loadBoard(selectedId);
   }, [selectedId, loadBoard]);
 
-  const saveBoard = async () => {
-    if (!board) return;
+  const saveBoard = async (board: BoardDef, base: BoardDef) => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      await rawCall("PUT", `/boards/${board.id}`, {
-        workspace_id: board.workspace_id,
-        key: board.key,
-        name: board.name,
-        description: board.description ?? "",
-        workflow_key: board.workflow_key,
-        task_types: board.task_types,
-        columns: board.columns.map((c, i) => ({
-          key: c.key,
-          label: c.label,
-          state_keys: c.state_keys,
-          position: i,
-          ...(c.wip_limit ? { wip_limit: c.wip_limit } : {}),
-          ...(c.color ? { color: c.color } : {}),
-        })),
-        swimlanes: { mode: board.swimlanes_mode },
-        wip: { behavior: board.wip_behavior },
-        default_view: board.default_view,
+      await api.put(`/boards/${board.id}`, {
+        ...changedFields(board, base, workflows.find((w) => w.key === board.workflow_key)),
+        expected_version: board.version,
       });
+      setConflict(null);
       setNotice("Board saved.");
       await loadBoard(board.id);
       await loadBoards(workspaceId);
     } catch (e) {
-      setError(errText(e));
+      try {
+        if (!versionConflictDetails(e)) throw e;
+        // Keep the form; show what is stored now and ask what to do.
+        setConflict(asBoard((await getBoardSnapshot(board.id)).definition));
+      } catch (failure) {
+        setConflict(null);
+        setError(errText(failure));
+      }
     } finally {
       setBusy(false);
     }
@@ -386,7 +417,7 @@ export default function BoardDesignerPage() {
                 <Badge className="font-mono normal-case">{board.key}</Badge>
                 {dirty ? <Badge variant="amber">unsaved changes</Badge> : null}
                 <span className="ml-auto">
-                  <Button size="sm" onClick={() => void saveBoard()} disabled={busy}>Save board</Button>
+                  <Button size="sm" onClick={() => void saveBoard(board, savedBoard ?? board)} disabled={busy}>Save board</Button>
                 </span>
               </div>
 
@@ -412,7 +443,7 @@ export default function BoardDesignerPage() {
                     value={board.default_view}
                     onChange={(e) => setBoard({ ...board, default_view: e.target.value })}
                   >
-                    {VIEW_TYPES.map((v) => (
+                    {[...new Set([...board.allowed_views, board.default_view])].map((v) => (
                       <option key={v} value={v}>{v}</option>
                     ))}
                   </Select>
@@ -600,6 +631,24 @@ export default function BoardDesignerPage() {
         </Card>
       </div>
 
+      {conflict && board && savedBoard && conflict.id === board.id ? (
+        <SaveConflictDialog
+          what="board"
+          rows={conflictRows(
+            boardTexts(savedBoard),
+            boardTexts(conflict),
+            boardTexts(mergeEdits(savedBoard, board, conflict)),
+          )}
+          pending={busy}
+          onReload={() => {
+            setBoard(conflict);
+            setSavedBoard(conflict);
+            setConflict(null);
+          }}
+          onSaveAgain={() => void saveBoard(mergeEdits(savedBoard, board, conflict), conflict)}
+          onClose={() => setConflict(null)}
+        />
+      ) : null}
       {showTemplates && workspaceId ? (
         <BoardTemplateGallery
           open

@@ -76,10 +76,14 @@ Callers only see their own tenant (any other id is `404`), and `POST /tenants`
 is reserved for the platform operator. Required permissions for this section
 and the next: [authorization](authorization.md#tenant-administration).
 
-Tenant shape: `{id, name, slug, description, status, config}` -- `config`
+`PUT /tenants/{id}` and `PUT /boards/{id}` take an optional `expected_version`,
+the `version` you read. If someone else saved since, they answer 409 and change
+nothing: see [concurrent updates](concurrent-updates.md).
+
+Tenant shape: `{id, name, slug, description, status, config, version}` -- `config`
 carries the terminology map, `locale` (a BCP 47 tag the web app formats dates
 and numbers with; stored as given, not validated) and `timezone`. Workspace: `{id, tenant_id, name, slug,
-description}`.
+description, version}`.
 
 ## Identities, credentials, memberships
 
@@ -135,6 +139,8 @@ GET  /hierarchy-schemas/{schemaID}/node-types | /rules
 GET  /hierarchy/search?workspace_id=&q=
 POST /hierarchy-nodes            {workspace_id, schema_id, node_type_key,
                                   parent_id, name, description, metadata}
+                                 # with parent_id, workspace_id may be left out;
+                                 # another workspace than the parent's is a 400
 GET|PUT|DELETE /hierarchy-nodes/{id}
 POST /hierarchy-nodes/{id}/move        {new_parent_id, position}
 POST /hierarchy-nodes/{id}/restore
@@ -178,7 +184,21 @@ import until the server supports them.
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
 collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
-allowed_views, card_fields}`.
+allowed_views, card_fields, version}`.
+
+**Updating a board.** `PUT /boards/{id}` changes the fields you send. A field
+that is left out or `null` keeps its value, and one sent empty (`""`, `[]`) is
+cleared. The same goes for each option inside `swimlanes` and `wip`; clear
+`wip.board_level` with `null`. `columns` is replaced as a whole, and an empty
+`allowed_views` means kanban, table and list. `default_view` must be one of the
+allowed views. `workflow_key` is refused with `409` while the board has cards.
+`key`, `workspace_id`, `type_key`, `owner_node_id` and `filters` cannot be
+changed here and are ignored. An update that changes nothing keeps the version.
+
+Until card #397 a field that was left out was cleared, and `workflow_key`,
+`default_view` and `allowed_views` were ignored. A client that clears a field by
+leaving it out must now send it empty. A client that sends a workflow or view
+other than the stored one now changes it, or gets an error.
 
 **Board authorization** goes through the policy service like every other
 resource: reads (`GET /boards`, `GET /boards/{id}`, snapshot) require `view`,
@@ -376,7 +396,7 @@ Cancelled cards additionally carry `cancelled_at`, `cancelled_by`,
 `cancel_reason` and `cancelled_from_state`; see
 [cancellation](cancellation.md).
 
-**Optimistic concurrency**: every `PUT` must pass the `version` you read as
+**Optimistic concurrency**: every card `PUT` must pass the `version` you read as
 `expected_version`. Each successful `PUT` increments `version` and returns it;
 use that value for the next write. Stale writes fail:
 
@@ -605,9 +625,10 @@ states optional; without states, cards in every open state match). The worker
 scans every minute; a rule fires once per card and state entry, on at most 100
 cards per scan, oldest first, and stops at `max_runs_per_hour`, for which dry
 runs do not count. A threshold or board ID that is not valid is refused when the
-rule is saved. `POST /automations/{id}/dry-run` previews the oldest 100 matches
-without executing actions (each listed match is recorded in the run history as a
-dry run); `truncated` says that more cards match. A
+rule is saved. `POST /automations/{id}/dry-run` counts the matches
+(`total`, and `pending` for those not handled yet) and lists at most 100 of them,
+pending ones first, without executing actions. Each listed match is recorded in
+the run history as a dry run; `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
 
@@ -687,7 +708,7 @@ Send the `version` you last read as `expected_version`; if the rule has changed
 since, nothing is saved and the answer is `409 concurrency_conflict`.
 Without it the last write wins. `DELETE /automations/{id}` also deletes the
 rule's runs, alert state and history, and routing audit; disable a rule to keep
-them.
+them. It takes the same check as `?expected_version=`.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.

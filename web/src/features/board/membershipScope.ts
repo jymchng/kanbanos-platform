@@ -1,4 +1,4 @@
-import type { Membership } from "@/lib/api";
+import type { Membership, PolicyRule } from "@/lib/api";
 
 /**
  * Whether a membership's roles count for what is in a workspace but on no node
@@ -28,4 +28,19 @@ export function grants(
     (role) =>
       held.has(role.key) && (role.permissions ?? []).some((granted) => granted === permission || granted === "*"),
   );
+}
+
+/**
+ * Whether a policy rule may allow the permission on the resource type without a
+ * role. Its condition is not evaluated here, so this errs towards true.
+ */
+export function mayBeAllowedByRule(rules: PolicyRule[], permission: string, resourceType: string): boolean {
+  return rules.some((rule) => {
+    const actions = rule.actions ?? [];
+    return (
+      rule.effect === "allow" &&
+      (!rule.resource_type || rule.resource_type === resourceType) &&
+      (actions.length === 0 || actions.includes(permission) || actions.includes("*"))
+    );
+  });
 }

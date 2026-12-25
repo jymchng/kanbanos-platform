@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentProfile, Identity, Membership, Page } from "@/lib/api";
 import AgentsAdminPage from "../AgentsAdminPage";
@@ -13,6 +14,13 @@ vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
   return { ...actual, ...mocks };
 });
+
+const renderPage = () =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AgentsAdminPage />
+    </QueryClientProvider>,
+  );
 
 function page<T>(items: T[]): Page<T> {
   return Object.assign(items, { total: items.length, items, limit: 500, offset: 0 });
@@ -60,7 +68,7 @@ describe("AgentsAdminPage agent list", () => {
   });
 
   it("virtualizes 500 agents with bounded DOM and ARIA metadata", async () => {
-    const view = render(<AgentsAdminPage />);
+    const view = renderPage();
     await waitFor(() => expect(options().length).toBeGreaterThan(0));
 
     expect(options()[0].getAttribute("aria-setsize")).toBe("500");
@@ -115,7 +123,7 @@ describe("AgentsAdminPage agent list", () => {
       created_at: "2026-01-01T00:00:00Z",
     };
     mocks.listMemberships.mockResolvedValue(page([membership]));
-    const view = render(<AgentsAdminPage />);
+    const view = renderPage();
     const revoke = await screen.findByRole("button", { name: "Revoke" });
 
     const table = revoke.closest("table");
@@ -142,7 +150,7 @@ describe("AgentsAdminPage agent list", () => {
             : { data: [] },
       })),
     );
-    render(<AgentsAdminPage />);
+    renderPage();
 
     const key = await screen.findByText("backend-development");
     expect(key.className).toContain("break-all");
@@ -150,7 +158,7 @@ describe("AgentsAdminPage agent list", () => {
   });
 
   it("moves selection and roving focus with the keyboard", async () => {
-    render(<AgentsAdminPage />);
+    renderPage();
     await waitFor(() => expect(options().length).toBeGreaterThan(1));
 
     options()[0].focus();

@@ -95,6 +95,7 @@ type BoardDefinition struct {
 	DefaultView     ViewType        `json:"default_view"`
 	AllowedViews    []ViewType      `json:"allowed_views"`
 	CardFields      []string        `json:"card_fields,omitempty"`
+	Version         int             `json:"version"` // raised by every update
 	CreatedBy       string          `json:"created_by"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
