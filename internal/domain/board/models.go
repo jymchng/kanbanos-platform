@@ -48,6 +48,24 @@ type WIPConfig struct {
 // ViewType enumerates view kinds; Kanban is primary (PRD 15.1).
 type ViewType string
 
+// Canonical maps other names of a view type to the stored one: the web app
+// saves board views as "board", and an unnamed view is a kanban view.
+func (v ViewType) Canonical() ViewType {
+	if v == "" || v == "board" {
+		return ViewKanban
+	}
+	return v
+}
+
+// Known reports whether v is a supported view type.
+func (v ViewType) Known() bool {
+	switch v {
+	case ViewKanban, ViewTable, ViewList, ViewCalendar:
+		return true
+	}
+	return false
+}
+
 const (
 	ViewKanban   ViewType = "kanban"
 	ViewTable    ViewType = "table"
@@ -77,6 +95,7 @@ type BoardDefinition struct {
 	DefaultView     ViewType        `json:"default_view"`
 	AllowedViews    []ViewType      `json:"allowed_views"`
 	CardFields      []string        `json:"card_fields,omitempty"`
+	Version         int             `json:"version"` // raised by every update
 	CreatedBy       string          `json:"created_by"`
 	CreatedAt       time.Time       `json:"created_at"`
 	UpdatedAt       time.Time       `json:"updated_at"`
@@ -102,7 +121,8 @@ type SavedView struct {
 type BoardSnapshot struct {
 	Definition BoardDefinition   `json:"definition"`
 	Columns    []ColumnWithCards `json:"columns"`
-	// Total counts every card on the board, including cards left out below.
+	// Total counts every card on the board, or every card that matches when the
+	// snapshot was filtered, including cards left out below.
 	Total int `json:"total"`
 	// Limit is the most cards this snapshot could hold. Truncated says the
 	// board has more: the newest Limit cards are in Columns, while Total and
@@ -162,4 +182,7 @@ type Card struct {
 	Blocked bool `json:"blocked,omitempty"`
 	// MilestoneID groups the card into a release (card #165).
 	MilestoneID *string `json:"milestone_id,omitempty"`
+	// Classification the board filters on (card #166).
+	ComponentIDs  []string `json:"component_ids,omitempty"`
+	FixVersionIDs []string `json:"fix_version_ids,omitempty"`
 }

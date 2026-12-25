@@ -33,9 +33,6 @@ import (
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
-// outboxBatchSize is the most events handled in one outbox transaction.
-const outboxBatchSize = 50
-
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	databaseURL := envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable")
@@ -46,7 +43,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	store, err := postgres.New(ctx, databaseURL)
+	store, err := postgres.OpenFromEnv(ctx, databaseURL, time.Minute, logger)
 	if err != nil {
 		logger.Error("database connection failed", "error", err)
 		os.Exit(1)
@@ -176,6 +173,30 @@ func main() {
 	defer startDelivery(ctx, "email", pollInterval, notificationSvc.DeliverDueEmails, logger)()
 	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
+	// handleEvent writes only through ctx, the event's transaction. A consumer
+	// that fails is logged and neither stops the others nor is retried.
+	handleEvent := func(ctx context.Context, evt devent.Event, failed func(consumer string, err error)) {
+		// Automation engine (PRD 22).
+		if err := automationSvc.HandleEvent(ctx, evt); err != nil {
+			failed("automation handling", err)
+		}
+		// Notification routing (PRD 23).
+		var payload map[string]any
+		_ = json.Unmarshal(evt.Payload, &payload)
+		if err := notificationSvc.DispatchEvent(ctx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
+			failed("notification dispatch", err)
+		}
+		// Webhook fan-out (KOS-IMP-19): only queues deliveries, startDelivery
+		// sends them.
+		if err := notificationSvc.EnqueueWebhookEvent(ctx, evt); err != nil {
+			failed("webhook enqueue", err)
+		}
+		// Agent event subscriptions (KOS-IMP-28).
+		if err := agentEventDispatcher.Emit(ctx, evt); err != nil {
+			failed("agent event fan-out", err)
+		}
+	}
+
 	(&loop{
 		batchSize:    outboxBatchSize,
 		pollInterval: pollInterval,
@@ -191,10 +212,12 @@ func main() {
 			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
-			if fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC()); err != nil {
+			fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC())
+			if err != nil {
 				logger.Error("stale automation scan failed", "error", err)
 				staleSpan.RecordError(err)
-			} else if fired > 0 {
+			}
+			if fired > 0 {
 				logger.Info("stale automations fired", "count", fired)
 			}
 			if sent, err := automationSvc.FlushDigests(staleCtx, time.Now().UTC()); err != nil {
@@ -207,70 +230,16 @@ func main() {
 			metrics.IncDueScan()
 			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
 			pruneRoutingAudit(ctx, automationRepo, routingRetention, logger)
+			agentEventDispatcher.Prune(ctx)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
 		},
-		consume: func(ctx context.Context) (int, error) {
-			consumed, firstSeq := 0, int64(0)
-			consumeStart := time.Now()
-			err := store.ConsumeBatch(ctx, outboxBatchSize, func(events []devent.Event) error {
-				consumed, firstSeq = len(events), events[0].Seq
-				batchStart := time.Now()
-				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
-					observability.Int("outbox.batch_size", int64(len(events))))
-				defer batchSpan.End()
-				for _, evt := range events {
-					evtCtx, evtSpan := tracer.Start(batchCtx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
-						observability.String("event.id", evt.ID),
-						observability.String("event.type", evt.Type),
-						observability.String("event.aggregate_type", evt.AggregateType),
-						observability.String("event.aggregate_id", evt.AggregateID),
-						observability.String("tenant.id", evt.TenantID))
-					if evt.WorkspaceID != nil {
-						evtSpan.SetAttribute("workspace.id", *evt.WorkspaceID)
-					}
-					// Automation engine (PRD 22).
-					if err := automationSvc.HandleEvent(evtCtx, evt); err != nil {
-						logger.Error("automation handling failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					// Notification routing (PRD 23).
-					var payload map[string]any
-					_ = json.Unmarshal(evt.Payload, &payload)
-					if err := notificationSvc.DispatchEvent(evtCtx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
-						logger.Error("notification dispatch failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					// Webhook fan-out (KOS-IMP-19): enqueue delivery records
-					// in the same outbox transaction, drain them outside it.
-					if err := notificationSvc.EnqueueWebhookEvent(evtCtx, evt); err != nil {
-						logger.Error("webhook enqueue failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					// Agent event subscriptions (KOS-IMP-28): fan out to
-					// matching subscriptions and bound delivery retention.
-					if err := agentEventDispatcher.Emit(evtCtx, evt); err != nil {
-						logger.Error("agent event fan-out failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					evtSpan.End()
-				}
-				metrics.ObserveOutboxBatch("ok", len(events), time.Since(batchStart))
-				return nil
-			})
-			if err != nil && ctx.Err() == nil {
-				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
-				logger.Error("consume batch failed", "error", err)
-			}
-			if err == nil && consumed > 0 {
-				// Only a hint: the pushers also poll.
-				if err := agentEventRepo.NotifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
-					logger.Error("waking socket pushes failed", "error", err)
-				}
-			}
-			return consumed, err
-		},
+		consume: (&consumer{
+			store: store, metrics: metrics, tracer: tracer, logger: logger,
+			handle: handleEvent, notifyPushes: agentEventRepo.NotifyPushes,
+			setAsideFor: 30 * pollInterval,
+		}).consumeBatch,
 	}).run(ctx)
 	logger.Info("worker stopping")
 }

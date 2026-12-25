@@ -73,6 +73,10 @@ func (r *AgentEventRepo) CreateSubscription(ctx context.Context, sub *devent.Sub
 }
 
 func (r *AgentEventRepo) insertSubscription(ctx context.Context, sub *devent.Subscription) error {
+	if err := r.store.requireReferences(ctx, sub.TenantID,
+		reference{aBoard, "board_id", sub.BoardID}, reference{aTask, "task_id", sub.TaskID}); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
                 INSERT INTO agent_event_subscriptions
                         (id, tenant_id, identity_id, name, event_types, board_id, task_id, cursor, status, created_at, updated_at, expires_at)
@@ -113,11 +117,22 @@ func (r *AgentEventRepo) ListSubscriptions(ctx context.Context, tenantID, identi
 		}
 		out = append(out, *sub)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list agent event subscriptions")
 }
 
 func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription, change appagentevents.SubscriptionChange) error {
 	return r.store.InTx(ctx, func(ctx context.Context) error {
+		// A filter that stays may name a board or task that is gone.
+		var refs []reference
+		if change.Board {
+			refs = append(refs, reference{aBoard, "board_id", sub.BoardID})
+		}
+		if change.Task {
+			refs = append(refs, reference{aTask, "task_id", sub.TaskID})
+		}
+		if err := r.store.requireReferences(ctx, sub.TenantID, refs...); err != nil {
+			return err
+		}
 		if err := r.updateSubscription(ctx, sub, change.Cursor); err != nil {
 			return err
 		}
@@ -187,7 +202,7 @@ func (r *AgentEventRepo) ListDeliveries(ctx context.Context, tenantID, subscript
 		}
 		out = append(out, *d)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list agent event deliveries")
 }
 
 // AckDelivery acknowledges a delivery owned by identityID and advances the
@@ -252,9 +267,8 @@ func (r *AgentEventRepo) SubscriptionStats(ctx context.Context, tenantID, subscr
 	return pending, lag, nil
 }
 
-// FanOut inserts one delivery per matching active subscription. The deliveries
-// commit before the event is marked published; if the worker stops in between,
-// the event is consumed again and the existing deliveries are kept.
+// FanOut inserts one delivery per matching active subscription. In the worker
+// it joins the event's transaction; repeating it keeps existing deliveries.
 func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, error) {
 	db := r.store.db(ctx)
 	boardID := ""
@@ -280,7 +294,7 @@ func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, err
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
-		return 0, err
+		return 0, wrapQuery(err, "agent event rows")
 	}
 
 	now := clock.Now()

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	dtask "github.com/kanbanos/platform/internal/domain/task"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 const componentCols = `id, tenant_id, workspace_id, key, name, owner_id, created_at, updated_at`
@@ -32,7 +33,7 @@ func (r *TaskRepo) ListComponents(ctx context.Context, tenantID, workspaceID str
 		}
 		out = append(out, *component)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list components")
 }
 
 func (r *TaskRepo) GetComponent(ctx context.Context, tenantID, componentID string) (*dtask.Component, error) {
@@ -41,11 +42,17 @@ func (r *TaskRepo) GetComponent(ctx context.Context, tenantID, componentID strin
 }
 
 func (r *TaskRepo) CreateComponent(ctx context.Context, component *dtask.Component) error {
+	if err := r.store.requireWorkspace(ctx, component.TenantID, &component.WorkspaceID); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
 		INSERT INTO components (id, tenant_id, workspace_id, key, name, owner_id, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 		component.ID, component.TenantID, component.WorkspaceID, component.Key, component.Name,
 		component.OwnerID, component.CreatedAt, component.UpdatedAt)
+	if uniqueViolation(err) {
+		return apperrors.Conflict("a component with that key already exists in the workspace")
+	}
 	return wrapQuery(err, "create component")
 }
 
@@ -93,7 +100,7 @@ func (r *TaskRepo) ListReleaseVersions(ctx context.Context, tenantID, workspaceI
 		}
 		out = append(out, *version)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list versions")
 }
 
 func (r *TaskRepo) GetReleaseVersion(ctx context.Context, tenantID, versionID string) (*dtask.Version, error) {
@@ -101,12 +108,22 @@ func (r *TaskRepo) GetReleaseVersion(ctx context.Context, tenantID, versionID st
 		`SELECT `+releaseVersionCols+` FROM versions WHERE tenant_id=$1 AND id=$2`, tenantID, versionID))
 }
 
+func versionNameTaken() error {
+	return apperrors.Conflict("a version with that name already exists in the workspace")
+}
+
 func (r *TaskRepo) CreateReleaseVersion(ctx context.Context, version *dtask.Version) error {
+	if err := r.store.requireWorkspace(ctx, version.TenantID, &version.WorkspaceID); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
 		INSERT INTO versions (id, tenant_id, workspace_id, name, released, release_date, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
 		version.ID, version.TenantID, version.WorkspaceID, version.Name, version.Released,
 		version.ReleaseDate, version.CreatedAt, version.UpdatedAt)
+	if uniqueViolation(err) {
+		return versionNameTaken()
+	}
 	return wrapQuery(err, "create version")
 }
 
@@ -116,6 +133,9 @@ func (r *TaskRepo) UpdateReleaseVersion(ctx context.Context, version *dtask.Vers
 		version.TenantID, version.ID, version.Name, version.Released, version.ReleaseDate, version.UpdatedAt)
 	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("version")
+	}
+	if uniqueViolation(err) {
+		return versionNameTaken()
 	}
 	return wrapQuery(err, "update version")
 }
@@ -132,6 +152,10 @@ func (r *TaskRepo) DeleteReleaseVersion(ctx context.Context, tenantID, versionID
 func (r *TaskRepo) SetClassification(ctx context.Context, tenantID, taskID string, classification dtask.Classification) error {
 	return r.store.InTx(ctx, func(txCtx context.Context) error {
 		db := r.store.db(txCtx)
+		var owned bool
+		if err := db.QueryRow(txCtx, `SELECT TRUE FROM tasks WHERE tenant_id=$1 AND id=$2`, tenantID, taskID).Scan(&owned); err != nil {
+			return wrapQuery(err, "task")
+		}
 		for _, query := range []string{
 			`DELETE FROM task_components WHERE task_id=$1`,
 			`DELETE FROM task_affects_versions WHERE task_id=$1`,
@@ -143,22 +167,22 @@ func (r *TaskRepo) SetClassification(ctx context.Context, tenantID, taskID strin
 		}
 		for _, componentID := range classification.ComponentIDs {
 			if _, err := db.Exec(txCtx,
-				`INSERT INTO task_components (task_id, component_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-				taskID, componentID); err != nil {
+				`INSERT INTO task_components (task_id, component_id) SELECT $1, id FROM components WHERE tenant_id=$3 AND id=$2 ON CONFLICT DO NOTHING`,
+				taskID, componentID, tenantID); err != nil {
 				return wrapQuery(err, "link component")
 			}
 		}
 		for _, versionID := range classification.AffectsVersionIDs {
 			if _, err := db.Exec(txCtx,
-				`INSERT INTO task_affects_versions (task_id, version_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-				taskID, versionID); err != nil {
+				`INSERT INTO task_affects_versions (task_id, version_id) SELECT $1, id FROM versions WHERE tenant_id=$3 AND id=$2 ON CONFLICT DO NOTHING`,
+				taskID, versionID, tenantID); err != nil {
 				return wrapQuery(err, "link affects version")
 			}
 		}
 		for _, versionID := range classification.FixVersionIDs {
 			if _, err := db.Exec(txCtx,
-				`INSERT INTO task_fix_versions (task_id, version_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-				taskID, versionID); err != nil {
+				`INSERT INTO task_fix_versions (task_id, version_id) SELECT $1, id FROM versions WHERE tenant_id=$3 AND id=$2 ON CONFLICT DO NOTHING`,
+				taskID, versionID, tenantID); err != nil {
 				return wrapQuery(err, "link fix version")
 			}
 		}

@@ -15,10 +15,28 @@ import (
 	appid "github.com/kanbanos/platform/internal/shared/id"
 )
 
-// statusRecorder captures the response status for logging.
+// statusRecorder captures the response status, and the error behind a failure
+// on our side, for logging.
 type statusRecorder struct {
 	http.ResponseWriter
 	status int
+	err    error
+}
+
+// noteFailure hands err to the logging middleware around w, which knows the
+// request id.
+func noteFailure(w http.ResponseWriter, err error) {
+	for w != nil {
+		if rec, ok := w.(*statusRecorder); ok {
+			rec.err = err
+			return
+		}
+		inner, ok := w.(interface{ Unwrap() http.ResponseWriter })
+		if !ok {
+			return
+		}
+		w = inner.Unwrap()
+	}
 }
 
 func (r *statusRecorder) WriteHeader(code int) {
@@ -50,7 +68,7 @@ func recoverMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		defer func() {
 			if rec := recover(); rec != nil {
-				logger.Error("panic recovered", "panic", rec, "path", r.URL.Path)
+				logger.Error("panic recovered", "panic", rec, "path", r.URL.Path, "request_id", appctx.RequestIDFrom(r.Context()))
 				writeError(w, apperrors.Internal("internal server error"))
 			}
 		}()
@@ -76,6 +94,14 @@ func loggingMiddleware(logger *slog.Logger, next http.Handler) http.Handler {
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w, status: 200}
 		next.ServeHTTP(rec, r)
+		if rec.err != nil {
+			level := slog.LevelError
+			if r.Context().Err() != nil {
+				level = slog.LevelInfo // the client left; its queries were cancelled
+			}
+			logger.Log(r.Context(), level, "http_request_failed", "method", r.Method, "path", r.URL.Path,
+				"request_id", appctx.RequestIDFrom(r.Context()), "error", rec.err)
+		}
 		logger.Info("http_request",
 			"method", r.Method,
 			"path", r.URL.Path,

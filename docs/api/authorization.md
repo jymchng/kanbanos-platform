@@ -153,6 +153,9 @@ answer with the same `forbidden` error.
 | `POST /task-types`, `POST /entity-types` | `configure` | tenant |
 | `POST /tags`, `POST /tag-categories` | `configure` | tenant |
 | `POST /tags/bind`, `POST /tags/unbind` | `edit` | the tagged task, entity or node |
+| `POST /tasks` (MCP `create_task`, `POST /agent/tasks`, card templates) | `create` | the card's place; with both a node and a board, each of them; with a parent, the parent card |
+| `PUT /tasks/{id}` with a new `board_id` or `parent_id` | `edit`, plus `create` | `edit` on the card where it is, `create` on the new board or parent card |
+| `POST /boards`, `POST /boards/import` with an owner node | `configure`, twice | the workspace (the board, when an import replaces it) and the owner node |
 | `DELETE /tasks/{id}` (archive), `POST /tasks/{id}/cancel` | `archive` | the card |
 | `POST /entities` | `create` | the node in `hierarchy_node_id` |
 | `PUT /entities/{id}`, `DELETE /entities/{id}`, restore | `edit`, `archive`, `restore` | the entity's node |
@@ -164,6 +167,15 @@ answer with the same `forbidden` error.
 | `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
 | `actions` on `POST /tasks/{id}/transitions` (MCP `transition_task`) | `transition`, plus per action: `assign` for `assign`; `edit` for `set_fields`, `add_tags`, `remove_tags`, `create_link`; `comment` for `comment`, `notify` | the card; the workflow's published `automatic_actions` need only `transition` |
 
+**Moves are decided at both ends.** A role where a card is now does not put it
+somewhere else, and a card's own node is no permission on a new board. The node
+that owns a board counts as that board. A card's node and board, a board and its
+owner node, and a node and its parent must be in the same workspace; anything
+else is a `validation_failed` error, for every role. Sending the board, parent or
+owner a card or board already has is not a move. Automations and workflow actions
+cannot move a card; changing only its place in the hierarchy is not possible
+either, except by moving the node itself.
+
 An entity on no node can be reached from any membership in its workspace, like
 an unplaced task.
 The seeded `member` role has no `archive`, `restore` or `configure`, so members
@@ -173,6 +185,43 @@ role.
 Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,
 because `Publish` did. Automation actions run in the worker as the system
 actor, and the tags they set are recorded as created by `system`.
+
+## Ids in requests
+
+A workspace, board or node id in a request must name a record of the caller's
+tenant. The answer is the same for an id that does not exist and for one of
+another tenant, so it does not tell whether a record exists elsewhere. REST and
+MCP share these checks.
+
+| Write | Ids | Answer for an id the tenant does not have |
+|-------|-----|-------------------------------------------|
+| `POST /memberships` | `workspace_id`; `resource_id` as `resource_type` says | `400` |
+| `POST /configurations` | `workspace_id`; `scope_id` as `scope_type` says (left out for `tenant`) | `400` |
+| `POST /task-types`, `/entity-types`, `/tags` | `workspace_id` | `400` |
+| `POST /milestones`, `/components`, `/versions` | `workspace_id` | `400` |
+| `POST /card-templates`, `PUT /card-templates/{id}` | `workspace_id` (create only), `board_id` | `400` |
+| `POST /views` | `board_id` | `400` |
+| `POST /boards` | `workspace_id`, `owner_node_id` | `400` |
+| `POST /boards/import` | `workspace_id` | `400`; an unknown owner node is left out and reported |
+| `POST /entities` | `workspace_id`, `hierarchy_node_id` | `400` |
+| `POST /hierarchy-nodes` | `workspace_id`; `parent_id` | `400`; `404` for the parent |
+| `POST /hierarchy-nodes/{id}/move`, `/hierarchy-node-relationships` | the nodes | `404` |
+| `POST /automations`, `PUT /automations/{id}` | `workspace_id` (create only); `board_id` in the trigger and in alert routes | `400` |
+| `POST /agent/subscriptions`, `PATCH /agent/subscriptions/{id}` (MCP `create_agent_subscription`, `update_agent_subscription`) | `board_id`, `task_id` | `400` |
+| `POST /tasks`, `PUT /tasks/{id}` (MCP `create_task`) | `workspace_id` (create only), `board_id`, `node_id` (create only), `parent_id` | `400` |
+| `POST /agent/tasks` (MCP `file_card`) | `board_id`, `parent_id` | `404` |
+| `POST /boards/{id}/cycles`, `POST /tags/bind`, `/tags/unbind` | the board; the node, entity or task | `404` |
+
+Not checked, because nothing is looked up through them: ids inside saved search
+queries, view configs, automation conditions and notification mutes. They only
+filter or hide what the caller can already see.
+
+An update checks only the ids it changes, so a rule or subscription whose board
+is gone can still be edited.
+
+`scripts/foreign-references.sql` lists rows, stored by earlier versions, whose
+ids do not belong to their tenant. It changes nothing: see the
+[runbook](../operations/runbook.md#7-logs-and-worker-operations).
 
 ## ABAC conditions
 

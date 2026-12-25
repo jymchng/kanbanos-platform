@@ -151,7 +151,7 @@ paths:
   /api/v1/tenants/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
     get: {tags: [tenants], summary: Get tenant, responses: {'200': {description: "The tenant.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Tenant'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    put: {tags: [tenants], summary: Update tenant, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, status: {type: string, enum: [active, archived]}, settings: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated tenant.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Tenant'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [tenants], summary: Update tenant, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, status: {type: string, enum: [active, archived]}, settings: {type: object, additionalProperties: true}, expected_version: {type: integer, minimum: 0, description: "Version this save is based on. If the stored version differs the save is refused with 409. Leave it out (or send 0) to save over any version."}}}}}}, responses: {'200': {description: "Updated tenant.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Tenant'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/VersionConflict'}}}
 
   # ------------------------------------------------------------ workspaces --
   /api/v1/workspaces:
@@ -261,7 +261,7 @@ paths:
     get: {tags: [hierarchy], summary: Search hierarchy nodes, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Workspace to search within; omit to search all."}, {name: q, in: query, schema: {type: string}, description: "Free-text match on node name."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Matching nodes with materialized paths.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
 
   /api/v1/hierarchy-nodes:
-    post: {tags: [hierarchy], summary: Create hierarchy node, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, schema_id, node_type_key, name], properties: {workspace_id: {type: string, format: uuid}, schema_id: {type: string, format: uuid}, node_type_key: {type: string}, parent_id: {type: string, format: uuid, nullable: true}, name: {type: string}, description: {type: string}, metadata: {type: object, additionalProperties: true, description: "Validated against the node type metadata_schema."}}}}}}, responses: {'201': {description: "Node created with computed path and depth.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Parent node type not allowed by schema rules.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
+    post: {tags: [hierarchy], summary: Create hierarchy node, requestBody: {content: {application/json: {schema: {type: object, required: [schema_id, node_type_key, name], properties: {workspace_id: {type: string, format: uuid, description: "Required for a root node. With parent_id it may be left out and must otherwise be the parent's workspace."}, schema_id: {type: string, format: uuid}, node_type_key: {type: string}, parent_id: {type: string, format: uuid, nullable: true}, name: {type: string}, description: {type: string}, metadata: {type: object, additionalProperties: true, description: "Validated against the node type metadata_schema."}}}}}}, responses: {'201': {description: "Node created with computed path and depth.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Parent node type not allowed by schema rules.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
 
   /api/v1/hierarchy-nodes/{nodeId}:
     parameters: [{$ref: '#/components/parameters/nodeId'}]
@@ -304,7 +304,7 @@ paths:
   /api/v1/boards/{boardId}:
     parameters: [{$ref: '#/components/parameters/boardId'}]
     get: {tags: [boards], summary: Get board definition, responses: {'200': {description: "The board definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
-    put: {tags: [boards], summary: Update board definition, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, workflow_key: {type: string}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}}, swimlanes: {type: object, additionalProperties: true}, filters: {type: object, additionalProperties: true}, wip: {type: object, additionalProperties: true}, default_view: {type: string}, allowed_views: {type: array, items: {type: string}}, card_fields: {type: array, items: {type: string}}}}}}, responses: {'200': {description: "Updated board definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}}
+    put: {tags: [boards], summary: Update board definition, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, workflow_key: {type: string}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}}, swimlanes: {type: object, additionalProperties: true}, filters: {type: object, additionalProperties: true}, wip: {type: object, additionalProperties: true}, default_view: {type: string}, allowed_views: {type: array, items: {type: string}}, card_fields: {type: array, items: {type: string}}, expected_version: {type: integer, minimum: 0, description: "Version this save is based on. If the stored version differs the save is refused with 409. Leave it out (or send 0) to save over any version."}}}}}}, responses: {'200': {description: "Updated board definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/VersionConflict'}}}
     delete: {tags: [boards], summary: Archive board, description: "Requires the archive permission on the board.", responses: {'204': {description: "Board archived."}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/boards/{boardId}/export:
@@ -322,7 +322,7 @@ paths:
     post:
       tags: [boards]
       summary: Import a board
-      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
+      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. An import is one transaction. Every exported board can be imported again while its workflow still has the states of its columns. replace stores all board settings except the key, keeps the owner node unless the document names another one in the workspace, and returns 409 when the document has another workflow and the board has cards. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
       requestBody:
         required: true
         content:
@@ -339,10 +339,20 @@ paths:
     get:
       tags: [boards]
       summary: Get board snapshot
-      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals. A board with more cards than the limit returns its newest ones with truncated set; totals, card counts and WIP usage still cover every card.
+      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals. A board with more cards than the limit returns its newest ones with truncated set; totals, card counts and WIP usage still cover every card. Filters search all cards of the board; cards, card counts, total and truncated then describe the matching cards, WIP usage still covers the whole board, and dependencies and hidden_pending_triage are omitted.
       parameters:
         - {name: limit, in: query, schema: {type: integer, default: 1000, maximum: 2000}, description: "Most cards to return. Larger values are lowered to 2000."}
         - {name: include_cancelled, in: query, schema: {type: boolean, default: false}, description: "Also return cancelled cards that were archived."}
+        - {name: q, in: query, schema: {type: string}, description: "Plain text found in what a card shows: title, number, type, priority, state, tags or assignee names."}
+        - {name: type, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Task type keys; repeat for alternatives."}
+        - {name: priority, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Priority values; repeat for alternatives."}
+        - {name: assignee, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Assignee identity ids; repeat for alternatives."}
+        - {name: unassigned, in: query, schema: {type: boolean}, description: "Cards without assignees. With assignee, cards that match either."}
+        - {name: tag, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Tag keys; repeat for alternatives."}
+        - {name: milestone, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Milestone ids; repeat for alternatives."}
+        - {name: component_id, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Component ids; repeat for alternatives."}
+        - {name: fix_version_id, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Fix version ids; repeat for alternatives."}
+        - {name: cancelled, in: query, schema: {type: boolean}, description: "Only cancelled cards (true) or none of them (false)."}
       responses:
         '200':
           description: Board snapshot with definition, columns, cards and WIP usage.
@@ -569,7 +579,7 @@ paths:
 
   /api/v1/views:
     get: {tags: [boards], summary: List saved views, parameters: [{name: board_id, in: query, schema: {type: string, format: uuid}, description: "Filter by board."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated saved views.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/SavedView'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
-    post: {tags: [boards], summary: Save view, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, name], properties: {workspace_id: {type: string, format: uuid}, board_id: {type: string, format: uuid}, name: {type: string}, view_type: {type: string, enum: [board, table, calendar, timeline]}, filters: {type: object, additionalProperties: true}, is_default: {type: boolean}}}}}}, responses: {'201': {description: "View saved.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+    post: {tags: [boards], summary: Save view, requestBody: {content: {application/json: {schema: {type: object, required: [name], properties: {board_id: {type: string, format: uuid}, name: {type: string, maxLength: 120}, view_type: {type: string, enum: [kanban, table, list, calendar], default: kanban, description: "board is accepted as another name for kanban."}, config: {type: object, additionalProperties: true}, sharing: {type: string, enum: [private, users, team, workspace, tenant], default: private}, shared_with: {type: array, items: {type: string}}}}}}}, responses: {'201': {description: "View saved.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
   /api/v1/views/{viewId}:
     parameters: [{$ref: '#/components/parameters/viewId'}]
@@ -693,12 +703,12 @@ paths:
                 note: {type: string, description: "Optional note recorded in the workflow history."}
                 resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Why the card closed. Accepted only when the target state is terminal; mandatory when the transition has require_resolution, otherwise it defaults from the target state's category."}
                 duplicate_of_task_id: {type: string, format: uuid, description: "Original task. Accepted only when the target state is terminal; mandatory when resolution is duplicate or the transition has require_duplicate_of. Cannot be the task itself."}
-                attributes: {type: object, additionalProperties: true, description: "Merged key by key into the task's attributes before required fields and guards are checked, and saved only if the transition succeeds."}
+                attributes: {type: object, additionalProperties: true, description: "Merged key by key into the task's attributes before required fields and guards are checked, and saved only if the transition succeeds. A value equal to the stored one is ignored. A changed one must match the task type's schema and, unless the transition asks for it, needs the edit permission. A transition asks for its required_fields and for the fields of its field_exists and field_not_empty guards; the field of a field_equals or field_not_equals guard needs edit unless required_fields lists it."}
                 actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions run atomically after the transition; the transition's configured automatic_actions run first."}
       responses:
         '200': {description: "Task after the transition with updated state and version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
         '400':
-          description: The transition is not declared from the current state, a required field is missing or a guard failed (invalid_transition), or the resolution, duplicate link or an action is invalid (validation_failed).
+          description: The transition is not declared from the current state, a required field is missing or a guard failed (invalid_transition), or the resolution, duplicate link, an attribute or an action is invalid (validation_failed).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1048,6 +1058,7 @@ paths:
         - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
       responses:
         '200': {description: "Milestones.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Milestone'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [milestones]
@@ -1072,6 +1083,7 @@ paths:
       description: "Requires the view permission on milestones in the tenant."
       responses:
         '200': {description: "The milestone with its progress.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Milestone'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
     put:
@@ -1088,12 +1100,14 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [milestones]
       summary: Delete a milestone
       description: "Its cards are kept and lose their milestone. Requires the configure permission on milestones in the tenant."
       responses:
         '204': {description: "Deleted."}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1111,9 +1125,10 @@ paths:
     delete:
       tags: [milestones]
       summary: Remove a card from its milestone
-      description: "Clears the card's milestone whichever it is; the milestone id in the path is not checked. Requires the assign permission on milestones in the tenant."
+      description: "Returns 404 and changes nothing when the card is not in this milestone. Requires the assign permission on milestones in the tenant."
       responses:
         '200': {description: "The card without a milestone.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1125,6 +1140,7 @@ paths:
       description: "The milestone's cards split into closed (in a terminal workflow state) and open. Archived cards are left out. Requires the view permission on milestones in the tenant."
       responses:
         '200': {description: "The milestone and its cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ReleaseNotes'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1137,6 +1153,7 @@ paths:
         - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
       responses:
         '200': {description: "Components.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Component'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [tasks]
@@ -1151,6 +1168,7 @@ paths:
         '201': {description: "Created component.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Component'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
 
   /api/v1/components/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -1174,6 +1192,7 @@ paths:
       description: "Also removes it from every card. Requires the configure permission on the tenant."
       responses:
         '204': {description: "Deleted."}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1186,6 +1205,7 @@ paths:
         - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
       responses:
         '200': {description: "Versions.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Version'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [tasks]
@@ -1200,6 +1220,7 @@ paths:
         '201': {description: "Created version.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Version'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
 
   /api/v1/versions/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -1217,12 +1238,14 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [tasks]
       summary: Delete a release version
       description: "Also removes it from every card. Requires the configure permission on the tenant."
       responses:
         '204': {description: "Deleted."}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1235,6 +1258,7 @@ paths:
         - {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Only templates of this workspace."}
       responses:
         '200': {description: "Card templates.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/CardTemplate'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [tasks]
@@ -1260,6 +1284,7 @@ paths:
       description: "Requires the view permission on tasks in the workspace."
       responses:
         '200': {description: "The template.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CardTemplate'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
     put:
@@ -1276,12 +1301,14 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [tasks]
       summary: Delete a card template
       description: "Cards created from it are not changed. Requires the configure permission on tasks in the workspace."
       responses:
         '200': {description: "Deleted.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, required: [deleted], properties: {deleted: {type: boolean, enum: [true]}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1549,7 +1576,7 @@ paths:
 
   /api/v1/agent/tasks/{taskId}/complete:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    post: {tags: [agents], summary: Complete claimed work, description: Moves the task through the workflow completion transition and finishes the open execution., requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Completion summary recorded on the execution and task audit trail."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "Completion transition not available (invalid_transition).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [agents], summary: Complete claimed work, description: "Moves the task to a completed state with the checks of an ordinary transition. It never cancels a card, and refuses a cancelled or archived one. The execution record is closed separately.", requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Note recorded in the workflow history."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Mandatory when the transition has require_resolution."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task; mandatory when resolution is duplicate."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "The card is cancelled or archived, there is no transition to a completed state, a required field or guard is not satisfied (invalid_transition), or the resolution is missing or invalid (validation_failed).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/agent/tasks/{taskId}/comments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -1897,7 +1924,7 @@ paths:
   /api/v1/automations/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
     get: {tags: [automations], summary: Get automation, responses: {'200': {description: "The automation definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    put: {tags: [automations], summary: Update automation, description: "Checked like creation. A stored rule that already cannot run may still be saved with enabled false. Replaces the whole definition except key and workspace_id, so send back the parts you do not change; an omitted execution_policy is kept. With expected_version, a rule that changed since that read is not overwritten.", requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, enabled: {type: boolean}, trigger: {type: object, additionalProperties: true}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}}, actions: {type: array, items: {type: object, additionalProperties: true}}, execution_policy: {type: object, additionalProperties: true}, expected_version: {type: integer, description: "Version the caller last read. When the stored version differs, nothing is saved and the answer is 409 concurrency_conflict. Omit to save regardless."}}}}}}, responses: {'200': {description: "Updated automation.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "The rule is no longer at expected_version; read it again and retry.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: concurrency_conflict, message: "automation was modified concurrently (expected version 2, current version 3)", details: {expected_version: 2, current_version: 3, timestamp: "2026-12-21T10:12:40Z"}}}}}}}}}
+    put: {tags: [automations], summary: Update automation, description: "Checked like creation. A stored rule that already cannot run may still be saved with enabled false. Replaces the whole definition except key and workspace_id, so send back the parts you do not change; an omitted execution_policy is kept. With expected_version, a rule that changed since that read is not overwritten.", requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, enabled: {type: boolean}, trigger: {type: object, additionalProperties: true}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}}, actions: {type: array, items: {type: object, additionalProperties: true}}, execution_policy: {type: object, additionalProperties: true}, expected_version: {type: integer, description: "Version the caller last read. When the stored version differs, nothing is saved and the answer is 409 concurrency_conflict. Omit to save regardless."}}}}}}, responses: {'200': {description: "Updated automation.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "The rule is no longer at expected_version; read it again and retry.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: concurrency_conflict, message: "automation was modified concurrently (expected version 2, current version 3)", details: {expected_version: 2, current_version: 3, timestamp: "2026-12-21T10:12:40Z"}}}}}}}}}
     delete: {tags: [automations], summary: Delete automation, description: "Also deletes the rule's runs, alert state and history, and routing audit.", parameters: [{name: expected_version, in: query, schema: {type: integer}, description: "Version the caller last read. When the stored version differs, nothing is deleted and the answer is 409 concurrency_conflict. Omit to delete regardless."}], responses: {'200': {description: "Automation deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "The rule is no longer at expected_version.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
 
   /api/v1/automations/{id}/runs:
@@ -1919,7 +1946,7 @@ paths:
     post:
       tags: [automations]
       summary: Retry the failed actions of a run
-      description: "Executes only the actions that failed, as a new run linked by origin_run_id, and returns it when it has finished; check its status, because a retry that fails again is still a 200. Returns 400 for a dry run, for a run without failed actions and for a run of another automation, and 409 while another retry or replay of the run is in progress. Requires the configure permission on automations in the tenant."
+      description: "Executes only the actions that failed, as a new run linked by origin_run_id, and returns it when it has finished; check its status, because a retry that fails again is still a 200. Returns 400 for a dry run, for a run without failed actions, when the rule no longer has the same type of action at the position of a failed one, and for a run of another automation, and 409 while another retry or replay of the run is in progress. Requires the configure permission on automations in the tenant."
       responses:
         '200': {description: "The new run.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationRun'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -1947,7 +1974,7 @@ paths:
     post:
       tags: [automations]
       summary: Preview a stale-card automation
-      description: "Lists the cards a task_stale automation matches now, without executing its actions. Each match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
+      description: "Counts the cards a task_stale automation matches now and lists at most 100 of them, without executing its actions. Each listed match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
       responses:
         '200': {description: "The matching cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationStalePreview'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -2070,6 +2097,7 @@ paths:
         '200': {description: "The alert state with the mute.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
     delete:
       tags: [automations]
       summary: Unmute the alerts of an automation
@@ -2077,6 +2105,7 @@ paths:
       responses:
         '200': {description: "The alert state without a mute.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
 
   /api/v1/automations/{id}/test-alert:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -2296,6 +2325,7 @@ components:
     Forbidden: {description: "Authenticated but policy denies the action.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: forbidden, message: "membership does not grant this action"}}}}}}
     NotFound: {description: "Resource does not exist in the caller tenant.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: not_found, message: "resource not found"}}}}}}
     Conflict: {description: "Uniqueness or state conflict.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: conflict, message: "duplicate key"}}}}}}
+    VersionConflict: {description: "Someone else saved the record after expected_version was read; nothing was saved. field_diff holds the submitted fields that differ from the stored ones.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: concurrency_conflict, message: "board was modified concurrently (expected version 3, current version 4)", details: {expected_version: 3, current_version: 4, timestamp: "2026-01-05T10:00:00Z", field_diff: {name: {submitted: "Dev team", current: "Development"}}}}}}}}}
     PayloadTooLarge: {description: "The upload exceeds a configured attachment limit (per-file size, per-task count or tenant byte quota).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: quota_exceeded, message: "tenant attachment storage quota exceeded", details: {scope: tenant, limit_bytes: 1073741824, used_bytes: 1073741000, requested_bytes: 48213}}}}}}}
 
   schemas:
@@ -2310,8 +2340,8 @@ components:
               type: object
               required: [code, message]
               properties:
-                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, internal_error], description: "Stable machine-readable error code."}
-                message: {type: string, description: "Human-readable summary safe to surface in UIs."}
+                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, unavailable, internal_error], description: "Stable machine-readable error code."}
+                message: {type: string, description: "Human-readable summary safe to surface in UIs. For internal_error it says nothing about the cause; the server log has it under the X-Request-ID of the response."}
                 details: {type: object, nullable: true, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
 
     PageMeta:
@@ -2330,13 +2360,13 @@ components:
       type: object
       description: Top-level isolation boundary; every query in the platform is tenant-scoped.
       required: [id, slug, name]
-      properties: {id: {type: string, format: uuid, description: "Tenant identifier."}, slug: {type: string, description: "URL-safe unique slug used at login, e.g. acme or helix."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, settings: {type: object, additionalProperties: true, description: "Tenant-wide JSONB settings (branding, defaults, feature flags)."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Tenant identifier."}, version: {type: integer, description: "Raised by every update; send it back as expected_version when updating."}, slug: {type: string, description: "URL-safe unique slug used at login, e.g. acme or helix."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, settings: {type: object, additionalProperties: true, description: "Tenant-wide JSONB settings (branding, defaults, feature flags)."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     Workspace:
       type: object
       description: Container scoping configuration definitions, hierarchy trees, boards and work.
       required: [id, tenant_id, name]
-      properties: {id: {type: string, format: uuid, description: "Workspace identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, name: {type: string, description: "Display name."}, slug: {type: string, description: "URL-safe slug within the tenant."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, settings: {type: object, additionalProperties: true, description: "Workspace-level JSONB settings."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Workspace identifier."}, version: {type: integer, description: "Raised by every update; send it back as expected_version when updating."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, name: {type: string, description: "Display name."}, slug: {type: string, description: "URL-safe slug within the tenant."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, settings: {type: object, additionalProperties: true, description: "Workspace-level JSONB settings."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     Identity:
       type: object
@@ -2428,7 +2458,7 @@ components:
       type: object
       description: Board configuration projecting workflow states into columns; boards stay decoupled from workflows via state_keys.
       required: [id, tenant_id, workspace_id, key, name]
-      properties: {id: {type: string, format: uuid, description: "Board identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, key: {type: string, description: "Stable board key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, type_key: {type: string, nullable: true, description: "Board type configuration key."}, workflow_key: {type: string, nullable: true, description: "Workflow whose states the columns project."}, task_types: {type: array, items: {type: string}, description: "Task type keys accepted on this board."}, owner_node_id: {type: string, format: uuid, nullable: true, description: "Owning hierarchy node."}, owner_identity_id: {type: string, format: uuid, nullable: true, description: "Owning identity."}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}, description: "Ordered column projections."}, swimlanes: {type: object, additionalProperties: true, description: "Swimlane mode and field_key used for row grouping."}, filters: {type: object, additionalProperties: true, description: "Default board filters (free-form JSONB)."}, wip: {type: object, additionalProperties: true, description: "Board-level WIP policy (board_level, behavior, notify)."}, default_view: {type: string, nullable: true, description: "Default view identifier."}, allowed_views: {type: array, items: {type: string}, description: "View types users may switch between."}, card_fields: {type: array, items: {type: string}, description: "Attribute keys shown on cards."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Board identifier."}, version: {type: integer, description: "Raised by every update; send it back as expected_version when updating."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, key: {type: string, description: "Stable board key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, icon: {type: string, nullable: true, description: "Icon identifier."}, color: {type: string, nullable: true, description: "Display color."}, type_key: {type: string, nullable: true, description: "Board type configuration key."}, workflow_key: {type: string, nullable: true, description: "Workflow whose states the columns project."}, task_types: {type: array, items: {type: string}, description: "Task type keys accepted on this board."}, owner_node_id: {type: string, format: uuid, nullable: true, description: "Owning hierarchy node."}, owner_identity_id: {type: string, format: uuid, nullable: true, description: "Owning identity."}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}, description: "Ordered column projections."}, swimlanes: {type: object, additionalProperties: true, description: "Swimlane mode and field_key used for row grouping."}, filters: {type: object, additionalProperties: true, description: "Default board filters (free-form JSONB)."}, wip: {type: object, additionalProperties: true, description: "Board-level WIP policy (board_level, behavior, notify)."}, default_view: {type: string, nullable: true, description: "Default view identifier."}, allowed_views: {type: array, items: {type: string}, description: "View types users may switch between."}, card_fields: {type: array, items: {type: string}, description: "Attribute keys shown on cards."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     SavedView:
       type: object
@@ -2462,7 +2492,7 @@ components:
       description: "Board definition inside a transfer document. An export always has swimlanes, wip, default_view and allowed_views; an import fills in defaults for them."
       required: [key, name, workflow_key, columns]
       properties:
-        key: {type: string, description: "Decides whether an import conflicts with an existing board. An import requires lowercase snake_case of 2 to 64 characters."}
+        key: {type: string, description: "Decides whether an import conflicts with an existing board. An import accepts 2 to 128 lowercase letters, digits, underscores and dashes, starting with a letter; a new key made by a rename has at most 64."}
         name: {type: string, maxLength: 120}
         description: {type: string}
         icon: {type: string}
@@ -2470,7 +2500,7 @@ components:
         type_key: {type: string, description: "Defaults to kanban on import."}
         workflow_key: {type: string, description: "Must be a published workflow in the importing tenant."}
         task_types: {type: array, items: {type: string}}
-        owner_node_id: {type: string, format: uuid, description: "Hierarchy node of the exporting tenant; omit it to import elsewhere."}
+        owner_node_id: {type: string, format: uuid, description: "Hierarchy node of the exporting tenant. An import leaves it out when the importing tenant has no such node."}
         columns: {type: array, items: {$ref: '#/components/schemas/Column'}}
         swimlanes: {type: object, properties: {mode: {type: string, description: "none, assignee, agent, task_type, tag, parent, custom_field or state."}, field_key: {type: string}, sort_order: {type: string}}}
         filters: {type: object, additionalProperties: true}
@@ -2535,7 +2565,7 @@ components:
         target: {type: string, description: "Resulting key or name; empty when skipped."}
         action: {type: string, enum: [create, replace, rename, skip]}
         conflict: {type: boolean, description: "The key or name was taken."}
-        reason: {type: string, description: "Why the item is skipped; omitted otherwise."}
+        reason: {type: string, description: "Why the item is skipped, or what the import leaves out or replaces; omitted otherwise."}
 
     BoardTransferResult:
       type: object
@@ -2555,18 +2585,18 @@ components:
       type: object
       description: Compact card projection of a task on a board snapshot column.
       required: [id, number, title, type_key, state_key]
-      properties: {id: {type: string, format: uuid, description: "Task identifier."}, number: {type: integer, description: "Per-workspace sequence number."}, title: {type: string, description: "Task title."}, type_key: {type: string, description: "Task type key."}, state_key: {type: string, description: "Workflow state key."}, priority: {type: string, nullable: true, description: "Priority value."}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Assigned identities."}, agent_id: {type: string, format: uuid, nullable: true, description: "Agent currently executing the task."}, tags: {type: array, items: {type: string}, description: "Bound tag keys."}, due_date: {type: string, format: date, nullable: true, description: "Due date."}, fields: {type: object, additionalProperties: true, description: "Card field values per board card_fields."}, position: {type: number, description: "Ordering within the column."}, version: {type: integer, description: "Task optimistic concurrency version."}, blocked: {type: boolean, description: "An unfinished dependency still blocks this card."}}
+      properties: {id: {type: string, format: uuid, description: "Task identifier."}, number: {type: integer, description: "Per-workspace sequence number."}, title: {type: string, description: "Task title."}, type_key: {type: string, description: "Task type key."}, state_key: {type: string, description: "Workflow state key."}, priority: {type: string, nullable: true, description: "Priority value."}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Assigned identities."}, agent_id: {type: string, format: uuid, nullable: true, description: "Agent currently executing the task."}, tags: {type: array, items: {type: string}, description: "Bound tag keys."}, due_date: {type: string, format: date, nullable: true, description: "Due date."}, fields: {type: object, additionalProperties: true, description: "Card field values per board card_fields."}, position: {type: number, description: "Ordering within the column."}, version: {type: integer, description: "Task optimistic concurrency version."}, blocked: {type: boolean, description: "An unfinished dependency still blocks this card."}, milestone_id: {type: string, format: uuid, nullable: true, description: "Milestone of the card."}, component_ids: {type: array, items: {type: string, format: uuid}, description: "Components of the card; absent when there are none."}, fix_version_ids: {type: array, items: {type: string, format: uuid}, description: "Fix versions of the card; absent when there are none."}}
 
     BoardSnapshotColumn:
       type: object
       description: Snapshot entry for one board column with its cards and WIP usage.
-      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards of this column, newest first within each state."}, card_count: {type: integer, description: "All cards in the column, including any a truncated snapshot left out."}, wip_usage: {type: integer, description: "Cards in the column that are not cancelled, returned or not."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
+      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards of this column, newest first within each state."}, card_count: {type: integer, description: "All cards in the column, or matching cards when filtered, including any a truncated snapshot left out."}, wip_usage: {type: integer, description: "Cards in the column that are not cancelled, returned or not."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
 
     BoardSnapshot:
       type: object
       description: Full board state combining the definition, per-column card projections and totals.
       required: [definition, columns, total]
-      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board, returned or not."}, limit: {type: integer, description: "Most cards this snapshot could hold."}, truncated: {type: boolean, description: "The board has more cards than limit; only the newest are in columns."}, hidden_pending_triage: {type: integer, format: int64, description: "Cards of this board that await a triage decision and are in no column. Absent when there are none. They are not part of total or of a truncated count."}, dependencies: {type: array, items: {type: object, properties: {from_task_id: {type: string, format: uuid}, to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [blocks, depends_on]}}}, description: "blocks/depends_on edges whose endpoints are both on this board; feeds the dependency graph view."}}
+      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board, or matching cards when filtered, returned or not."}, limit: {type: integer, description: "Most cards this snapshot could hold."}, truncated: {type: boolean, description: "The board has more cards than limit; only the newest are in columns."}, hidden_pending_triage: {type: integer, format: int64, description: "Cards of this board that await a triage decision and are in no column. Absent when there are none. They are not part of total or of a truncated count."}, dependencies: {type: array, items: {type: object, properties: {from_task_id: {type: string, format: uuid}, to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [blocks, depends_on]}}}, description: "blocks/depends_on edges whose endpoints are both on this board; feeds the dependency graph view."}}
 
     Cycle:
       type: object
@@ -3111,7 +3141,7 @@ components:
         error: {type: string, description: "Last action error; omitted when there is none."}
         dry_run: {type: boolean}
         action_results: {type: array, nullable: true, description: "Outcome of each action; null when no action was recorded.", items: {type: object, required: [index, action_type, status, started_at], properties: {index: {type: integer, description: "Position in the automation's actions."}, action_type: {type: string}, status: {type: string, enum: [completed, failed, skipped]}, error: {type: string, description: "Omitted when empty."}, started_at: {type: string, format: date-time}, finished_at: {type: string, format: date-time}}}}
-        origin_run_id: {type: string, format: uuid, description: "Run that a retry or replay repeats; omitted otherwise."}
+        origin_run_id: {type: string, format: uuid, description: "First run, which a retry or replay repeats directly or through another retry or replay; omitted for a run that is neither."}
         kind: {type: string, enum: [run, retry, replay]}
         actor_id: {type: string, description: "Omitted when empty."}
         started_at: {type: string, format: date-time}
@@ -3240,10 +3270,13 @@ components:
     AutomationStalePreview:
       type: object
       description: "Cards a task_stale automation matches now."
-      required: [automation_id, matches]
+      required: [automation_id, total, pending, matches, truncated]
       properties:
         automation_id: {type: string, format: uuid}
-        matches: {type: array, items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+        total: {type: integer, description: "All cards that match, also those the automation has already run for."}
+        pending: {type: integer, description: "Matching cards that the automation has not run for yet."}
+        matches: {type: array, maxItems: 100, description: "Pending cards first, then the others; each group oldest first.", items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+        truncated: {type: boolean, description: "More cards match than are listed."}
 
     AutomationStaleMatch:
       type: object

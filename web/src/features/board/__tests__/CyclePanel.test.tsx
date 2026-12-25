@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Card, Cycle, CycleBurndown, CycleTask } from "@/lib/api";
 import { CyclePanel } from "../CyclePanel";
@@ -67,7 +68,7 @@ function setup() {
 }
 
 async function openPanel() {
-  render(<CyclePanel boardId="b1" cards={cards} />);
+  render(<CyclePanel boardId="b1" cards={cards} openTaskId={null} onOpenCard={() => {}} />, { wrapper: MemoryRouter });
   await waitFor(() => expect(mocks.listCycles).toHaveBeenCalled());
   fireEvent.click(screen.getByRole("button", { name: /Cycles/ }));
   await waitFor(() => expect(screen.getByTestId("burndown-remaining")).toBeTruthy());

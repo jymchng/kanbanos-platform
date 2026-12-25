@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptask "github.com/kanbanos/platform/internal/application/task"
@@ -31,7 +33,7 @@ func (r *rulePolicyRepo) MembershipsForIdentity(_ context.Context, tenant, who s
 func (r *rulePolicyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpolicy.Role, error) {
 	worker := []string{"transition", "archive", "restore"}
 	perms := map[string][]string{"member": worker, "lead": worker, "contractor": worker,
-		"approver": {"transition", "approve"}, "viewer": {"view"}}
+		"approver": {"transition", "approve"}, "editor": {"transition", "edit"}, "viewer": {"view"}}
 	var out []dpolicy.Role
 	for _, k := range keys {
 		if p, ok := perms[k]; ok {
@@ -74,7 +76,7 @@ func newRuleFixture(state string, transitions ...dworkflow.Transition) *ruleFixt
 	pol := &rulePolicyRepo{
 		members: map[string][]apppolicy.MembershipRow{
 			"t1/member": tenantRole("member"), "t1/assignee": tenantRole("member"), "t1/reporter": tenantRole("member"),
-			"t1/lead": tenantRole("lead"), "t1/contractor": tenantRole("contractor"), "t1/approver": tenantRole("approver"),
+			"t1/lead": tenantRole("lead"), "t1/contractor": tenantRole("contractor"), "t1/approver": tenantRole("approver"), "t1/editor": tenantRole("editor"),
 			"t1/agent": tenantRole("member"), "t1/viewer": tenantRole("viewer"),
 			"t1/lead-here": boardRole("b1"), "t1/lead-elsewhere": boardRole("b2"),
 			"t1/lead-of-team": nodeRole("division"), "t1/lead-of-other-team": nodeRole("other"),
@@ -255,9 +257,9 @@ func TestTransitionRulesTenantScoping(t *testing.T) {
 
 func TestCompleteTaskObeysTransitionRules(t *testing.T) {
 	f := newRuleFixture("backlog", finish(allow(dworkflow.RuleRole, "lead")))
-	_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", "")
+	_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", apptask.CompleteInput{})
 	f.wantDenied(t, err, "backlog", "allowed only for role lead")
-	if _, err := f.svc.CompleteTask(as("lead"), "t1", "task-1", ""); err != nil {
+	if _, err := f.svc.CompleteTask(as("lead"), "t1", "task-1", apptask.CompleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -378,5 +380,33 @@ func TestTransitionsForIsAdditive(t *testing.T) {
 		if _, ok := got[absent]; ok {
 			t.Errorf("%s must be omitted: %s", absent, raw)
 		}
+	}
+}
+
+func TestCompleteTaskRefusesClosedCards(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		close  func(*dtask.Task)
+		reason string
+	}{
+		"cancelled": {func(t *dtask.Task) { t.CancelledAt = &now }, "the task is cancelled"},
+		"archived":  {func(t *dtask.Task) { t.ArchivedAt = &now }, "the task is archived"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRuleFixture("backlog", finish())
+			tc.close(f.repo.task)
+			before := *f.repo.task
+			// A note this long is what reopening asks for.
+			_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", apptask.CompleteInput{Note: "all done here"})
+			if !apperrors.Is(err, apperrors.CodeInvalidTransition) || !strings.Contains(err.Error(), tc.reason) {
+				t.Errorf("err = %v, want invalid_transition with %q", err, tc.reason)
+			}
+			if !reflect.DeepEqual(*f.repo.task, before) || len(f.wf.recorded) != 0 {
+				t.Errorf("a refused completion changed the card: %+v", f.repo.task)
+			}
+			if _, err := f.svc.CompleteTask(as("viewer"), "t1", "task-1", apptask.CompleteInput{}); !apperrors.Is(err, apperrors.CodeForbidden) {
+				t.Errorf("a viewer gets %v, want forbidden", err)
+			}
+		})
 	}
 }

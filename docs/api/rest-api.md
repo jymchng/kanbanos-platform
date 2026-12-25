@@ -9,7 +9,11 @@ Base path: `/api/v1`. All responses are enveloped:
 Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 `not_found | unauthorized | forbidden | validation_failed | conflict |
 invalid_transition | configuration_invalid | tenant_mismatch |
-concurrency_conflict | rate_limited | internal_error`.
+concurrency_conflict | rate_limited | unavailable | internal_error`.
+`unavailable` (`503`) means the database was too busy: wait for the seconds in
+`Retry-After` and send the request again. For `internal_error` the message says
+nothing about the cause; the server log has the full error under the
+`X-Request-ID` of the response.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
@@ -72,10 +76,14 @@ Callers only see their own tenant (any other id is `404`), and `POST /tenants`
 is reserved for the platform operator. Required permissions for this section
 and the next: [authorization](authorization.md#tenant-administration).
 
-Tenant shape: `{id, name, slug, description, status, config}` -- `config`
+`PUT /tenants/{id}` and `PUT /boards/{id}` take an optional `expected_version`,
+the `version` you read. If someone else saved since, they answer 409 and change
+nothing: see [concurrent updates](concurrent-updates.md).
+
+Tenant shape: `{id, name, slug, description, status, config, version}` -- `config`
 carries the terminology map, `locale` (a BCP 47 tag the web app formats dates
 and numbers with; stored as given, not validated) and `timezone`. Workspace: `{id, tenant_id, name, slug,
-description}`.
+description, version}`.
 
 ## Identities, credentials, memberships
 
@@ -135,6 +143,8 @@ GET  /hierarchy-schemas/{schemaID}/node-types | /rules
 GET  /hierarchy/search?workspace_id=&q=
 POST /hierarchy-nodes            {workspace_id, schema_id, node_type_key,
                                   parent_id, name, description, metadata}
+                                 # with parent_id, workspace_id may be left out;
+                                 # another workspace than the parent's is a 400
 GET|PUT|DELETE /hierarchy-nodes/{id}
 POST /hierarchy-nodes/{id}/move        {new_parent_id, position}
 POST /hierarchy-nodes/{id}/restore
@@ -160,9 +170,17 @@ GET|POST /views                     PUT|DELETE /views/{id}
 `{format:"kanbanos.board", format_version:2, exported_at, board, saved_views}`
 with no ids, tenant/owner fields, timestamps or credential-looking config
 values. `POST /boards/import` validates the document (format version,
-workflow, columns, views, sharing) and returns a dry-run diff or applies it.
+workflow, columns, sharing) and returns a dry-run diff or applies it in one
+transaction. A board can be imported again from any export while its workflow
+still has the states of its columns: keys may contain dashes, and an owner node,
+view type or view config that cannot be kept is left out or replaced and named
+in that action's `reason`.
 `conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
-action is reported separately. Dry runs never write. Version 1 documents
+action is reported separately. `replace` stores the document's board settings but
+not its key, and the board keeps its owner node unless the document names another
+one in the workspace. A board with cards cannot get another `workflow_key` that
+way (`409`), because its cards would keep states the new columns do not have; use
+`rename`, or empty the board first. Dry runs never write. Version 1 documents
 (`kanbanos.board/v1` or no `format_version`) still import with a warning and
 are upgraded to v2; newer versions preview with a warning but are rejected for
 import until the server supports them.
@@ -170,7 +188,7 @@ import until the server supports them.
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
 collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
-allowed_views, card_fields}`.
+allowed_views, card_fields, version}`.
 
 **Board authorization** goes through the policy service like every other
 resource: reads (`GET /boards`, `GET /boards/{id}`, snapshot) require `view`,
@@ -183,13 +201,18 @@ the policy reason in `details`.
 `name`, a published `workflow_key`, columns that project known workflow
 states, and `default_view`/`allowed_views`. A duplicate key in the workspace
 returns `409 conflict`.
+An `owner_node_id` must be a node of the same workspace on which the caller has
+`configure`. An import follows the same rule, but leaves out an owner node that
+the target workspace does not have and says so in the action's `reason`; a
+replaced board then keeps its owner.
 
 Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
 view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
 takes `board_id` and returns the caller's views plus views shared with
 `workspace`/`tenant`. `POST /views` creates one (owner = caller). `PUT
 /views/{id}` is a partial update (`name`, `view_type`, `config`, `sharing`,
-`shared_with`) allowed only for the owner. `DELETE /views/{id}` removes it,
+`shared_with`) allowed only for the owner. `view_type` is `kanban` (default),
+`table`, `list` or `calendar`; `board` is accepted for `kanban`. `DELETE /views/{id}` removes it,
 also owner-only.
 
 Snapshot:
@@ -214,6 +237,17 @@ apply. When the board has more cards, `truncated` is `true` and only the newest
 `wip_usage` and `over_limit` always cover every card on the board;
 `wip_usage` leaves out cancelled cards. Cards that await triage are not board
 cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
+
+The snapshot accepts card filters, which search every card of the board and not
+only its newest: `type`, `priority`, `assignee`, `tag`, `milestone`,
+`component_id` and `fix_version_id` (repeat one for alternatives),
+`unassigned=true` (with `assignee`, cards that match either), `cancelled` and
+`q`. Unlike on `GET /tasks`, `q` is plain text matched against what a card
+shows: title, number, type, priority, state, tags and assignee names, not the
+description. In a filtered snapshot `columns`, `card_count`, `total` and
+`truncated` describe the matching cards, `wip_usage` and `over_limit` still
+cover the whole board, and `dependencies`, `links` and `hidden_pending_triage`
+are left out.
 
 ## Workflows and task types
 
@@ -299,6 +333,9 @@ PUT  /milestones/{id}                   {name, version, description, due_date, c
 PUT|DELETE /milestones/{id}/tasks/{taskId}
 ```
 
+`DELETE /milestones/{id}/tasks/{taskId}` returns `404` and changes nothing when
+the card is not in that milestone.
+
 **`PUT /milestones/{id}` replaces the milestone.** An omitted `version`,
 `description` or `due_date` is cleared, so send the current values with
 every update, including one that only changes `closed`. Two fields are
@@ -349,7 +386,7 @@ Cancelled cards additionally carry `cancelled_at`, `cancelled_by`,
 `cancel_reason` and `cancelled_from_state`; see
 [cancellation](cancellation.md).
 
-**Optimistic concurrency**: every `PUT` must pass the `version` you read as
+**Optimistic concurrency**: every card `PUT` must pass the `version` you read as
 `expected_version`. Each successful `PUT` increments `version` and returns it;
 use that value for the next write. Stale writes fail:
 
@@ -369,12 +406,19 @@ curl -s -X POST .../api/v1/tasks/d1000000-.../transitions \
 
 ```json
 {"data": {"error": {"code": "invalid_transition",
-  "message": "guard failed on transition submit_review",
-  "details": {"failures": ["required field pr_url is missing"]}}}}
+  "message": "guard failed for transition \"submit_review\": required field pr_url is missing",
+  "details": null}}}
 ```
 
-Set `attributes.pr_url` and the same call succeeds, returning the updated
-task (state `review`) and appending history.
+Send `"attributes": {"pr_url": "..."}` with the call and it succeeds, returning
+the updated task (state `review`) and appending history. `attributes` are merged
+into the card's existing ones. Each one that changes a stored value must match
+the task type's schema (`400 validation_failed`) and, unless the transition
+asks for it, needs the `edit` permission (`403 forbidden`). A transition asks
+for its `required_fields` and for the fields of its `field_exists` and
+`field_not_empty` guards. The field of a `field_equals` or `field_not_equals`
+guard on the same transition always needs `edit`, unless it is also in
+`required_fields`: the guard is there to check that value.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
 duplicates, clones, caused_by, implements, tests, references`. Lineage and
@@ -473,7 +517,7 @@ POST /agent/tasks   {title, description, type_key, priority, board_id,
 GET  /agent/tasks/filed?limit=&offset=
 POST /agent/tasks/{id}/claim    {expected_version}   -> {task, execution}
 POST /agent/tasks/{id}/release  {expected_version}
-POST /agent/tasks/{id}/complete {note}
+POST /agent/tasks/{id}/complete {note, resolution, duplicate_of_task_id}
 POST /agent/tasks/{id}/comments {body}
 GET  /agent/tasks/{id}/transitions
 POST /agent/tasks/{id}/delegate {delegate_agent_id, note}
@@ -535,7 +579,7 @@ GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
-POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+POST     /automations/{id}/dry-run   # stale rules: preview matches, no actions
 POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
@@ -567,9 +611,14 @@ GET      /search?q=&workspace_id=
 
 A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
-states optional). The worker scans every minute; a rule fires once per card
-and state entry, and `POST /automations/{id}/dry-run` previews matches without
-executing actions (each match is recorded in the run history as a dry run). A
+states optional; without states, cards in every open state match). The worker
+scans every minute; a rule fires once per card and state entry, on at most 100
+cards per scan, oldest first, and stops at `max_runs_per_hour`, for which dry
+runs do not count. A threshold or board ID that is not valid is refused when the
+rule is saved. `POST /automations/{id}/dry-run` counts the matches
+(`total`, and `pending` for those not handled yet) and lists at most 100 of them,
+pending ones first, without executing actions. Each listed match is recorded in
+the run history as a dry run; `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
 
@@ -590,8 +639,23 @@ and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 error and timestamps) and the run's started/finished times. `POST
 /automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
 run, and `/replay` re-executes all of them: it is a dry run unless
-`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
-and `kind`, and action side effects reuse the original run's idempotency keys.
+`?dry_run=false` is passed explicitly. Both child runs carry `kind` and
+`origin_run_id`, which is always the first run, also when a retry or replay is
+itself repeated. Action side effects reuse the first run's idempotency keys. A
+retry returns `400` when the rule now has an action of another type, or none, at
+the position of a failed one. A replay performs all of the rule's current
+actions, also those that succeeded before, except that a `create_comment` action
+is skipped when an earlier run already commented for an action at its position.
+If the caller disconnects, the actions that did not finish are recorded as
+failed and can be retried; this does not count as a failure for the rule's
+alerts. With `stop_on_action_error` a run ends at its first failed action, also
+after a disconnect: the actions behind it are not recorded and a retry does not
+perform them, only a replay does.
+
+One retry or replay of the same first run executes at a time, others get `409`.
+A run may take 10 minutes; what is left then fails. A retry or replay whose
+server was killed stays `running`; the next retry or replay marks it as failed
+once it is an hour old.
 Retries and replays perform actions exactly as the worker does, but as the
 caller: besides `configure` on the tenant, the caller needs the permission for
 each action on the card (`transition`, including the workflow's transition
@@ -615,7 +679,7 @@ list that saving a rule is checked against and that the web form offers.
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
 | `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
-| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on
@@ -672,7 +736,8 @@ test, channels, recipients, suppressed flag, run link, timestamp; paginated).
 `GET /automations/{id}/alert-state` returns the open/resolved state and any
 snooze. `POST /automations/{id}/alert-mute` takes `{minutes, reason}` (or
 `until`) to snooze sends, `DELETE` clears it, and `POST /automations/{id}/
-test-alert` sends a labelled test. Muting suppresses delivery but failures and
+test-alert` sends a labelled test. An id that is not one of the tenant's
+automations returns `404`. Muting suppresses delivery but failures and
 recoveries still update state and appear in history as suppressed entries.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of

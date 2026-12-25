@@ -3,9 +3,12 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
+	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
@@ -126,9 +129,13 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
 	// Atomic per-workspace number assignment.
 	var number int64
 	if err := db.QueryRow(ctx, `
-                INSERT INTO workspace_sequences (workspace_id, next_number) VALUES ($1, 2)
+                INSERT INTO workspace_sequences (workspace_id, next_number)
+                SELECT id, 2 FROM workspaces WHERE tenant_id=$1 AND id=$2
                 ON CONFLICT (workspace_id) DO UPDATE SET next_number = workspace_sequences.next_number + 1
-                RETURNING next_number - 1`, t.WorkspaceID).Scan(&number); err != nil {
+                RETURNING next_number - 1`, t.TenantID, t.WorkspaceID).Scan(&number); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperrors.Validation("workspace_id does not reference a workspace in this tenant")
+		}
 		return wrapQuery(err, "allocate task number")
 	}
 	t.Number = number
@@ -186,7 +193,7 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
 func (r *TaskRepo) Archive(ctx context.Context, tenantID, taskID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE tasks SET archived_at=$3, updated_at=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, taskID, at)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("task")
 	}
 	return wrapQuery(err, "archive task")
@@ -195,7 +202,7 @@ func (r *TaskRepo) Archive(ctx context.Context, tenantID, taskID string, at time
 func (r *TaskRepo) Restore(ctx context.Context, tenantID, taskID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE tasks SET archived_at=NULL, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, taskID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("task")
 	}
 	return wrapQuery(err, "restore task")
@@ -212,6 +219,18 @@ func containsAnyArg(values []string) []string {
 	}
 	return out
 }
+
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// cardTextExpr is the server's copy of the board's text filter (matchesFilters
+// in web/src/features/board/boardFilters.ts): the fields a card shows, joined
+// by spaces so a search can span two of them. Assignees are matched apart, by
+// the name the board displays; their ids are looked up once per query.
+const cardTextExpr = `(concat_ws(' ', title, number, type_key, priority, state_key,
+		CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' END,
+		(SELECT string_agg(tag, ' ') FROM jsonb_array_elements_text(tags) tag)) ILIKE $n
+	OR assignee_ids @> ANY(ARRAY(SELECT jsonb_build_array(i.id::text) FROM identities i
+		WHERE i.tenant_id = $1 AND COALESCE(NULLIF(i.display_name, ''), NULLIF(i.username, ''), i.id::text) ILIKE $n)))`
 
 // buildTaskWhere constructs the WHERE clause and args for task filtering. The
 // exclusions keep ?|: no index serves a negated condition.
@@ -265,7 +284,11 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	}
 	if len(f.AssigneeIDs) > 0 {
 		args = append(args, containsAnyArg(f.AssigneeIDs))
-		where += ` AND assignee_ids @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
+		match := `assignee_ids @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
+		if f.OrUnassigned {
+			match = `(` + match + ` OR assignee_ids = '[]'::jsonb)`
+		}
+		where += ` AND ` + match
 	}
 	if f.Unassigned {
 		where += ` AND assignee_ids = '[]'::jsonb`
@@ -286,6 +309,24 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		args = append(args, "%"+f.Search+"%")
 		n := itoaArg(len(args))
 		where += ` AND (title ILIKE $` + n + ` OR description ILIKE $` + n + `)`
+	}
+	if f.CardText != "" {
+		args = append(args, "%"+likeEscaper.Replace(f.CardText)+"%")
+		where += ` AND ` + strings.ReplaceAll(cardTextExpr, "$n", "$"+itoaArg(len(args)))
+	}
+	// Ids are compared as text: an id that is not a uuid (an edited link)
+	// matches nothing instead of failing the request.
+	if len(f.ComponentIDs) > 0 {
+		args = append(args, f.ComponentIDs)
+		where += ` AND EXISTS (SELECT 1 FROM task_components tc WHERE tc.task_id = tasks.id AND tc.component_id::text = ANY($` + itoaArg(len(args)) + `))`
+	}
+	if len(f.FixVersionIDs) > 0 {
+		args = append(args, f.FixVersionIDs)
+		where += ` AND EXISTS (SELECT 1 FROM task_fix_versions fv WHERE fv.task_id = tasks.id AND fv.version_id::text = ANY($` + itoaArg(len(args)) + `))`
+	}
+	if len(f.MilestoneIDs) > 0 {
+		args = append(args, f.MilestoneIDs)
+		where += ` AND milestone_id::text = ANY($` + itoaArg(len(args)) + `)`
 	}
 	if f.VotedBy != "" {
 		args = append(args, f.VotedBy)
@@ -392,7 +433,8 @@ func hasNarrowingTaskFilters(f dtask.Filter) bool {
 		len(f.ExcludeStateKeys) > 0 || len(f.ExcludePriorities) > 0 ||
 		len(f.ExcludeAssigneeIDs) > 0 || len(f.ExcludeTags) > 0 ||
 		f.CreatedBefore != nil || f.CreatedAfter != nil ||
-		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil
+		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil ||
+		f.CardText != "" || len(f.ComponentIDs) > 0 || len(f.FixVersionIDs) > 0 || len(f.MilestoneIDs) > 0
 }
 
 // exactTaskCount walks the matching rows once; used when an estimate would be
@@ -498,7 +540,7 @@ func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list tasks")
 }
 
 // listApproximate returns a page and a total that is exact when the page is
@@ -756,7 +798,7 @@ func (r *TaskRepo) countCommentsForTasks(ctx context.Context, tenantID string, t
 		}
 		out[taskID] = s
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "task comment stats row")
 
 }
 
@@ -781,7 +823,7 @@ func (r *TaskRepo) StateEnteredAt(ctx context.Context, tenantID string, taskIDs 
 		}
 		out[taskID] = at
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "state entered at")
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
@@ -811,7 +853,7 @@ func (r *TaskRepo) SubtaskStates(ctx context.Context, tenantID, parentID string)
 		}
 		out[k] = n
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "subtask state row")
 }
 
 // ClaimAtomic claims a task only when it is unclaimed and at the expected
@@ -858,20 +900,25 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 		}
 		out = append(out, rel)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "task relationship row")
 }
 
 // ListBoardDependencies returns relationship edges whose two task ends both
 // belong to the board. The board service splits dependency types from named
-// links.
+// links. The edges are looked up by the board's card ids, so the cost follows
+// the board and not every relationship of the tenant.
 func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
+		WITH outgoing AS MATERIALIZED (
+			SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
+			FROM task_relationships
+			WHERE tenant_id = $1
+			  AND from_task_id = ANY(ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2))
+		)
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
-		FROM task_relationships rel
-		JOIN tasks a ON a.id = rel.from_task_id AND a.tenant_id = rel.tenant_id
+		FROM outgoing rel
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
-		WHERE rel.tenant_id = $1
-		  AND a.board_id = $2 AND b.board_id = $2
+		WHERE b.board_id = $2
 		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
 	if err != nil {
 		return nil, wrapQuery(err, "list board dependencies")
@@ -885,7 +932,7 @@ func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID 
 		}
 		out = append(out, rel)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "board dependency row")
 }
 
 func (r *TaskRepo) GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error) {
@@ -911,7 +958,7 @@ func (r *TaskRepo) LockTaskTree(ctx context.Context, tenantID string) error {
 func (r *TaskRepo) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM task_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("task relationship")
 	}
 	return wrapQuery(err, "delete task relationship")
@@ -975,7 +1022,7 @@ func (r *TaskRepo) ListComments(ctx context.Context, tenantID, taskID string) ([
 		}
 		out = append(out, *c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list comments")
 }
 
 // ListCommentPage returns one keyset page of the discussion. Pages are cut on
@@ -1135,7 +1182,7 @@ func (r *TaskRepo) ListAttachments(ctx context.Context, tenantID, taskID string)
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "attachment row")
 }
 
 // Review workflow persistence (KOS-IMP-04).
@@ -1157,16 +1204,20 @@ func scanReview(row pgxRow) (*dtask.ReviewRequest, error) {
 // reopens it (pending, cleared verdict); a verdict decides it.
 func (r *TaskRepo) SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
                 INSERT INTO task_reviews (id, tenant_id, task_id, requested_by, reviewer_id, reviewer_type,
                         status, verdict, summary, note, requested_at, decided_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                 ON CONFLICT (task_id, reviewer_id) DO UPDATE SET
                         requested_by=EXCLUDED.requested_by, reviewer_type=EXCLUDED.reviewer_type,
                         status=EXCLUDED.status, verdict=EXCLUDED.verdict, summary=EXCLUDED.summary,
-                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at`,
+                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at
+                WHERE task_reviews.tenant_id=EXCLUDED.tenant_id`,
 		rr.ID, rr.TenantID, rr.TaskID, rr.RequestedBy, rr.ReviewerID, rr.ReviewerType,
 		rr.Status, rr.Verdict, rr.Summary, rr.Note, rr.RequestedAt, timePtr(rr.DecidedAt))
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("task")
+	}
 	return wrapQuery(err, "save task review")
 }
 
@@ -1193,7 +1244,7 @@ func (r *TaskRepo) ListReviews(ctx context.Context, tenantID, taskID string) ([]
 		}
 		out = append(out, *rr)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list task reviews")
 }
 
 func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
@@ -1227,7 +1278,7 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 		item.DecidedAt = decidedAt
 		out = append(out, item)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "review queue row")
 }
 
 // BoardWorkspace returns the workspace that owns a board. Card templates (and
@@ -1240,6 +1291,17 @@ func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string)
 		return "", wrapQuery(err, "board workspace")
 	}
 	return workspaceID, nil
+}
+
+// BoardOwnerNode returns the hierarchy node that owns a board, or nil.
+func (r *TaskRepo) BoardOwnerNode(ctx context.Context, tenantID, boardID string) (*string, error) {
+	var owner *string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT owner_node_id::text FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&owner); err != nil {
+		return nil, wrapQuery(err, "board owner node")
+	}
+	return owner, nil
 }
 
 // NodeWorkspace returns the workspace a hierarchy node is in.
@@ -1354,7 +1416,7 @@ func (r *TaskRepo) ReferencedStorageKeys(ctx context.Context) ([]string, error) 
 		}
 		out = append(out, key)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "referenced storage key row")
 }
 
 // TaskTypeRepo implements application/task.TaskTypeRepository.
@@ -1365,6 +1427,9 @@ type TaskTypeRepo struct {
 func NewTaskTypeRepo(store *Store) *TaskTypeRepo { return &TaskTypeRepo{store: store} }
 
 func (r *TaskTypeRepo) Upsert(ctx context.Context, t *dtask.TaskType) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO task_type_definitions (id, tenant_id, workspace_id, key, name, description, icon, color, workflow_key,
@@ -1441,7 +1506,7 @@ func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *s
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list task types")
 }
 
 const cardTemplateCols = `id, tenant_id, workspace_id, board_id, name, description, type_key, priority,
@@ -1466,7 +1531,14 @@ func scanCardTemplate(row pgxRow) (*dtask.CardTemplate, error) {
 	return &t, nil
 }
 
+func templateNameTaken() error {
+	return apperrors.Conflict("a template with this name already exists in the workspace")
+}
+
 func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, &t.WorkspaceID); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
 		INSERT INTO card_templates (id, tenant_id, workspace_id, board_id, name, description, type_key,
 			priority, required_fields, checklist, default_labels, default_assignee_ids, attributes,
@@ -1477,7 +1549,7 @@ func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) er
 		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
 		jsonOrObject(t.Attributes), t.Active, t.CreatedBy, t.CreatedAt, t.UpdatedAt)
 	if uniqueViolation(err) {
-		return apperrors.Conflict("a template with this name already exists in the workspace")
+		return templateNameTaken()
 	}
 	return wrapQuery(err, "create card template")
 }
@@ -1504,7 +1576,7 @@ func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID stri
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list card templates")
 }
 
 func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
@@ -1517,6 +1589,9 @@ func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) er
 		jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
 		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
 		jsonOrObject(t.Attributes), t.Active, t.UpdatedAt)
+	if uniqueViolation(err) {
+		return templateNameTaken()
+	}
 	if err != nil {
 		return wrapQuery(err, "update card template")
 	}
@@ -1576,7 +1651,7 @@ func (r *TaskRepo) ListReactions(ctx context.Context, tenantID, taskID string) (
 		}
 		out = append(out, rr)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "reaction row")
 }
 
 // Timeline unions the card's subsystems into one normalized event stream.
@@ -1662,5 +1737,5 @@ func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtas
 		entry.Meta = json.RawMessage(meta)
 		out = append(out, entry)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "timeline row")
 }

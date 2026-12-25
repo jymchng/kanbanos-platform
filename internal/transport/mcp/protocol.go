@@ -8,11 +8,14 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -24,6 +27,7 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	appid "github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
+	"github.com/kanbanos/platform/internal/transport/limits"
 )
 
 // JSON-RPC 2.0 wire types.
@@ -344,6 +348,10 @@ func (s *Server) handleJSONRPC(ctx context.Context, raw []byte) (*rpcResponse, s
 	if req.JSONRPC != "2.0" || req.Method == "" {
 		return errorResponse(req.ID, codeInvalidRequest, "invalid request", nil), ""
 	}
+	// The HTTP transport brings a request id; stdio has none.
+	if appctx.RequestIDFrom(ctx) == "" {
+		ctx = appctx.WithRequestID(ctx, appid.NewID())
+	}
 	// Each message is its own request for authorization purposes, on stdio
 	// and inside a batch too.
 	resp, sessionID := s.dispatch(apppolicy.WithRequestMemo(ctx), req)
@@ -450,7 +458,8 @@ func (s *Server) handleSetLevel(ctx context.Context, req rpcRequest) *rpcRespons
 
 func (s *Server) handleToolsList(req rpcRequest) *rpcResponse {
 	tools := make([]map[string]any, 0, len(s.tools))
-	for _, t := range s.tools {
+	for _, name := range slices.Sorted(maps.Keys(s.tools)) {
+		t := s.tools[name]
 		tools = append(tools, map[string]any{
 			"name":        t.Name,
 			"description": t.Description,
@@ -507,14 +516,18 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 	}
 	ReportProgress(ctx, 0, 1, "started "+tool.Name)
 
-	result, err := tool.Handler(ctx, params.Arguments)
+	var result any
+	err := tool.checkArgs(params.Arguments)
+	if err == nil {
+		result, err = tool.Handler(ctx, params.Arguments)
+	}
 	duration := time.Since(start)
 	status, errMsg := "ok", ""
 	if err != nil {
 		status = "error"
 		errMsg = err.Error()
 		ReportProgress(ctx, 1, 1, "failed "+tool.Name)
-		s.Log(ctx, "error", map[string]any{"tool": tool.Name, "error": errMsg})
+		s.Log(ctx, "error", map[string]any{"tool": tool.Name, "error": apperrors.PublicMessage(err)})
 		span.RecordError(err)
 	} else {
 		ReportProgress(ctx, 1, 1, "completed "+tool.Name)
@@ -526,7 +539,7 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 		_ = s.deps.Recorder.RecordToolInvocation(ctx, tenantID, identityID, "", tool.Name, tool.auditInput(params.Arguments), status, errMsg, int(duration.Milliseconds()))
 	}
 	if err != nil {
-		return errorResponse(req.ID, codeInternalError, err.Error(), map[string]any{"tool": tool.Name})
+		return s.failureResponse(ctx, req.ID, err, "tool", tool.Name)
 	}
 	return okResponse(req.ID, map[string]any{
 		"content":           []map[string]any{{"type": "text", "text": marshalText(result)}},
@@ -551,7 +564,7 @@ func (s *Server) handleResourcesRead(ctx context.Context, req rpcRequest) *rpcRe
 		if s.deps.Recorder != nil {
 			_ = s.deps.Recorder.RecordResourceAccess(ctx, idn.TenantID, idn.ID, "", params.URI, "denied")
 		}
-		return errorResponse(req.ID, codeInternalError, err.Error(), map[string]any{"uri": params.URI})
+		return s.failureResponse(ctx, req.ID, err, "uri", params.URI)
 	}
 	if s.deps.Recorder != nil {
 		_ = s.deps.Recorder.RecordResourceAccess(ctx, idn.TenantID, idn.ID, "", params.URI, "ok")
@@ -594,6 +607,30 @@ func errorResponse(id json.RawMessage, code int, message string, data any) *rpcR
 		id = json.RawMessage("null")
 	}
 	return &rpcResponse{JSONRPC: "2.0", ID: id, Error: &rpcError{Code: code, Message: message, Data: data}}
+}
+
+// failureResponse reports a failed tool call or resource read. data names the
+// subject and carries the application error code and details, so an agent can
+// decide how to recover without parsing the message. A failure on our side is
+// logged in full; the caller gets the request id to report.
+func (s *Server) failureResponse(ctx context.Context, id json.RawMessage, err error, subject, name string) *rpcResponse {
+	code := apperrors.CodeOf(err)
+	data := map[string]any{subject: name, "code": code}
+	var appErr *apperrors.AppError
+	if errors.As(err, &appErr) && len(appErr.Details) > 0 {
+		data["details"] = appErr.Details
+	}
+	if code == apperrors.CodeInternal {
+		data["request_id"] = appctx.RequestIDFrom(ctx)
+		s.logFailure(ctx, err, subject, name)
+	}
+	return errorResponse(id, codeInternalError, apperrors.PublicMessage(err), data)
+}
+
+func (s *Server) logFailure(ctx context.Context, err error, subject, name string) {
+	if s.deps.Logger != nil {
+		s.deps.Logger.Error("mcp request failed", subject, name, "request_id", appctx.RequestIDFrom(ctx), "error", err)
+	}
 }
 
 func marshalText(v any) string {
@@ -668,8 +705,17 @@ func (s *stdioSink) Available() bool           { return true }
 // StreamableHTTPHandler serves MCP over Streamable HTTP (PRD 19.2): POST for
 // JSON-RPC, GET (Accept: text/event-stream) for the server-initiated
 // notification stream, DELETE to end a session.
-func (s *Server) StreamableHTTPHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+//
+// A POST can wait for messages and a GET stays open, so the route is exempt
+// from the server's timeouts.
+func (s *Server) StreamableHTTPHandler() http.Handler {
+	return limits.Unavailable(`{"error":"the database is busy; try again (unavailable)"}`, limits.LongLived(func(w http.ResponseWriter, r *http.Request) {
+		requestID := r.Header.Get("X-Request-ID")
+		if requestID == "" {
+			requestID = appid.NewID()
+		}
+		w.Header().Set("X-Request-ID", requestID)
+		r = r.WithContext(appctx.WithRequestID(r.Context(), requestID))
 		switch r.Method {
 		case http.MethodPost:
 			s.handleHTTPPost(w, r)
@@ -681,13 +727,16 @@ func (s *Server) StreamableHTTPHandler() http.HandlerFunc {
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}
+	}))
 }
 
 // handleHTTPPost processes one JSON-RPC request or batch.
 func (s *Server) handleHTTPPost(w http.ResponseWriter, r *http.Request) {
 	ctx, err := s.AuthContext(r.Context(), r.Header.Get("Authorization"))
 	if err != nil {
+		if apperrors.CodeOf(err) == apperrors.CodeInternal {
+			s.logFailure(r.Context(), err, "step", "authentication")
+		}
 		writeHTTPError(w, http.StatusUnauthorized, err)
 		return
 	}
@@ -778,6 +827,9 @@ func (s *Server) handleHTTPGet(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, err := s.AuthContext(r.Context(), r.Header.Get("Authorization"))
 	if err != nil {
+		if apperrors.CodeOf(err) == apperrors.CodeInternal {
+			s.logFailure(r.Context(), err, "step", "authentication")
+		}
 		writeHTTPError(w, http.StatusUnauthorized, err)
 		return
 	}
@@ -876,7 +928,7 @@ func looksLikeBatch(body []byte) bool {
 func writeHTTPError(w http.ResponseWriter, status int, err error) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": apperrors.PublicMessage(err)})
 }
 
 // ServeStdio runs the JSON-RPC loop over stdin/stdout (PRD 19.2 local

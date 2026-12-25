@@ -35,6 +35,8 @@ type Repository interface {
 	UpdateNodeMeta(ctx context.Context, n *dhierarchy.Node) error
 	ArchiveNode(ctx context.Context, tenantID, nodeID string, at time.Time) error
 	RestoreNode(ctx context.Context, tenantID, nodeID string) error
+	InTreeTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error
+	SetNodePosition(ctx context.Context, tenantID, nodeID string, position *int) error
 	MoveSubtree(ctx context.Context, tenantID, nodeID string, newParentID *string, oldPath, newPath string, depthDelta int) error
 
 	ListChildren(ctx context.Context, tenantID, parentID string, includeArchived bool) ([]dhierarchy.Node, error)
@@ -214,7 +216,7 @@ func issue(path, code, format string, args ...any) dconfig.Issue {
 
 // CreateNodeInput is the input for hierarchy node creation.
 type CreateNodeInput struct {
-	WorkspaceID string          `json:"workspace_id"`
+	WorkspaceID string          `json:"workspace_id"` // the parent's when left out
 	SchemaID    string          `json:"schema_id"`
 	NodeTypeKey string          `json:"node_type_key"`
 	ParentID    *string         `json:"parent_id"`
@@ -231,6 +233,19 @@ func (s *Service) CreateNode(ctx context.Context, tenantID, actor string, in Cre
 	if err := validate.RequiredString("name", in.Name, 200); err != nil {
 		return nil, err
 	}
+	var node *dhierarchy.Node
+	err := s.repo.InTreeTx(ctx, tenantID, func(ctx context.Context) (err error) {
+		node, err = s.createNode(ctx, tenantID, actor, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
+// createNode runs in InTreeTx: the new path is built on the parent's.
+func (s *Service) createNode(ctx context.Context, tenantID, actor string, in CreateNodeInput) (*dhierarchy.Node, error) {
 	// Creating a node changes its parent's subtree, so the parent decides.
 	var parent *dhierarchy.Node
 	if in.ParentID != nil && *in.ParentID != "" {
@@ -241,6 +256,12 @@ func (s *Service) CreateNode(ctx context.Context, tenantID, actor string, in Cre
 		if err := s.require(ctx, dpolicy.ActionCreate, parent); err != nil {
 			return nil, err
 		}
+		if in.WorkspaceID != "" {
+			if err := requireParentWorkspace(parent, in.WorkspaceID); err != nil {
+				return nil, err
+			}
+		}
+		in.WorkspaceID = parent.WorkspaceID
 	} else if err := s.requireRoot(ctx, dpolicy.ActionCreate, tenantID); err != nil {
 		return nil, err
 	}
@@ -346,12 +367,25 @@ func (s *Service) checkRelationship(ctx context.Context, childType, parentType *
 // MoveInput describes a reparenting request.
 type MoveInput struct {
 	NewParentID *string `json:"new_parent_id"` // nil moves the node to root level
-	Position    *int    `json:"position"`
+	Position    *int    `json:"position"`      // among the new siblings; nil puts the node last
 }
 
-// MoveNode reparents a node with cycle prevention, path rewriting of the
-// whole subtree, and auditability (PRD 9.7).
+// MoveNode puts a node with its subtree under a new parent, or at the top. All
+// checks run in the transaction that moves it, under the hierarchy lock, so two
+// moves at the same time cannot make a loop (PRD 9.7).
 func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in MoveInput) (*dhierarchy.MoveResult, error) {
+	var result *dhierarchy.MoveResult
+	err := s.repo.InTreeTx(ctx, tenantID, func(ctx context.Context) (err error) {
+		result, err = s.moveNode(ctx, tenantID, nodeID, in)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+func (s *Service) moveNode(ctx context.Context, tenantID, nodeID string, in MoveInput) (*dhierarchy.MoveResult, error) {
 	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
 	if err != nil {
 		return nil, err
@@ -363,23 +397,35 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 		return nil, apperrors.Conflict("cannot move an archived node")
 	}
 
+	// Compare ids as stored: the caller may spell a UUID in another way.
+	nodeID = node.ID
 	var newParent *dhierarchy.Node
+	newParentID := deref(in.NewParentID)
+	if newParentID != "" {
+		if newParent, err = s.repo.GetNode(ctx, tenantID, newParentID); err != nil {
+			return nil, err
+		}
+		newParentID = newParent.ID
+	}
+	sameParent := deref(node.ParentID) == newParentID
 	var newPath string
 	newDepth := 0
-	if in.NewParentID != nil && *in.NewParentID != "" {
-		if *in.NewParentID == nodeID {
+	if newParent != nil {
+		if newParentID == nodeID {
 			return nil, apperrors.Conflict("a node cannot be its own parent")
-		}
-		newParent, err = s.repo.GetNode(ctx, tenantID, *in.NewParentID)
-		if err != nil {
-			return nil, err
 		}
 		if err := s.require(ctx, dpolicy.ActionMove, newParent); err != nil {
 			return nil, err
 		}
+		if newParent.WorkspaceID != node.WorkspaceID {
+			return nil, apperrors.Validation("the new parent belongs to another workspace")
+		}
 		// Cycle prevention: the new parent must not be inside the subtree.
-		if strings.Contains(newParent.Path, node.Path) {
+		if slices.Contains(splitPath(newParent.Path), nodeID) {
 			return nil, apperrors.Conflict("cannot move a node under its own descendant")
+		}
+		if newParent.ArchivedAt != nil {
+			return nil, apperrors.Conflict("cannot move a node under an archived node")
 		}
 		parentType, err := s.repo.GetNodeType(ctx, tenantID, newParent.SchemaID, newParent.NodeTypeKey)
 		if err != nil {
@@ -389,8 +435,11 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 		if err != nil {
 			return nil, err
 		}
-		if err := s.checkRelationship(ctx, childType, parentType, newParent.ID); err != nil {
-			return nil, err
+		// A node that stays under its parent is already counted there.
+		if !sameParent {
+			if err := s.checkRelationship(ctx, childType, parentType, newParent.ID); err != nil {
+				return nil, err
+			}
 		}
 		newPath = newParent.Path + nodeID + dhierarchy.PathSeparator
 		newDepth = newParent.Depth + 1
@@ -412,15 +461,30 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 		newDepth = 0
 	}
 
-	if node.Path == newPath && newDepth == node.Depth {
+	if !sameParent {
+		var parentID *string
+		if newParentID != "" {
+			parentID = &newParentID
+		}
+		if err := s.repo.MoveSubtree(ctx, tenantID, nodeID, parentID, node.Path, newPath, newDepth-node.Depth); err != nil {
+			return nil, err
+		}
+	} else if in.Position == nil {
 		return &dhierarchy.MoveResult{MovedNodeIDs: 0, NewPath: node.Path, NewDepth: node.Depth}, nil
+	} else {
+		newPath, newDepth = node.Path, node.Depth
 	}
-
-	depthDelta := newDepth - node.Depth
-	if err := s.repo.MoveSubtree(ctx, tenantID, nodeID, in.NewParentID, node.Path, newPath, depthDelta); err != nil {
+	if err := s.repo.SetNodePosition(ctx, tenantID, nodeID, in.Position); err != nil {
 		return nil, err
 	}
 	return &dhierarchy.MoveResult{MovedNodeIDs: 1, NewPath: newPath, NewDepth: newDepth}, nil
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
 }
 
 func nodePathRoot(nodeID string) string {

@@ -76,9 +76,10 @@ async function rawCall<T>(method: string, path: string, body?: unknown): Promise
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
+    | { data?: T & { error?: { message?: string } } }
     | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
+  // Errors are wrapped like any other payload: {data: {error: {...}}}.
+  if (!res.ok) throw new Error(payload?.data?.error?.message ?? `Request failed (${res.status})`);
   return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
 }
 
@@ -609,7 +610,16 @@ function VersionsTab(props: { versions: ConfigVersion[] }) {
               className="cursor-pointer border-b border-slate-900 hover:bg-slate-900/60"
               onClick={() => setOpenVersion(openVersion === v.version ? null : v.version)}
             >
-              <td className="py-1.5 pr-3 font-mono text-slate-200">v{v.version}</td>
+              <td className="py-1.5 pr-3 font-mono text-slate-200">
+                {/* Its click bubbles to the row, which toggles the document. */}
+                <button
+                  type="button"
+                  aria-expanded={openVersion === v.version}
+                  className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  v{v.version}
+                </button>
+              </td>
               <td className="py-1.5 pr-3">
                 <Badge className="normal-case">{v.status}</Badge>
               </td>

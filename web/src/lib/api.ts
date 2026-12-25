@@ -467,6 +467,8 @@ export interface CreateTaskRelationshipInput {
 
 export interface BoardDefinition {
   id: string;
+  /** Raised by every update; send it back as expected_version. */
+  version?: number;
   tenant_id: string;
   workspace_id: string;
   key: string;
@@ -807,7 +809,7 @@ export interface EntityAttribute {
   type: string;
   required?: boolean;
   default_value?: unknown;
-  options?: string[];
+  options?: { value: string; label: string; color?: string }[];
   placeholder?: string;
   description?: string;
   section?: string;
@@ -1197,11 +1199,30 @@ export async function searchBoards(q: string, limit: number, signal?: AbortSigna
   return list<BoardDefinition>("/boards", { query: { q: q || undefined, limit }, signal });
 }
 
-export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): Promise<BoardSnapshot> {
+/** Card filters of the board snapshot; a list matches any of its values. */
+export interface BoardCardFilterParams {
+  q?: string;
+  type?: string[];
+  priority?: string[];
+  assignee?: string[];
+  unassigned?: boolean;
+  tag?: string[];
+  milestone?: string[];
+  component_id?: string[];
+  fix_version_id?: string[];
+  cancelled?: boolean;
+}
+
+/** With `filters`, columns and counts describe the matching cards of the whole board. */
+export async function getBoardSnapshot(
+  boardId: string,
+  signal?: AbortSignal,
+  filters?: BoardCardFilterParams,
+): Promise<BoardSnapshot> {
   // Cancelled cards are kept in the snapshot (even when cancellation archived
   // them) so the board's cancelled filter can select them.
   return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, {
-    query: { include_cancelled: true },
+    query: { ...filters, include_cancelled: true },
     signal,
   });
 }
@@ -2954,6 +2975,30 @@ export async function simulateAutomationRouting(
     method: "POST",
     body: task,
   });
+}
+
+export interface StaleMatch {
+  task_id: string;
+  title: string;
+  state_key: string;
+  entered_at: string;
+  /** The rule has run for this stay in the state and will not run again. */
+  already_fired: boolean;
+}
+
+export interface StalePreview {
+  automation_id: string;
+  total: number;
+  /** Matching cards that the rule has not run for yet. */
+  pending: number;
+  /** At most 100 cards, pending ones first. */
+  matches: StaleMatch[];
+  truncated: boolean;
+}
+
+/** Previews a task_stale rule; its actions are not executed. */
+export async function dryRunStaleAutomation(automationId: string): Promise<StalePreview> {
+  return request<StalePreview>(`/automations/${automationId}/dry-run`, { method: "POST" });
 }
 
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */

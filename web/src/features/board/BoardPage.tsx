@@ -44,6 +44,7 @@ import { formatNumber } from "@/lib/format";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
 import { TruncatedBoardNotice } from "./TruncatedBoardNotice";
+import { useBoardFilterSearch } from "./useBoardFilterSearch";
 import { useRolesLack } from "./useRolesLack";
 import { ActionHistoryPanel } from "./ActionHistoryPanel";
 import { BulkUndoToast } from "./BulkUndoToast";
@@ -66,7 +67,7 @@ import { HiddenTriageNotice } from "./HiddenTriageNotice";
 import { CyclePanel } from "./CyclePanel";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
-import { snapshotKey, useRescheduleCard } from "./useRescheduleCard";
+import { patchCardInSnapshot, snapshotKey, updateSnapshots, useRescheduleCard } from "./useRescheduleCard";
 import { useQuickEditCard, type QuickEditPatch } from "./useQuickEditCard";
 import { useMoveCard } from "./useMoveCard";
 import { fetchBoardSnapshot, invalidateBoardSnapshot } from "./boardSnapshot";
@@ -443,27 +444,16 @@ export default function BoardPage() {
     mutationFn: (input: { taskId: string; reason: string }) => cancelTask(input.taskId, input.reason),
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: snapshotKey(boardId) });
-      const previous = queryClient.getQueryData<BoardSnapshot>(snapshotKey(boardId));
-      if (previous) {
-        // The snapshot keeps cancelled cards (include_cancelled), so mark the
-        // card in place instead of removing it: the cancelled filter decides
-        // whether it stays visible.
-        queryClient.setQueryData<BoardSnapshot>(snapshotKey(boardId), {
-          ...previous,
-          columns: previous.columns.map((column) => ({
-            ...column,
-            cards: column.cards.map((card) =>
-              card.id === input.taskId
-                ? { ...card, cancelled_at: new Date().toISOString(), cancel_reason: input.reason }
-                : card,
-            ),
-          })),
-        });
-      }
+      const previous = queryClient.getQueriesData<BoardSnapshot>({ queryKey: snapshotKey(boardId) });
+      // The snapshot keeps cancelled cards (include_cancelled), so mark the
+      // card in place instead of removing it: the cancelled filter decides
+      // whether it stays visible.
+      const patch = { cancelled_at: new Date().toISOString(), cancel_reason: input.reason };
+      updateSnapshots(queryClient, boardId, (snapshot) => patchCardInSnapshot(snapshot, input.taskId, patch));
       return { previous };
     },
     onError: (error, input, context) => {
-      if (context?.previous) queryClient.setQueryData(snapshotKey(boardId), context.previous);
+      for (const [key, snapshot] of context?.previous ?? []) queryClient.setQueryData(key, snapshot);
       const reason = error instanceof ApiError ? error.message : "Could not cancel the card";
       showToast("error", reason);
       focusCard(input.taskId);
@@ -510,6 +500,16 @@ export default function BoardPage() {
     return options;
   }, [snapshotQuery.data, taskTypesQuery.data, filters.typeKeys]);
 
+  // A truncated board holds its newest cards only, so the server answers its
+  // filters; until it has, the loaded cards that match are shown.
+  const filterSearch = useBoardFilterSearch(boardId, filters, snapshotQuery.data?.truncated === true);
+  const foundColumns = useMemo(
+    () =>
+      filterSearch.answer &&
+      visibleItems(filterSearch.answer.columns, (column) => column.column.key, columnPreferences.preferences),
+    [filterSearch.answer, columnPreferences.preferences],
+  );
+
   const allCards = useMemo(
     () => visibleSnapshotColumns.flatMap((column) => column.cards),
     [visibleSnapshotColumns],
@@ -520,9 +520,11 @@ export default function BoardPage() {
   const assigneeIds = useMemo(() => {
     const ids = new Set<string>();
     for (const card of allCards) for (const id of card.assignee_ids ?? []) ids.add(id);
+    for (const column of foundColumns ?? [])
+      for (const card of column.cards) for (const id of card.assignee_ids ?? []) ids.add(id);
     for (const id of filters.assigneeIds) if (id !== UNASSIGNED) ids.add(id);
     return Array.from(ids).sort();
-  }, [allCards, filters.assigneeIds]);
+  }, [allCards, foundColumns, filters.assigneeIds]);
 
   const identitiesQuery = useQuery({
     queryKey: ["identities-by-ids", assigneeIds],
@@ -573,6 +575,7 @@ export default function BoardPage() {
     fixVersionIds: filterFixVersionIds,
     tags: filterTags,
     cancelled: filterCancelled,
+    milestoneIds: filterMilestoneIds,
   } = filters;
   const filteringFilters = useMemo(
     () => ({
@@ -584,11 +587,13 @@ export default function BoardPage() {
       fixVersionIds: filterFixVersionIds,
       tags: filterTags,
       cancelled: filterCancelled,
+      milestoneIds: filterMilestoneIds,
     }),
-    [deferredText, filterTypeKeys, filterPriorities, filterAssigneeIds, filterComponentIds, filterFixVersionIds, filterTags, filterCancelled],
+    [deferredText, filterTypeKeys, filterPriorities, filterAssigneeIds, filterComponentIds, filterFixVersionIds, filterTags, filterCancelled, filterMilestoneIds],
   );
 
   const filteredColumns = useMemo(() => {
+    if (foundColumns) return foundColumns;
     const nameOf = (id: string) => nameById.get(id) ?? id;
     return visibleSnapshotColumns.map((column) => {
       const cards = column.cards.filter((card) =>
@@ -598,7 +603,7 @@ export default function BoardPage() {
       // columns and cards keep their identity across unrelated updates.
       return cards.length === column.cards.length ? column : { ...column, cards };
     });
-  }, [visibleSnapshotColumns, filteringFilters, nameById]);
+  }, [foundColumns, visibleSnapshotColumns, filteringFilters, nameById]);
 
   const visibleCount = filteredColumns.reduce((sum, column) => sum + column.cards.length, 0);
   const totalCount = snapshotQuery.data?.total ?? 0;
@@ -753,7 +758,7 @@ export default function BoardPage() {
     setDraggingCardId(null);
     setDragOverColumn(null);
     if (!cardId) return;
-    const card = allCards.find((item) => item.id === cardId);
+    const card = allFilteredCards.find((item) => item.id === cardId);
     if (!card) return;
     if (column.column.state_keys.includes(card.state_key)) return;
     void requestMoveToColumn(card, column);
@@ -1143,7 +1148,7 @@ export default function BoardPage() {
         wipWarnRatio={wipThresholds.warnRatio}
         onWipWarnRatioChange={changeWipWarn}
       />
-      <TruncatedBoardNotice snapshot={snapshotQuery.data} />
+      <TruncatedBoardNotice snapshot={snapshotQuery.data} search={filterSearch} />
       <HiddenTriageNotice count={snapshotQuery.data?.hidden_pending_triage} workspaceId={workspaceId} />
 
       {activeView === "kanban" ? (
@@ -1177,6 +1182,8 @@ export default function BoardPage() {
         onChanged={() => {
           void snapshotQuery.refetch();
         }}
+        openTaskId={drawerTaskId}
+        onOpenCard={openDrawer}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -1218,6 +1225,13 @@ export default function BoardPage() {
                 Reset columns
               </Button>
             }
+          />
+        </div>
+      ) : visibleCount === 0 && (filterSearch.searching || filterSearch.error) ? (
+        <div className="flex flex-1 items-center justify-center p-6">
+          <EmptyState
+            title={filterSearch.error ? "Older cards could not be searched" : "Searching older cards…"}
+            description="None of the cards loaded so far match these filters."
           />
         </div>
       ) : visibleCount === 0 && totalCount > 0 ? (
@@ -1316,7 +1330,7 @@ export default function BoardPage() {
                   onDragLeave={handleDragLeaveColumn}
                   onDrop={handleDrop}
                   wipThresholds={wipThresholds}
-                  truncated={snapshotQuery.data?.truncated}
+                  truncated={(filterSearch.answer ?? snapshotQuery.data)?.truncated}
                 >
                   <VirtualizedCardList
                     items={column.cards}

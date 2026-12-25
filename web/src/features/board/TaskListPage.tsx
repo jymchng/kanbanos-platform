@@ -25,6 +25,7 @@ const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { TaskLink, useReturnFocusToTaskLink } from "./TaskLink";
 import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
 import { parseTaskListFilters, writeTaskListFilters } from "./taskListFilters";
 import { Button } from "@/components/ui/Button";
@@ -88,6 +89,8 @@ export default function TaskListPage() {
   useEffect(() => {
     if (deepLinkedTaskId) setDrawerTaskId(deepLinkedTaskId);
   }, [deepLinkedTaskId]);
+
+  useReturnFocusToTaskLink(drawerTaskId);
 
   const closeDrawer = () => {
     setDrawerTaskId(null);
@@ -490,10 +493,24 @@ export default function TaskListPage() {
               </TableRow>
             ) : null}
             {group.tasks.map((task) => (
-              <TableRow key={task.id} className="cursor-pointer" onClick={() => openDrawer(task)}>
+              <TableRow
+                key={task.id}
+                className="cursor-pointer"
+                onClick={(event) => {
+                  // The title link and any control in the row act for themselves.
+                  if ((event.target as Element).closest("a, button, input, select, label")) return;
+                  openDrawer(task);
+                }}
+              >
                 <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
                 <TableCell>
-                  <span dir="auto" className="block max-w-md truncate font-medium text-slate-100">{task.title}</span>
+                  <TaskLink
+                    taskId={task.id}
+                    onOpen={() => openDrawer(task)}
+                    className="block max-w-md font-medium text-slate-100"
+                  >
+                    {task.title}
+                  </TaskLink>
                   {(task.tags ?? []).length > 0 ? (
                     <span className="mt-1 flex flex-wrap gap-1">
                       {(task.tags ?? []).map((tag) => (

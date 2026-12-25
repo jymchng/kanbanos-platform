@@ -16,7 +16,7 @@
  * listIdentities({type}) use typed helpers.
  */
 import { useCallback, useEffect, useId, useState } from "react";
-import { api, getMe, listIdentities } from "@/lib/api";
+import { api, getMe, listIdentities, versionConflictDetails } from "@/lib/api";
 import { requestTour } from "@/features/shell/useTour";
 import { ThemePreferenceField } from "@/features/shell/ThemeToggle";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -32,6 +32,8 @@ import {
   Spinner,
 } from "@/components/ui";
 import { AccessCard } from "./access/AccessCard";
+import { SaveConflictDialog } from "./SaveConflictDialog";
+import { conflictRows, type FieldTexts } from "./saveConflict";
 import { NeedsPermission, useMayAdminister, useMayRead } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
@@ -42,6 +44,14 @@ interface TenantConfig {
   terminology?: Record<string, string>;
   locale?: string;
   timezone?: string;
+  features?: Record<string, boolean>;
+}
+
+/** One save on this page: the labels that were edited, or the locale. */
+interface ConfigEdit {
+  terminology?: Record<string, string>;
+  locale?: string;
+  message: string;
 }
 
 interface TenantLocal {
@@ -50,6 +60,7 @@ interface TenantLocal {
   slug: string;
   description?: string;
   config: TenantConfig;
+  version?: number;
 }
 
 interface CredentialLocal {
@@ -82,6 +93,26 @@ function unwrap<T>(res: unknown): T {
 /** The labels in `draft` that differ from the ones this page loaded. */
 function editedTerms(draft: Record<string, string>, loaded: Record<string, string> = {}): Record<string, string> {
   return Object.fromEntries(Object.entries(draft).filter(([term, label]) => label !== (loaded[term] ?? "")));
+}
+
+/** The PUT replaces the whole config, so an edit is put on top of a stored one. */
+function applyEdit(config: TenantConfig = {}, { terminology, locale }: ConfigEdit): TenantConfig {
+  return {
+    ...config,
+    ...(terminology ? { terminology: { ...config.terminology, ...terminology } } : {}),
+    ...(locale === undefined ? {} : { locale }),
+  };
+}
+
+function tenantTexts(tenant: TenantLocal, config: TenantConfig = tenant.config ?? {}): FieldTexts {
+  return {
+    Name: tenant.name,
+    Description: tenant.description ?? "",
+    ...Object.fromEntries(Object.entries(config.terminology ?? {}).map(([term, label]) => [`Label for ${term}`, label])),
+    Locale: config.locale ?? "",
+    Timezone: config.timezone ?? "",
+    ...Object.fromEntries(Object.entries(config.features ?? {}).map(([key, on]) => [`Feature ${key}`, on ? "on" : "off"])),
+  };
 }
 
 function errText(e: unknown): string {
@@ -130,6 +161,7 @@ export default function SettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showCreateUser, setShowCreateUser] = useState(false);
+  const [conflict, setConflict] = useState<{ edit: ConfigEdit; latest: TenantLocal } | null>(null);
   const mayConfigure = useMayAdminister("configure", "tenant");
   const mayAddUser = useMayAdminister("manage_permissions", "identity");
 
@@ -164,46 +196,66 @@ export default function SettingsPage() {
     void loadTenantAndMembers();
   }, [loadTenantAndMembers]);
 
-  const saveConfig = async (change: (saved: TenantConfig) => TenantConfig, message: string) => {
+  // Save an edit on top of `base`. When someone else saved after `base` was
+  // read, the server refuses: keep the form and ask what to do.
+  const saveConfig = async (base: TenantLocal, edit: ConfigEdit) => {
     if (!tenant) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
-      // The PUT replaces the whole config, so apply only this edit to what is
-      // stored now: someone else may have saved since this page was opened.
-      const latest = unwrap<TenantLocal>(await api.get(`/tenants/${tenant.id}`));
-      const config = { ...latest.config, ...change(latest.config ?? {}) };
-      await api.put(`/tenants/${tenant.id}`, {
-        name: latest.name,
-        slug: latest.slug,
-        description: latest.description ?? "",
-        config,
-      });
+      const saved = unwrap<TenantLocal>(
+        await api.put(`/tenants/${tenant.id}`, {
+          name: base.name,
+          slug: base.slug,
+          description: base.description ?? "",
+          config: applyEdit(base.config, edit),
+          expected_version: base.version,
+        }),
+      );
       // Show what is stored now, but keep edits that are not saved yet.
       const before = tenant.config ?? {};
-      setTenant({ ...latest, config });
+      const config = saved.config ?? {};
+      setTenant(saved);
       setTerminology((draft) => ({ ...config.terminology, ...editedTerms(draft, before.terminology) }));
       setLocaleDraft((draft) => (draft === (before.locale ?? "") ? (config.locale ?? "") : draft));
       setLocale(config.locale);
-      setNotice(message);
+      setConflict(null);
+      setNotice(edit.message);
     } catch (e) {
-      setError(errText(e));
+      try {
+        if (!versionConflictDetails(e)) throw e;
+        setConflict({ edit, latest: unwrap<TenantLocal>(await api.get(`/tenants/${tenant.id}`)) });
+      } catch (failure) {
+        setConflict(null);
+        setError(errText(failure));
+      }
     } finally {
       setBusy(false);
     }
   };
 
+  const loadTheirs = (latest: TenantLocal) => {
+    setTenant(latest);
+    setTerminology({ ...latest.config?.terminology });
+    setLocaleDraft(latest.config?.locale ?? "");
+    setLocale(latest.config?.locale);
+    setConflict(null);
+  };
+
   const saveTerminology = () =>
-    saveConfig(
-      (saved) => ({ terminology: { ...saved.terminology, ...editedTerms(terminology, tenant?.config?.terminology) } }),
-      "Terminology saved. Display labels update across the app.",
-    );
+    tenant &&
+    saveConfig(tenant, {
+      terminology: editedTerms(terminology, tenant.config?.terminology),
+      message: "Terminology saved. Display labels update across the app.",
+    });
 
   const saveLocale = () =>
-    saveConfig(
-      () => ({ locale: normalizeLocale(localeDraft) ?? "" }),
-      "Formatting locale saved. Dates and numbers update across the app.",
-    );
+    tenant &&
+    saveConfig(tenant, {
+      locale: normalizeLocale(localeDraft) ?? "",
+      message: "Formatting locale saved. Dates and numbers update across the app.",
+    });
 
   return (
     <div className="space-y-4 px-4 py-6 md:px-6">
@@ -235,7 +287,7 @@ export default function SettingsPage() {
             terminology={terminology}
             onChange={setTerminology}
             readOnly={!mayConfigure}
-            onSave={saveTerminology}
+            onSave={() => void saveTerminology()}
             busy={busy}
           />
 
@@ -249,7 +301,7 @@ export default function SettingsPage() {
       )}
 
       {tenant && !loading ? (
-        <LocaleCard readOnly={!mayConfigure} value={localeDraft} onChange={setLocaleDraft} onSave={saveLocale} busy={busy} />
+        <LocaleCard readOnly={!mayConfigure} value={localeDraft} onChange={setLocaleDraft} onSave={() => void saveLocale()} busy={busy} />
       ) : null}
 
       <Card className="flex flex-wrap items-center gap-3 p-4">
@@ -284,6 +336,21 @@ export default function SettingsPage() {
         </div>
       ) : null}
 
+      {conflict && tenant ? (
+        <SaveConflictDialog
+          what="tenant"
+          rows={conflictRows(
+            tenantTexts(tenant),
+            tenantTexts(conflict.latest),
+            tenantTexts(conflict.latest, applyEdit(conflict.latest.config, conflict.edit)),
+          )}
+          pending={busy}
+          onReload={() => loadTheirs(conflict.latest)}
+          onSaveAgain={() => void saveConfig(conflict.latest, conflict.edit)}
+          onClose={() => setConflict(null)}
+        />
+      ) : null}
+
       {showCreateUser ? (
         <CreateUserDialog
           onClose={() => setShowCreateUser(false)}
@@ -305,7 +372,7 @@ function TerminologyCard(props: {
   terminology: Record<string, string>;
   onChange: (t: Record<string, string>) => void;
   readOnly: boolean;
-  onSave: () => void | Promise<void>;
+  onSave: () => void;
   busy: boolean;
 }) {
   return (

@@ -15,7 +15,7 @@
  * that mirrors the client conventions (bearer token from storage, /api/v1
  * base, {data} envelope unwrapping).
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
   getHierarchyAncestors,
@@ -59,9 +59,10 @@ async function rawCall<T>(method: string, path: string, body?: unknown): Promise
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
+    | { data?: T & { error?: { message?: string } } }
     | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
+  // Errors are wrapped like any other payload: {data: {error: {...}}}.
+  if (!res.ok) throw new Error(payload?.data?.error?.message ?? `Request failed (${res.status})`);
   return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
 }
 
@@ -170,8 +171,12 @@ export default function HierarchyPage() {
     };
   }, []);
 
+  // Reloading the workspace on screen keeps the open branches, and the tree when
+  // the reload fails.
+  const shownWorkspace = useRef("");
   const loadWorkspace = useCallback(async (wsId: string) => {
     if (!wsId) return;
+    const reload = shownWorkspace.current === wsId;
     setLoading(true);
     setError(null);
     try {
@@ -181,8 +186,11 @@ export default function HierarchyPage() {
       for (const n of items) map[n.id] = n;
       setNodes(map);
       setChildLoaded(new Set(items.map((n) => n.id)));
-      const aboveLinked = linkedNode ? map[linkedNode]?.path.split("/").filter(Boolean) ?? [] : [];
-      setExpanded(new Set([...items.filter((n) => n.depth === 0).map((n) => n.id), ...aboveLinked]));
+      const aboveLinked = linkedNode && !reload ? map[linkedNode]?.path.split("/").filter(Boolean) ?? [] : [];
+      setExpanded(
+        (cur) => new Set([...items.filter((n) => (reload ? cur.has(n.id) : n.depth === 0)).map((n) => n.id), ...aboveLinked]),
+      );
+      shownWorkspace.current = wsId;
       setSelectedId((cur) => (cur && map[cur] ? cur : items[0]?.id ?? null));
       // Node-type catalogues for every schema used in this workspace.
       const schemaIds = Array.from(new Set(items.map((n) => n.schema_id).filter(Boolean)));
@@ -208,7 +216,7 @@ export default function HierarchyPage() {
       setTypeIndex((cur) => ({ ...cur, ...next }));
     } catch (e) {
       setError(errText(e));
-      setNodes({});
+      if (!reload) setNodes({});
     } finally {
       setLoading(false);
     }
@@ -396,9 +404,12 @@ export default function HierarchyPage() {
           node={moveTarget}
           workspaceId={moveTarget.workspace_id}
           onClose={() => setMoveTarget(null)}
-          onMoved={async (msg) => {
+          onMoved={async (msg, parent) => {
             setMoveTarget(null);
             setNotice(msg);
+            // Open the way to the new place.
+            const branch = parent?.path.split("/") ?? [];
+            setExpanded((cur) => new Set([...cur, ...branch]));
             await loadWorkspace(moveTarget.workspace_id);
           }}
         />
@@ -787,7 +798,7 @@ function MoveNodeDialog(props: {
   node: HierarchyNode;
   workspaceId: string;
   onClose: () => void;
-  onMoved: (msg: string) => void | Promise<void>;
+  onMoved: (msg: string, parent?: HierarchyNode) => void | Promise<void>;
 }) {
   const [query, setQuery] = useState("");
   const [results, setResults] = useState<HierarchyNode[]>([]);
@@ -824,7 +835,8 @@ function MoveNodeDialog(props: {
       await rawCall("POST", `/hierarchy-nodes/${props.node.id}/move`, {
         new_parent_id: toRoot ? null : targetId,
       });
-      await props.onMoved(`Node "${props.node.name}" moved.`);
+      const parent = toRoot ? undefined : results.find((n) => n.id === targetId);
+      await props.onMoved(`Node "${props.node.name}" moved.`, parent);
     } catch (e) {
       setError(errText(e));
     } finally {

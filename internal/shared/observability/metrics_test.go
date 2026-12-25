@@ -17,6 +17,7 @@ func (fakePool) MaxConns() int32                { return 20 }
 func (fakePool) ConstructingConns() int32       { return 1 }
 func (fakePool) AcquireCount() int64            { return 11 }
 func (fakePool) EmptyAcquireCount() int64       { return 2 }
+func (fakePool) AcquireTimeouts() int64         { return 5 }
 func (fakePool) AcquireDuration() time.Duration { return 1500 * time.Millisecond }
 
 func TestRouteLabel(t *testing.T) {
@@ -97,6 +98,7 @@ func TestMetricsDBPoolCollector(t *testing.T) {
 	out := m.Gather()
 	for _, want := range []string{
 		`kanbanos_db_pool_connections{state="total"} 7`,
+		`kanbanos_db_pool_acquire_timeouts_total 5`,
 		`kanbanos_db_pool_connections{state="idle"} 3`,
 		`kanbanos_db_pool_connections{state="acquired"} 4`,
 		`kanbanos_db_pool_connections{state="max"} 20`,

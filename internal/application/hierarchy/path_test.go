@@ -73,6 +73,10 @@ func (f *fakeHierarchyRepo) ArchiveNode(context.Context, string, string, time.Ti
 	return nil
 }
 func (f *fakeHierarchyRepo) RestoreNode(context.Context, string, string) error { return nil }
+func (f *fakeHierarchyRepo) InTreeTx(ctx context.Context, _ string, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+func (f *fakeHierarchyRepo) SetNodePosition(context.Context, string, string, *int) error { return nil }
 func (f *fakeHierarchyRepo) MoveSubtree(_ context.Context, _, nodeID string, newParentID *string, oldPath, newPath string, depthDelta int) error {
 	f.moves++
 	f.moved = &moveCall{nodeID: nodeID, newParentID: newParentID, oldPath: oldPath, newPath: newPath, depthDelta: depthDelta}

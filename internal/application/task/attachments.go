@@ -33,7 +33,10 @@ const (
 	maxStoreAttempts = 3
 )
 
-var errBlobRemoved = apperrors.ConcurrencyConflict("the stored file was removed during the upload; try again")
+var (
+	errBlobRemoved = apperrors.ConcurrencyConflict("the stored file was removed during the upload; try again")
+	errBlobBusy    = apperrors.ConcurrencyConflict("the same file is being stored or removed; try again")
+)
 
 // allowedImageTypes is the magic-byte-derived MIME allowlist. Extensions and
 // client-declared content types are never trusted on their own.
@@ -139,18 +142,26 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 		if errors.Is(err, errBlobRemoved) && attempt < maxStoreAttempts {
 			continue
 		}
-		s.releaseBlob(ctx, key)
+		// Whoever holds the lock decides about the bytes, or the worker's
+		// garbage collection does later; waiting again would not help.
+		if !errors.Is(err, errBlobBusy) {
+			s.releaseBlob(ctx, key)
+		}
 		return nil, err
 	}
 }
 
 // holdBlob locks stored bytes until the transaction ends, so that nothing
 // removes them before the caller's row is visible. It returns errBlobRemoved
-// when they are already gone.
+// when they are already gone, and errBlobBusy when the lock stays taken.
 func (s *Service) holdBlob(ctx context.Context, key string) error {
-	ctx, cancel := context.WithTimeout(ctx, blobLockTimeout)
+	request := ctx
+	ctx, cancel := context.WithTimeout(request, blobLockTimeout)
 	defer cancel()
 	if err := s.attachments.LockStorageKey(ctx, key); err != nil {
+		if ctx.Err() != nil && request.Err() == nil {
+			return errBlobBusy
+		}
 		return err
 	}
 	rc, err := s.blobs.Get(ctx, key)

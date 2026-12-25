@@ -6,6 +6,8 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -159,12 +161,46 @@ func (s *Server) handleBoardSnapshot(w http.ResponseWriter, r *http.Request) {
 	includeCancelled := r.URL.Query().Get("include_cancelled") == "true" || r.URL.Query().Get("include_cancelled") == "1"
 	snapshot, err := s.boards.Snapshot(r.Context(), tenantID, appboard.SnapshotOptions{
 		BoardID: pathValue(r, "id"), Limit: limit, IncludeCancelled: includeCancelled,
+		Filter: boardCardFilterFromQuery(r.URL.Query()),
 	})
 	if err != nil {
 		writeError(w, err)
 		return
 	}
 	writeJSONConditional(w, r, snapshot)
+}
+
+// boardCardFilterFromQuery reads the board's card filters, named as on GET
+// /tasks, and returns nil when the request has none. Values within one filter
+// are alternatives; different filters must all match.
+func boardCardFilterFromQuery(q url.Values) *dtask.Filter {
+	values := func(key string) []string {
+		return slices.DeleteFunc(slices.Clone(q[key]), func(v string) bool { return v == "" })
+	}
+	f := dtask.Filter{
+		CardText:      strings.TrimSpace(q.Get("q")),
+		TypeKeys:      values("type"),
+		Priorities:    values("priority"),
+		AssigneeIDs:   values("assignee"),
+		Tags:          values("tag"),
+		ComponentIDs:  values("component_id"),
+		FixVersionIDs: values("fix_version_id"),
+		MilestoneIDs:  values("milestone"),
+	}
+	if q.Get("unassigned") == "true" {
+		f.Unassigned = len(f.AssigneeIDs) == 0
+		f.OrUnassigned = !f.Unassigned
+	}
+	if v := q.Get("cancelled"); v != "" {
+		cancelled := v == "true" || v == "1"
+		f.Cancelled = &cancelled
+	}
+	if f.CardText == "" && f.Cancelled == nil && !f.Unassigned &&
+		len(f.TypeKeys)+len(f.Priorities)+len(f.AssigneeIDs)+len(f.Tags)+
+			len(f.ComponentIDs)+len(f.FixVersionIDs)+len(f.MilestoneIDs) == 0 {
+		return nil
+	}
+	return &f
 }
 
 func (s *Server) handleListViews(w http.ResponseWriter, r *http.Request) {
