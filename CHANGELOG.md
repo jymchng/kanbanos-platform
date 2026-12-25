@@ -34,6 +34,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Hierarchy: moving a node takes its whole subtree along and orders it after its
+  new siblings, or at the given `position`; before, every move failed with an
+  internal error. Two moves at the same time cannot form a loop, and nothing
+  moves below an archived node. Roles on the old and new parent apply at once.
+  The hierarchy page keeps its open branches after a change and its tree when a
+  reload fails, and it and the hierarchy designer show the server's reason when a
+  change is refused. `GET /hierarchy-nodes/{id}/descendants` no longer includes the
+  node itself, and the node search takes `%` and `_` literally (card #341).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive

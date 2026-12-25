@@ -75,9 +75,10 @@ async function rawCall<T>(method: string, path: string, body?: unknown): Promise
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
+    | { data?: T & { error?: { message?: string } } }
     | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
+  // Errors are wrapped like any other payload: {data: {error: {...}}}.
+  if (!res.ok) throw new Error(payload?.data?.error?.message ?? `Request failed (${res.status})`);
   return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
 }
 

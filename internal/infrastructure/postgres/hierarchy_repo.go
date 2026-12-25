@@ -7,7 +7,6 @@ import (
 	"time"
 
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
-	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -151,10 +150,13 @@ func (r *HierarchyRepo) UpdateNodeMeta(ctx context.Context, n *dhierarchy.Node) 
 		UPDATE hierarchy_nodes SET name=$3, description=$4, metadata=$5, updated_at=$6
 		WHERE tenant_id=$1 AND id=$2`,
 		n.TenantID, n.ID, n.Name, n.Description, jsonOrObject(n.Metadata), n.UpdatedAt)
+	if err != nil {
+		return wrapQuery(err, "update hierarchy node")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("hierarchy node")
 	}
-	return wrapQuery(err, "update hierarchy node")
+	return nil
 }
 
 func (r *HierarchyRepo) ArchiveNode(ctx context.Context, tenantID, nodeID string, at time.Time) error {
@@ -162,10 +164,13 @@ func (r *HierarchyRepo) ArchiveNode(ctx context.Context, tenantID, nodeID string
 	ct, err := db.Exec(ctx, `
 		UPDATE hierarchy_nodes SET archived_at=$3, updated_at=$3
 		WHERE tenant_id=$1 AND id=$2`, tenantID, nodeID, at)
+	if err != nil {
+		return wrapQuery(err, "archive hierarchy node")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("hierarchy node")
 	}
-	return wrapQuery(err, "archive hierarchy node")
+	return nil
 }
 
 func (r *HierarchyRepo) RestoreNode(ctx context.Context, tenantID, nodeID string) error {
@@ -173,14 +178,43 @@ func (r *HierarchyRepo) RestoreNode(ctx context.Context, tenantID, nodeID string
 	ct, err := db.Exec(ctx, `
 		UPDATE hierarchy_nodes SET archived_at=NULL, updated_at=now()
 		WHERE tenant_id=$1 AND id=$2`, tenantID, nodeID)
+	if err != nil {
+		return wrapQuery(err, "restore hierarchy node")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("hierarchy node")
 	}
-	return wrapQuery(err, "restore hierarchy node")
+	return nil
+}
+
+// InTreeTx runs fn in a transaction that holds the tenant's hierarchy lock, so
+// what fn reads about the tree stays true until its writes are committed.
+func (r *HierarchyRepo) InTreeTx(ctx context.Context, tenantID string, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, func(tx context.Context) error {
+		if _, err := r.store.db(tx).Exec(tx,
+			`SELECT pg_advisory_xact_lock(hashtextextended('hierarchy:' || $1::text, 0))`, tenantID); err != nil {
+			return wrapQuery(err, "lock hierarchy")
+		}
+		return fn(tx)
+	})
+}
+
+// SetNodePosition orders a node among its siblings; nil puts it last.
+func (r *HierarchyRepo) SetNodePosition(ctx context.Context, tenantID, nodeID string, position *int) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE hierarchy_nodes n
+		SET position = COALESCE($3::int, (
+			SELECT COALESCE(max(s.position)+1, 0) FROM hierarchy_nodes s
+			WHERE s.tenant_id=$1 AND s.id<>n.id
+				AND (s.parent_id=n.parent_id OR n.parent_id IS NULL AND s.parent_id IS NULL AND s.workspace_id=n.workspace_id)))
+		WHERE n.tenant_id=$1 AND n.id=$2`, tenantID, nodeID, position)
+	return wrapQuery(err, "position hierarchy node")
 }
 
 // MoveSubtree rewrites the subtree paths and depths in one transaction
-// (PRD 9.7). Uses materialized path prefix rewriting.
+// (PRD 9.7). Uses materialized path prefix rewriting: a path holds only node
+// ids and slashes, so it needs no escaping in LIKE. Call it within InTreeTx,
+// with the old path read there.
 func (r *HierarchyRepo) MoveSubtree(ctx context.Context, tenantID, nodeID string, newParentID *string, oldPath, newPath string, depthDelta int) error {
 	return r.store.InTx(ctx, func(tx context.Context) error {
 		db := r.store.db(tx)
@@ -190,18 +224,18 @@ func (r *HierarchyRepo) MoveSubtree(ctx context.Context, tenantID, nodeID string
 			SET parent_id=$3, path=$4, depth=depth+$5, position=0, updated_at=now()
 			WHERE tenant_id=$1 AND id=$2`,
 			tenantID, nodeID, interfaceOrNil(newParentID), newPath, depthDelta)
-		if ct.RowsAffected() == 0 {
-			return errNotFound("hierarchy node")
-		}
 		if err != nil {
 			return wrapQuery(err, "move node")
+		}
+		if ct.RowsAffected() == 0 {
+			return errNotFound("hierarchy node")
 		}
 		// Rewrite descendant paths: replace oldPath prefix with newPath.
 		if _, err := db.Exec(ctx, `
 			UPDATE hierarchy_nodes
-			SET path = $3 || substring(path FROM length($1)+1), depth = depth + $4, updated_at=now()
-			WHERE tenant_id=$1 AND path LIKE $2 AND id <> $5`,
-			oldPath, oldPath+"%", newPath, depthDelta, nodeID); err != nil {
+			SET path = $3::text || substring(path FROM length($2::text)+1), depth = depth + $4, updated_at=now()
+			WHERE tenant_id=$1 AND path LIKE $2::text || '%' AND id <> $5`,
+			tenantID, oldPath, newPath, depthDelta, nodeID); err != nil {
 			return wrapQuery(err, "rewrite descendant paths")
 		}
 		return nil
@@ -230,11 +264,13 @@ func (r *HierarchyRepo) ListChildren(ctx context.Context, tenantID, parentID str
 	return out, rows.Err()
 }
 
+// DescendantsByPath returns the active nodes below path, without the node that
+// path belongs to.
 func (r *HierarchyRepo) DescendantsByPath(ctx context.Context, tenantID, path string, limit int) ([]dhierarchy.Node, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT `+nodeCols+` FROM hierarchy_nodes
-		WHERE tenant_id=$1 AND path LIKE $2 AND archived_at IS NULL
-		ORDER BY depth, position LIMIT $3`, tenantID, path+"%", limit)
+		WHERE tenant_id=$1 AND path LIKE $2::text || '%' AND path<>$2 AND archived_at IS NULL
+		ORDER BY depth, position, created_at LIMIT $3`, tenantID, path, limit)
 	if err != nil {
 		return nil, wrapQuery(err, "descendants")
 	}
@@ -271,6 +307,9 @@ func (r *HierarchyRepo) NodesByIDs(ctx context.Context, tenantID string, ids []s
 	return out, rows.Err()
 }
 
+// likeEscaper makes a search text match literally in LIKE and ILIKE.
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
 func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND archived_at IS NULL`
@@ -280,7 +319,7 @@ func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, 
 		where += ` AND workspace_id=$` + itoaArg(len(args))
 	}
 	if query != "" {
-		args = append(args, "%"+query+"%")
+		args = append(args, "%"+likeEscaper.Replace(query)+"%")
 		where += ` AND name ILIKE $` + itoaArg(len(args))
 	}
 	if len(typeKeys) > 0 {
@@ -293,7 +332,7 @@ func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, 
 	}
 	args = append(args, page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `SELECT `+nodeCols+` FROM hierarchy_nodes WHERE `+where+
-		` ORDER BY depth, position LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+		` ORDER BY depth, position, created_at LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "search nodes")
 	}
@@ -363,11 +402,11 @@ func (r *HierarchyRepo) ListNodeRelationships(ctx context.Context, tenantID, nod
 func (r *HierarchyRepo) DeleteNodeRelationship(ctx context.Context, tenantID, relID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM hierarchy_node_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)
+	if err != nil {
+		return wrapQuery(err, "delete node relationship")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("node relationship")
 	}
-	return wrapQuery(err, "delete node relationship")
+	return nil
 }
-
-var _ = strings.Contains   // reserved for future path utilities
-var _ = apperrors.NotFound // keep apperrors referenced
