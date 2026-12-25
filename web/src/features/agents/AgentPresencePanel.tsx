@@ -9,7 +9,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Select } from "@/components/ui/Select";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { cn } from "@/components/ui/cn";
-import { formatDateTime, formatRelative, shortId } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative, shortId } from "@/lib/format";
 import {
   DEFAULT_PRESENCE_WINDOW,
   PRESENCE_STATUSES,
@@ -81,8 +81,8 @@ export function AgentPresencePanel({ onOpenTask }: AgentPresencePanelProps) {
     <Card className="flex min-w-0 flex-col">
       <CardHeader className="flex flex-wrap items-center gap-2">
         <h2 className="text-[13px] font-semibold leading-5 tracking-tight text-slate-100">Live presence</h2>
-        <Badge variant="green" title={`${total} agent${total === 1 ? "" : "s"} seen in the last ${windowLabel}`}>
-          {total} seen
+        <Badge variant="green" title={`${formatNumber(total)} agent${total === 1 ? "" : "s"} seen in the last ${windowLabel}`}>
+          {formatNumber(total)} seen
         </Badge>
         <Button
           className="ml-auto"
@@ -158,7 +158,7 @@ export function AgentPresencePanel({ onOpenTask }: AgentPresencePanelProps) {
 
       <p className="border-t border-slate-800 px-4 py-2 text-[10px] text-slate-500">
         Tenant-wide · refreshes every 30 s · last heartbeat wins
-        {total > presence.length ? ` · showing ${presence.length} of ${total}` : ""}
+        {total > presence.length ? ` · showing ${formatNumber(presence.length)} of ${formatNumber(total)}` : ""}
       </p>
     </Card>
   );
@@ -194,7 +194,7 @@ function PresenceRow({ presence, taskById, onOpenTask }: PresenceRowProps) {
           </p>
         </div>
         <Badge variant={presence.active_task_count > 0 ? "amber" : "slate"}>
-          {presence.active_task_count} active
+          {formatNumber(presence.active_task_count)} active
         </Badge>
       </div>
 

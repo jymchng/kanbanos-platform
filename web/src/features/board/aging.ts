@@ -1,3 +1,5 @@
+import { formatDateTime, formatUnit } from "@/lib/format";
+
 // Card aging: how long a card has been in its current workflow state. The
 // thresholds are user preferences, persisted per board in this browser.
 
@@ -74,10 +76,10 @@ export function agingBucket(
 /** Compact label for a badge: 45m, 5h, 2d. */
 export function formatAge(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
-  if (minutes < 60) return `${minutes}m`;
+  if (minutes < 60) return formatUnit(minutes, "minute");
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours}h`;
-  return `${Math.floor(hours / 24)}d`;
+  if (hours < 24) return formatUnit(hours, "hour");
+  return formatUnit(Math.floor(hours / 24), "day");
 }
 
 /** Full age for a tooltip: 2d 3h, or 45m. */
@@ -85,9 +87,12 @@ export function formatAgeLong(ms: number): string {
   const minutes = Math.max(0, Math.floor(ms / 60_000));
   const days = Math.floor(minutes / 1440);
   const hours = Math.floor((minutes % 1440) / 60);
-  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  if (hours > 0) return `${hours}h ${minutes % 60}m`;
-  return `${minutes}m`;
+  if (days > 0) {
+    const dayLabel = formatUnit(days, "day");
+    return hours > 0 ? `${dayLabel} ${formatUnit(hours, "hour")}` : dayLabel;
+  }
+  if (hours > 0) return `${formatUnit(hours, "hour")} ${formatUnit(minutes % 60, "minute")}`;
+  return formatUnit(minutes, "minute");
 }
 
 export interface AgingInfo {
@@ -106,7 +111,7 @@ export function agingInfo(
   const bucket = agingBucket(enteredAt, now, thresholds);
   if (!bucket || !enteredAt) return null;
   const ms = Math.max(0, now - new Date(enteredAt).getTime());
-  const since = new Date(enteredAt).toLocaleString();
+  const since = formatDateTime(enteredAt);
   return {
     bucket,
     label: formatAge(ms),

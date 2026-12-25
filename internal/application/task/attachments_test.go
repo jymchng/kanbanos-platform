@@ -241,6 +241,34 @@ func TestUploadAttachmentEnforcesPerTaskCap(t *testing.T) {
 	}
 }
 
+// vanishingBlobs loses every object before the upload can lock it.
+type vanishingBlobs struct {
+	fakeBlobs
+	puts int
+}
+
+func (v *vanishingBlobs) Put(ctx context.Context, data []byte) (string, error) {
+	v.puts++
+	key, err := v.fakeBlobs.Put(ctx, data)
+	delete(v.objects, key)
+	return key, err
+}
+
+func TestUploadAttachmentGivesUpWhenBytesKeepVanishing(t *testing.T) {
+	f := newTaskFixture()
+	seedTask(f)
+	blobs := &vanishingBlobs{fakeBlobs: fakeBlobs{objects: map[string][]byte{}}}
+	svc := apptask.NewService(f.repo, f.wf, f.types, f.enforcer, f.events, f.tx, nil,
+		apptask.WithBlobStore(blobs), apptask.WithAttachmentStore(f.repo))
+	_, err := svc.UploadAttachment(identityCtx(), "t1", apptask.UploadAttachmentInput{TaskID: "task-1", FileName: "a.png", Data: pngBytes})
+	if !apperrors.Is(err, apperrors.CodeConcurrencyConflict) {
+		t.Fatalf("err = %v, want concurrency_conflict", err)
+	}
+	if blobs.puts != 3 || len(f.repo.attachments) != 0 {
+		t.Errorf("puts = %d, attachments = %d; want 3 and 0", blobs.puts, len(f.repo.attachments))
+	}
+}
+
 func TestListAttachmentsRequiresViewPermission(t *testing.T) {
 	f := newTaskFixture()
 	seedTask(f)

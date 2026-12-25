@@ -490,6 +490,8 @@ export interface BoardDefinition {
 export interface ColumnWithCards {
   column: Column;
   cards: Card[];
+  /** All cards in the column, including any a truncated snapshot left out. */
+  card_count?: number;
   wip_usage: number;
   wip_limit: number | null;
   over_limit: boolean;
@@ -504,6 +506,9 @@ export interface TaskDependency {
 export interface BoardSnapshot {
   definition: BoardDefinition;
   columns: ColumnWithCards[];
+  /** The board has more cards than `limit`; only the newest are in `columns`. */
+  truncated?: boolean;
+  limit?: number;
   dependencies?: TaskDependency[];
   links?: TaskDependency[];
   total: number;
@@ -1133,6 +1138,16 @@ export interface MeResponse {
 
 export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
   return request<MeResponse>("/me", { signal });
+}
+
+export interface TenantSettings {
+  id: string;
+  config?: { locale?: string };
+}
+
+/** The caller's own tenant; every authenticated member may read it. */
+export async function getTenant(tenantId: string): Promise<TenantSettings> {
+  return request<TenantSettings>(`/tenants/${tenantId}`);
 }
 
 export async function listWorkspaces(): Promise<Page<Workspace>> {

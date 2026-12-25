@@ -85,6 +85,7 @@ internal and never serialized.
 | `400` | `validation_failed` | Bad image type, empty/oversize file, missing or bad base64. |
 | `403` | `forbidden` | The caller lacks `view`, `attach` or `delete` on the task. |
 | `404` | `not_found` | Task or attachment does not exist in the caller's tenant, or the stored content is gone. |
+| `409` | `concurrency_conflict` | The same file was removed repeatedly during the upload; try again. |
 | `413` | `quota_exceeded` | Tenant byte quota or per-task attachment cap reached. |
 
 ## Download
@@ -118,6 +119,14 @@ deleted. The same check runs after a failed upload. Uploads and removals of the
 same bytes take turns (a transaction-scoped advisory lock on the key), so a
 delete cannot remove bytes that a concurrent upload is about to reference.
 
+An upload writes its bytes before it opens a database transaction, so slow
+storage does not hold a database connection. The transaction then locks the
+key and checks that the bytes are still there; if a removal came in between,
+the upload writes them again, up to 3 times in total, and then returns `409`
+(`concurrency_conflict`). Waiting for the lock and the check are limited to 5
+seconds together, as is the removal after a delete or a failed upload; bytes
+that this leaves behind are collected by the worker.
+
 ## Storage
 
 `STORAGE_DRIVER` selects the blob backend. Both drivers use the same
@@ -145,7 +154,11 @@ Deleting a task cascades its `task_attachments` rows (`ON DELETE CASCADE`),
 which can leave blobs with no metadata. The worker periodically lists the
 driver and deletes every key no attachment references, skipping objects
 younger than `STORAGE_GC_GRACE` (default `1h`) so an upload whose metadata
-transaction has not committed yet is never collected. `STORAGE_GC_INTERVAL`
+transaction has not committed yet is never collected. The listing only picks
+candidates: each file is checked again and removed under the lock uploads take,
+one file at a time and for at most 10 seconds. A file that is in use is skipped
+until the next run, and a run that stops half way is continued by the next one.
+`STORAGE_GC_INTERVAL`
 (default `6h`) sets the cadence and `STORAGE_GC_ENABLED=false` disables it.
 Identical bytes are shared, so a blob is removed only when its last
 reference is gone.

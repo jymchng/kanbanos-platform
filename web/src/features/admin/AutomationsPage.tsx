@@ -85,6 +85,7 @@ import {
   Spinner,
   Textarea,
 } from "@/components/ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -439,7 +440,7 @@ export default function AutomationsPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(280px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Rules ({automations.length})
+            Rules ({formatNumber(automations.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -523,21 +524,21 @@ export default function AutomationsPage() {
                 <div className="rounded border border-slate-800 bg-slate-900/50 p-3">
                   <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Policy</h3>
                   <p className="text-sm text-slate-300">
-                    Max runs per hour: {selected.max_runs_per_hour ?? "unlimited"}
+                    Max runs per hour: {formatNumber(selected.max_runs_per_hour, "unlimited")}
                   </p>
                   <p className="text-sm text-slate-300">
                     Alerts: {selected.alert_channels.length > 0 ? selected.alert_channels.join(", ") : "disabled"}
-                    {selected.alert_after_failures ? ` after ${selected.alert_after_failures} failure(s)` : ""}
+                    {selected.alert_after_failures ? ` after ${formatNumber(selected.alert_after_failures)} failure(s)` : ""}
                     {selected.alert_cooldown ? ` · cooldown ${selected.alert_cooldown}` : ""}
                     {selected.alert_digest ? ` · digest ${selected.alert_digest}` : ""}
-                    {selected.alert_escalation_after ? ` · escalate after ${selected.alert_escalation_after}` : ""}
+                    {selected.alert_escalation_after ? ` · escalate after ${formatNumber(selected.alert_escalation_after)}` : ""}
                     {selected.quiet_start && selected.quiet_end
                       ? ` · quiet ${selected.quiet_start}-${selected.quiet_end}`
                       : ""}
                   </p>
                   {selected.created_at ? (
                     <p className="mt-1 text-xs text-slate-500">
-                      Created {selected.created_at.slice(0, 19).replace("T", " ")}
+                      Created {formatDateTime(selected.created_at)}
                     </p>
                   ) : null}
                 </div>
@@ -759,7 +760,7 @@ function RunsCard(props: { automationId: string; name: string }) {
   };
 
   const shortTime = (value?: string | null) =>
-    value ? String(value).slice(0, 19).replace("T", " ") : "-";
+    formatDateTime(value) || "-";
 
   return (
     <Card className="p-4">
@@ -890,7 +891,7 @@ function RunsCard(props: { automationId: string; name: string }) {
                     ) : null}
                   </td>
                   <td className="py-1.5 pr-3 text-slate-300">
-                    {(r.actions_run ?? 0)}/{attempted}
+                    {formatNumber(r.actions_run ?? 0)}/{formatNumber(attempted)}
                     {r.action_results && r.action_results.length > 0 ? (
                       <details className="mt-1">
                         <summary className="cursor-pointer text-[10px] uppercase tracking-wide text-slate-500">
@@ -938,7 +939,7 @@ function RunsCard(props: { automationId: string; name: string }) {
                           disabled={busyRunId !== null}
                           onClick={() => void confirmReplay()}
                         >
-                          Confirm replay ({replayPreview.actions})
+                          Confirm replay ({formatNumber(replayPreview.actions)})
                         </Button>
                       ) : null}
                       {r.origin_run_id ? (
@@ -983,7 +984,7 @@ function RunsCard(props: { automationId: string; name: string }) {
 
       <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
         <span>
-          {total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}
+          {total === 0 ? 0 : formatNumber(page * pageSize + 1)}-{formatNumber(Math.min(total, (page + 1) * pageSize))} of {formatNumber(total)}
         </span>
         <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
           Previous
@@ -1051,7 +1052,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
         reason: reason.trim() || undefined,
       });
       setState(next);
-      setNotice(`Alerts muted until ${next.muted_until ?? "the snooze ends"}.`);
+      setNotice(`Alerts muted until ${formatDateTime(next.muted_until) || "the snooze ends"}.`);
       await load();
     } catch (e) {
       setError(errText(e));
@@ -1111,11 +1112,11 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
 
       <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-slate-400">
         <span>Status: <span className="text-slate-200">{state?.status ?? "no alerts yet"}</span></span>
-        <span>· Consecutive failures: {state?.consecutive_failures ?? 0}</span>
+        <span>· Consecutive failures: {formatNumber(state?.consecutive_failures ?? 0)}</span>
         {state?.last_run_id ? <span>· Last run <code>{state.last_run_id.slice(0, 8)}</code></span> : null}
         {muted ? (
           <Badge className="border-amber-700 text-amber-300">
-            muted until {String(state?.muted_until).slice(0, 19).replace("T", " ")}
+            muted until {formatDateTime(state?.muted_until)}
           </Badge>
         ) : null}
       </div>
@@ -1165,7 +1166,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
             {history.map((entry) => (
               <tr key={entry.id} className="border-b border-slate-900 align-top">
                 <td className="py-1.5 pr-3 text-xs text-slate-500">
-                  {String(entry.created_at).slice(0, 19).replace("T", " ")}
+                  {formatDateTime(entry.created_at)}
                 </td>
                 <td className="py-1.5 pr-3">
                   <Badge className={entry.kind === "resolved" ? "border-emerald-700 text-emerald-300" : entry.kind === "test" ? "border-indigo-700 text-indigo-300" : "border-red-800 text-red-300"}>
@@ -1177,7 +1178,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
                   {entry.channels.length > 0 ? entry.channels.join(", ") : "-"}
                 </td>
                 <td className="py-1.5 pr-3 text-xs text-slate-400" title={entry.recipients.join(", ")}>
-                  {entry.recipients.length}
+                  {formatNumber(entry.recipients.length)}
                 </td>
                 <td className="py-1.5 pr-3 text-xs">
                   {entry.run_id ? (
@@ -1200,7 +1201,7 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
       )}
 
       <div className="mt-2 flex items-center gap-2 text-xs text-slate-500">
-        <span>{total === 0 ? 0 : page * pageSize + 1}-{Math.min(total, (page + 1) * pageSize)} of {total}</span>
+        <span>{total === 0 ? 0 : formatNumber(page * pageSize + 1)}-{formatNumber(Math.min(total, (page + 1) * pageSize))} of {formatNumber(total)}</span>
         <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>Previous</Button>
         <Button size="sm" variant="ghost" disabled={(page + 1) * pageSize >= total} onClick={() => setPage((p) => p + 1)}>Next</Button>
       </div>
@@ -1670,7 +1671,7 @@ export function CreateAutomationDialog(props: {
     setAlertRouting(exportRoutingRules(importPreview.rules));
     setImportPreview(null);
     setImportText("");
-    setImportNotice(`Applied ${importMode} import (${importPreview.rules.length} rules).`);
+    setImportNotice(`Applied ${importMode} import (${formatNumber(importPreview.rules.length)} rules).`);
   };
 
   const exportRouting = async () => {
@@ -2002,8 +2003,8 @@ export function CreateAutomationDialog(props: {
                     </p>
                   ) : (
                     <p className="text-[11px] text-slate-400">
-                      {importPreview.rules.length} rules after {importPreview.mode};{" "}
-                      {importPreview.conflicts.length} conflict(s) to review.
+                      {formatNumber(importPreview.rules.length)} rules after {importPreview.mode};{" "}
+                      {formatNumber(importPreview.conflicts.length)} conflict(s) to review.
                     </p>
                   )}
                   {importPreview.conflicts.length > 0 ? (

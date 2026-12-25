@@ -73,7 +73,8 @@ is reserved for the platform operator. Required permissions for this section
 and the next: [authorization](authorization.md#tenant-administration).
 
 Tenant shape: `{id, name, slug, description, status, config}` -- `config`
-carries the terminology map/locale. Workspace: `{id, tenant_id, name, slug,
+carries the terminology map, `locale` (a BCP 47 tag the web app formats dates
+and numbers with; stored as given, not validated) and `timezone`. Workspace: `{id, tenant_id, name, slug,
 description}`.
 
 ## Identities, credentials, memberships
@@ -145,7 +146,7 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
-GET /boards/{id}/snapshot
+GET /boards/{id}/snapshot?limit=&include_cancelled=
 GET /boards/{id}/export              # portable JSON: board + your saved views
 POST /boards/import                 # {workspace_id, conflict, dry_run, document}
 GET|POST /views                     PUT|DELETE /views/{id}
@@ -198,9 +199,17 @@ Snapshot:
                           "agent_id": null, "tags": ["go"],
                           "due_date": "...", "fields": {"pr_url": "..."},
                           "position": 1.0, "version": 7}],
-               "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
-  "total": 9}}
+               "card_count": 3, "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
+  "total": 9, "limit": 1000, "truncated": false}}
 ```
+
+A snapshot holds up to `limit` cards: 1000 by default, 2000 at most (larger
+values are lowered to 2000). The 200-row page limit of `GET /tasks` does not
+apply. When the board has more cards, `truncated` is `true` and only the newest
+`limit` cards (highest number first) are in `columns`. `total`, `card_count`,
+`wip_usage` and `over_limit` always cover every card on the board;
+`wip_usage` leaves out cancelled cards. Cards that await triage are not board
+cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
 
 ## Workflows and task types
 
@@ -555,9 +564,20 @@ A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
 states optional). The worker scans every minute; a rule fires once per card
 and state entry, and `POST /automations/{id}/dry-run` previews matches without
-recording runs or executing actions. A `change_status` action config is
-`{"transition_key":"..."}`, for example the transition that moves a card to
-triage.
+executing actions (each match is recorded in the run history as a dry run). A
+`change_status` action config is `{"transition_key":"..."}`, for example the
+transition that moves a card to triage.
+
+`due_date_approaching` and `due_date_exceeded` rules need no trigger config.
+Every minute the worker runs them for open cards that are due within the next
+24 hours, or whose due date passed within the last 24 hours. Cards overdue for
+longer are left alone, also when a rule is new. A rule runs once per card and
+due date, and again when the due date changes. The run is recorded before its
+actions start, so a worker that dies in between does not repeat it; use
+`/replay`. Cards held back by the conditions or by `max_runs_per_hour` are tried
+again by later scans while they are in the window. Conditions see `task_id`,
+`board_id`, `state_key`, `title`, `type_key`, `priority`, `assignee_ids`, `tags`
+and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
@@ -567,6 +587,23 @@ error and timestamps) and the run's started/finished times. `POST
 run, and `/replay` re-executes all of them: it is a dry run unless
 `?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
 and `kind`, and action side effects reuse the original run's idempotency keys.
+Retries and replays perform actions exactly as the worker does, but as the
+caller: besides `configure` on the tenant, the caller needs the permission for
+each action on the card (`transition`, including the workflow's transition
+rules, `comment`, or `edit` for tags). An action they may not perform fails.
+
+Supported actions and their config (every other action type is accepted in a
+rule but fails when it runs):
+
+| Action | Config | Effect |
+|---|---|---|
+| `change_status` | `transition_key` (required), `note` | Applies the transition |
+| `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
+
+An action that is unsupported, lacks required config or has no card to act on
+is recorded as `failed` with the reason, and so is the run.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.

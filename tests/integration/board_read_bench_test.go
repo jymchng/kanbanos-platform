@@ -25,7 +25,7 @@ const (
 // measured count (documented in docs/development/board-read-benchmarks.md)
 // with no headroom on purpose: an extra statement per request is a regression.
 var boardReadBaseline = map[string]int{
-	"snapshot":     7,
+	"snapshot":     6,
 	"list":         2,
 	"cursor":       2,
 	"activity":     2,

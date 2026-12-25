@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import type { BulkOutcome } from "./bulkActions";
 
 export interface BulkStateOption {
@@ -62,7 +63,7 @@ export function BulkActionBar({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-mono text-[11px] uppercase tracking-label text-indigo-300">
-          {selectedCount} selected
+          {formatNumber(selectedCount)} selected
         </span>
 
         <Select
@@ -173,7 +174,7 @@ export function BulkActionBar({
               failed > 0 ? "text-amber-300" : "text-emerald-300",
             )}
           >
-            {succeeded} succeeded{failed > 0 ? ` · ${failed} failed` : ""}
+            {formatNumber(succeeded)} succeeded{failed > 0 ? ` · ${formatNumber(failed)} failed` : ""}
           </p>
           <ul aria-label="Bulk action results" className="mt-1 max-h-28 overflow-y-auto">
             {outcomes.map((outcome) => (

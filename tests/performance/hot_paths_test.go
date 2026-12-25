@@ -24,8 +24,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	appboard "github.com/kanbanos/platform/internal/application/board"
 	"github.com/kanbanos/platform/internal/shared/authx"
-	"github.com/kanbanos/platform/internal/shared/pagination"
 	"github.com/kanbanos/platform/tests/testdb"
 )
 
@@ -80,8 +80,7 @@ func BenchmarkHotPaths(b *testing.B) {
 		return get("/search?workspace_id=" + seedWorkspaceID + "&q=" + url.QueryEscape(searches[i%len(searches)]))
 	}
 	// An empty answer would still be a fast 200, so check the content once.
-	// The snapshot asks for 1000 cards but the task page clamp returns 200.
-	api.expect(b, snapshot, `"state_key":`, pagination.MaxLimit)
+	api.expect(b, snapshot, `"state_key":`, min(cards/seedBoards, appboard.DefaultSnapshotLimit))
 	api.expect(b, list, `"state_key":`, 50)
 	api.expect(b, filtered, `"state_key":`, 1)
 	for i := range searches {

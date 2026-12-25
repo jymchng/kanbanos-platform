@@ -5,6 +5,7 @@ import { KeyboardEvent as ReactKeyboardEvent, useEffect, useRef, useState } from
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import type { ColumnPreferencesController } from "./useColumnPreferences";
 
 export interface ColumnOption {
@@ -83,7 +84,7 @@ export function ColumnPreferencesMenu({ columns, controller, activeViewName }: C
       >
         Columns
         {hidden > 0 ? (
-          <span className="rounded-full bg-slate-700 px-1.5 text-[10px] text-slate-200">{hidden} hidden</span>
+          <span className="rounded-full bg-slate-700 px-1.5 text-[10px] text-slate-200">{formatNumber(hidden)} hidden</span>
         ) : null}
       </Button>
 
@@ -100,7 +101,7 @@ export function ColumnPreferencesMenu({ columns, controller, activeViewName }: C
               Columns · {activeViewName ?? "Board"}
             </p>
             <Badge variant={activeViewName ? "indigo" : "slate"}>
-              {activeViewName ? "View" : "Default"} · {ordered.length - hidden} shown
+              {activeViewName ? "View" : "Default"} · {formatNumber(ordered.length - hidden)} shown
             </Badge>
           </div>
           <ul className="max-h-[45vh] space-y-0.5 overflow-y-auto">

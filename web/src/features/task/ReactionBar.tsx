@@ -1,4 +1,5 @@
 import { getSessionIdentity, type TaskReaction } from "@/lib/api";
+import { formatNumber } from "@/lib/format";
 
 const PRESETS = ["👍", "❤️", "🎉"];
 
@@ -36,7 +37,7 @@ export function ReactionBar({ reactions, targetType, targetId, onToggle }: React
             }
           >
             {emoji}
-            {count > 0 ? <span className="ml-0.5">{count}</span> : null}
+            {count > 0 ? <span className="ml-0.5">{formatNumber(count)}</span> : null}
           </button>
         );
       })}

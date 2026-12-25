@@ -284,6 +284,12 @@ func (f *fakeTaskRepo) GetRelationship(context.Context, string, string) (*dtask.
 }
 func (f *fakeTaskRepo) LockTaskTree(context.Context, string) error               { return nil }
 func (f *fakeTaskRepo) DeleteRelationship(context.Context, string, string) error { return nil }
+func (f *fakeTaskRepo) ListForBoard(context.Context, string, dtask.Filter, int) ([]dtask.Task, error) {
+	return nil, nil
+}
+func (f *fakeTaskRepo) CountPerState(context.Context, string, dtask.Filter) (map[string]dtask.StateCount, error) {
+	return nil, nil
+}
 func (f *fakeTaskRepo) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }

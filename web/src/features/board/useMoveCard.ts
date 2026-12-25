@@ -19,10 +19,17 @@ export function moveCardInSnapshot(snapshot: BoardSnapshot, cardId: string, toSt
   source.cards = source.cards.filter((card) => card.id !== cardId);
   target.cards.push({ ...moved, state_key: toState });
 
-  for (const column of new Set([source, target])) {
-    column.wip_usage = column.cards.length;
+  // Adjust the server's counts instead of recounting: a truncated snapshot does
+  // not hold every card, and cancelled cards never count towards WIP.
+  const active = moved.cancelled_at ? 0 : 1;
+  for (const [column, step] of [
+    [source, -1],
+    [target, 1],
+  ] as const) {
+    column.wip_usage += step * active;
+    if (column.card_count !== undefined) column.card_count += step;
     column.over_limit =
-      column.wip_limit !== null && column.wip_limit !== undefined && column.cards.length > column.wip_limit;
+      column.wip_limit !== null && column.wip_limit !== undefined && column.wip_usage > column.wip_limit;
   }
   return { ...snapshot, columns };
 }

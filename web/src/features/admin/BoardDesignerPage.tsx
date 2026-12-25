@@ -36,6 +36,7 @@ const CreateBoardDialog = lazy(() =>
 );
 import { BoardTemplateGallery } from "@/features/board/BoardTemplateGallery";
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
+import { formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -342,7 +343,7 @@ export default function BoardDesignerPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Boards ({boards.length})
+            Boards ({formatNumber(boards.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -464,7 +465,7 @@ export default function BoardDesignerPage() {
 
               <div>
                 <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">
-                  Columns ({board.columns.length})
+                  Columns ({formatNumber(board.columns.length)})
                 </h3>
                 {availableStates.length > 0 ? (
                   <p className="mb-2 text-xs text-slate-500">
@@ -585,7 +586,7 @@ export default function BoardDesignerPage() {
                       <div className="px-2 py-1.5 text-[11px] text-slate-400">
                         <div className="truncate font-mono">{c.key}</div>
                         <div>states: {c.state_keys.length > 0 ? c.state_keys.join(", ") : "none"}</div>
-                        <div>WIP: {c.wip_limit ?? "none"}</div>
+                        <div>WIP: {formatNumber(c.wip_limit, "none")}</div>
                       </div>
                     </div>
                   ))}

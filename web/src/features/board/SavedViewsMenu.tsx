@@ -18,6 +18,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import { BoardFilters, countActiveFilters } from "./boardFilters";
 import { BoardViewOption, SavedViewsController } from "./useBoardSavedViews";
 
@@ -42,7 +43,7 @@ export interface SavedViewsMenuProps {
 function filterSummary(filters: BoardFilters): string {
   const count = countActiveFilters(filters);
   if (count === 0) return "No filters";
-  return count === 1 ? "1 filter" : `${count} filters`;
+  return count === 1 ? "1 filter" : `${formatNumber(count)} filters`;
 }
 
 function IconButton({
@@ -349,7 +350,7 @@ export function SavedViewsMenu({
       >
         <span className="max-w-[10rem] truncate">{activeView ? activeView.name : "Views"}</span>
         {!activeView && activeCount > 0 ? (
-          <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{activeCount}</span>
+          <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{formatNumber(activeCount)}</span>
         ) : null}
         <ChevronIcon open={open} />
       </Button>
