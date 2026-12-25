@@ -325,9 +325,24 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	}); !dec.Allowed {
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
+	// That check passes with a role at one of the two places.
+	if named(in.NodeID) && named(in.BoardID) {
+		if err := s.requireDestination(ctx, dpolicy.Resource{
+			Type: "task", TenantID: idn.TenantID,
+			Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
+			AnyMembership: true,
+		}, in.NodeID, in.BoardID); err != nil {
+			return nil, err
+		}
+	}
 
 	if in.ParentID != nil && !tt.AllowChildren {
 		return nil, apperrors.ConfigurationInvalid("task type %q does not allow nesting", in.TypeKey)
+	}
+	if in.ParentID != nil {
+		if _, err := s.requireParent(ctx, idn.TenantID, *in.ParentID); err != nil {
+			return nil, err
+		}
 	}
 	if err := validateAttributes(tt.AttributeSchema, in.Attributes); err != nil {
 		return nil, err
@@ -910,7 +925,14 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	if in.Attributes != nil {
 		t.Attributes = in.Attributes
 	}
-	if in.BoardID != nil {
+	if in.BoardID != nil && (t.BoardID == nil || *t.BoardID != *in.BoardID) {
+		// A move: edit where the card is was checked above, create where it goes.
+		if err := s.validatePlacement(ctx, tenantID, t.WorkspaceID, nil, in.BoardID); err != nil {
+			return nil, err
+		}
+		if err := s.requireDestination(ctx, taskResource(&before), nil, in.BoardID); err != nil {
+			return nil, err
+		}
 		t.BoardID = in.BoardID
 	}
 	if in.Tags != nil {
@@ -1089,7 +1111,7 @@ func sameValue(a, b any) bool {
 }
 
 // setParent points t at a new parent, or clears it when parentID is empty.
-// The parent must exist in the tenant and must not be t or one of its
+// The parent must pass requireParent and must not be t or one of its
 // descendants, and t's type must allow nesting. It must run in the
 // transaction that writes t: the tree lock keeps two concurrent moves from
 // each passing the check and closing a cycle together.
@@ -1104,16 +1126,10 @@ func (s *Service) setParent(ctx context.Context, t *dtask.Task, tt *dtask.TaskTy
 	if !tt.AllowChildren {
 		return apperrors.ConfigurationInvalid("task type %q does not allow nesting", t.TypeKey)
 	}
-	if !id.IsValid(parentID) {
-		return apperrors.Validation("parent_id %q is not a valid task id", parentID)
-	}
 	if err := s.repo.LockTaskTree(ctx, t.TenantID); err != nil {
 		return err
 	}
-	parent, err := s.repo.Get(ctx, t.TenantID, parentID)
-	if apperrors.Is(err, apperrors.CodeNotFound) {
-		return apperrors.Validation("parent task %q does not exist", parentID)
-	}
+	parent, err := s.requireParent(ctx, t.TenantID, parentID)
 	if err != nil {
 		return err
 	}

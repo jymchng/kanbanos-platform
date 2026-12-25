@@ -1206,6 +1206,17 @@ func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string)
 	return workspaceID, nil
 }
 
+// BoardOwnerNode returns the hierarchy node that owns a board, or nil.
+func (r *TaskRepo) BoardOwnerNode(ctx context.Context, tenantID, boardID string) (*string, error) {
+	var owner *string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT owner_node_id::text FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&owner); err != nil {
+		return nil, wrapQuery(err, "board owner node")
+	}
+	return owner, nil
+}
+
 // DeleteAttachment removes one tenant-scoped row and returns its storage key
 // so the caller can decide whether the blob is still referenced.
 func (r *TaskRepo) DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (string, error) {
