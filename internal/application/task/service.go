@@ -63,6 +63,8 @@ type Repository interface {
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
+	// Count returns the exact number of tasks matching f.
+	Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
 	SubtaskStates(ctx context.Context, tenantID, parentID string) (map[string]int, error)
 	// StateEnteredAt reports when each task entered its current workflow

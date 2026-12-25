@@ -392,6 +392,12 @@ func (r *TaskRepo) exactTaskCount(ctx context.Context, db dbtx, where string, ar
 	return total, nil
 }
 
+// Count returns the exact number of tasks matching f.
+func (r *TaskRepo) Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error) {
+	where, args := buildTaskWhere(tenantID, f)
+	return r.exactTaskCount(ctx, r.store.db(ctx), where, args)
+}
+
 func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
 	db := r.store.db(ctx)
 	where, args := buildTaskWhere(tenantID, f)

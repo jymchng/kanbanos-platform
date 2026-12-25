@@ -83,6 +83,10 @@ Error semantics for `transition_task`:
 | `create_task_relationship` | `from_task_id`, `to_task_id`, `type_key` | Typed link: `parent_child, blocks, depends_on, related_to, duplicates, clones, caused_by, implements, tests, references`. |
 | `list_task_relationships` | `task_id` | Relationships in both directions. |
 
+The three list tools are workspace-scoped and do not apply the board triage
+default of `GET /tasks?board_id=...`: cards with `triage_state` `pending` are
+in their results, so there is no hidden count to report.
+
 `create_task` creates a task directly; `file_card` (O) is the agent-facing
 filing surface that records provenance: `kind`
 (`follow_up | blocker | cleanup | investigation`), `blocked_reason`, an origin

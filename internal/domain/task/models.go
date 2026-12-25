@@ -490,8 +490,11 @@ type Filter struct {
 	LinkedTaskID *string         `json:"linked_task_id,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
 	TriageStates []string        `json:"triage_states,omitempty"`
-	Resolutions  []string        `json:"resolutions,omitempty"`
-	DuplicateOf  *string         `json:"duplicate_of,omitempty"`
+	// TriageDefaulted marks TriageStates as the implicit board default rather
+	// than a caller's choice; ApplyBoardTriageDefault sets it.
+	TriageDefaulted bool     `json:"-"`
+	Resolutions     []string `json:"resolutions,omitempty"`
+	DuplicateOf     *string  `json:"duplicate_of,omitempty"`
 	// Classification filters (card #166).
 	ComponentID      string `json:"-"`
 	AffectsVersionID string `json:"-"`

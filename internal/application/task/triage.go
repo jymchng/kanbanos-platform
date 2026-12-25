@@ -199,3 +199,14 @@ func uniqueStrings(values []string) []string {
 	}
 	return out
 }
+
+// CountHiddenPending reports how many pending-triage cards the implicit board
+// default removed from the listing f describes. It is 0, without a query, when
+// the caller chose the triage states or the listing is not a board listing.
+func (s *Service) CountHiddenPending(ctx context.Context, tenantID string, f dtask.Filter) (int64, error) {
+	hidden, ok := f.HiddenPendingFilter()
+	if !ok {
+		return 0, nil
+	}
+	return s.repo.Count(ctx, tenantID, hidden)
+}
