@@ -156,9 +156,17 @@ GET|POST /views                     PUT|DELETE /views/{id}
 `{format:"kanbanos.board", format_version:2, exported_at, board, saved_views}`
 with no ids, tenant/owner fields, timestamps or credential-looking config
 values. `POST /boards/import` validates the document (format version,
-workflow, columns, views, sharing) and returns a dry-run diff or applies it.
+workflow, columns, sharing) and returns a dry-run diff or applies it in one
+transaction. A board can be imported again from any export while its workflow
+still has the states of its columns: keys may contain dashes, and an owner node,
+view type or view config that cannot be kept is left out or replaced and named
+in that action's `reason`.
 `conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
-action is reported separately. Dry runs never write. Version 1 documents
+action is reported separately. `replace` stores the document's board settings but
+not its key, and the board keeps its owner node unless the document names another
+one in the workspace. A board with cards cannot get another `workflow_key` that
+way (`409`), because its cards would keep states the new columns do not have; use
+`rename`, or empty the board first. Dry runs never write. Version 1 documents
 (`kanbanos.board/v1` or no `format_version`) still import with a warning and
 are upgraded to v2; newer versions preview with a warning but are rejected for
 import until the server supports them.
@@ -189,7 +197,8 @@ view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
 takes `board_id` and returns the caller's views plus views shared with
 `workspace`/`tenant`. `POST /views` creates one (owner = caller). `PUT
 /views/{id}` is a partial update (`name`, `view_type`, `config`, `sharing`,
-`shared_with`) allowed only for the owner. `DELETE /views/{id}` removes it,
+`shared_with`) allowed only for the owner. `view_type` is `kanban` (default),
+`table`, `list` or `calendar`; `board` is accepted for `kanban`. `DELETE /views/{id}` removes it,
 also owner-only.
 
 Snapshot:
@@ -309,6 +318,9 @@ GET|DELETE /milestones/{id}             GET /milestones/{id}/release-notes
 PUT  /milestones/{id}                   {name, version, description, due_date, closed?}
 PUT|DELETE /milestones/{id}/tasks/{taskId}
 ```
+
+`DELETE /milestones/{id}/tasks/{taskId}` returns `404` and changes nothing when
+the card is not in that milestone.
 
 **`PUT /milestones/{id}` replaces the milestone.** An omitted `version`,
 `description` or `due_date` is cleared, so send the current values with

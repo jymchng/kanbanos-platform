@@ -107,7 +107,7 @@ func (s *Server) handleUnassignMilestone(w http.ResponseWriter, r *http.Request)
 		writeError(w, err)
 		return
 	}
-	t, err := s.tasks.UnassignTaskFromMilestone(r.Context(), tenantID, pathValue(r, "taskId"))
+	t, err := s.tasks.UnassignTaskFromMilestone(r.Context(), tenantID, pathValue(r, "id"), pathValue(r, "taskId"))
 	if err != nil {
 		writeError(w, err)
 		return
