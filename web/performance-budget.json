@@ -1,8 +1,8 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 1117235,
-      "gzip": 349747
+      "raw": 1114623,
+      "gzip": 348439
     },
     "_BoardPage.js": {
       "raw": 130375,

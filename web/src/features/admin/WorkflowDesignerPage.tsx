@@ -120,6 +120,7 @@ function errText(e: unknown): string {
 function asDocument(v: unknown): WorkflowDoc {
   const d = (v ?? {}) as Partial<WorkflowDoc>;
   return {
+    ...d,
     name: d.name ?? "",
     description: d.description ?? "",
     initial_state: d.initial_state ?? "",
@@ -483,7 +484,8 @@ function EditorTab(props: { doc: WorkflowDoc; onChange: (d: WorkflowDoc) => void
     const transitions = doc.transitions.map((t, i) => {
       if (i !== idx) return t;
       const merged = { ...t, ...patch };
-      merged.key = `${merged.from}_to_${merged.to}`; // key auto-generated
+      // Agents and rules use the key, so only another route generates a new one.
+      if (patch.from || patch.to) merged.key = `${merged.from}_to_${merged.to}`;
       return merged;
     });
     onChange({ ...doc, transitions });

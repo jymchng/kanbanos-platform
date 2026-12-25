@@ -5,6 +5,22 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- Everyday tasks (card #413):
+  - An open card can be assigned: "Assign to me" and "Change assignees" in the
+    card panel. Before, a card already on its board could only be given to
+    people who had another card on that board. Assigning a card that waits in
+    triage puts it on its board.
+  - New Task has a field for each attribute its card type requires. Before, a
+    bug or an agent execution could only be created by writing JSON by hand.
+  - A card opened just after it was moved, or changed by a bulk action, undo or
+    redo on the board, shows its new state instead of the old one.
+  - An assignee is no longer shown a second time on the board card, as an agent.
+  - The shortcut sheet lists the right keys for a board card: `o` opens it,
+    `Enter` edits its title.
+  - The keyboard stays in the search field after a link to a card is added.
+
 ## [1.1.0] - 2026-12-25
 
 Everything merged since the 1.0.0 snapshot.
@@ -46,6 +62,10 @@ Everything merged since the 1.0.0 snapshot.
   `.env.example` (`HTTP_*_TIMEOUT`, `HTTP_TRANSFER_TIMEOUT`,
   `DB_ACQUIRE_TIMEOUT`).
 
+- **API clients that update boards:** `PUT /boards/{id}` keeps a field that is
+  left out; send it empty to clear it. `workflow_key`, `default_view` and
+  `allowed_views` used to be ignored and now take effect.
+
 - **MCP clients must send only the arguments a tool knows.** Unknown ones were
   ignored and now fail with `validation_failed`.
 
@@ -59,19 +79,16 @@ Everything merged since the 1.0.0 snapshot.
 
 ### Fixed
 
-- Everyday tasks (card #413):
-  - An open card can be assigned: "Assign to me" and "Change assignees" in the
-    card panel. Before, a card already on its board could only be given to
-    people who had another card on that board. Assigning a card that waits in
-    triage puts it on its board.
-  - New Task has a field for each attribute its card type requires. Before, a
-    bug or an agent execution could only be created by writing JSON by hand.
-  - A card opened just after it was moved, or changed by a bulk action, undo or
-    redo on the board, shows its new state instead of the old one.
-  - An assignee is no longer shown a second time on the board card, as an agent.
-  - The shortcut sheet lists the right keys for a board card: `o` opens it,
-    `Enter` edits its title.
-  - The keyboard stays in the search field after a link to a card is added.
+- Saving in the board designer no longer clears the board's icon, color and card
+  fields, the swimlane field, the other WIP options, or a column's description
+  and collapsed state. Workflow and Default view are now saved; before, the page
+  said "Board saved." and dropped them. A board with cards keeps its workflow.
+  `PUT /boards/{id}` now keeps a field that is left out and clears one that is
+  sent empty; a client that cleared fields by leaving them out must send them
+  empty ([details](docs/api/rest-api.md#boards-and-views)). The entity designer
+  no longer drops the settings that it does not show, such as formulas,
+  sensitivity and lifecycle statuses, and renaming a transition in the workflow
+  designer no longer changes its key (card #397).
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).
