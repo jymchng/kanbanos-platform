@@ -86,6 +86,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   documented and stored, but never checked. Workflows that declare it deny
   callers who lack one of the permissions; workflows that do not are
   unaffected.
+- Due-date reminders are now sent. The worker scanned for cards due within 24
+  hours, but `task.due_date_approaching` had no recipients. Assignees get one
+  reminder per card and due date, subject to their preferences and mutes.
 
 ### Added
 
