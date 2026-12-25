@@ -134,6 +134,7 @@ func TestBoardFeedReadsThroughIndexes(t *testing.T) {
 	ctx, store := requireDatabase(t, postgres.WithQueryTracer(recorder))
 	boardID, tasks := fixtureBoard(t, ctx, store, 3)
 	feedFixture(ctx, t, store, boardID, tasks[0], time.Now(), true)
+	crowdEvents(ctx, t, store)
 	recorder.take()
 	if _, _, err := postgres.NewActivityRepo(store).BoardFeed(ctx, seedTenantID, boardID, pagination.PageRequest{Limit: 20}, true); err != nil {
 		t.Fatal(err)

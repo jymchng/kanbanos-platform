@@ -208,15 +208,7 @@ func TestTaskTimelineOnRealDatabase(t *testing.T) {
 	})
 
 	t.Run("events come from the aggregate index", func(t *testing.T) {
-		// With a handful of events the planner may read all of the tenant's
-		// instead, depending on when autovacuum last ran.
-		const marker = "timeline-plan"
-		t.Cleanup(func() { mustExec(ctx, t, store, `DELETE FROM domain_events WHERE actor_id=$1`, marker) })
-		mustExec(ctx, t, store, `
-			INSERT INTO domain_events (id, tenant_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at, published_at)
-			SELECT gen_random_uuid(), $1::uuid, 'task.updated', 'task', gen_random_uuid()::text, 'human', $2, '{}'::jsonb, now(), now()
-			FROM generate_series(1, 5000)`, seedTenantID, marker)
-		mustExec(ctx, t, store, `VACUUM ANALYZE domain_events`)
+		crowdEvents(ctx, t, store)
 		recorder.take()
 		list(t, seedTenantID, dtask.TimelineFilter{}, pagination.PageRequest{Limit: 50})
 		queries := recorder.take()
@@ -252,4 +244,20 @@ func explainWithoutSeqScan(ctx context.Context, t *testing.T, q tracedQuery) str
 		t.Fatalf("explain: %v", err)
 	}
 	return strings.Join(lines, "\n")
+}
+
+// crowdEvents adds events of other cards and refreshes the statistics. With a
+// handful of events the planner may read all of the tenant's instead of using
+// the aggregate index, depending on when autovacuum last ran.
+func crowdEvents(ctx context.Context, t *testing.T, store *postgres.Store) {
+	t.Helper()
+	const marker = "event-crowd"
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `DELETE FROM domain_events WHERE actor_id=$1`, marker)
+	})
+	mustExec(ctx, t, store, `
+		INSERT INTO domain_events (id, tenant_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at, published_at)
+		SELECT gen_random_uuid(), $1::uuid, 'task.updated', 'task', gen_random_uuid()::text, 'human', $2, '{}'::jsonb, now(), now()
+		FROM generate_series(1, 5000)`, seedTenantID, marker)
+	mustExec(ctx, t, store, `VACUUM ANALYZE domain_events`)
 }
