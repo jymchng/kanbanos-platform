@@ -34,6 +34,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Automation alert digests: a digest that cannot be sent, for example because
+  the database is busy or the worker stops, is sent by a later run instead of
+  being lost, and does not hold up the digests of other automations. The worker
+  logs the failure with the automation's id (card #371).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is

@@ -595,34 +595,42 @@ func (r *AutomationRepo) IncrementPendingAlert(ctx context.Context, automationID
 	return pending, wrapQuery(err, "increment pending alerts")
 }
 
-// ClaimDigest atomically takes the pending alerts for a due digest window.
-// Only one worker gets the non-zero count.
+// ClaimDigest takes the pending alerts for a due digest window and sends them,
+// all or nothing. The row stays locked until then: another worker waits and
+// finds nothing due, and an alert that arrives meanwhile counts for the next
+// digest. So send must only write to the database, through its context.
 func (r *AutomationRepo) ClaimDigest(
 	ctx context.Context,
 	automationID string,
 	windowStart, now time.Time,
-) (int, bool, error) {
-	var count int
-	err := r.store.db(ctx).QueryRow(ctx, `
-		WITH due AS (
-			SELECT automation_id, pending_alerts FROM automation_alert_state
-			WHERE automation_id=$1 AND pending_alerts > 0
-			  AND (last_digest_at IS NULL OR last_digest_at < $2)
-			FOR UPDATE
-		), claimed AS (
-			UPDATE automation_alert_state s
-			SET pending_alerts=0, last_digest_at=$3, updated_at=$3
-			FROM due WHERE s.automation_id = due.automation_id
-			RETURNING due.pending_alerts
-		)
-		SELECT pending_alerts FROM claimed`, automationID, windowStart, now).Scan(&count)
-	if err == pgx.ErrNoRows {
-		return 0, false, nil
-	}
-	if err != nil {
-		return 0, false, wrapQuery(err, "claim alert digest")
-	}
-	return count, true, nil
+	send func(ctx context.Context, count int) error,
+) (bool, error) {
+	claimed := false
+	err := r.store.InTx(ctx, func(ctx context.Context) error {
+		var count int
+		err := r.store.db(ctx).QueryRow(ctx, `
+			WITH due AS (
+				SELECT automation_id, pending_alerts FROM automation_alert_state
+				WHERE automation_id=$1 AND pending_alerts > 0
+				  AND (last_digest_at IS NULL OR last_digest_at < $2)
+				FOR UPDATE
+			), claimed AS (
+				UPDATE automation_alert_state s
+				SET pending_alerts=0, last_digest_at=$3, updated_at=$3
+				FROM due WHERE s.automation_id = due.automation_id
+				RETURNING due.pending_alerts
+			)
+			SELECT pending_alerts FROM claimed`, automationID, windowStart, now).Scan(&count)
+		if err == pgx.ErrNoRows {
+			return nil
+		}
+		if err != nil {
+			return wrapQuery(err, "claim alert digest")
+		}
+		claimed = true
+		return send(ctx, count)
+	})
+	return claimed && err == nil, err
 }
 
 // ClaimEscalation takes the once-per-open-alert escalation slot.
@@ -651,7 +659,8 @@ func (r *AutomationRepo) TaskAlertContext(ctx context.Context, tenantID, taskID 
 	return &task, nil
 }
 
-// ForEachPendingDigestState streams states with batched notices waiting.
+// ForEachPendingDigestState calls fn for each state with batched notices
+// waiting. It reads them all first, because fn needs a connection of its own.
 func (r *AutomationRepo) ForEachPendingDigestState(ctx context.Context, fn func(dautomation.AlertState) error) error {
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT automation_id, tenant_id, status, consecutive_failures, last_run_id,
@@ -664,16 +673,24 @@ func (r *AutomationRepo) ForEachPendingDigestState(ctx context.Context, fn func(
 		return wrapQuery(err, "list pending digest states")
 	}
 	defer rows.Close()
+	var states []dautomation.AlertState
 	for rows.Next() {
 		state, err := scanAlertState(rows)
 		if err != nil {
 			return err
 		}
-		if err := fn(*state); err != nil {
+		states = append(states, *state)
+	}
+	if err := rows.Err(); err != nil {
+		return wrapQuery(err, "list pending digest states")
+	}
+	rows.Close()
+	for _, state := range states {
+		if err := fn(state); err != nil {
 			return err
 		}
 	}
-	return rows.Err()
+	return nil
 }
 
 // NotificationRepo implements application/notification.Repository.

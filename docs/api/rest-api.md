@@ -665,7 +665,8 @@ An automation's `execution_policy` may set `alert_channels`
 `30m`) and `alert_recipients`. Failure notices are deduped by consecutive
 failures plus the cooldown, carry the failing run's link, and a single recovery
 notice is sent when a later run succeeds. `alert_digest` (hourly/daily) batches
-notices into clock windows, `alert_escalation_after` plus
+notices into clock windows; a digest that cannot be sent is tried again every
+minute, with the notices that arrived since. `alert_escalation_after` plus
 `alert_escalation_recipients`/`alert_escalation_webhook` sends one escalation
 per unresolved alert period, and `quiet_hours` (`{start,end,timezone}`)
 suppresses sends while history and state continue to update.
