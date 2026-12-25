@@ -3,6 +3,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
+import { formatNumber } from "@/lib/format";
 import { getPrefetchBudget } from "@/lib/prefetchBudget";
 import { usePrefetchTelemetry } from "@/lib/usePrefetchTelemetry";
 import {
@@ -30,19 +31,19 @@ function PrefetchTelemetrySection() {
       <dl className="mt-2 grid grid-cols-3 gap-2 font-mono text-xs">
         <div>
           <dt className="text-slate-500">hits</dt>
-          <dd className="text-slate-200">{telemetry.hits}</dd>
+          <dd className="text-slate-200">{formatNumber(telemetry.hits)}</dd>
         </div>
         <div>
           <dt className="text-slate-500">misses</dt>
-          <dd className="text-slate-200">{telemetry.misses}</dd>
+          <dd className="text-slate-200">{formatNumber(telemetry.misses)}</dd>
         </div>
         <div>
           <dt className="text-slate-500">evictions</dt>
-          <dd className="text-slate-200">{telemetry.evictions}</dd>
+          <dd className="text-slate-200">{formatNumber(telemetry.evictions)}</dd>
         </div>
       </dl>
       <p className="mt-2 font-mono text-[10px] text-slate-500">
-        active keys: {telemetry.activeKeys.length}
+        active keys: {formatNumber(telemetry.activeKeys.length)}
       </p>
       <ul className="mt-1 max-h-24 space-y-0.5 overflow-y-auto font-mono text-[10px] text-slate-500">
         {telemetry.activeKeys.map((key) => (
