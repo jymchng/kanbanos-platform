@@ -1,8 +1,8 @@
 # Releases
 
-The current release is **1.1.0** of 2026-12-25 (see
+The current release is **1.2.0** of 2026-12-25 (see
 [CHANGELOG.md](../CHANGELOG.md)). Read its upgrade notes before you upgrade
-from 1.0.0.
+from an earlier release.
 
 This repository was imported as a 1.0.0 snapshot on 2026-12-21: it preserves the
 delivered state of the project as a single tree rather than the original
@@ -14,12 +14,13 @@ one.
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| 1.2.0 | 2026-12-25 | Recurring cards, automation rules on WIP limits, access and recipients picked by name, the server's reason on refused changes, all-or-nothing writes, indexed text search, faster analytics and working task list filters. |
 | 1.1.0 | 2026-12-25 | Everything merged since the snapshot: mentions, inbox, threaded comments, reviews and handoffs, saved views and calendar, card cancellation, webhooks, metrics and tracing; roles that stay in their scope and tenant checks on every id in a request; automation rules that can be edited, retried and previewed; working moves in the hierarchy; faster boards, search and stale-card scans; an app that is easier to use by keyboard and screen reader. |
 | 1.0.0 | 2026-12-01 | Initial implementation of the KanbanOS PRD: a fully configurable, AI-agent-first work orchestration platform delivered as a Go modular monolith with PostgreSQL, REST + WebSocket + MCP transports, and demo seed data for two tenants (`acme`, `helix`). Includes the configuration, hierarchy, workflow, task, board, policy, agent and automation engines; 34 MCP tools over stdio and Streamable HTTP; and a React 18 web UI. Verified by a live smoke test (auth, boards, guarded workflow transitions, optimistic concurrency, agent claim/execution lifecycle, delegation, MCP over stdio and Streamable HTTP, audit trails). Remaining gaps are documented in [COVERAGE.md](COVERAGE.md). |
 
 ## Tag scheme
 
-Except for `v1.1.0`, the tags listed below point at the **same snapshot
+Except for `v1.1.0` and `v1.2.0`, the tags listed below point at the **same snapshot
 commit**, because this repository preserves a single
 delivered snapshot rather than a replayed history. The phase and component
 tags are annotated markers for navigation -- they indicate which part of the
@@ -28,6 +29,7 @@ own content.
 
 | Tag | Meaning |
 | --- | --- |
+| `v1.2.0` | The 1.2.0 release, on the commit it was built from. |
 | `v1.1.0` | The 1.1.0 release, on the commit it was built from. |
 | `v1.0.0` | The 1.0.0 release. |
 | `kanbanos-v1.0.0` | The platform as a whole at 1.0.0. |

@@ -5,6 +5,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
 ### Upgrade notes
 
 - **Automation rules now assign cards with the rights of whoever last saved
@@ -12,6 +14,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   no longer active or lacks the `assign` permission on the card. Somebody with
   the permission has to save the rule again. Rules last saved before the upgrade
   count as saved by their creator (card #403).
+- Run the migrations before starting the new server. Migration `000053` blocks
+  writes to cards for a moment while it builds an index: about 0.7 s per 50,000
+  cards, or 4 s on a busy machine. Reads continue (card #365).
 
 ### Added
 
@@ -35,11 +40,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   computes them. Runs now record the rule's key and who last saved it (migration
   `000055_scheduled_automations`; card #384).
 
-### Upgrade notes
+### Changed
 
-- Run the migrations before starting the new server. Migration `000053` blocks
-  writes to cards for a moment while it builds an index: about 0.7 s per 50,000
-  cards, or 4 s on a busy machine. Reads continue (card #365).
+- Analytics: the report takes less than half the time on a tenant with a long
+  history. It reads only what it replays from each event, not the whole payload
+  and the card's title (card #398).
+- Development: the API performance harness covers list filters and sorts, card
+  details, create, inbox, activity, analytics and the worker, can seed a board
+  with 50,000 cards, and checks a budget of database pages per request with
+  `make perf-budget` (card #398).
 
 ### Fixed
 
@@ -51,8 +60,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   and the server now match the same cards: a search may span the state and a tag,
   and an assignee is found by name only, not by a tag and a name together
   (card #365).
-### Fixed
-
 - Operations with several writes are now all or nothing: creating, importing,
   redrafting and publishing a configuration, registering a person or an agent,
   creating a tenant, claiming and releasing a card, execution progress and
@@ -64,23 +71,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   (card #399).
 - Publishing a `task_type` configuration creates or updates the task type. It
   always failed because the new record had no id (card #399).
-### Fixed
-
 - Automation alert digests: a digest that cannot be sent, for example because
   the database is busy or the worker stops, is sent by a later run instead of
   being lost, and does not hold up the digests of other automations. The worker
   logs the failure with the automation's id (card #371).
-### Changed
-
-- Analytics: the report takes less than half the time on a tenant with a long
-  history. It reads only what it replays from each event, not the whole payload
-  and the card's title (card #398).
-- Development: the API performance harness covers list filters and sorts, card
-  details, create, inbox, activity, analytics and the worker, can seed a board
-  with 50,000 cards, and checks a budget of database pages per request with
-  `make perf-budget` (card #398).
-### Fixed
-
 - The workflow, board, entity and agent administration pages show the server's
   reason when it refuses a change; before, they showed only `Request failed
   (409)`. Errors about one field name it in `details.field`, and the forms mark
@@ -92,8 +86,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `hierarchy.node.updated`, `entity.created`, `entity.updated`,
   `entity.archived`, `configuration.published` and `automation.executed` never
   were, and are gone from it (card #385).
-### Fixed
-
 - Access is granted and reviewed by name on the Agents and Settings pages: pick
   a workspace, node or board by searching or by pasting an id, read in words
   what the person will be able to do and where, and see names and links instead
@@ -102,8 +94,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   recipients, assignees and boards are picked by name too. `GET /memberships`
   returns `resource` (name, path, archived), `GET /hierarchy/search` returns
   `path_names`, and `GET /boards` accepts `q` (card #411).
-### Fixed
-
 - Everyday tasks (card #413):
   - An open card can be assigned: "Assign to me" and "Change assignees" in the
     card panel. Before, a card already on its board could only be given to
