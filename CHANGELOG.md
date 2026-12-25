@@ -23,6 +23,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   failed on every request against PostgreSQL because it compared a text column
   with a uuid parameter. It now loads, and an integration test covers every
   timeline source, filter and page.
+- Closing or reopening a milestone in the web app no longer erases its version,
+  description and due date, and a failed close, reopen or delete now shows an
+  error (card #220).
+- Task drawer: "Revert to …" opens its dialog at once on the Activity tab, a
+  transition opens one dialog instead of two stacked ones, and a closing
+  transition with required fields collects the fields and the resolution
+  together. Task list cells line up with their headers again (card #221).
 
 ### Security
 
@@ -33,13 +40,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.archived` event in the same transaction, so automations with the
   `entity_archived` trigger also run for archived cards. The board's bulk bar
   tells people whose roles do not include archiving.
-- Closing or reopening a milestone in the web app no longer erases its version,
-  description and due date, and a failed close, reopen or delete now shows an
-  error (card #220).
-- Task drawer: "Revert to …" opens its dialog at once on the Activity tab, a
-  transition opens one dialog instead of two stacked ones, and a closing
-  transition with required fields collects the fields and the resolution
-  together. Task list cells line up with their headers again (card #221).
 
 ### Changed
 
