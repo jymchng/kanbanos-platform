@@ -2,12 +2,16 @@ package main
 
 import (
 	"context"
+	"log/slog"
+	"sync"
 	"time"
 )
 
 // loop is the worker's scheduler. It drains the outbox without pausing while
 // batches come back full and otherwise blocks until it is woken, the poll
-// interval has passed since the last fetch, or a periodic job is due.
+// interval has passed since the last fetch, or a periodic job is due. Nothing
+// it runs may wait for another system: webhook and email delivery run beside
+// it, see startDelivery.
 type loop struct {
 	batchSize    int
 	pollInterval time.Duration
@@ -17,14 +21,10 @@ type loop struct {
 	// consume handles one batch and returns how many events it held.
 	consume func(ctx context.Context) (int, error)
 
-	webhookTick <-chan time.Time
-	webhooks    func(ctx context.Context)
-	emailTick   <-chan time.Time
-	emails      func(ctx context.Context)
-	dueTick     <-chan time.Time
-	dueScan     func(ctx context.Context)
-	gcTick      <-chan time.Time
-	gc          func(ctx context.Context)
+	dueTick <-chan time.Time
+	dueScan func(ctx context.Context)
+	gcTick  <-chan time.Time
+	gc      func(ctx context.Context)
 }
 
 // run blocks until ctx is cancelled.
@@ -49,12 +49,6 @@ func (l *loop) run(ctx context.Context) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-l.webhookTick:
-				l.webhooks(ctx)
-			case <-l.emailTick:
-				if l.emails != nil {
-					l.emails(ctx)
-				}
 			case <-l.dueTick:
 				l.dueScan(ctx)
 			case <-l.gcTick:
@@ -68,12 +62,6 @@ func (l *loop) run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-l.webhookTick:
-			l.webhooks(ctx)
-		case <-l.emailTick:
-			if l.emails != nil {
-				l.emails(ctx)
-			}
 		case <-l.dueTick:
 			l.dueScan(ctx)
 		case <-l.gcTick:
@@ -86,4 +74,35 @@ func (l *loop) run(ctx context.Context) {
 			fetch = true
 		}
 	}
+}
+
+// deliveryBatchSize is how many due deliveries are claimed at once.
+const deliveryBatchSize = 20
+
+// startDelivery calls deliver every interval, and again at once while it finds
+// due deliveries, until ctx ends. The returned function waits until the last
+// batch has ended.
+func startDelivery(ctx context.Context, name string, interval time.Duration, deliver func(ctx context.Context, limit int) (int, error), logger *slog.Logger) (wait func()) {
+	var running sync.WaitGroup
+	running.Go(func() {
+		tick := time.NewTicker(interval)
+		defer tick.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tick.C:
+			}
+			for ctx.Err() == nil {
+				n, err := deliver(ctx, deliveryBatchSize)
+				if err != nil && ctx.Err() == nil {
+					logger.Error(name+" delivery failed", "error", err)
+				}
+				if err != nil || n == 0 {
+					break
+				}
+			}
+		}
+	})
+	return running.Wait
 }

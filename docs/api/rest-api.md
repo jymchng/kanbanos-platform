@@ -614,7 +614,9 @@ endpoints receive no deliveries), `POST /webhooks/{id}/test` queues a
 delivery records (status, attempts, response, error) for auditing and
 debugging. The worker delivers each event to every active endpoint that
 subscribed to it, retries with exponential backoff, and dead-letters after
-the attempt budget. The first 4096 bytes of the response are recorded as text:
+the attempt budget. Deliveries can arrive in any order, also at one endpoint,
+and more than once: order by `occurred_at` and discard a repeated
+`X-KanbanOS-Delivery`. The first 4096 bytes of the response are recorded as text:
 bytes that are not UTF-8 are replaced by `U+FFFD`, NUL bytes are dropped, and
 the text is never cut inside a character. Requests carry `X-KanbanOS-Signature`
 (`sha256=HMAC(secret, "<timestamp>.<body>")`), `X-KanbanOS-Timestamp`,

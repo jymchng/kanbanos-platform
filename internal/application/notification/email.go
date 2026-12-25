@@ -481,7 +481,7 @@ func (s *Service) DeliverDueEmails(ctx context.Context, limit int) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	return deliverEach(ctx, claimed, s.deliverOneEmail)
+	return deliverEach(ctx, claimed, emailConcurrency, s.deliverOneEmail)
 }
 
 // deliverOneEmail sends one claimed delivery and records the outcome. A
@@ -492,7 +492,12 @@ func (s *Service) deliverOneEmail(ctx context.Context, d *dnotification.EmailDel
 	err := s.emailSender.Send(ctx, EmailMessage{
 		To: d.ToAddress, Subject: d.Subject, Text: d.TextBody, HTML: d.HTMLBody,
 	})
+	if err != nil && deliveryStopped(ctx) {
+		return errDeliveryStopped
+	}
 	now := clock.Now()
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
 	if err == nil {
 		return s.repo.CompleteEmailDelivery(ctx, d.ID, EmailAttemptResult{
 			Status: dnotification.EmailDelivered, Attempts: attempts, NextAttemptAt: now, DeliveredAt: &now,
