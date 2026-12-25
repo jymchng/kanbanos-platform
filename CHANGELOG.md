@@ -60,6 +60,10 @@ Everything merged since the 1.0.0 snapshot.
 ### Fixed
 
 - Everyday tasks (card #413):
+  - An open card can be assigned: "Assign to me" and "Change assignees" in the
+    card panel. Before, a card already on its board could only be given to
+    people who had another card on that board. Assigning a card that waits in
+    triage puts it on its board.
   - New Task has a field for each attribute its card type requires. Before, a
     bug or an agent execution could only be created by writing JSON by hand.
   - A card opened just after it was moved, or changed by a bulk action, undo or

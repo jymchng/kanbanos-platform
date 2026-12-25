@@ -23,6 +23,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     transitionTask: vi.fn(),
     listTaskTypes: vi.fn(),
     revertTaskState: vi.fn(),
+    searchIdentities: vi.fn(),
     api: { get: vi.fn() },
   };
 });
@@ -40,6 +41,7 @@ import {
   listTasks,
   listTaskTypes,
   revertTaskState,
+  searchIdentities,
   transitionTask,
   updateTask,
 } from "@/lib/api";
@@ -101,6 +103,21 @@ describe("TaskDrawer data loading", () => {
       limit: 20,
     });
     vi.mocked(listTaskHistory).mockResolvedValue({ items: [], nextCursor: null, hasMore: false, limit: 30 });
+  });
+
+  it("assigns the open card without leaving it", async () => {
+    const user = userEvent.setup();
+    vi.mocked(updateTask).mockResolvedValue({ ...task, assignee_ids: ["u-new"], version: 2 });
+    vi.mocked(searchIdentities).mockResolvedValue({
+      items: [{ id: "u-new", username: "bob", display_name: "Bob Builder" }],
+      hasMore: false,
+    } as never);
+    renderDrawer();
+
+    await user.click(await screen.findByRole("button", { name: "Change assignees" }));
+    await user.click(await screen.findByRole("button", { name: "Bob Builder" }));
+
+    expect(updateTask).toHaveBeenCalledWith("task-1", { assignee_ids: ["u-new"] }, 1);
   });
 
   it("keeps the thread and timeline lazy until their tabs open", async () => {
