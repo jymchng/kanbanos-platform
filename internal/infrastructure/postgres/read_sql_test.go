@@ -36,7 +36,7 @@ var unlimitedReads = map[string][]string{
 		"TaskRepo.BoardOwnerNode", "nodeWorkspace", "membershipWorkspace",
 	},
 	"worker, on behalf of the tenant": {
-		"AgentEventRepo.FanOut", "AgentRepo.BoardIDsForTasks", "AutomationRepo.ListStaleTasks", "AutomationRepo.TaskAlertContext",
+		"AgentEventRepo.FanOut", "AgentRepo.BoardIDsForTasks", "staleCards", "AutomationRepo.TaskAlertContext",
 		"AutomationRepo.ListDueTasks", "NotificationRepo.ListDueReminders",
 	},
 	"access report of the operator": {"PolicyRepo.StaleMemberships", "PolicyRepo.ReportResources"},
