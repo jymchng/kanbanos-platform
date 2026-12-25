@@ -146,6 +146,7 @@ session):
 |--------|-------|
 | `kanbanos-migrate` | `-database` (env `DATABASE_URL`), `-migrations` (env `MIGRATIONS_DIR`, default `./migrations`), `-dir up\|down` (default `up`); there is no `-seed` flag -- plain `up` applies `000002_seed_demo` |
 | `kanbanos-mcp-stdio` | `-database`, `-auth-secret`, `-token` (env fallbacks: `DATABASE_URL`, `AUTH_SECRET`, `KANBANOS_TOKEN`) |
+| `kanbanos-access-report` | `-database` (env `DATABASE_URL`, no default); read-only, see [authorization](../api/authorization.md#checking-access-before-an-upgrade) |
 | `kanbanos-bridge` | see [agent bridge](../operations/agent-bridge.md) |
 | `kanbanos-server` | env only |
 | `kanbanos-worker` | env only |

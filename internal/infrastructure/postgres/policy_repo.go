@@ -67,10 +67,16 @@ func (r *PolicyRepo) ListRules(ctx context.Context, tenantID string) ([]dpolicy.
 	return out, rows.Err()
 }
 
+// MembershipsForIdentity returns the memberships with the workspace their scope
+// lies in. A membership on a node that no longer exists grants nothing.
 func (r *PolicyRepo) MembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]policy.MembershipRow, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT resource_type, COALESCE(resource_id::text, ''), COALESCE(workspace_id::text, ''), role_keys
-		FROM memberships WHERE tenant_id=$1 AND identity_id=$2`, tenantID, identityID)
+		SELECT m.resource_type, COALESCE(m.resource_id::text, ''),
+			COALESCE(COALESCE(n.workspace_id, b.workspace_id, m.workspace_id)::text, ''), m.role_keys
+		FROM memberships m
+		LEFT JOIN hierarchy_nodes n ON m.resource_type='hierarchy_node' AND n.tenant_id=m.tenant_id AND n.id=m.resource_id
+		LEFT JOIN board_definitions b ON m.resource_type='board' AND b.tenant_id=m.tenant_id AND b.id=m.resource_id
+		WHERE m.tenant_id=$1 AND m.identity_id=$2 AND (m.resource_type<>'hierarchy_node' OR n.id IS NOT NULL)`, tenantID, identityID)
 	if err != nil {
 		return nil, wrapQuery(err, "policy memberships")
 	}
@@ -108,34 +114,25 @@ func (r *PolicyRepo) AncestorIDs(ctx context.Context, tenantID, nodeID string) (
 	return ids, nil
 }
 
-// SubtreeIDs returns the node and all descendant IDs via path prefix.
-func (r *PolicyRepo) SubtreeIDs(ctx context.Context, tenantID, rootID string, limit int) ([]string, error) {
-	var path string
-	err := r.store.db(ctx).QueryRow(ctx,
-		`SELECT path FROM hierarchy_nodes WHERE tenant_id=$1 AND id=$2`, tenantID, rootID).Scan(&path)
+// Placement resolves where a task, node or board is, in one statement. A
+// placed task answers with its own node, board and workspace.
+func (r *PolicyRepo) Placement(ctx context.Context, tenantID string, ref policy.PlaceRef) (policy.Placement, error) {
+	var at policy.Placement
+	var nodePath, boardPath string
+	err := r.store.db(ctx).QueryRow(ctx, `
+		SELECT COALESCE(n.path, ''), COALESCE(b.id::text, ''), COALESCE(o.path, ''),
+			COALESCE(COALESCE(t.workspace_id, n.workspace_id, b.workspace_id)::text, '')
+		FROM (SELECT NULLIF($2, '')::uuid AS task_id, NULLIF($3, '')::uuid AS node_id, NULLIF($4, '')::uuid AS board_id) ref
+		LEFT JOIN tasks t ON t.tenant_id=$1 AND t.id=ref.task_id
+		LEFT JOIN hierarchy_nodes n ON n.tenant_id=$1 AND n.id=COALESCE(ref.node_id, t.node_id)
+		LEFT JOIN board_definitions b ON b.tenant_id=$1 AND b.id=COALESCE(ref.board_id, t.board_id)
+		LEFT JOIN hierarchy_nodes o ON o.tenant_id=$1 AND o.id=b.owner_node_id`,
+		tenantID, ref.TaskID, ref.NodeID, ref.BoardID).Scan(&nodePath, &at.BoardID, &boardPath, &at.WorkspaceID)
 	if err != nil {
-		if err.Error() == "no rows in result set" {
-			return []string{}, nil
-		}
-		return nil, wrapQuery(err, "hierarchy path lookup")
+		return policy.Placement{}, wrapQuery(err, "resource placement")
 	}
-	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT id FROM hierarchy_nodes
-		WHERE tenant_id=$1 AND (path LIKE $2 OR id=$3)
-		LIMIT $4`, tenantID, path+"%", rootID, limit)
-	if err != nil {
-		return nil, wrapQuery(err, "hierarchy subtree ids")
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, wrapQuery(err, "hierarchy subtree id row")
-		}
-		out = append(out, id)
-	}
-	return out, rows.Err()
+	at.NodePath, at.BoardNodePath = splitPathIDs(nodePath), splitPathIDs(boardPath)
+	return at, nil
 }
 
 func (r *PolicyRepo) ProfileCapabilities(ctx context.Context, tenantID, identityID string) ([]string, error) {

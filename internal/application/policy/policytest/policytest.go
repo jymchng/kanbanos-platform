@@ -77,15 +77,11 @@ func (r repo) AncestorIDs(_ context.Context, _, nodeID string) ([]string, error)
 	return out, nil
 }
 
-func (r repo) SubtreeIDs(ctx context.Context, tenantID, rootID string, _ int) ([]string, error) {
-	out := []string{rootID}
-	for child := range r.parents {
-		ancestors, _ := r.AncestorIDs(ctx, tenantID, child)
-		for _, a := range ancestors {
-			if a == rootID {
-				out = append(out, child)
-			}
-		}
+func (r repo) Placement(ctx context.Context, tenantID string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+	at := apppolicy.Placement{BoardID: ref.BoardID}
+	if ref.NodeID != "" {
+		above, _ := r.AncestorIDs(ctx, tenantID, ref.NodeID)
+		at.NodePath = append(above, ref.NodeID)
 	}
-	return out, nil
+	return at, nil
 }

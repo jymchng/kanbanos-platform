@@ -210,8 +210,8 @@ func (p policyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]d
 	return out, nil
 }
 func (p policyRepo) ListRules(context.Context, string) ([]dpolicy.Rule, error) { return nil, nil }
-func (p policyRepo) SubtreeIDs(_ context.Context, _, root string, _ int) ([]string, error) {
-	return []string{root}, nil
+func (p policyRepo) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+	return apppolicy.Placement{NodePath: []string{ref.NodeID}, BoardID: ref.BoardID}, nil
 }
 func (p policyRepo) MembershipsForIdentity(ctx context.Context, tenant, identityID string) ([]apppolicy.MembershipRow, error) {
 	list, err := p.ids.ListMembershipsForIdentity(ctx, tenant, identityID)

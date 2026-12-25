@@ -40,12 +40,37 @@ A membership binds identity + scope + roles:
   [hierarchy engine](../architecture/hierarchy-engine.md)).
 - `resource_type=board` -- roles apply to one board.
 
+**A role counts only where its membership covers the resource.** An identity
+with several memberships gets the union of the roles that cover the resource,
+never of all roles it holds:
+
+| Resource | Memberships whose roles count |
+|----------|-------------------------------|
+| on a node | tenant, the node's workspace, that node or a node above it |
+| on a board | tenant, the board's workspace, that board, the node that owns the board or a node above it |
+| on both | any of the above |
+| on neither (unplaced card or entity, a workspace's board list, creating a board) | tenant, and any membership inside the same workspace |
+| tenant-level | tenant only |
+| the caller's own event subscriptions and messages | any |
+
+Two rules come on top. To reach a card, entity or node that names its node or
+board, the caller needs a tenant membership, or a node or board membership on
+the place it names; a workspace membership, or a node membership that covers
+only the owner of the board, adds roles there but does not open it alone. And a
+board *definition* can be read from any membership in its workspace, while its
+cards and activity, and every change to it, follow the table.
+
+A card or board that a check names only by id (delegation, handoff notes) is
+located first. When the node, board or capability lookup fails, the request is
+denied.
+
 A resource that names no node and no board is **tenant-level**: only
 `resource_type=tenant` memberships count for it, both for scope and for the
 roles considered. `tenant_admin` held on a project node does not administer the
 tenant. Resources that are not tenant administration but name no node or board
 (board definitions, unplaced tasks, the caller's own event subscriptions) set
-`AnyMembership` on `policy.Resource` and stay reachable from any membership.
+`AnyMembership` on `policy.Resource`: narrower memberships reach them too, with
+the roles in the table above.
 
 Example from seed: atlas has a tenant-scope `agent_worker` membership plus a
 project-node membership with `["agent_worker","agent_coordinator"]` --
@@ -54,6 +79,18 @@ coordination rights only inside that project subtree.
 Inheritance across nested scopes is modeled with four modes
 (`inherit | extend | restrict | override`); deny rules always win over
 inherited allows.
+
+## Checking access before an upgrade
+
+Earlier releases let a role count on every node and board its holder could
+reach. `kanbanos-access-report -database "$DATABASE_URL"` compares that rule with
+the current one and lists, for each identity with a workspace, node or board
+membership, the resources and actions that end. It needs no migration, and
+PostgreSQL refuses writes on its connection. It prints names, ids and card
+numbers, no card content, email addresses or credentials. It covers every
+action a role can carry, including some that no service asks for on that kind of
+resource. `handoff` is a handoff note, `view content` a board's cards and
+activity.
 
 ## Tenant administration
 
@@ -118,7 +155,8 @@ answer with the same `forbidden` error.
 | `POST /hierarchy-node-relationships` | `edit` on the source, `view` on the target | the nodes |
 | `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
 
-An entity on no node can be reached from any membership, like an unplaced task.
+An entity on no node can be reached from any membership in its workspace, like
+an unplaced task.
 The seeded `member` role has no `archive`, `restore` or `configure`.
 
 Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,

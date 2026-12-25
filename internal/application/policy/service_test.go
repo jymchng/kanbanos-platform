@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,9 +19,10 @@ type fakePolicyRepo struct {
 	memberships map[string][]apppolicy.MembershipRow // identityID -> rows
 	roles       map[string]dpolicy.Role              // role key -> role
 	rules       []dpolicy.Rule
-	subtrees    map[string][]string // nodeID -> subtree node ids
-	ancestors   map[string][]string // nodeID -> ancestor ids
-	caps        map[string][]string // identityID -> capabilities
+	subtrees    map[string][]string            // nodeID -> subtree node ids
+	ancestors   map[string][]string            // nodeID -> ancestor ids
+	caps        map[string][]string            // identityID -> capabilities
+	places      map[string]apppolicy.Placement // task or board id -> placement
 }
 
 func (f *fakePolicyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpolicy.Role, error) {
@@ -41,8 +43,17 @@ func (f *fakePolicyRepo) MembershipsForIdentity(_ context.Context, _ string, ide
 func (f *fakePolicyRepo) AncestorIDs(_ context.Context, _ string, nodeID string) ([]string, error) {
 	return f.ancestors[nodeID], nil
 }
-func (f *fakePolicyRepo) SubtreeIDs(_ context.Context, _ string, rootID string, _ int) ([]string, error) {
-	return f.subtrees[rootID], nil
+func (f *fakePolicyRepo) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+	at := f.places[ref.TaskID+ref.BoardID]
+	if ref.NodeID != "" {
+		at.NodePath = append([]string{ref.NodeID}, f.ancestors[ref.NodeID]...)
+		for root, ids := range f.subtrees {
+			if slices.Contains(ids, ref.NodeID) {
+				at.NodePath = append(at.NodePath, root)
+			}
+		}
+	}
+	return at, nil
 }
 func (f *fakePolicyRepo) ProfileCapabilities(_ context.Context, _ string, identityID string) ([]string, error) {
 	return f.caps[identityID], nil

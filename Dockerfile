@@ -10,7 +10,8 @@ RUN --mount=type=cache,target=/go/pkg/mod \
  && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-worker ./cmd/worker \
  && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-mcp-stdio ./cmd/mcp-stdio \
  && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-migrate ./cmd/migrate \
- && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-bridge ./cmd/bridge
+ && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-bridge ./cmd/bridge \
+ && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /out/kanbanos-access-report ./cmd/access-report
 
 # Runtime stage
 FROM alpine:3.25
