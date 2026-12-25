@@ -14,6 +14,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   is an `application/octet-stream` download. A delete or a failed upload no
   longer removes stored bytes that another attachment uses, also when the two
   happen at the same time.
+- The task list search and the dependency picker wait for a short pause in
+  typing (or Enter) instead of sending a request per keystroke, and keep the
+  previous results on screen, marked as updating, until the new ones arrive
+  (card #270).
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
   that hangs no longer delays events, notifications, automations and due scans.
   Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
