@@ -7,7 +7,10 @@ package automation
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/kanbanos/platform/internal/shared/id"
 )
 
 // TriggerType enumerates the event/schedule triggers of PRD 22.2. Not all of
@@ -128,9 +131,11 @@ type Definition struct {
 	Conditions  []Condition     `json:"conditions,omitempty"`
 	Actions     []Action        `json:"actions"`
 	Policy      ExecutionPolicy `json:"execution_policy,omitempty"`
-	CreatedBy   string          `json:"created_by"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Version starts at 1 and is raised by every update.
+	Version   int       `json:"version"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Run is one execution of an automation (auditable, PRD 22.5).
@@ -146,7 +151,8 @@ type Run struct {
 	Error         string         `json:"error,omitempty"`
 	DryRun        bool           `json:"dry_run"`
 	ActionResults []ActionResult `json:"action_results"`
-	// OriginRunID links a retry/replay to the run it re-executes.
+	// OriginRunID links a retry/replay to the first run, also when it
+	// re-executes another retry/replay.
 	OriginRunID string     `json:"origin_run_id,omitempty"`
 	Kind        string     `json:"kind,omitempty"` // run | retry | replay
 	ActorID     string     `json:"actor_id,omitempty"`
@@ -242,19 +248,47 @@ type StaleTriggerConfig struct {
 	StateKeys []string `json:"state_keys,omitempty"`
 }
 
-// Duration parses the threshold, defaulting to 72h when it is omitted.
-func (c StaleTriggerConfig) Duration() (time.Duration, error) {
-	if c.Threshold == "" {
-		return 72 * time.Hour, nil
+// BoardIDs lists the boards that the rule's trigger and alert routes name.
+func (d *Definition) BoardIDs() []string {
+	var trigger struct {
+		BoardID string `json:"board_id"`
 	}
-	d, err := time.ParseDuration(c.Threshold)
+	_ = json.Unmarshal(d.Trigger.Config, &trigger)
+	ids := []string{}
+	if trigger.BoardID != "" {
+		ids = append(ids, trigger.BoardID)
+	}
+	for _, route := range d.Policy.AlertRouting {
+		if route.BoardID != "" {
+			ids = append(ids, route.BoardID)
+		}
+	}
+	return ids
+}
+
+// StaleConfig reads and checks the trigger config of a task_stale rule. The
+// threshold is 72h when it is omitted.
+func (t TriggerSpec) StaleConfig() (StaleTriggerConfig, time.Duration, error) {
+	config := StaleTriggerConfig{}
+	if len(t.Config) > 0 {
+		if err := json.Unmarshal(t.Config, &config); err != nil {
+			return config, 0, fmt.Errorf("task_stale trigger config: %w", err)
+		}
+	}
+	if config.BoardID != "" && !id.IsUUID(config.BoardID) {
+		return config, 0, fmt.Errorf("task_stale trigger has board_id %q, which is not a board ID", config.BoardID)
+	}
+	if config.Threshold == "" {
+		return config, 72 * time.Hour, nil
+	}
+	threshold, err := time.ParseDuration(config.Threshold)
+	if err == nil && threshold <= 0 {
+		err = ErrInvalidThreshold
+	}
 	if err != nil {
-		return 0, err
+		return config, 0, fmt.Errorf("task_stale threshold %q: %w", config.Threshold, err)
 	}
-	if d <= 0 {
-		return 0, ErrInvalidThreshold
-	}
-	return d, nil
+	return config, threshold, nil
 }
 
 // ErrInvalidThreshold rejects non-positive stale thresholds.

@@ -18,8 +18,13 @@ type ReferenceSource interface {
 	RemoveUnreferenced(ctx context.Context, key string, remove func(context.Context) error) (bool, error)
 }
 
-// removeTimeout bounds how long one removal holds its key and connection.
-const removeTimeout = 10 * time.Second
+const (
+	// removeTimeout bounds how long one removal holds its key and connection.
+	removeTimeout = 10 * time.Second
+	// maxTimeoutsInARow ends a run when storage hangs, because the worker waits
+	// for the run. The next run tries again.
+	maxTimeoutsInARow = 3
+)
 
 // GCConfig tunes garbage collection.
 type GCConfig struct {
@@ -42,8 +47,9 @@ type GCResult struct {
 
 // RunGC deletes stored objects that no attachment references and that are
 // older than the grace window. The listing only picks candidates: each one is
-// checked again and removed under its own lock. It keeps going after individual delete
-// failures and joins them into the returned error.
+// checked again and removed under its own lock. It keeps going after individual
+// delete failures and joins them into the returned error, but stops after
+// maxTimeoutsInARow removals that timed out.
 func RunGC(ctx context.Context, store ListerDeleter, refs ReferenceSource, cfg GCConfig) (GCResult, error) {
 	var result GCResult
 	if store == nil {
@@ -69,6 +75,7 @@ func RunGC(ctx context.Context, store ListerDeleter, refs ReferenceSource, cfg G
 		referenced[key] = struct{}{}
 	}
 	var errs []error
+	timeouts := 0
 	for _, obj := range objects {
 		if err := ctx.Err(); err != nil {
 			return result, errors.Join(append(errs, err)...)
@@ -82,25 +89,34 @@ func RunGC(ctx context.Context, store ListerDeleter, refs ReferenceSource, cfg G
 			result.KeptRecent++
 			continue
 		}
-		removed, err := removeObject(ctx, store, refs, obj.Key)
+		removed, timedOut, err := removeObject(ctx, store, refs, obj.Key)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("storage: gc delete %s: %w", obj.Key, err))
+			if !timedOut {
+				timeouts = 0
+			} else if timeouts++; timeouts == maxTimeoutsInARow {
+				errs = append(errs, fmt.Errorf("storage: gc stopped after %d timeouts in a row", timeouts))
+				break
+			}
 			continue
 		}
 		if !removed {
 			result.KeptReferenced++
 			continue
 		}
+		timeouts = 0
 		result.Deleted++
 		result.FreedBytes += obj.Size
 	}
 	return result, errors.Join(errs...)
 }
 
-func removeObject(ctx context.Context, store ListerDeleter, refs ReferenceSource, key string) (bool, error) {
-	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
+func removeObject(ctx context.Context, store ListerDeleter, refs ReferenceSource, key string) (removed, timedOut bool, err error) {
+	run := ctx
+	ctx, cancel := context.WithTimeout(run, removeTimeout)
 	defer cancel()
-	return refs.RemoveUnreferenced(ctx, key, func(ctx context.Context) error {
+	removed, err = refs.RemoveUnreferenced(ctx, key, func(ctx context.Context) error {
 		return store.Delete(ctx, key)
 	})
+	return removed, ctx.Err() != nil && run.Err() == nil, err
 }

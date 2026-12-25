@@ -49,6 +49,10 @@ concurrency_conflict | rate_limited | internal_error
 
 - Constructors: `apperrors.NotFound(...)`, `apperrors.InvalidTransition(...)`,
   etc. Details carry structured context (e.g. failing guard reasons).
+- `apperrors.Internal(format, args...)` keeps the text of an error among its
+  args for the log and gives callers a plain message. `err.Error()` is the full
+  text; anything sent to a caller uses `apperrors.PublicMessage(err)`. The
+  request log and the MCP server log the full text with the request id.
 - `apperrors.Is(err, code)` / `CodeOf(err)` for classification.
 - Transports map codes once: HTTP to status + envelope
   (`{"data":{"error":{"code","message","details"}}}`), MCP to JSON-RPC error
