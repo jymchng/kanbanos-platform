@@ -254,6 +254,8 @@ GET|POST /card-templates?workspace_id=   GET|PUT|DELETE /card-templates/{id}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version; DELETE archives
                                # the card and requires the archive permission)
 POST /tasks/{id}/transitions    {transition_key, note, resolution, duplicate_of_task_id, attributes, actions}
+                               # each action needs the permission of its direct
+                               # equivalent, see [authorization](authorization.md)
 POST /tasks/{id}/revert         {history_id, expected_version, reason}
                                # undo one history entry's state change
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
@@ -667,6 +669,10 @@ The response is `{from, to, states, summary, cards, flow}`: `cards` carries
 to done), `flow` has one point per day with counts per state, and `summary`
 aggregates completed cards. Results are cached per tenant and range for 30
 seconds.
+
+A run stopped by loop protection has status `failed`, no `action_results` and an
+`error` starting with `loop protection:` that names the rules involved (see
+[event architecture](../architecture/event-architecture.md)).
 
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,

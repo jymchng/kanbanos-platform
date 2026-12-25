@@ -168,7 +168,12 @@ three consecutive failures.
 - `approval.requested` when a task enters a state whose outgoing
   transitions require the `approve` permission or an approval-count guard -
   this is configuration-driven and is what feeds `review_requested`;
-- `task.due_date_approaching` from the worker's due-date scan.
+- `task.due_date_approaching` for each assignee of a card that is due within 24
+  hours. The worker looks every minute, but an assignee gets one reminder per
+  card and due date; a new due date brings a new one. Cards that are archived,
+  cancelled or in a terminal or `done`/`cancelled` state get none, and watchers
+  are not reminded. While the card is muted or the type is switched off,
+  nothing is stored; if that ends before the due date, the reminder follows.
 
 Rules created with `POST /api/v1/notification-rules` can disable or narrow
 which event types a recipient receives.

@@ -192,7 +192,10 @@ func main() {
 		gc:           gcRun,
 		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
-			runDueDateScan(scanCtx, store, notificationSvc, logger)
+			if err := notificationSvc.SendDueReminders(scanCtx, clock.Now(), store.InTx); err != nil && ctx.Err() == nil {
+				logger.Error("due date scan failed", "error", err)
+				scanSpan.RecordError(err)
+			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
 			if fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC()); err != nil {
@@ -394,36 +397,6 @@ func envDuration(logger *slog.Logger, key string, def time.Duration) time.Durati
 		return def
 	}
 	return d
-}
-
-// runDueDateScan emits due-date-approaching notifications for tasks due
-// within 24 hours (scheduled trigger, PRD 22.2).
-func runDueDateScan(ctx context.Context, store *postgres.Store, notifications *appnotification.Service, logger *slog.Logger) {
-	rows, err := store.Query(ctx, `
-		SELECT id, tenant_id, assignee_ids, title, due_date FROM tasks
-		WHERE archived_at IS NULL AND due_date IS NOT NULL
-		  AND due_date BETWEEN now() AND now() + interval '24 hours'`)
-	if err != nil {
-		logger.Debug("due date scan skipped", "error", err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var taskID, tenantID, title string
-		var assignees []byte
-		var due time.Time
-		if err := rows.Scan(&taskID, &tenantID, &assignees, &title, &due); err != nil {
-			continue
-		}
-		var ids []string
-		_ = json.Unmarshal(assignees, &ids)
-		for _, assignee := range ids {
-			var payload = map[string]any{"assignee_ids": []any{assignee}, "title": title}
-			if err := notifications.DispatchEvent(ctx, payload, tenantID, "task.due_date_approaching", "task", taskID); err != nil {
-				logger.Debug("due notification failed", "error", err)
-			}
-		}
-	}
 }
 
 // automationEnforcer authorizes the worker's trusted automation actions.

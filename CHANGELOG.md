@@ -7,6 +7,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Attachments: an attachment is always created from the bytes in the request.
+  The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
+  without `data_base64`), which no KanbanOS client used, now returns `400`.
+  Downloads send only PNG, JPEG, WebP and GIF inline; any other recorded type
+  is an `application/octet-stream` download. A delete or a failed upload no
+  longer removes stored bytes that another attachment uses, also when the two
+  happen at the same time.
+- The task list search and the dependency picker wait for a short pause in
+  typing (or Enter) instead of sending a request per keystroke, and keep the
+  previous results on screen, marked as updating, until the new ones arrive
+  (card #270).
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
   that hangs no longer delays events, notifications, automations and due scans.
   Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
@@ -17,6 +28,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at 4096 bytes could not be stored, so the delivery stayed `delivering` with
   0 attempts and was sent again after every 2-minute lease. One delivery that
   cannot be recorded no longer stops the rest of its batch (webhooks and email).
+- Closing a card now stores its resolution, resolved date and duplicate link;
+  before, only the response showed them. Cancelling a card records the
+  resolution `cancelled`, and reopening, restoring or reverting it to an open
+  state clears the resolution (card #269).
 - Notifications: mentions in comments longer than 140 bytes are no longer lost
   when the preview was cut inside a non-ASCII character.
 - The card timeline (`GET /tasks/{id}/timeline` and the drawer's Timeline tab)
@@ -40,9 +55,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.archived` event in the same transaction, so automations with the
   `entity_archived` trigger also run for archived cards. The board's bulk bar
   tells people whose roles do not include archiving.
+- Automation loop protection now works: events caused by an automation carry
+  the rule and chain depth, so rules that trigger each other stop after 5 runs
+  and a rule no longer reacts to its own action. The stop appears as a failed
+  run that names the rules. Clients cannot set these markers.
 
 ### Changed
 
+- Performance: task text search is served by indexes again. It matches title or
+  description, and migration `000045_task_description_trgm_index` adds the
+  missing description index; building it blocks card writes for about 3 s per
+  50k cards (see `docs/development/database.md`). Assignee and tag filters now
+  use their existing GIN indexes. On 45k cards a selective search drops from
+  about 320 ms to 5 ms and an assignee count from about 33 ms to 3 ms.
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
   active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the
@@ -61,6 +86,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   documented and stored, but never checked. Workflows that declare it deny
   callers who lack one of the permissions; workflows that do not are
   unaffected.
+- Due-date reminders are now sent. The worker scanned for cards due within 24
+  hours, but `task.due_date_approaching` had no recipients. Assignees get one
+  reminder per card and due date, subject to their preferences and mutes.
 
 ### Added
 
@@ -104,7 +132,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.post_action` audit event. Actions come from the transition's
   `automatic_actions` plus an optional `actions` array on
   `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
-  and the board move menu shows configured actions.
+  and the board move menu shows configured actions. Actions sent by the caller
+  are authorized like their direct equivalents: `assign` needs the `assign`
+  permission, field, tag and link actions need `edit`, `comment` and `notify`
+  need `comment`. Titles, attributes and links are validated like direct edits,
+  and a refusal happens before anything is written. Actions published in the
+  workflow still need only `transition`.
 - Milestones and release versions: a milestone belongs to a workspace, has an
   optional version and due date, and groups cards. It rolls up open vs closed
   cards, shows overdue state, and provides a release-notes view. Cards are
