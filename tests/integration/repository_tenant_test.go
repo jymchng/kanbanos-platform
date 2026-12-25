@@ -9,6 +9,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"path/filepath"
 	"reflect"
 	"regexp"
@@ -37,6 +38,7 @@ var withoutTenant = map[string]string{
 	"AgentEventRepo.PruneExpiredSubscriptions": "retention, all tenants by age",
 	"AgentEventRepo.PruneDeliveries":           "retention, all tenants by age",
 	"AgentMessageRepo.PruneAgentMessages":      "retention, all tenants by age",
+	"BoardRepo.InTx":                           "runs the caller's function in a transaction",
 	"AutomationRepo.PruneRoutingAudit":         "retention, all tenants by age",
 	"AutomationRepo.ListEnabledByTrigger":      "worker: automations of all tenants",
 	"AutomationRepo.ForEachPendingDigestState": "worker: automations of all tenants",
@@ -70,6 +72,7 @@ var withoutTenant = map[string]string{
 // notReached lists the methods that neither return nor store anything in the
 // sweep, with the reason; it proves nothing about them.
 var notReached = map[string]string{
+	"HierarchyRepo.InTreeTx":      "advisory lock per tenant, runs the caller's function",
 	"TaskRepo.LockTaskTree":       "advisory lock per tenant, touches no row",
 	"TenantRepo.GetTenant":        "returns the record of the given tenant",
 	"WorkflowRepo.CreateInstance": "one instance per task, created in the transaction that creates the task",
@@ -103,6 +106,9 @@ var absentAgent = id.NewID()
 // sweepNewKeys holds values for the fields that, besides the id, keep a new
 // record from conflicting with the stored one.
 var sweepNewKeys = map[string]string{
+	"BoardDefinition.Key":      id.NewID(),
+	"Component.Key":            id.NewID(),
+	"Definition.Key":           id.NewID(), // automations and configurations
 	"Presence.AgentID":         absentAgent,
 	"ReviewRequest.ReviewerID": id.NewID(),
 }
@@ -122,10 +128,11 @@ func (c *connTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEnd
 // with the ids they are given, and the columns that can name a record of
 // another tenant. The sweep proves that the owner's rows do not change; whether
 // the caller may name the record is decided in the service.
+// A method that refuses one of the ids stores nothing and is not listed, so the
+// sweep does not show whether it checks the others.
 var storesReference = map[string]string{
 	"CycleRepo.Create":                         "cycles.board_id",
 	"ConfigRepo.CreateVersion":                 "configuration_versions.definition_id",
-	"AgentEventRepo.CreateSubscription":        "agent_event_subscriptions.identity_id",
 	"AgentMessageRepo.Send":                    "agent_message_senders.identity_id",
 	"AgentMessageRepo.SubscribeTopic":          "agent_topic_subscriptions.identity_id",
 	"AgentMessageRepo.UpsertEndpoint":          "agent_endpoints.identity_id",
@@ -136,32 +143,20 @@ var storesReference = map[string]string{
 	"AgentRepo.InsertPresenceEvent":            "agent_presence_events.agent_id",
 	"AgentRepo.UpsertPresence":                 "agent_presence.agent_id",
 	"AutomationRepo.AddAlertHistory":           "automation_alert_history.automation_id",
-	"AutomationRepo.CreateDefinition":          "automation_definitions.workspace_id",
 	"AutomationRepo.CreateRun":                 "automation_runs.automation_id",
-	"BoardRepo.CreateDefinition":               "board_definitions.owner_node_id, board_definitions.workspace_id",
-	"BoardRepo.CreateView":                     "board_views.board_id",
-	"ConfigRepo.CreateDefinition":              "configuration_definitions.parent_id, configuration_definitions.workspace_id",
 	"EntityRepo.CreateEntity":                  "entities.hierarchy_node_id, entities.workspace_id",
 	"EntityRepo.CreateRelationship":            "entity_relationships.source_id, entity_relationships.target_id",
-	"EntityRepo.UpsertType":                    "entity_type_definitions.workspace_id",
 	"HierarchyRepo.AddNodeRelationship":        "hierarchy_node_relationships.from_node_id, hierarchy_node_relationships.to_node_id",
 	"HierarchyRepo.CreateNode":                 "hierarchy_nodes.parent_id, hierarchy_nodes.workspace_id",
 	"IdentityRepo.CreateCredential":            "credentials.identity_id",
-	"IdentityRepo.CreateMembership":            "memberships.identity_id, memberships.workspace_id",
 	"NotificationRepo.CreateWebhookDeliveries": "webhook_deliveries.endpoint_id",
-	"TagRepo.UpsertTag":                        "tags.workspace_id",
 	"TaskRepo.AddAttachment":                   "task_attachments.task_id",
 	"TaskRepo.AddComment":                      "task_comments.parent_id, task_comments.task_id",
-	"TaskRepo.CreateComponent":                 "components.workspace_id",
-	"TaskRepo.CreateMilestone":                 "milestones.workspace_id",
 	"TaskRepo.CreateRelationship":              "task_relationships.from_task_id, task_relationships.to_task_id",
-	"TaskRepo.CreateReleaseVersion":            "versions.workspace_id",
-	"TaskRepo.CreateTemplate":                  "card_templates.board_id, card_templates.workspace_id",
 	"TaskRepo.CreateWorklog":                   "task_worklogs.task_id",
 	"TaskRepo.SaveReview":                      "task_reviews.task_id",
 	"TaskRepo.Vote":                            "task_votes.task_id",
 	"TaskRepo.Watch":                           "task_watchers.task_id",
-	"TaskTypeRepo.Upsert":                      "task_type_definitions.workspace_id",
 }
 
 type sweepResult struct {
@@ -318,7 +313,7 @@ func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 			if listed {
 				t.Skip("takes no tenant: " + reason)
 			}
-			reached, references, ownErr := false, "", error(nil)
+			reached, references, ownErr := false, map[string]bool{}, error(nil)
 			for _, newID := range []bool{false, true} {
 				if newID && !record {
 					continue
@@ -340,18 +335,18 @@ func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 				// A new record counts when the other tenant could store it.
 				stored := foreign.err == nil && foreign.otherRows != otherBefore
 				reached = reached || stored || !unchanged(own.rows) || own.returned != missing.returned
-				if foreign.references != "" {
-					references = foreign.references
+				for _, column := range strings.Split(foreign.references, ", ") {
+					references[column] = column != ""
 				}
 				ownErr = errors.Join(ownErr, own.err)
 			}
 			if _, listed := notReached[name]; listed == reached {
 				t.Errorf("the owner's call reached a row = %v, listed as not reached = %v; error: %v", reached, listed, ownErr)
 			}
-			for _, column := range strings.Split(references, ", ") {
-				if !strings.Contains(storesReference[name], column) {
-					t.Errorf("stored a reference to another tenant in %s, not listed", column)
-				}
+			delete(references, "")
+			stored := strings.Join(slices.Sorted(maps.Keys(references)), ", ")
+			if stored != storesReference[name] {
+				t.Errorf("stored references to another tenant in %q, listed %q", stored, storesReference[name])
 			}
 		})
 	})
