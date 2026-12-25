@@ -637,7 +637,7 @@ list that saving a rule is checked against and that the web form offers.
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
 | `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
-| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on

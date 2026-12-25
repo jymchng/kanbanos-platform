@@ -180,7 +180,7 @@ func TestRemoveTagNeedsAnExistingTag(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM tags WHERE tenant_id=$1 AND key=$2`, seedTenantID, tag)
 	})
-	exec := appautomation.NewExecutor(nil, apptag.NewService(postgres.NewTagRepo(store), policytest.AllowAll{}), nil)
+	exec := appautomation.NewExecutor(nil, apptag.NewService(postgres.NewTagRepo(store), policytest.AllowAll{}), nil, nil)
 	remove := func(key string) error {
 		return exec.Execute(ctx, &dautomation.Definition{}, dautomation.Action{Type: dautomation.ActionRemoveTag,
 			Config: json.RawMessage(`{"tag_key":"` + key + `"}`)}, devent.Event{TenantID: seedTenantID, AggregateType: "task", AggregateID: tasks[0]})
