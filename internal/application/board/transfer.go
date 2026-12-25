@@ -100,7 +100,7 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 	// Older documents are upgraded in memory; their content is still
 	// validated below before anything is written.
 	in.Document = dboard.UpgradeTransferDocument(in.Document)
-	exported, note, err := s.validateBoardExport(ctx, tenantID, in.Document.Board)
+	exported, err := s.validateBoardExport(ctx, tenantID, in.Document.Board)
 	if err != nil {
 		return nil, err
 	}
@@ -141,6 +141,13 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		}
 	}
 
+	if boardAction.Action != dboard.TransferActionSkip {
+		exported.OwnerNodeID, boardAction.Reason, err = s.importedOwner(ctx, tenantID, in.WorkspaceID, targetBoard, exported.OwnerNodeID)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	// Plan saved views. A replaced board reuses its existing view namespace;
 	// created/renamed boards start empty.
 	existingViews := map[string]*dboard.SavedView{}
@@ -154,9 +161,6 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 				existingViews[views[i].Name] = &views[i]
 			}
 		}
-	}
-	if note != "" {
-		boardAction.Reason = strings.TrimPrefix(boardAction.Reason+"; "+note, "; ")
 	}
 	viewActions := make([]dboard.TransferAction, 0, len(in.Document.SavedViews))
 	viewExports := make([]dboard.SavedViewExport, 0, len(in.Document.SavedViews))
@@ -279,24 +283,49 @@ const (
 	maxImportedNameLen = 160 // earlier renames could exceed maxNameLen
 )
 
-// validateBoardExport returns the board to import and a note about anything
-// that had to be left out.
-func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, string, error) {
+// importedOwner decides the owner node of an imported board. Documents travel
+// between workspaces and installations, so an owner this workspace does not have
+// is left out, with a note. A replaced board keeps its owner, and so who can
+// open it, unless the document names another one.
+func (s *Service) importedOwner(ctx context.Context, tenantID, workspaceID string, replaced *dboard.BoardDefinition, owner *string) (*string, string, error) {
+	var current *string
+	if replaced != nil {
+		current = replaced.OwnerNodeID
+	}
+	if owner == nil || current != nil && *current == *owner {
+		return current, "", nil
+	}
+	const leftOut = "the owner node is not in this workspace and was left out"
+	if !id.IsValid(*owner) {
+		return current, leftOut, nil
+	}
+	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, *owner)
+	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, "", err
+	}
+	if err != nil || nodeWorkspace != workspaceID {
+		return current, leftOut, nil
+	}
+	return owner, "", s.requireOwnerNode(ctx, tenantID, workspaceID, *owner)
+}
+
+// validateBoardExport returns the board to import with defaults filled in.
+func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, error) {
 	if !importedKey.MatchString(in.Key) {
-		return in, "", apperrors.Validation("board.key must be 2-128 lowercase letters, digits, underscores or dashes and start with a letter (got %q)", in.Key)
+		return in, apperrors.Validation("board.key must be 2-128 lowercase letters, digits, underscores or dashes and start with a letter (got %q)", in.Key)
 	}
 	if err := validate.RequiredString("board.name", in.Name, 120); err != nil {
-		return in, "", err
+		return in, err
 	}
 	if strings.TrimSpace(in.WorkflowKey) == "" {
-		return in, "", apperrors.Validation("board.workflow_key is required")
+		return in, apperrors.Validation("board.workflow_key is required")
 	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, in.WorkflowKey)
 	if err != nil {
-		return in, "", apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey)
+		return in, apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey)
 	}
 	if err := validateColumns(wf, in.Columns); err != nil {
-		return in, "", err
+		return in, err
 	}
 	if in.DefaultView == "" {
 		in.DefaultView = dboard.ViewKanban
@@ -305,7 +334,7 @@ func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in d
 		in.AllowedViews = []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
 	}
 	if err := validateViews(in.DefaultView, in.AllowedViews); err != nil {
-		return in, "", err
+		return in, err
 	}
 	if in.WIP.Behavior == "" {
 		in.WIP.Behavior = "warn"
@@ -317,23 +346,10 @@ func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in d
 		in.TypeKey = "kanban"
 	}
 	if len(in.Filters) > 0 && !json.Valid(in.Filters) {
-		return in, "", apperrors.Validation("board.filters is not valid JSON")
+		return in, apperrors.Validation("board.filters is not valid JSON")
 	}
 	in.Filters = sanitizeTransferJSON(in.Filters)
-	// The document may come from another tenant, or the node may be gone.
-	if in.OwnerNodeID != nil {
-		found := false
-		if id.IsValid(*in.OwnerNodeID) {
-			if found, err = s.repo.HasNode(ctx, tenantID, *in.OwnerNodeID); err != nil {
-				return in, "", err
-			}
-		}
-		if !found {
-			in.OwnerNodeID = nil
-			return in, "the owner node does not exist here, so the board has none", nil
-		}
-	}
-	return in, "", nil
+	return in, nil
 }
 
 // validateSavedViewExport returns the view to import and a note about anything

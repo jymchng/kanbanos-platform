@@ -51,7 +51,7 @@ func TestHierarchyWriteAuthorization(t *testing.T) {
 	type call = func(*apphierarchy.Service, context.Context) error
 	create := func(typeKey string, parent *string) call {
 		return func(s *apphierarchy.Service, ctx context.Context) error {
-			_, err := s.CreateNode(ctx, "t1", "u", apphierarchy.CreateNodeInput{SchemaID: "schema1", NodeTypeKey: typeKey, Name: "N", ParentID: parent})
+			_, err := s.CreateNode(ctx, "t1", "u", apphierarchy.CreateNodeInput{WorkspaceID: "w1", SchemaID: "schema1", NodeTypeKey: typeKey, Name: "N", ParentID: parent})
 			return err
 		}
 	}

@@ -5,6 +5,33 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Scoped roles now stay in their scope; some people may lose access.** A role
+  held on a workspace, node or board used to count on other nodes and boards
+  the same identity could reach. Before upgrading, run the read-only access
+  report from the new release against your current database and re-grant what
+  is still needed on the right scope:
+  `kanbanos-access-report -database "$DATABASE_URL"` (in the image:
+  `/app/kanbanos-access-report`). It lists, per identity, the resources and
+  actions that end. No role or membership data changes, and no access is added.
+  See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
+
+- **Moving a card, and giving a board an owner node, now need permission at the
+  destination.** Tenant-wide roles, including all seeded accounts, keep what they
+  have inside a workspace. The access report does not list these changes. Who
+  loses what:
+  - Holders of `create` or `edit` on only a workspace, node or board can no longer
+    move a card to a board, or put it under a parent card, where they lack
+    `create`, or create one there by also naming a place of their own.
+  - A role with `edit` but not `create` (no seeded role is like that) can no longer
+    move cards at all.
+  - Holders of `configure` on only a node or board can no longer make an unrelated
+    node the owner of a board, by creating or importing it.
+  - Nobody, whatever the role, can put a card on a board of another workspace, own
+    a board with a node of another workspace, or move or create a node under a
+    parent in another workspace. Existing data that does so is left as it is.
+
 ### Fixed
 
 - Bad requests that answered `500` with database text now get a clear error. A
@@ -29,6 +56,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   passed within the last 24 hours count, so an upgrade does not announce or act
   on old cards. Existing enabled rules with these triggers start to run: review
   them before upgrading. Includes migration 000049 (card #293).
+- Automations: muting and unmuting alerts applies only to the automations of
+  the caller's tenant; any other id, also one that does not exist, returns
+  `404`. Migration 51 moves alert states that were stored under another tenant
+  back to the tenant of their automation, keeps their failure counters and
+  clears their snooze.
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.
@@ -79,6 +111,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `assign_user`, `assign_agent`, `create_task`, `trigger_webhook`,
   `start_agent_execution`, `request_approval`, `move_entity`) or lack required
   config now fail the run with the reason instead of doing nothing (card #280).
+- Automations no longer offer types that never worked. Saving a rule with an
+  unsupported trigger (`wip_limit_exceeded`, `scheduled`, `webhook_received`) or
+  action, or without an action's required config, is refused with the reason.
+  Existing rules like that stay readable, say why they cannot run (`problems`)
+  and can be disabled or deleted. The web form takes its types from the new
+  `GET /automations/catalog` (card #294).
 - `POST /hierarchy-nodes` looked up the node type without a tenant and always
   failed, and `add_tag` automations always failed because the worker has no
   identity; both work (KOS-IMP-31).
@@ -121,6 +159,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Card moves are authorized at both ends: `edit` where the card is, `create` on
+  the new board or parent. A card created on a node and a board needs `create` on
+  both, and a board's owner node needs `configure`. Board imports leave out an
+  owner node that is not in the target workspace (card #319).
+- Authorization counts only roles from memberships that cover the resource:
+  tenant-wide, its workspace, its node or a node above it, its board, or the
+  node that owns its board. A task or board named only by id is located first.
+  A failed scope or capability lookup denies the request.
+- Transition rules of type `role` count exactly the roles that permissions
+  count, including one held on the node that owns the card's board or above it
+  and, for a card on no node or board, one held inside its workspace. Such a role
+  satisfies an `allow` rule and triggers a `deny` rule.
+- Creating a card or entity on a node of another workspace is a validation error.
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.
@@ -191,6 +242,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   without a reload. Timestamps in the designers, automations, hierarchy and agent
   console, which were raw UTC text, now show in the browser's time zone like the
   rest of the app. UI text is not translated.
+- The board activity feed reads only rows that can be on the requested page,
+  instead of the newest rows of every card, and the snapshot's dependency query
+  looks up the board's own cards instead of scanning every relationship of the
+  tenant. Same rows in the same order (card #286).
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
   active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the
@@ -211,6 +266,23 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   what the server returns, and a Go test compares schema fields with the JSON
   tags of the structs behind them (card #273).
 
+- REST and MCP: `attributes` sent with a transition are now authorized and
+  validated. Changing a field the transition does not ask for needs the `edit`
+  permission (`403`), and a changed value must match the task type's schema
+  (`400`). Both were accepted before. A transition asks for its
+  `required_fields` and for the fields of its `field_exists` and
+  `field_not_empty` guards, but not for a field whose value a guard checks.
+  Values equal to the stored ones are ignored.
+- The web transition dialog sends only the fields that changed, and sends
+  multi-select, user, agent and entity fields as lists. Fields with options no
+  longer break the dialog.
+- Completing a card (`complete_task`, `POST /agent/tasks/{id}/complete`) accepts
+  `resolution` and `duplicate_of_task_id`, prefers a done state, and returns
+  `invalid_transition` instead of cancelling the card.
+- MCP errors carry the application error `code` and `details` in `data`;
+  unclassified errors are no longer shown verbatim. `get_available_transitions`
+  returns `required_fields` and `guards`, `transition_task` accepts `attributes`
+  and rejects unknown arguments, and `release_task` requires `expected_version`.
 - Due-date reminders are now sent. The worker scanned for cards due within 24
   hours, but `task.due_date_approaching` had no recipients. Assignees get one
   reminder per card and due date, subject to their preferences and mutes.
@@ -251,6 +323,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation action `assign_user` adds a person (`identity_id`) to a card's
+  assignees, with the usual history and `task.assigned` event (card #294).
 - API performance harness: `tests/performance` seeds a sized, deterministic
   dataset in a database it creates and drops, and reports p50/p95/p99 latency
   and throughput for the board snapshot, board list, filtered list, search and

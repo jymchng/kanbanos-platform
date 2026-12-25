@@ -24,27 +24,39 @@ type templateRepository interface {
 	DeleteTemplate(ctx context.Context, tenantID, templateID string) error
 }
 
-// boardScopeReader is the optional board half of the repository.
-type boardScopeReader interface {
+// placementReader is the optional part of the repository that knows which
+// workspace a board or node is in.
+type placementReader interface {
 	BoardWorkspace(ctx context.Context, tenantID, boardID string) (string, error)
+	NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error)
 }
 
-// validateBoardWorkspace rejects a board from another workspace. Repositories
-// without board scope support keep the previous behavior.
-func (s *Service) validateBoardWorkspace(ctx context.Context, tenantID, workspaceID string, boardID *string) error {
-	if boardID == nil || *boardID == "" {
-		return nil
-	}
-	reader, ok := s.repo.(boardScopeReader)
+// validatePlacement rejects a node or board that is not in the tenant or lies
+// in another workspace. nil and "" mean not placed. Repositories without
+// placement support keep the previous behavior.
+func (s *Service) validatePlacement(ctx context.Context, tenantID, workspaceID string, nodeID, boardID *string) error {
+	reader, ok := s.repo.(placementReader)
 	if !ok {
 		return nil
 	}
-	boardWorkspace, err := reader.BoardWorkspace(ctx, tenantID, *boardID)
-	if err != nil {
-		return apperrors.Validation("board_id does not reference a board in this tenant")
-	}
-	if boardWorkspace != workspaceID {
-		return apperrors.Validation("board_id belongs to another workspace")
+	for _, place := range []struct {
+		field, kind string
+		id          *string
+		workspace   func(ctx context.Context, tenantID, id string) (string, error)
+	}{
+		{"board_id", "a board", boardID, reader.BoardWorkspace},
+		{"node_id", "a node", nodeID, reader.NodeWorkspace},
+	} {
+		if place.id == nil || *place.id == "" {
+			continue
+		}
+		found, err := place.workspace(ctx, tenantID, *place.id)
+		if err != nil {
+			return apperrors.Validation("%s does not reference %s in this tenant", place.field, place.kind)
+		}
+		if found != workspaceID {
+			return apperrors.Validation("%s belongs to another workspace", place.field)
+		}
 	}
 	return nil
 }
@@ -202,7 +214,7 @@ func (s *Service) validateCardTemplate(ctx context.Context, tenantID string, in 
 			return err
 		}
 	}
-	return s.validateBoardWorkspace(ctx, tenantID, in.WorkspaceID, in.BoardID)
+	return s.validatePlacement(ctx, tenantID, in.WorkspaceID, nil, in.BoardID)
 }
 
 func (s *Service) CreateCardTemplate(ctx context.Context, tenantID string, in dtask.CardTemplateInput) (*dtask.CardTemplate, error) {

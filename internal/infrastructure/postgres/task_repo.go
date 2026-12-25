@@ -863,15 +863,20 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 
 // ListBoardDependencies returns relationship edges whose two task ends both
 // belong to the board. The board service splits dependency types from named
-// links.
+// links. The edges are looked up by the board's card ids, so the cost follows
+// the board and not every relationship of the tenant.
 func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
+		WITH outgoing AS MATERIALIZED (
+			SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
+			FROM task_relationships
+			WHERE tenant_id = $1
+			  AND from_task_id = ANY(ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2))
+		)
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
-		FROM task_relationships rel
-		JOIN tasks a ON a.id = rel.from_task_id AND a.tenant_id = rel.tenant_id
+		FROM outgoing rel
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
-		WHERE rel.tenant_id = $1
-		  AND a.board_id = $2 AND b.board_id = $2
+		WHERE b.board_id = $2
 		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
 	if err != nil {
 		return nil, wrapQuery(err, "list board dependencies")
@@ -1238,6 +1243,31 @@ func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string)
 		`SELECT workspace_id FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
 		tenantID, boardID).Scan(&workspaceID); err != nil {
 		return "", wrapQuery(err, "board workspace")
+	}
+	return workspaceID, nil
+}
+
+// BoardOwnerNode returns the hierarchy node that owns a board, or nil.
+func (r *TaskRepo) BoardOwnerNode(ctx context.Context, tenantID, boardID string) (*string, error) {
+	var owner *string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT owner_node_id::text FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&owner); err != nil {
+		return nil, wrapQuery(err, "board owner node")
+	}
+	return owner, nil
+}
+
+// NodeWorkspace returns the workspace a hierarchy node is in.
+func (r *TaskRepo) NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error) {
+	return nodeWorkspace(ctx, r.store.db(ctx), tenantID, nodeID)
+}
+
+func nodeWorkspace(ctx context.Context, db dbtx, tenantID, nodeID string) (string, error) {
+	var workspaceID string
+	if err := db.QueryRow(ctx, `SELECT workspace_id FROM hierarchy_nodes WHERE tenant_id=$1 AND id=$2`,
+		tenantID, nodeID).Scan(&workspaceID); err != nil {
+		return "", wrapQuery(err, "node workspace")
 	}
 	return workspaceID, nil
 }

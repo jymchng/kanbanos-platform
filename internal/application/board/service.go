@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"time"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
@@ -29,6 +30,8 @@ type Repository interface {
 	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	ArchiveDefinition(ctx context.Context, tenantID, boardID string) error
+	// NodeWorkspace returns the workspace of a hierarchy node, or NotFound.
+	NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error)
 
 	CreateView(ctx context.Context, v *dboard.SavedView) error
 	GetView(ctx context.Context, tenantID, viewID string) (*dboard.SavedView, error)
@@ -100,6 +103,26 @@ func boardResource(tenantID, boardID, workspaceID string) dpolicy.Resource {
 	}
 }
 
+// requireOwnerNode checks a node before it is made the owner of a board, which
+// opens the board to the node's members: it must be in the board's workspace
+// and the caller needs configure on it.
+func (s *Service) requireOwnerNode(ctx context.Context, tenantID, workspaceID, nodeID string) error {
+	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, nodeID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return apperrors.Validation("owner_node_id does not reference a node in this tenant")
+	}
+	if err != nil {
+		return err
+	}
+	if nodeWorkspace != workspaceID {
+		return apperrors.Validation("owner_node_id belongs to another workspace")
+	}
+	return apppolicy.Require(ctx, s.enforcer, dpolicy.ActionConfigure, dpolicy.Resource{
+		Type: "hierarchy_node", ID: nodeID, TenantID: tenantID, NodeID: &nodeID,
+		Attributes: map[string]any{"workspace_id": workspaceID},
+	})
+}
+
 // CreateInput is the validated input for board creation.
 type CreateInput struct {
 	WorkspaceID  string                 `json:"workspace_id"`
@@ -139,6 +162,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 	}
 	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(idn.TenantID, "", in.WorkspaceID)); err != nil {
 		return nil, err
+	}
+	if in.OwnerNodeID != nil {
+		if err := s.requireOwnerNode(ctx, idn.TenantID, in.WorkspaceID, *in.OwnerNodeID); err != nil {
+			return nil, err
+		}
 	}
 	if in.WorkflowKey == "" {
 		return nil, apperrors.Validation("workflow_key is required")
@@ -256,7 +284,7 @@ func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.Bo
 
 // RequireContentAccess authorizes reading what is on a board: its tasks,
 // comments and history. On top of the check Get makes, which any membership in
-// the tenant can pass, the caller's scope must cover this board or its owner
+// its workspace can pass, the caller's scope must cover this board or its owner
 // node, as it must for a task on the board.
 func (s *Service) RequireContentAccess(ctx context.Context, tenantID, boardID string) error {
 	b, err := s.Get(ctx, tenantID, boardID)

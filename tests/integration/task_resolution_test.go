@@ -58,7 +58,7 @@ func TestResolutionIsStored(t *testing.T) {
 		}
 	}
 	complete := func(taskID, _ string) (*dtask.Task, error) {
-		return svc.CompleteTask(ctx, seedTenantID, taskID, "")
+		return svc.CompleteTask(ctx, seedTenantID, taskID, apptask.CompleteInput{})
 	}
 	cancel := func(taskID, _ string) (*dtask.Task, error) {
 		return svc.Cancel(ctx, seedTenantID, taskID, apptask.CancelInput{Reason: "not needed"})

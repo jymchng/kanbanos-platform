@@ -71,7 +71,7 @@ type TaskClaimer interface {
 	Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error)
 	ClaimForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error)
 	ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error)
-	CompleteTask(ctx context.Context, tenantID, taskID, note string) (*dtask.Task, error)
+	CompleteTask(ctx context.Context, tenantID, taskID string, in apptask.CompleteInput) (*dtask.Task, error)
 	List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error)
 }
 

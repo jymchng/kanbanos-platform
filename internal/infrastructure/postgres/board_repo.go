@@ -78,6 +78,11 @@ func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinit
 	return wrapQuery(err, "create board")
 }
 
+// NodeWorkspace returns the workspace a hierarchy node is in.
+func (r *BoardRepo) NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error) {
+	return nodeWorkspace(ctx, r.store.db(ctx), tenantID, nodeID)
+}
+
 func (r *BoardRepo) GetDefinition(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
 	return scanBoard(r.store.db(ctx).QueryRow(ctx,
 		`SELECT `+boardCols+` FROM board_definitions WHERE tenant_id=$1 AND id=$2`, tenantID, boardID))

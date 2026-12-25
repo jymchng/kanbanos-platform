@@ -801,7 +801,7 @@ export interface EntityAttribute {
   type: string;
   required?: boolean;
   default_value?: unknown;
-  options?: string[];
+  options?: { value: string; label: string; color?: string }[];
   placeholder?: string;
   description?: string;
   section?: string;
@@ -879,6 +879,19 @@ export interface AutomationDef {
   actions: { type: string; config?: Record<string, unknown> }[];
   execution_policy?: { max_runs_per_hour?: number; debounce?: number; stop_on_action_error?: boolean };
   created_by?: string;
+  /** Why the rule cannot run; empty when it can. */
+  problems?: string[];
+}
+
+/** The triggers and actions the server can run, from GET /automations/catalog. */
+export interface AutomationCatalog {
+  triggers: { type: string; description: string; about_card: boolean }[];
+  actions: {
+    type: string;
+    description: string;
+    needs_card: boolean;
+    config: { key: string; description: string; required: boolean }[];
+  }[];
 }
 
 export interface Notification {
@@ -2019,6 +2032,11 @@ export async function listBoardActivity(
 
 export async function listAutomations(): Promise<Page<AutomationDef>> {
   return list<AutomationDef>("/automations");
+}
+
+/** Lists the trigger and action types that automation rules can use. */
+export async function getAutomationCatalog(): Promise<AutomationCatalog> {
+  return request<AutomationCatalog>("/automations/catalog");
 }
 
 /** Published JSON schema for the ordered alert routing rules. */
