@@ -26,6 +26,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   capabilities the card type requires, and the card's reporter with
   `"identity_id":"reporter"`. The rule form has pickers for it. An assignee who
   was deleted or is no longer active shows at the action (card #403).
+- Recurring cards: automation rules can use the trigger `scheduled` (daily,
+  weekly, monthly or a cron expression, in a time zone) and the action
+  `create_task`. Each due time creates one card, also with several workers,
+  after a restart and over daylight saving changes; after downtime only the
+  latest missed time is made up. Saving such a rule needs `create` on its board.
+  The rule form shows the next runs, and `POST /automations/schedule-preview`
+  computes them. Runs now record the rule's key and who last saved it (migration
+  `000055_scheduled_automations`; card #384).
 
 ## [1.1.0] - 2026-12-25
 
@@ -527,14 +535,6 @@ Everything merged since the 1.0.0 snapshot.
 
 ### Added
 
-- Recurring cards: automation rules can use the trigger `scheduled` (daily,
-  weekly, monthly or a cron expression, in a time zone) and the action
-  `create_task`. Each due time creates one card, also with several workers,
-  after a restart and over daylight saving changes; after downtime only the
-  latest missed time is made up. Saving such a rule needs `create` on its board.
-  The rule form shows the next runs, and `POST /automations/schedule-preview`
-  computes them. Runs now record the rule's key and who last saved it (migration
-  `000055_scheduled_automations`; card #384).
 - Automation rules can be edited and deleted on the Automations page. Edit fills
   the create form, keeps the parts it cannot show, and shows why a rule cannot
   run next to the field concerned. `PUT /automations/{id}` accepts
