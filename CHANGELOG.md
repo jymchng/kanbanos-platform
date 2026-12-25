@@ -17,6 +17,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at 4096 bytes could not be stored, so the delivery stayed `delivering` with
   0 attempts and was sent again after every 2-minute lease. One delivery that
   cannot be recorded no longer stops the rest of its batch (webhooks and email).
+- Closing a card now stores its resolution, resolved date and duplicate link;
+  before, only the response showed them. Cancelling a card records the
+  resolution `cancelled`, and reopening, restoring or reverting it to an open
+  state clears the resolution (card #269).
 - Notifications: mentions in comments longer than 140 bytes are no longer lost
   when the preview was cut inside a non-ASCII character.
 - The card timeline (`GET /tasks/{id}/timeline` and the drawer's Timeline tab)

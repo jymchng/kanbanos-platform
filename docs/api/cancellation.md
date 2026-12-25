@@ -13,6 +13,9 @@ POST /api/v1/tasks/{id}/reopen    {"note": "..."}
 POST /api/v1/tasks/{id}/restore
 ```
 
+Cancelling also records `resolution: "cancelled"` and `resolved_at`; reopening
+or restoring the card clears both.
+
 `cancel` and `reopen` are also exposed to agents as the MCP tools
 `cancel_task` (`task_id`, `reason`) and `reopen_task` (`task_id`, `note`).
 Both tools are thin adapters over the same application service methods as the
