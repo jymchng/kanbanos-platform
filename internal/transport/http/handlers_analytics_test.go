@@ -49,8 +49,8 @@ func TestParseDateParam(t *testing.T) {
 func TestAnalyticsEndpointReturnsTenantReport(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
 	repo := &analyticsRepo{events: []appanalytics.TaskEvent{
-		{TaskID: "t1", Number: 1, Title: "Task", Type: "task.created", OccurredAt: at, Payload: []byte(`{"state_key":"backlog"}`)},
-		{TaskID: "t1", Number: 1, Title: "Task", Type: "task.completed", OccurredAt: at.Add(time.Hour), Payload: []byte(`{"state_key":"done"}`)},
+		{TaskID: "t1", Number: 1, Title: "Task", Type: "task.created", OccurredAt: at, State: "backlog"},
+		{TaskID: "t1", Number: 1, Title: "Task", Type: "task.completed", OccurredAt: at.Add(time.Hour), State: "done"},
 	}}
 	h := NewServer(Config{AuthSecret: "test"}, ServerDeps{
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
