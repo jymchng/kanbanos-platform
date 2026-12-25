@@ -34,6 +34,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Operations with several writes are now all or nothing: creating, importing,
+  redrafting and publishing a configuration, registering a person or an agent,
+  creating a tenant, claiming and releasing a card, execution progress and
+  results, handoffs, agent presence, reviews, rolling a cycle forward and
+  changing notification preferences. Their events are stored in the same
+  transaction. A configuration version whose publication fails stays a draft. A
+  configuration key that an earlier failure left without a version can be
+  created again. `scripts/incomplete-writes.sql` lists older leftovers
+  (card #399).
 - Publishing a `task_type` configuration creates or updates the task type. It
   always failed because the new record had no id (card #399).
 - Creating or importing a configuration, and changing a published one, work

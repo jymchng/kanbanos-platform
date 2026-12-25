@@ -20,6 +20,11 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *NotificationRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
 func (r *NotificationRepo) CreateWebhookDeliveries(ctx context.Context, deliveries []dnotification.WebhookDelivery) error {
 	db := r.store.db(ctx)
 	for _, d := range deliveries {

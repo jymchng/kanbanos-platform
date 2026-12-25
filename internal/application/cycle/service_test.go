@@ -23,6 +23,8 @@ func newFakeRepo() *fakeRepo {
 	return &fakeRepo{cycles: map[string]*dcycle.Cycle{}, tasks: map[string][]dcycle.Task{}}
 }
 
+func (*fakeRepo) InTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
 func (r *fakeRepo) Create(_ context.Context, c *dcycle.Cycle) error {
 	cp := *c
 	r.cycles[c.ID] = &cp

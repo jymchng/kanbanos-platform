@@ -16,6 +16,11 @@ type TenantRepo struct {
 
 func NewTenantRepo(store *Store) *TenantRepo { return &TenantRepo{store: store} }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *TenantRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
 func (r *TenantRepo) CreateTenant(ctx context.Context, t *dtenant.Tenant) error {
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `

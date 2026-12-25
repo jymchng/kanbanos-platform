@@ -27,6 +27,9 @@ var usernamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
 
 // Repository abstracts identity persistence.
 type Repository interface {
+	// InTx runs fn in one transaction that the repository joins through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+
 	CreateIdentity(ctx context.Context, i *didentity.Identity) error
 	GetIdentity(ctx context.Context, tenantID, identityID string) (*didentity.Identity, error)
 	GetIdentityByUsername(ctx context.Context, tenantID, username string) (*didentity.Identity, error)
@@ -131,10 +134,17 @@ func (s *Service) RegisterUser(ctx context.Context, tenantID string, in Register
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	if err := s.repo.CreateIdentity(ctx, idn); err != nil {
+	password, err := newCredential(tenantID, idn.ID, didentity.CredentialPassword, "login password", in.Password, nil)
+	if err != nil {
 		return nil, err
 	}
-	if _, err := s.newCredential(ctx, tenantID, idn.ID, didentity.CredentialPassword, "login password", in.Password, nil); err != nil {
+	err = s.repo.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateIdentity(ctx, idn); err != nil {
+			return err
+		}
+		return s.repo.CreateCredential(ctx, password)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return idn, nil
@@ -224,14 +234,18 @@ func (s *Service) CreateCredential(ctx context.Context, tenantID, identityID str
 		return nil, apperrors.Validation("unknown credential type %q", string(credType))
 	}
 	secret := generateSecret()
-	cred, err := s.newCredential(ctx, tenantID, identityID, credType, name, secret, ttl)
+	cred, err := newCredential(tenantID, identityID, credType, name, secret, ttl)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.CreateCredential(ctx, cred); err != nil {
 		return nil, err
 	}
 	return &CreateCredentialResult{Credential: *cred, Secret: secret}, nil
 }
 
-func (s *Service) newCredential(ctx context.Context, tenantID, identityID string, credType didentity.CredentialType, name, secret string, ttl *time.Duration) (*didentity.Credential, error) {
+// newCredential hashes the secret, which is slow: call it outside a transaction.
+func newCredential(tenantID, identityID string, credType didentity.CredentialType, name, secret string, ttl *time.Duration) (*didentity.Credential, error) {
 	hashed, err := hash.HashSecret(secret)
 	if err != nil {
 		return nil, err
@@ -243,7 +257,7 @@ func (s *Service) newCredential(ctx context.Context, tenantID, identityID string
 		t := now.Add(*ttl)
 		expiresAt = &t
 	}
-	cred := &didentity.Credential{
+	return &didentity.Credential{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
 		IdentityID: identityID,
@@ -254,11 +268,7 @@ func (s *Service) newCredential(ctx context.Context, tenantID, identityID string
 		Status:     didentity.StatusActive,
 		ExpiresAt:  expiresAt,
 		CreatedAt:  now,
-	}
-	if err := s.repo.CreateCredential(ctx, cred); err != nil {
-		return nil, err
-	}
-	return cred, nil
+	}, nil
 }
 
 // CheckCredentialActive verifies a credential referenced by a token is
