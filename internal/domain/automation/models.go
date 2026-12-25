@@ -248,6 +248,24 @@ type StaleTriggerConfig struct {
 	StateKeys []string `json:"state_keys,omitempty"`
 }
 
+// BoardIDs lists the boards that the rule's trigger and alert routes name.
+func (d *Definition) BoardIDs() []string {
+	var trigger struct {
+		BoardID string `json:"board_id"`
+	}
+	_ = json.Unmarshal(d.Trigger.Config, &trigger)
+	ids := []string{}
+	if trigger.BoardID != "" {
+		ids = append(ids, trigger.BoardID)
+	}
+	for _, route := range d.Policy.AlertRouting {
+		if route.BoardID != "" {
+			ids = append(ids, route.BoardID)
+		}
+	}
+	return ids
+}
+
 // StaleConfig reads and checks the trigger config of a task_stale rule. The
 // threshold is 72h when it is omitted.
 func (t TriggerSpec) StaleConfig() (StaleTriggerConfig, time.Duration, error) {

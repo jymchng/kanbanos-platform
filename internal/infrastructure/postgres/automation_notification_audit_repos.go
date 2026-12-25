@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,7 +23,26 @@ type AutomationRepo struct {
 
 func NewAutomationRepo(store *Store) *AutomationRepo { return &AutomationRepo{store: store} }
 
+// requireBoards checks the boards that the rule's settings name. Those the rule
+// already had are left alone: a board may be gone, and the rule must stay
+// editable.
+func (r *AutomationRepo) requireBoards(ctx context.Context, a *dautomation.Definition, stored []string) error {
+	var refs []reference
+	for _, boardID := range a.BoardIDs() {
+		if !slices.Contains(stored, boardID) {
+			refs = append(refs, reference{aBoard, "board_id", &boardID})
+		}
+	}
+	return r.store.requireReferences(ctx, a.TenantID, refs...)
+}
+
 func (r *AutomationRepo) CreateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	if err := r.store.requireWorkspace(ctx, a.TenantID, a.WorkspaceID); err != nil {
+		return err
+	}
+	if err := r.requireBoards(ctx, a, nil); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO automation_definitions (id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at)
@@ -88,6 +108,15 @@ func (r *AutomationRepo) ListDefinitions(ctx context.Context, tenantID string, p
 }
 
 func (r *AutomationRepo) updateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	if len(a.BoardIDs()) > 0 {
+		stored, err := r.GetDefinition(ctx, a.TenantID, a.ID)
+		if err != nil {
+			return err
+		}
+		if err := r.requireBoards(ctx, a, stored.BoardIDs()); err != nil {
+			return err
+		}
+	}
 	db := r.store.db(ctx)
 	err := db.QueryRow(ctx, `
 		UPDATE automation_definitions SET name=$3, description=$4, enabled=$5, trigger=$6, conditions=$7,

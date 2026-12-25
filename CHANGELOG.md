@@ -34,6 +34,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Creating or importing a configuration, and changing a published one, work
+  again. Each failed with `400` because the new version was stored without its
+  tenant (card #344).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is
@@ -247,6 +250,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Workspace, board and node ids in requests must belong to the caller's tenant
+  for views, tags, entity and task types, entities, hierarchy nodes,
+  automations, configurations, memberships and agent subscriptions. Unknown and
+  foreign ids get the same answer. Existing rows are not changed;
+  `scripts/foreign-references.sql` lists them (card #344).
 - Card moves are authorized at both ends: `edit` where the card is, `create` on
   the new board or parent. A card created on a node and a board needs `create` on
   both, and a board's owner node needs `configure`. Board imports leave out an

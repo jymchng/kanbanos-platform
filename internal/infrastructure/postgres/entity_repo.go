@@ -38,6 +38,9 @@ func scanEntityType(row pgxRow) (*dentity.EntityTypeDefinition, error) {
 }
 
 func (r *EntityRepo) UpsertType(ctx context.Context, t *dentity.EntityTypeDefinition) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO entity_type_definitions (id, tenant_id, workspace_id, key, name, description, icon, color,
@@ -101,6 +104,12 @@ func scanEntity(row pgxRow) (*dentity.Entity, error) {
 }
 
 func (r *EntityRepo) CreateEntity(ctx context.Context, e *dentity.Entity) error {
+	// The service has compared the workspace with the node's.
+	if e.HierarchyNodeID == nil {
+		if err := r.store.requireWorkspace(ctx, e.TenantID, &e.WorkspaceID); err != nil {
+			return err
+		}
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO entities (id, tenant_id, workspace_id, type_key, hierarchy_node_id, title, status, attributes, created_by, created_at, updated_at)
