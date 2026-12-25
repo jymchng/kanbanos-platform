@@ -125,7 +125,7 @@ func (s *Server) handleUpdateBoard(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	var in appboard.CreateInput
+	var in appboard.UpdateInput
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, err)
 		return

@@ -190,6 +190,20 @@ owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
 collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
 allowed_views, card_fields, version}`.
 
+**Updating a board.** `PUT /boards/{id}` changes the fields you send. A field
+that is left out or `null` keeps its value, and one sent empty (`""`, `[]`) is
+cleared. The same goes for each option inside `swimlanes` and `wip`; clear
+`wip.board_level` with `null`. `columns` is replaced as a whole, and an empty
+`allowed_views` means kanban, table and list. `default_view` must be one of the
+allowed views. `workflow_key` is refused with `409` while the board has cards.
+`key`, `workspace_id`, `type_key`, `owner_node_id` and `filters` cannot be
+changed here and are ignored. An update that changes nothing keeps the version.
+
+Until card #397 a field that was left out was cleared, and `workflow_key`,
+`default_view` and `allowed_views` were ignored. A client that clears a field by
+leaving it out must now send it empty. A client that sends a workflow or view
+other than the stored one now changes it, or gets an error.
+
 **Board authorization** goes through the policy service like every other
 resource: reads (`GET /boards`, `GET /boards/{id}`, snapshot) require `view`,
 while definition writes require `configure` (`POST`, `PUT`) or `archive`

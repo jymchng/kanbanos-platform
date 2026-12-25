@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   listAutomations: vi.fn(),
 }));
 
+vi.mock("../tenantPermission", () => ({ useMayAdminister: () => true, NeedsPermission: () => null }));
 vi.mock("@/lib/api", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/api")>()), ...mocks }));
 
 const rule = (id: string, type: string) => ({

@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+vi.mock("../tenantPermission", () => ({ useMayAdminister: () => true, NeedsPermission: () => null }));
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
   listConfigs: vi.fn(async () => ({ items: [{ id: "c1", key: "main", name: "Main", status: "published" }] })),
