@@ -21,6 +21,9 @@ const WEEKDAYS = [
   ["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"],
 ] as const;
 
+/** Suggestions only: older browsers have no list, and any IANA name can be typed. */
+const ZONES = (Intl as { supportedValuesOf?: (key: string) => string[] }).supportedValuesOf?.("timeZone") ?? [];
+
 const PREVIEW_DELAY_MS = 300;
 
 const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
@@ -136,7 +139,7 @@ export function ScheduleFields(props: { value: string; onChange: (value: string)
             onChange={(e) => change({ timezone: e.target.value.trim() || undefined })}
           />
           <datalist id={`${id}-zones`}>
-            {Intl.supportedValuesOf("timeZone").map((zone) => <option key={zone} value={zone} />)}
+            {ZONES.map((zone) => <option key={zone} value={zone} />)}
           </datalist>
         </label>
       </div>

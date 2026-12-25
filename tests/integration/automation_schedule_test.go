@@ -43,7 +43,7 @@ func (withoutCreate) Authorize(_ context.Context, action, _ string, _ dpolicy.Re
 func scheduleWorker(t *testing.T, store *postgres.Store, cards apppolicy.Enforcer) *appautomation.Service {
 	t.Helper()
 	all := policytest.AllowAll{}
-	identities := appidentity.NewService(postgres.NewIdentityRepo(store), all)
+	identities := appidentity.NewService(postgres.NewIdentityRepo(store), apppolicy.NewService(postgres.NewPolicyRepo(store)))
 	tasks := apptask.NewService(postgres.NewTaskRepo(store), appworkflow.NewService(postgres.NewWorkflowRepo(store)),
 		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), all), cards, postgres.NewOutboxPublisher(store), store, identities)
 	return appautomation.NewService(postgres.NewAutomationRepo(store), all,

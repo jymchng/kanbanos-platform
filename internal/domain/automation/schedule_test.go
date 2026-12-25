@@ -76,7 +76,7 @@ func TestScheduleNextRuns(t *testing.T) {
 
 // Scans every minute over both clock changes: each day runs exactly once.
 func TestScheduleOncePerDayOverClockChanges(t *testing.T) {
-	for _, start := range []string{"2026-03-27T00:00:00Z", "2026-10-23T00:00:00Z"} {
+	for _, start := range []string{"2026-03-26T12:00:00Z", "2026-10-22T12:00:00Z"} {
 		for _, at := range []string{"01:59", "02:00", "02:30", "03:00"} {
 			now := moment(t, start)
 			s, err := ParseSchedule(json.RawMessage(`{"frequency":"daily","timezone":"Europe/Berlin","time":"`+at+`"}`), now)
