@@ -34,6 +34,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Bad requests that answered `500` with database text now get a clear error. A
+  duplicate name or key is `409` for components, versions, milestones and card
+  templates. A missing `workspace_id` on the component, version and milestone
+  lists, a workspace the tenant does not have, and an id that is not a UUID are
+  `400`. Saved views accept only the supported view types and an object as
+  config. Removing a card from a milestone it is not in returns `404` and keeps
+  its milestone (card #325).
+- Every exported board can be imported again, including boards with a dash in
+  the key (the demo boards and every renamed import) and boards with filters
+  saved in the web app. An import is one transaction, so a failure leaves
+  nothing behind (card #325).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive

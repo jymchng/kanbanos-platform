@@ -322,7 +322,7 @@ paths:
     post:
       tags: [boards]
       summary: Import a board
-      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
+      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. An import is one transaction. Every exported board can be imported again while its workflow still has the states of its columns. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
       requestBody:
         required: true
         content:
@@ -569,7 +569,7 @@ paths:
 
   /api/v1/views:
     get: {tags: [boards], summary: List saved views, parameters: [{name: board_id, in: query, schema: {type: string, format: uuid}, description: "Filter by board."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated saved views.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/SavedView'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
-    post: {tags: [boards], summary: Save view, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, name], properties: {workspace_id: {type: string, format: uuid}, board_id: {type: string, format: uuid}, name: {type: string}, view_type: {type: string, enum: [board, table, calendar, timeline]}, filters: {type: object, additionalProperties: true}, is_default: {type: boolean}}}}}}, responses: {'201': {description: "View saved.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+    post: {tags: [boards], summary: Save view, requestBody: {content: {application/json: {schema: {type: object, required: [name], properties: {board_id: {type: string, format: uuid}, name: {type: string, maxLength: 120}, view_type: {type: string, enum: [kanban, table, list, calendar], default: kanban, description: "board is accepted as another name for kanban."}, config: {type: object, additionalProperties: true}, sharing: {type: string, enum: [private, users, team, workspace, tenant], default: private}, shared_with: {type: array, items: {type: string}}}}}}}, responses: {'201': {description: "View saved.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
   /api/v1/views/{viewId}:
     parameters: [{$ref: '#/components/parameters/viewId'}]
@@ -1048,6 +1048,7 @@ paths:
         - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
       responses:
         '200': {description: "Milestones.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Milestone'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [milestones]
@@ -1072,6 +1073,7 @@ paths:
       description: "Requires the view permission on milestones in the tenant."
       responses:
         '200': {description: "The milestone with its progress.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Milestone'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
     put:
@@ -1088,12 +1090,14 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [milestones]
       summary: Delete a milestone
       description: "Its cards are kept and lose their milestone. Requires the configure permission on milestones in the tenant."
       responses:
         '204': {description: "Deleted."}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1111,9 +1115,10 @@ paths:
     delete:
       tags: [milestones]
       summary: Remove a card from its milestone
-      description: "Clears the card's milestone whichever it is; the milestone id in the path is not checked. Requires the assign permission on milestones in the tenant."
+      description: "Returns 404 and changes nothing when the card is not in this milestone. Requires the assign permission on milestones in the tenant."
       responses:
         '200': {description: "The card without a milestone.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1125,6 +1130,7 @@ paths:
       description: "The milestone's cards split into closed (in a terminal workflow state) and open. Archived cards are left out. Requires the view permission on milestones in the tenant."
       responses:
         '200': {description: "The milestone and its cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ReleaseNotes'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1137,6 +1143,7 @@ paths:
         - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
       responses:
         '200': {description: "Components.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Component'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [tasks]
@@ -1151,6 +1158,7 @@ paths:
         '201': {description: "Created component.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Component'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
 
   /api/v1/components/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -1174,6 +1182,7 @@ paths:
       description: "Also removes it from every card. Requires the configure permission on the tenant."
       responses:
         '204': {description: "Deleted."}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1186,6 +1195,7 @@ paths:
         - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
       responses:
         '200': {description: "Versions.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Version'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [tasks]
@@ -1200,6 +1210,7 @@ paths:
         '201': {description: "Created version.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Version'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
 
   /api/v1/versions/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -1217,12 +1228,14 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [tasks]
       summary: Delete a release version
       description: "Also removes it from every card. Requires the configure permission on the tenant."
       responses:
         '204': {description: "Deleted."}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -1235,6 +1248,7 @@ paths:
         - {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Only templates of this workspace."}
       responses:
         '200': {description: "Card templates.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/CardTemplate'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
     post:
       tags: [tasks]
@@ -1260,6 +1274,7 @@ paths:
       description: "Requires the view permission on tasks in the workspace."
       responses:
         '200': {description: "The template.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CardTemplate'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
     put:
@@ -1276,12 +1291,14 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
     delete:
       tags: [tasks]
       summary: Delete a card template
       description: "Cards created from it are not changed. Requires the configure permission on tasks in the workspace."
       responses:
         '200': {description: "Deleted.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, required: [deleted], properties: {deleted: {type: boolean, enum: [true]}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
 
@@ -2462,7 +2479,7 @@ components:
       description: "Board definition inside a transfer document. An export always has swimlanes, wip, default_view and allowed_views; an import fills in defaults for them."
       required: [key, name, workflow_key, columns]
       properties:
-        key: {type: string, description: "Decides whether an import conflicts with an existing board. An import requires lowercase snake_case of 2 to 64 characters."}
+        key: {type: string, description: "Decides whether an import conflicts with an existing board. An import accepts 2 to 128 lowercase letters, digits, underscores and dashes, starting with a letter; a new key made by a rename has at most 64."}
         name: {type: string, maxLength: 120}
         description: {type: string}
         icon: {type: string}
@@ -2470,7 +2487,7 @@ components:
         type_key: {type: string, description: "Defaults to kanban on import."}
         workflow_key: {type: string, description: "Must be a published workflow in the importing tenant."}
         task_types: {type: array, items: {type: string}}
-        owner_node_id: {type: string, format: uuid, description: "Hierarchy node of the exporting tenant; omit it to import elsewhere."}
+        owner_node_id: {type: string, format: uuid, description: "Hierarchy node of the exporting tenant. An import leaves it out when the importing tenant has no such node."}
         columns: {type: array, items: {$ref: '#/components/schemas/Column'}}
         swimlanes: {type: object, properties: {mode: {type: string, description: "none, assignee, agent, task_type, tag, parent, custom_field or state."}, field_key: {type: string}, sort_order: {type: string}}}
         filters: {type: object, additionalProperties: true}
@@ -2535,7 +2552,7 @@ components:
         target: {type: string, description: "Resulting key or name; empty when skipped."}
         action: {type: string, enum: [create, replace, rename, skip]}
         conflict: {type: boolean, description: "The key or name was taken."}
-        reason: {type: string, description: "Why the item is skipped; omitted otherwise."}
+        reason: {type: string, description: "Why the item is skipped, or what the import leaves out or replaces; omitted otherwise."}
 
     BoardTransferResult:
       type: object

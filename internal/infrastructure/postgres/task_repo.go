@@ -1482,7 +1482,14 @@ func scanCardTemplate(row pgxRow) (*dtask.CardTemplate, error) {
 	return &t, nil
 }
 
+func templateNameTaken() error {
+	return apperrors.Conflict("a template with this name already exists in the workspace")
+}
+
 func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
 		INSERT INTO card_templates (id, tenant_id, workspace_id, board_id, name, description, type_key,
 			priority, required_fields, checklist, default_labels, default_assignee_ids, attributes,
@@ -1493,7 +1500,7 @@ func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) er
 		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
 		jsonOrObject(t.Attributes), t.Active, t.CreatedBy, t.CreatedAt, t.UpdatedAt)
 	if uniqueViolation(err) {
-		return apperrors.Conflict("a template with this name already exists in the workspace")
+		return templateNameTaken()
 	}
 	return wrapQuery(err, "create card template")
 }
@@ -1520,7 +1527,7 @@ func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID stri
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list card templates")
 }
 
 func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
@@ -1533,6 +1540,9 @@ func (r *TaskRepo) UpdateTemplate(ctx context.Context, t *dtask.CardTemplate) er
 		jsonArray(mustJSON(t.RequiredFields)), jsonArray(mustJSON(t.Checklist)),
 		jsonArray(mustJSON(t.DefaultLabels)), jsonArray(mustJSON(t.DefaultAssigneeIDs)),
 		jsonOrObject(t.Attributes), t.Active, t.UpdatedAt)
+	if uniqueViolation(err) {
+		return templateNameTaken()
+	}
 	if err != nil {
 		return wrapQuery(err, "update card template")
 	}
