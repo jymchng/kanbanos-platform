@@ -46,10 +46,10 @@ func (r *memRepo) ListTenants(context.Context, pagination.PageRequest) ([]dtenan
 	}
 	return out, int64(len(out)), nil
 }
-func (r *memRepo) UpdateTenant(context.Context, *dtenant.Tenant) error       { return r.write() }
-func (r *memRepo) ArchiveTenant(context.Context, string, time.Time) error    { return r.write() }
-func (r *memRepo) CreateWorkspace(context.Context, *dtenant.Workspace) error { return r.write() }
-func (r *memRepo) UpdateWorkspace(context.Context, *dtenant.Workspace) error { return r.write() }
+func (r *memRepo) UpdateTenant(context.Context, *dtenant.Tenant, int) error       { return r.write() }
+func (r *memRepo) ArchiveTenant(context.Context, string, time.Time) error         { return r.write() }
+func (r *memRepo) CreateWorkspace(context.Context, *dtenant.Workspace) error      { return r.write() }
+func (r *memRepo) UpdateWorkspace(context.Context, *dtenant.Workspace, int) error { return r.write() }
 func (r *memRepo) ArchiveWorkspace(context.Context, string, string, time.Time) error {
 	return r.write()
 }

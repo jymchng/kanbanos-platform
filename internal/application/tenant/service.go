@@ -25,14 +25,17 @@ type Repository interface {
 	GetTenant(ctx context.Context, tenantID string) (*dtenant.Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (*dtenant.Tenant, error)
 	ListTenants(ctx context.Context, page pagination.PageRequest) ([]dtenant.Tenant, int64, error)
-	UpdateTenant(ctx context.Context, t *dtenant.Tenant) error
+	// UpdateTenant and UpdateWorkspace save the record, raise its version and
+	// set it on the struct. They fail with a concurrency conflict unless the
+	// stored version is expectedVersion; 0 saves over any version.
+	UpdateTenant(ctx context.Context, t *dtenant.Tenant, expectedVersion int) error
 	ArchiveTenant(ctx context.Context, tenantID string, at time.Time) error
 
 	CreateWorkspace(ctx context.Context, w *dtenant.Workspace) error
 	GetWorkspace(ctx context.Context, tenantID, workspaceID string) (*dtenant.Workspace, error)
 	GetWorkspaceBySlug(ctx context.Context, tenantID, slug string) (*dtenant.Workspace, error)
 	ListWorkspaces(ctx context.Context, tenantID string, page pagination.PageRequest) ([]dtenant.Workspace, int64, error)
-	UpdateWorkspace(ctx context.Context, w *dtenant.Workspace) error
+	UpdateWorkspace(ctx context.Context, w *dtenant.Workspace, expectedVersion int) error
 	ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string, at time.Time) error
 }
 
@@ -70,6 +73,9 @@ type CreateTenantInput struct {
 	Slug        string                `json:"slug"`
 	Description string                `json:"description"`
 	Config      *dtenant.TenantConfig `json:"config,omitempty"`
+	// ExpectedVersion is the version an update is based on; 0 (or not sent)
+	// updates any version. Creation ignores it.
+	ExpectedVersion int `json:"expected_version,omitempty"`
 }
 
 // CreateWorkspaceInput is the validated input for workspace creation.
@@ -77,6 +83,8 @@ type CreateWorkspaceInput struct {
 	Name        string `json:"name"`
 	Slug        string `json:"slug"`
 	Description string `json:"description"`
+	// ExpectedVersion works as in CreateTenantInput.
+	ExpectedVersion int `json:"expected_version,omitempty"`
 }
 
 // CreateTenant provisions a tenant. It is a platform operation: no role inside
@@ -101,6 +109,7 @@ func (s *Service) CreateTenant(ctx context.Context, in CreateTenantInput) (*dten
 		Slug:        in.Slug,
 		Description: in.Description,
 		Status:      dtenant.StatusActive,
+		Version:     1,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -170,6 +179,9 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantID string, in CreateTe
 	if err != nil {
 		return nil, err
 	}
+	if in.ExpectedVersion != 0 && t.Version != in.ExpectedVersion {
+		return nil, tenantConflict(t, in)
+	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
@@ -179,10 +191,30 @@ func (s *Service) UpdateTenant(ctx context.Context, tenantID string, in CreateTe
 	if in.Config != nil {
 		t.Config = *in.Config
 	}
-	if err := s.repo.UpdateTenant(ctx, t); err != nil {
+	err = s.repo.UpdateTenant(ctx, t, in.ExpectedVersion)
+	if apperrors.Is(err, apperrors.CodeConcurrencyConflict) {
+		// Another save came between the read and the write.
+		if t, err = s.repo.GetTenant(ctx, tenantID); err == nil {
+			err = tenantConflict(t, in)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return t, nil
+}
+
+func tenantConflict(current *dtenant.Tenant, in CreateTenantInput) error {
+	diff := apperrors.FieldDiff{}
+	diff.Add("name", in.Name, current.Name)
+	diff.Add("description", in.Description, current.Description)
+	if in.Config != nil {
+		diff.Add("config.terminology", in.Config.Terminology, current.Config.Terminology)
+		diff.Add("config.locale", in.Config.Locale, current.Config.Locale)
+		diff.Add("config.timezone", in.Config.Timezone, current.Config.Timezone)
+		diff.Add("config.features", in.Config.Features, current.Config.Features)
+	}
+	return apperrors.VersionConflict("tenant", in.ExpectedVersion, current.Version, current.UpdatedAt, diff)
 }
 
 func (s *Service) ArchiveTenant(ctx context.Context, tenantID string) error {
@@ -213,6 +245,7 @@ func (s *Service) CreateWorkspace(ctx context.Context, tenantID string, in Creat
 		Slug:        in.Slug,
 		Description: in.Description,
 		Status:      dtenant.StatusActive,
+		Version:     1,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
@@ -242,16 +275,32 @@ func (s *Service) UpdateWorkspace(ctx context.Context, tenantID, workspaceID str
 	if err != nil {
 		return nil, err
 	}
+	if in.ExpectedVersion != 0 && w.Version != in.ExpectedVersion {
+		return nil, workspaceConflict(w, in)
+	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
 	w.Name = in.Name
 	w.Description = in.Description
 	w.UpdatedAt = clock.Now()
-	if err := s.repo.UpdateWorkspace(ctx, w); err != nil {
+	err = s.repo.UpdateWorkspace(ctx, w, in.ExpectedVersion)
+	if apperrors.Is(err, apperrors.CodeConcurrencyConflict) {
+		if w, err = s.repo.GetWorkspace(ctx, tenantID, workspaceID); err == nil {
+			err = workspaceConflict(w, in)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return w, nil
+}
+
+func workspaceConflict(current *dtenant.Workspace, in CreateWorkspaceInput) error {
+	diff := apperrors.FieldDiff{}
+	diff.Add("name", in.Name, current.Name)
+	diff.Add("description", in.Description, current.Description)
+	return apperrors.VersionConflict("workspace", in.ExpectedVersion, current.Version, current.UpdatedAt, diff)
 }
 
 func (s *Service) ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string) error {

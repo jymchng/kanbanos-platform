@@ -114,6 +114,8 @@ interface ViewTransform {
 }
 
 const HOME_VIEW: ViewTransform = { x: 32, y: 32, scale: 1 };
+/** How far a pressed pointer may tremble, in pixels, before it drags. */
+const DRAG_THRESHOLD = 4;
 const PAN_STEP = 60;
 /** Arrow keys move the view, so the drawing moves the other way. */
 const PAN_KEYS: Record<string, { x: number; y: number }> = {
@@ -414,7 +416,17 @@ export function DependencyGraphView({
     });
   }, [annotations, layout, showAnnotations]);
   const [view, setView] = useState<ViewTransform>(initialSnapshot.view);
-  const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
+  const drag = useRef<{
+    pointerId: number;
+    x: number;
+    y: number;
+    startX: number;
+    startY: number;
+    moved: boolean;
+  } | null>(null);
+  /** The last press was a drag; the click that can follow it is not one. */
+  const dragged = useRef(false);
+  const pressFocus = useRef(false);
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const hintId = useId();
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 420 });
@@ -535,9 +547,10 @@ export function DependencyGraphView({
   };
 
   // Tab reaches cards and links outside the canvas. A press must not move them
-  // away from under the pointer; `drag` is set before the press gives focus.
+  // away from under the pointer. A press gives focus at `mousedown`, which a
+  // tap sends only after the pointer is up.
   const showBox = (left: number, top: number, boxWidth: number, boxHeight: number) => {
-    if (drag.current) return;
+    if (drag.current || pressFocus.current) return;
     const width = viewportRef.current?.clientWidth || viewportSize.width;
     const height = viewportRef.current?.clientHeight || viewportSize.height;
     setView((current) => ({
@@ -1076,7 +1089,7 @@ export function DependencyGraphView({
           aria-label="Dependency graph canvas"
           aria-describedby={hintId}
           onKeyDown={handleGraphKey}
-          className="relative min-h-[420px] flex-1 cursor-grab overflow-hidden rounded-md border border-slate-800 bg-slate-950 active:cursor-grabbing"
+          className="relative min-h-[420px] flex-1 cursor-grab touch-pinch-zoom select-none overflow-hidden rounded-md border border-slate-800 bg-slate-950 active:cursor-grabbing"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
             drag.current = {
@@ -1085,12 +1098,37 @@ export function DependencyGraphView({
               y: event.clientY,
               startX: view.x,
               startY: view.y,
+              moved: false,
             };
-            event.currentTarget.setPointerCapture(event.pointerId);
+            dragged.current = false;
+          }}
+          onMouseDown={() => {
+            pressFocus.current = true;
+            setTimeout(() => {
+              pressFocus.current = false;
+            }, 0);
+          }}
+          onClickCapture={(event) => {
+            // `detail` is 0 for a click that no pointer made.
+            if (dragged.current && event.detail > 0) event.stopPropagation();
+            dragged.current = false;
           }}
           onPointerMove={(event) => {
             const current = drag.current;
             if (!current || current.pointerId !== event.pointerId) return;
+            if (!current.moved) {
+              if (event.buttons === 0) {
+                // Released outside the canvas, before it had the pointer.
+                drag.current = null;
+                return;
+              }
+              if (Math.hypot(event.clientX - current.x, event.clientY - current.y) < DRAG_THRESHOLD) return;
+              // Not on press: the click would then go to the canvas instead of
+              // the card or link under the pointer.
+              event.currentTarget.setPointerCapture(event.pointerId);
+              current.moved = true;
+              dragged.current = true;
+            }
             setView((v) => ({
               ...v,
               x: current.startX + event.clientX - current.x,
@@ -1143,13 +1181,14 @@ export function DependencyGraphView({
                       setSelectedEdgeId(edge.id);
                     }}
                   >
+                    {/* Also widens the area that takes a click. */}
                     <path
                       data-focus-ring
                       d={edge.path}
                       fill="none"
                       stroke={GRAPH_NODE_STROKES.selected}
                       strokeWidth={9}
-                      className="pointer-events-none opacity-0 group-focus-visible:opacity-100"
+                      className="opacity-0 group-focus-visible:opacity-100"
                     />
                     <path
                       d={edge.path}

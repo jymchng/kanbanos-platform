@@ -20,6 +20,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dtag "github.com/kanbanos/platform/internal/domain/tag"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -39,10 +40,14 @@ var withoutTenant = map[string]string{
 	"AgentEventRepo.PruneDeliveries":           "retention, all tenants by age",
 	"AgentMessageRepo.PruneAgentMessages":      "retention, all tenants by age",
 	"BoardRepo.InTx":                           "runs the caller's function in a transaction",
+	"ConfigRepo.InTx":                          "runs the caller's function in a transaction",
+	"CycleRepo.InTx":                           "runs the caller's function in a transaction",
+	"IdentityRepo.InTx":                        "runs the caller's function in a transaction",
+	"NotificationRepo.InTx":                    "runs the caller's function in a transaction",
+	"TenantRepo.InTx":                          "runs the caller's function in a transaction",
 	"AutomationRepo.PruneRoutingAudit":         "retention, all tenants by age",
 	"AutomationRepo.ListEnabledByTrigger":      "worker: automations of all tenants",
 	"AutomationRepo.ForEachPendingDigestState": "worker: automations of all tenants",
-	"AutomationRepo.HasRunForTrigger":          "engine: id of a loaded automation",
 	"AutomationRepo.CountRunsSince":            "engine: id of a loaded automation",
 	"AutomationRepo.ClaimAlertNotification":    "engine: id of a loaded automation",
 	"AutomationRepo.ResolveAlert":              "engine: id of a loaded automation",
@@ -84,6 +89,7 @@ var sweepArguments = map[string]map[int]any{
 	"AgentEventRepo.CountPushTargets": {3: id.NewID()}, // the subscription to leave out
 	"AgentEventRepo.PendingPushes":    {2: []string{}}, // the deliveries to leave out
 	"AutomationRepo.ListDueTasks":     {3: time.Now().Add(-time.Hour), 4: time.Now().Add(time.Hour)},
+	"AutomationRepo.ListStaleTasks":   {4: (*dautomation.StaleTask)(nil), 5: 50},
 	"TagRepo.TargetResource":          {2: "task"},
 	"TaskRepo.Watch":                  {3: id.NewID()}, // the shared identity watches already
 	"TaskRepo.Vote":                   {3: id.NewID()},

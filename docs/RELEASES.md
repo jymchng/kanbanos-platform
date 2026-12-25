@@ -1,32 +1,26 @@
 # Releases
 
-The current release is **1.0.0**, delivered on 2026-12-01 (see
-[CHANGELOG.md](../CHANGELOG.md)). This repository was imported as a 1.0.0
-snapshot on 2026-12-21: it preserves the delivered state of the project as a
-single tree rather than the original development history. There is no earlier
-release in this repository, and no release notes below are invented -- the
-highlights are taken from the 1.0.0 entry in CHANGELOG.md.
+The current release is **1.1.0** of 2026-12-25 (see
+[CHANGELOG.md](../CHANGELOG.md)). Read its upgrade notes before you upgrade
+from 1.0.0.
 
-**Unreleased on main:** since the snapshot, the collaboration, web and
-observability workstreams have merged (mentions + inbox, threaded comments +
-presence + board activity, review requests + handoffs, board UX + saved views
-+ Reading Room redesign + calendar view, task detail / notification center /
-agent dashboard, card cancellation), along with webhook delivery,
-server-initiated MCP notifications, Prometheus metrics and OTLP tracing. The
-MCP catalogue is now 35 tools. These changes are recorded in the
-[Unreleased](../CHANGELOG.md) changelog section and have no release tag yet;
-the 1.0.0 row below describes the release, not current main.
+This repository was imported as a 1.0.0 snapshot on 2026-12-21: it preserves the
+delivered state of the project as a single tree rather than the original
+development history. There is no earlier release in this repository. Changes
+merged after a release are in the changelog's Unreleased section until the next
+one.
 
 ## Release history
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| 1.1.0 | 2026-12-25 | Everything merged since the snapshot: mentions, inbox, threaded comments, reviews and handoffs, saved views and calendar, card cancellation, webhooks, metrics and tracing; roles that stay in their scope and tenant checks on every id in a request; automation rules that can be edited, retried and previewed; working moves in the hierarchy; faster boards, search and stale-card scans; an app that is easier to use by keyboard and screen reader. |
 | 1.0.0 | 2026-12-01 | Initial implementation of the KanbanOS PRD: a fully configurable, AI-agent-first work orchestration platform delivered as a Go modular monolith with PostgreSQL, REST + WebSocket + MCP transports, and demo seed data for two tenants (`acme`, `helix`). Includes the configuration, hierarchy, workflow, task, board, policy, agent and automation engines; 34 MCP tools over stdio and Streamable HTTP; and a React 18 web UI. Verified by a live smoke test (auth, boards, guarded workflow transitions, optimistic concurrency, agent claim/execution lifecycle, delegation, MCP over stdio and Streamable HTTP, audit trails). Remaining gaps are documented in [COVERAGE.md](COVERAGE.md). |
 
 ## Tag scheme
 
-All tags listed below will exist on the repository. They currently point at
-the **same snapshot commit**, because this repository preserves a single
+Except for `v1.1.0`, the tags listed below point at the **same snapshot
+commit**, because this repository preserves a single
 delivered snapshot rather than a replayed history. The phase and component
 tags are annotated markers for navigation -- they indicate which part of the
 platform a reader is looking at -- not separate historical trees with their
@@ -34,6 +28,7 @@ own content.
 
 | Tag | Meaning |
 | --- | --- |
+| `v1.1.0` | The 1.1.0 release, on the commit it was built from. |
 | `v1.0.0` | The 1.0.0 release. |
 | `kanbanos-v1.0.0` | The platform as a whole at 1.0.0. |
 | `mcp-v1.0.0` | The MCP server component at 1.0.0 (34 tools then; 35 on current main), resources, prompts; stdio and Streamable HTTP. |

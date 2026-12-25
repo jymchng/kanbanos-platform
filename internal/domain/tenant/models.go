@@ -19,6 +19,7 @@ type Tenant struct {
 	Description string       `json:"description,omitempty"`
 	Status      Status       `json:"status"`
 	Config      TenantConfig `json:"config,omitempty"`
+	Version     int          `json:"version"` // raised by every update
 	CreatedAt   time.Time    `json:"created_at"`
 	UpdatedAt   time.Time    `json:"updated_at"`
 	ArchivedAt  *time.Time   `json:"archived_at,omitempty"`
@@ -41,6 +42,7 @@ type Workspace struct {
 	Slug        string     `json:"slug"`
 	Description string     `json:"description,omitempty"`
 	Status      Status     `json:"status"`
+	Version     int        `json:"version"` // raised by every update
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
 	ArchivedAt  *time.Time `json:"archived_at,omitempty"`
