@@ -553,9 +553,9 @@ A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
 states optional). The worker scans every minute; a rule fires once per card
 and state entry, and `POST /automations/{id}/dry-run` previews matches without
-recording runs or executing actions. A `change_status` action config is
-`{"transition_key":"..."}`, for example the transition that moves a card to
-triage.
+executing actions (each match is recorded in the run history as a dry run). A
+`change_status` action config is `{"transition_key":"..."}`, for example the
+transition that moves a card to triage.
 
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
