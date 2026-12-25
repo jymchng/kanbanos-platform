@@ -3,10 +3,12 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
@@ -127,9 +129,13 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
 	// Atomic per-workspace number assignment.
 	var number int64
 	if err := db.QueryRow(ctx, `
-                INSERT INTO workspace_sequences (workspace_id, next_number) VALUES ($1, 2)
+                INSERT INTO workspace_sequences (workspace_id, next_number)
+                SELECT id, 2 FROM workspaces WHERE tenant_id=$1 AND id=$2
                 ON CONFLICT (workspace_id) DO UPDATE SET next_number = workspace_sequences.next_number + 1
-                RETURNING next_number - 1`, t.WorkspaceID).Scan(&number); err != nil {
+                RETURNING next_number - 1`, t.TenantID, t.WorkspaceID).Scan(&number); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperrors.Validation("workspace_id does not reference a workspace in this tenant")
+		}
 		return wrapQuery(err, "allocate task number")
 	}
 	t.Number = number
@@ -1198,16 +1204,20 @@ func scanReview(row pgxRow) (*dtask.ReviewRequest, error) {
 // reopens it (pending, cleared verdict); a verdict decides it.
 func (r *TaskRepo) SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
                 INSERT INTO task_reviews (id, tenant_id, task_id, requested_by, reviewer_id, reviewer_type,
                         status, verdict, summary, note, requested_at, decided_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                 ON CONFLICT (task_id, reviewer_id) DO UPDATE SET
                         requested_by=EXCLUDED.requested_by, reviewer_type=EXCLUDED.reviewer_type,
                         status=EXCLUDED.status, verdict=EXCLUDED.verdict, summary=EXCLUDED.summary,
-                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at`,
+                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at
+                WHERE task_reviews.tenant_id=EXCLUDED.tenant_id`,
 		rr.ID, rr.TenantID, rr.TaskID, rr.RequestedBy, rr.ReviewerID, rr.ReviewerType,
 		rr.Status, rr.Verdict, rr.Summary, rr.Note, rr.RequestedAt, timePtr(rr.DecidedAt))
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("task")
+	}
 	return wrapQuery(err, "save task review")
 }
 

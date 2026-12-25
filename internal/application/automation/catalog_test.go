@@ -88,6 +88,25 @@ func TestRulesThatCannotRunAreRefused(t *testing.T) {
 		{"identity is not an ID", rule(onMove, dautomation.ActionSendNotification, `{"identity_id":"bob"}`), []string{"identity_id", "bob"}},
 		{"card action without a card", rule(dautomation.TriggerAgentExecFailed, dautomation.ActionAddTag, `{"tag_key":"bug"}`), []string{"needs a card", "agent_execution_failed"}},
 	}
+	stale := func(config string) appautomation.CreateInput {
+		in := rule(dautomation.TriggerTaskStale, dautomation.ActionAddTag, `{"tag_key":"old"}`)
+		in.Trigger.Config = json.RawMessage(config)
+		return in
+	}
+	for config, want := range map[string][]string{
+		``: nil, `{}`: nil,
+		`{"threshold":"36h","board_id":"` + execCard + `","state_keys":["ready"]}`: nil,
+		`{"threshold":"3 days"}`: {"threshold", "3 days"},
+		`{"threshold":"-1h"}`:    {"threshold", "positive"},
+		`{"board_id":"main"}`:    {"board_id", "main"},
+		`{"state_keys":"ready"}`: {"task_stale", "state_keys"},
+	} {
+		cases = append(cases, struct {
+			name string
+			in   appautomation.CreateInput
+			want []string
+		}{"stale config " + config, stale(config), want})
+	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			_, createErr := appautomation.NewService(&fakeAutoRepo{}, policytest.AllowAll{}, &fakeExecutor{}).Create(ctx, tc.in)

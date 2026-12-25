@@ -37,7 +37,7 @@ func scanProfile(row pgxRow) (*dagent.Profile, error) {
 
 func (r *AgentRepo) UpsertProfile(ctx context.Context, p *dagent.Profile) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
                 INSERT INTO agent_profiles (id, tenant_id, provider, model, runtime, capabilities, supported_tools, endpoint,
                         status, max_concurrent_tasks, max_concurrent_executions, max_active_delegations, active_tasks, metadata, created_at, updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
@@ -46,11 +46,15 @@ func (r *AgentRepo) UpsertProfile(ctx context.Context, p *dagent.Profile) error 
                         capabilities=EXCLUDED.capabilities, supported_tools=EXCLUDED.supported_tools, endpoint=EXCLUDED.endpoint,
                         status=EXCLUDED.status, max_concurrent_tasks=EXCLUDED.max_concurrent_tasks,
                         max_concurrent_executions=EXCLUDED.max_concurrent_executions,
-                        max_active_delegations=EXCLUDED.max_active_delegations, metadata=EXCLUDED.metadata, updated_at=now()`,
+                        max_active_delegations=EXCLUDED.max_active_delegations, metadata=EXCLUDED.metadata, updated_at=now()
+                WHERE agent_profiles.tenant_id=EXCLUDED.tenant_id`,
 		p.ID, p.TenantID, p.Provider, p.Model, p.Runtime, jsonArray(mustJSON(p.Capabilities)),
 		jsonArray(mustJSON(p.SupportedTools)), p.Endpoint, p.Status,
 		p.MaxConcurrentTasks, p.MaxConcurrentExecutions, p.MaxActiveDelegations, p.ActiveTasks,
 		jsonOrObject(p.Metadata), p.CreatedAt, p.UpdatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("agent profile")
+	}
 	return wrapQuery(err, "upsert agent profile")
 }
 
@@ -367,15 +371,19 @@ func (r *AgentRepo) ListHandoffs(ctx context.Context, tenantID, taskID string) (
 // Presence.
 
 func (r *AgentRepo) UpsertPresence(ctx context.Context, p *dagent.Presence) error {
-	_, err := r.store.db(ctx).Exec(ctx, `
+	ct, err := r.store.db(ctx).Exec(ctx, `
                 INSERT INTO agent_presence (agent_id, tenant_id, status, active_task_count, task_ids, metadata, last_seen_at, created_at, updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8)
                 ON CONFLICT (agent_id) DO UPDATE SET
                         status=EXCLUDED.status, active_task_count=EXCLUDED.active_task_count,
                         task_ids=EXCLUDED.task_ids, metadata=EXCLUDED.metadata,
-                        last_seen_at=EXCLUDED.last_seen_at, updated_at=EXCLUDED.updated_at`,
+                        last_seen_at=EXCLUDED.last_seen_at, updated_at=EXCLUDED.updated_at
+                WHERE agent_presence.tenant_id=EXCLUDED.tenant_id`,
 		p.AgentID, p.TenantID, p.Status, p.ActiveTaskCount, jsonArray(mustJSON(p.TaskIDs)),
 		jsonOrObject(p.Metadata), p.LastSeenAt, p.UpdatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("agent profile")
+	}
 	return wrapQuery(err, "upsert agent presence")
 }
 

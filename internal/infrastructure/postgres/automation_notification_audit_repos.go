@@ -243,7 +243,8 @@ func (r *AutomationRepo) ListEnabledByTrigger(ctx context.Context, trigger strin
 }
 
 // ListStaleTasks projects cards whose current workflow state began at or
-// before cutoff. boardID and stateKeys are optional narrowings.
+// before cutoff, oldest first. boardID and stateKeys are optional: without
+// state keys, cards in every state that is not terminal match.
 func (r *AutomationRepo) ListStaleTasks(
 	ctx context.Context,
 	tenantID string,
@@ -259,7 +260,9 @@ func (r *AutomationRepo) ListStaleTasks(
 		WHERE t.tenant_id=$1 AND t.archived_at IS NULL AND t.cancelled_at IS NULL
 		  AND wi.entered_at <= $2
 		  AND ($3 = '' OR t.board_id = $3::uuid)
-		  AND (cardinality($4::text[]) = 0 OR t.state_key = ANY($4::text[]))
+		  AND CASE WHEN COALESCE(cardinality($4::text[]), 0) = 0
+		           THEN NOT `+closedTaskExpr+`
+		           ELSE t.state_key = ANY($4::text[]) END
 		ORDER BY wi.entered_at`, tenantID, cutoff, boardID, stateKeys)
 	if err != nil {
 		return nil, wrapQuery(err, "list stale tasks")
@@ -342,10 +345,12 @@ func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) er
 	return wrapQuery(err, "finish automation run")
 }
 
+// CountRunsSince counts for max_runs_per_hour; a dry run does nothing and does
+// not use up the limit.
 func (r *AutomationRepo) CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error) {
 	var n int
 	err := r.store.db(ctx).QueryRow(ctx,
-		`SELECT count(*) FROM automation_runs WHERE automation_id=$1 AND started_at >= $2`, automationID, since).Scan(&n)
+		`SELECT count(*) FROM automation_runs WHERE automation_id=$1 AND started_at >= $2 AND NOT dry_run`, automationID, since).Scan(&n)
 	return n, wrapQuery(err, "count automation runs")
 }
 
@@ -461,8 +466,10 @@ func (r *AutomationRepo) RecordAlertFailure(
 	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
 		INSERT INTO automation_alert_state
 			(id, tenant_id, automation_id, status, consecutive_failures, last_run_id, opened_at, updated_at)
-		VALUES (gen_random_uuid(), $1, $2, 'open', 1, $3, $4, $4)
+		SELECT gen_random_uuid(), d.tenant_id, d.id, 'open', 1, $3::uuid, $4::timestamptz, $4::timestamptz
+		FROM automation_definitions d WHERE d.tenant_id=$1 AND d.id=$2
 		ON CONFLICT (automation_id) DO UPDATE SET
+			tenant_id = EXCLUDED.tenant_id,
 			status = 'open',
 			consecutive_failures = automation_alert_state.consecutive_failures + 1,
 			last_run_id = EXCLUDED.last_run_id,
@@ -526,6 +533,7 @@ func (r *AutomationRepo) SetAlertMute(
 		SELECT gen_random_uuid(), d.tenant_id, d.id, 'resolved', $3::timestamptz, $4, $5
 		FROM automation_definitions d WHERE d.tenant_id=$1 AND d.id=$2
 		ON CONFLICT (automation_id) DO UPDATE SET
+			tenant_id = EXCLUDED.tenant_id,
 			muted_until = EXCLUDED.muted_until,
 			mute_reason = EXCLUDED.mute_reason,
 			updated_at = EXCLUDED.updated_at

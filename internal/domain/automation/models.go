@@ -7,7 +7,10 @@ package automation
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"time"
+
+	"github.com/kanbanos/platform/internal/shared/id"
 )
 
 // TriggerType enumerates the event/schedule triggers of PRD 22.2. Not all of
@@ -242,19 +245,29 @@ type StaleTriggerConfig struct {
 	StateKeys []string `json:"state_keys,omitempty"`
 }
 
-// Duration parses the threshold, defaulting to 72h when it is omitted.
-func (c StaleTriggerConfig) Duration() (time.Duration, error) {
-	if c.Threshold == "" {
-		return 72 * time.Hour, nil
+// StaleConfig reads and checks the trigger config of a task_stale rule. The
+// threshold is 72h when it is omitted.
+func (t TriggerSpec) StaleConfig() (StaleTriggerConfig, time.Duration, error) {
+	config := StaleTriggerConfig{}
+	if len(t.Config) > 0 {
+		if err := json.Unmarshal(t.Config, &config); err != nil {
+			return config, 0, fmt.Errorf("task_stale trigger config: %w", err)
+		}
 	}
-	d, err := time.ParseDuration(c.Threshold)
+	if config.BoardID != "" && !id.IsUUID(config.BoardID) {
+		return config, 0, fmt.Errorf("task_stale trigger has board_id %q, which is not a board ID", config.BoardID)
+	}
+	if config.Threshold == "" {
+		return config, 72 * time.Hour, nil
+	}
+	threshold, err := time.ParseDuration(config.Threshold)
+	if err == nil && threshold <= 0 {
+		err = ErrInvalidThreshold
+	}
 	if err != nil {
-		return 0, err
+		return config, 0, fmt.Errorf("task_stale threshold %q: %w", config.Threshold, err)
 	}
-	if d <= 0 {
-		return 0, ErrInvalidThreshold
-	}
-	return d, nil
+	return config, threshold, nil
 }
 
 // ErrInvalidThreshold rejects non-positive stale thresholds.

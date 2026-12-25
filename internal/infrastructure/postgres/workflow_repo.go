@@ -19,11 +19,15 @@ func NewWorkflowRepo(store *Store) *WorkflowRepo { return &WorkflowRepo{store: s
 
 func (r *WorkflowRepo) SavePublishedDefinition(ctx context.Context, w *dworkflow.Definition) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
 		INSERT INTO workflow_definitions (id, tenant_id, key, version, document, published_by, published_at, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,now(),now())
-		ON CONFLICT (id, version) DO UPDATE SET document = EXCLUDED.document`,
+		ON CONFLICT (id, version) DO UPDATE SET document = EXCLUDED.document
+		WHERE workflow_definitions.tenant_id = EXCLUDED.tenant_id`,
 		w.ID, w.TenantID, w.Key, w.Version, jsonOrObject(mustJSON(w.Document)), "system")
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("workflow definition")
+	}
 	return wrapQuery(err, "save published workflow")
 }
 
