@@ -150,7 +150,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
-	if err := checkRunnable(&dautomation.Definition{Trigger: in.Trigger, Actions: in.Actions}, nil); err != nil {
+	if err := checkRunnable(&dautomation.Definition{Trigger: in.Trigger, Conditions: in.Conditions, Actions: in.Actions}, nil); err != nil {
 		return nil, err
 	}
 	if err := validateConditions(in.Conditions, 0); err != nil {
@@ -174,8 +174,12 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		Policy:      orPolicy(in.Policy),
 		Version:     1,
 		CreatedBy:   idn.ID,
+		UpdatedBy:   idn.ID,
 		CreatedAt:   now,
 		UpdatedAt:   now,
+	}
+	if err := s.checkActions(ctx, a); err != nil {
+		return nil, err
 	}
 	if err := s.repo.CreateDefinition(ctx, a); err != nil {
 		return nil, err
@@ -313,7 +317,7 @@ func newRun(def *dautomation.Definition, evt devent.Event, triggerEvent string) 
 	run := &dautomation.Run{
 		ID:           appid.NewID(),
 		TenantID:     evt.TenantID,
-		AutomationID: def.ID,
+		AutomationID: def.ID, AutomationKey: def.Key, SavedBy: def.UpdatedBy,
 		TriggerEvent: triggerEvent,
 		TriggerType:  string(def.Trigger.Type),
 		Status:       "running",
@@ -1379,7 +1383,7 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
-	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Actions: in.Actions}, a); err != nil {
+	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Conditions: in.Conditions, Actions: in.Actions}, a); err != nil {
 		return nil, err
 	}
 	// Like checkRunnable: a rule stored with bad conditions can still be disabled.
@@ -1392,6 +1396,9 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	a.Trigger = in.Trigger
 	a.Conditions = in.Conditions
 	a.Actions = in.Actions
+	if err := s.checkActions(ctx, a); err != nil {
+		return nil, err
+	}
 	before := dautomation.RoutingSnapshotOf(a.Policy)
 	if in.Policy != nil {
 		if err := validateAlertPolicy(in.Policy); err != nil {
@@ -1401,6 +1408,7 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	}
 	after := dautomation.RoutingSnapshotOf(a.Policy)
 	a.UpdatedAt = time.Now().UTC()
+	a.UpdatedBy = appctx.ActorID(ctx)
 	var entry *dautomation.RoutingAudit
 	if !before.Equal(after) {
 		entry = &dautomation.RoutingAudit{

@@ -69,6 +69,8 @@ import {
 } from "./runDiff";
 import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
+import { CreateTaskFields } from "./CreateTaskFields";
+import { defaultSchedule, NextRuns, ScheduleFields } from "./ScheduleFields";
 import { RoutingCard } from "./RoutingCard";
 import { changedParts, mergePolicy, ruleBody, sortProblems } from "./automationEdit";
 import { useCanConfigureTenant } from "./useCanConfigureTenant";
@@ -495,6 +497,9 @@ export default function AutomationsPage() {
                     <pre className="mt-1 max-h-32 overflow-auto rounded bg-slate-950 p-2 text-xs text-slate-400">
                       {selected.trigger_config}
                     </pre>
+                  ) : null}
+                  {selected.trigger_type === "scheduled" && selected.enabled ? (
+                    <NextRuns config={selected.trigger_config} />
                   ) : null}
                 </div>
                 <div className="rounded border border-slate-800 bg-slate-900/50 p-3">
@@ -1832,12 +1837,17 @@ function RuleDialog(props: {
   // Actions on a card are no use after a trigger that is not about one.
   const actionsFor = (trigger: string) => {
     const aboutCard = catalog?.triggers.find((t) => t.type === trigger)?.about_card ?? true;
-    return (catalog?.actions ?? []).filter((action) => aboutCard || !action.needs_card);
+    return (catalog?.actions ?? []).filter((action) =>
+      (aboutCard || !action.needs_card) && !action.not_with?.includes(trigger));
   };
   const actionOptions = actionsFor(triggerType);
 
   const changeTrigger = (next: string) => {
     setTriggerType(next);
+    // A schedule is no config for another trigger, nor the other way round.
+    if (next === "scheduled" || triggerType === "scheduled") {
+      setTriggerConfig(next === rule?.trigger_type ? rule.trigger_config : next === "scheduled" ? defaultSchedule() : "");
+    }
     // An existing rule's actions stay, marked as not available, for the user to change.
     if (rule) return;
     const allowed = actionsFor(next);
@@ -1858,7 +1868,7 @@ function RuleDialog(props: {
   const problemOf = (action: ActionRow) => {
     const problem = stored.actionProblems.get(action);
     // That one depends on the trigger as well.
-    return triggerType !== rule?.trigger_type && problem?.includes("needs a card, but trigger") ? undefined : problem;
+    return triggerType !== rule?.trigger_type && /needs a card, but trigger|cannot be used with trigger/.test(problem ?? "") ? undefined : problem;
   };
   const triggerProblems = triggerType === rule?.trigger_type ? stored.problems.trigger : [];
   const problemRow = triggerProblems.length > 0 ? -1 : actions.findIndex((a) => stored.actionProblems.get(a));
@@ -1888,7 +1898,7 @@ function RuleDialog(props: {
         name: name.trim(),
         description: description.trim(),
         trigger: { type: triggerType, ...(tConfig !== undefined ? { config: tConfig } : {}) },
-        conditions: conditions
+        conditions: (triggerType === "scheduled" ? [] : conditions)
           .filter((c) => c.type)
           .map((c) => {
             if (stored.rows.has(c)) return stored.rows.get(c);
@@ -2244,11 +2254,16 @@ function RuleDialog(props: {
             </div>
           </Field>
         </div>
-        <Field label="Trigger config (JSON, optional)">
-          <Textarea rows={2} className="font-mono" value={triggerConfig} onChange={(e) => setTriggerConfig(e.target.value)} />
-        </Field>
+        {triggerType === "scheduled" ? (
+          <ScheduleFields value={triggerConfig} onChange={setTriggerConfig} />
+        ) : (
+          <Field label="Trigger config (JSON, optional)">
+            <Textarea rows={2} className="font-mono" value={triggerConfig} onChange={(e) => setTriggerConfig(e.target.value)} />
+          </Field>
+        )}
 
-        <div>
+        {/* Conditions are about a card or an event; a schedule has neither. */}
+        <div hidden={triggerType === "scheduled"}>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Conditions</h3>
           <div className="space-y-2">
             {conditions.map((c, i) => (
@@ -2348,7 +2363,7 @@ function RuleDialog(props: {
                   value={a.type}
                   onChange={(e) => {
                     const next = [...actions];
-                    next[i] = { ...a, type: e.target.value };
+                    next[i] = { type: e.target.value, config: "create_task" === e.target.value || a.type === "create_task" ? "" : a.config };
                     setActions(next);
                   }}
                 >
@@ -2359,6 +2374,14 @@ function RuleDialog(props: {
                     <option key={option.type} value={option.type}>{option.type}</option>
                   ))}
                 </Select>
+                {a.type === "create_task" ? (
+                  <CreateTaskFields
+                    label={`Action ${i + 1}: new card`}
+                    describedBy={problem ? problemId : undefined}
+                    value={a.config}
+                    onChange={(config) => setActions(actions.map((other, idx) => (idx === i ? { ...other, config } : other)))}
+                  />
+                ) : (
                 <Textarea
                   rows={2}
                   aria-label={`Action ${i + 1} config`}
@@ -2372,6 +2395,7 @@ function RuleDialog(props: {
                     setActions(next);
                   }}
                 />
+                )}
                 <button
                   type="button"
                   className="pt-2 inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
@@ -2380,7 +2404,7 @@ function RuleDialog(props: {
                   remove
                 </button>
                 {problem ? <Problem id={problemId} text={problem} /> : null}
-                {fields.length > 0 ? (
+                {fields.length > 0 && a.type !== "create_task" ? (
                   <p id={`${errorId}-action-${i}`} className="w-full text-xs text-slate-400">
                     {fields.map((field) => (
                       <span key={field.key} className="mr-3">

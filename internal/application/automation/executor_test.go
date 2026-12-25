@@ -49,6 +49,13 @@ func (r *recordingEngines) GetIdentity(_ context.Context, _, identityID string) 
 func (r *recordingEngines) AddSystemComment(ctx context.Context, _, _, marker, body string) error {
 	return r.note(ctx, "comment %s %s", marker, body)
 }
+func (r *recordingEngines) CheckAutomatedCard(context.Context, apptask.AutomatedCard) error {
+	return nil
+}
+func (r *recordingEngines) CreateAutomatedCard(ctx context.Context, card apptask.AutomatedCard) (*dtask.Task, error) {
+	return nil, r.note(ctx, "create %s %q reported by %s", card.Input.ID, card.Input.Title, card.Input.ReporterID)
+}
+func (r *recordingEngines) RequireTag(context.Context, string, string) error { return nil }
 func (r *recordingEngines) TagTarget(ctx context.Context, _, tag, _, _ string) error {
 	return r.note(ctx, "tag %s", tag)
 }
@@ -100,7 +107,7 @@ func TestExecutorActsOrExplains(t *testing.T) {
 		{"notify nobody", "send_notification", ``, nobody, "", "nobody to notify"},
 	}
 	for _, unsupported := range []dautomation.ActionType{
-		dautomation.ActionUpdateEntity, dautomation.ActionAssignAgent, dautomation.ActionCreateTask,
+		dautomation.ActionUpdateEntity, dautomation.ActionAssignAgent,
 		dautomation.ActionTriggerWebhook, dautomation.ActionStartAgentExec, dautomation.ActionRequestApproval, dautomation.ActionMoveEntity, "typo",
 	} {
 		cases = append(cases, struct {

@@ -20,12 +20,15 @@ type TaskActions interface {
 	Transition(ctx context.Context, tenantID, taskID string, in apptask.TransitionInput) (*dtask.Task, error)
 	AssignUser(ctx context.Context, tenantID, taskID, identityID string) error
 	AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error
+	CheckAutomatedCard(ctx context.Context, card apptask.AutomatedCard) error
+	CreateAutomatedCard(ctx context.Context, card apptask.AutomatedCard) (*dtask.Task, error)
 }
 
 // TagActions is what actions need from the tag engine.
 type TagActions interface {
 	TagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error
 	UntagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error
+	RequireTag(ctx context.Context, tenantID, tagKey string) error
 }
 
 // NotificationActions is what actions need from the notification engine.
@@ -104,6 +107,9 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 			return err
 		}
 		return e.tasks.AssignUser(systemUnlessCaller(ctx, evt.TenantID), evt.TenantID, evt.AggregateID, person.ID)
+
+	case dautomation.ActionCreateTask:
+		return e.createTask(systemUnlessCaller(ctx, evt.TenantID), def, action, evt)
 
 	case dautomation.ActionSendNotification:
 		// Stale events set ActorID to an assignee; an explicit identity_id in

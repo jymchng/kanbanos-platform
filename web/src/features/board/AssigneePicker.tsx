@@ -13,6 +13,8 @@ export interface AssigneePickerProps {
   open: boolean;
   selectedIds: string[];
   onToggle: (identityId: string) => void;
+  /** Offers only identities of this type; all when omitted. */
+  type?: "human" | "agent";
 }
 
 function identityName(identity: Identity): string {
@@ -55,7 +57,7 @@ export function AssigneeSearchStatus({
  * than one page, so the picker asks the API for matches instead of loading
  * the whole directory into the browser.
  */
-export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerProps) {
+export function AssigneePicker({ open, selectedIds, onToggle, type }: AssigneePickerProps) {
   const [term, setTerm] = useState("");
   const [search, setSearch] = useState("");
   const resultsRef = useRef<HTMLDivElement | null>(null);
@@ -74,9 +76,9 @@ export function AssigneePicker({ open, selectedIds, onToggle }: AssigneePickerPr
   }, [open, term]);
 
   const matches = useInfiniteQuery({
-    queryKey: ["assignee-search", search],
+    queryKey: ["assignee-search", search, type],
     queryFn: ({ pageParam, signal }) =>
-      searchIdentities({ q: search || undefined, limit: PAGE_SIZE, cursor: pageParam ?? undefined }, signal),
+      searchIdentities({ type, q: search || undefined, limit: PAGE_SIZE, cursor: pageParam ?? undefined }, signal),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => (lastPage.hasMore ? lastPage.nextCursor ?? undefined : undefined),
     enabled: open,
