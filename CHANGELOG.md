@@ -34,6 +34,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- The task list applies its component, affected version, fix version and
+  milestone filters; `GET /tasks` ignored them. An id that is not a UUID returns
+  `400`. `GET /tasks` names query parameters that it does not know in
+  `meta.unknown_parameters` instead of ignoring them silently (card #365).
+- The text search of large boards uses an index (migration 000053). The browser
+  and the server now match the same cards: a search may span the state and a tag,
+  and an assignee is found by name only, not by a tag and a name together
+  (card #365).
 - Board filters and search find cards beyond the 1,000 that a large board
   loads. The board snapshot takes the board's filters as query parameters and
   answers with the matching cards and counts of the whole board; boards that

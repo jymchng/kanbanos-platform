@@ -62,14 +62,17 @@ func writeCursorPage[T any](w http.ResponseWriter, page pagination.CursorPage[T]
 // writeTaskPage keeps the offset task list envelope and adds an opaque
 // next_cursor for the last row, so clients can continue with keyset paging.
 // hiddenPending is reported only when the implicit board triage default hid
-// cards.
-func writeTaskPage[T any](w http.ResponseWriter, page pagination.Page[T], next string, hiddenPending int64) {
+// cards, and unknown names the query parameters that were ignored.
+func writeTaskPage[T any](w http.ResponseWriter, page pagination.Page[T], next string, hiddenPending int64, unknown []string) {
 	meta := map[string]any{"total": page.Total, "limit": page.Limit, "offset": page.Offset, "next_cursor": nil}
 	if next != "" {
 		meta["next_cursor"] = next
 	}
 	if hiddenPending > 0 {
 		meta["hidden_pending_triage"] = hiddenPending
+	}
+	if len(unknown) > 0 {
+		meta["unknown_parameters"] = unknown
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -78,8 +81,8 @@ func writeTaskPage[T any](w http.ResponseWriter, page pagination.Page[T], next s
 
 // writeTaskCursorPage writes a keyset task page. total and limit stay in meta
 // for compatibility with the offset shape; offset is replaced by has_more and
-// next_cursor. hiddenPending is reported as in writeTaskPage.
-func writeTaskCursorPage[T any](w http.ResponseWriter, page pagination.CursorPage[T], total, hiddenPending int64) {
+// next_cursor. hiddenPending and unknown are reported as in writeTaskPage.
+func writeTaskCursorPage[T any](w http.ResponseWriter, page pagination.CursorPage[T], total, hiddenPending int64, unknown []string) {
 	meta := map[string]any{
 		"total":       total,
 		"limit":       page.Limit,
@@ -91,6 +94,9 @@ func writeTaskCursorPage[T any](w http.ResponseWriter, page pagination.CursorPag
 	}
 	if hiddenPending > 0 {
 		meta["hidden_pending_triage"] = hiddenPending
+	}
+	if len(unknown) > 0 {
+		meta["unknown_parameters"] = unknown
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)

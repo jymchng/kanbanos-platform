@@ -256,8 +256,9 @@ Workflow definition document shape: see
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&blocked=&include_cancelled_archived=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=&
-         voted_by=&min_votes=
-         component_id=&affects_version_id=&fix_version_id=
+         voted_by=&min_votes=&parent_id=&resolution=&duplicate_of=
+         component_id=&affects_version_id=&fix_version_id=&milestone=
+         # these four take ids: 400 if one is not a UUID; repeat for alternatives
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states;
@@ -319,6 +320,13 @@ leaves the milestone open or closed as it was.
 Board task listings (`board_id=...`) may report a planner-estimated
 `meta.total`; pass `count=exact` to force an exact `COUNT(*)`. A short page
 or any narrowing filter still reports an exact total.
+
+`GET /tasks` ignores a query parameter that it does not know, such as a
+mistyped filter, and names it in `meta.unknown_parameters` (sorted; absent when
+there are none). It does not refuse the request, because that would break
+clients that send an extra parameter today: check the field if you build
+queries. MCP tools declare their arguments in a schema and do refuse unknown
+ones, naming them in `details.unknown_arguments`.
 
 **Triage inbox (card #47).** New cards start with `triage_state=pending`
 and are listed by `GET /triage`; board listings exclude them until

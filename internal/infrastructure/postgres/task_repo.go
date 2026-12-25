@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
@@ -218,13 +219,29 @@ var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 // cardTextExpr is the server's copy of the board's text filter (matchesFilters
 // in web/src/features/board/boardFilters.ts): the fields a card shows, joined
-// by spaces so a search can span two of them. Assignees are matched apart, by
-// the name the board displays; their ids are looked up once per query.
-const cardTextExpr = `(concat_ws(' ', title, number, type_key, priority, state_key,
-		CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' END,
-		(SELECT string_agg(tag, ' ') FROM jsonb_array_elements_text(tags) tag)) ILIKE $n
+// by spaces so a search can span two of them. Both are tested with
+// web/src/features/board/cardTextExamples.json. The expression must stay the
+// one that tasks_card_text_trgm indexes (migration 000053). Assignees are
+// matched apart, by the name the board displays; their ids are looked up once
+// per query.
+const cardTextExpr = `((title || ' ' || number::text || ' ' || type_key
+		|| CASE WHEN priority = '' THEN '' ELSE ' ' || priority END
+		|| ' ' || state_key
+		|| CASE WHEN cancelled_at IS NOT NULL THEN ' cancelled' ELSE '' END
+		|| CASE WHEN tags <> '[]'::jsonb THEN ' ' || card_tags_text(tags) ELSE '' END) ILIKE $n
 	OR assignee_ids @> ANY(ARRAY(SELECT jsonb_build_array(i.id::text) FROM identities i
 		WHERE i.tenant_id = $1 AND COALESCE(NULLIF(i.display_name, ''), NULLIF(i.username, ''), i.id::text) ILIKE $n)))`
+
+// taskQueryArgs has a text search planned with its own values each time. pgx
+// prepares statements, and after five runs on a connection PostgreSQL may keep
+// one plan for all values. It cannot know then how rare the text is, and reads
+// the cards newest first instead of using a trigram index.
+func taskQueryArgs(where string, args []any) []any {
+	if !strings.Contains(where, " ILIKE ") {
+		return args
+	}
+	return append([]any{pgx.QueryExecModeCacheDescribe}, args...)
+}
 
 // buildTaskWhere constructs the WHERE clause and args for task filtering. The
 // exclusions keep ?|: no index serves a negated condition.
@@ -330,17 +347,9 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		args = append(args, f.MinVotes)
 		where += ` AND (SELECT count(*) FROM task_votes tv WHERE tv.task_id = tasks.id) >= $` + itoaArg(len(args))
 	}
-	if f.ComponentID != "" {
-		args = append(args, f.ComponentID)
-		where += ` AND EXISTS (SELECT 1 FROM task_components tc WHERE tc.task_id = tasks.id AND tc.component_id = $` + itoaArg(len(args)) + `::uuid)`
-	}
-	if f.AffectsVersionID != "" {
-		args = append(args, f.AffectsVersionID)
-		where += ` AND EXISTS (SELECT 1 FROM task_affects_versions av WHERE av.task_id = tasks.id AND av.version_id = $` + itoaArg(len(args)) + `::uuid)`
-	}
-	if f.FixVersionID != "" {
-		args = append(args, f.FixVersionID)
-		where += ` AND EXISTS (SELECT 1 FROM task_fix_versions fv WHERE fv.task_id = tasks.id AND fv.version_id = $` + itoaArg(len(args)) + `::uuid)`
+	if len(f.AffectsVersionIDs) > 0 {
+		args = append(args, f.AffectsVersionIDs)
+		where += ` AND EXISTS (SELECT 1 FROM task_affects_versions av WHERE av.task_id = tasks.id AND av.version_id::text = ANY($` + itoaArg(len(args)) + `))`
 	}
 	if f.DueBefore != nil {
 		args = append(args, *f.DueBefore)
@@ -428,14 +437,15 @@ func hasNarrowingTaskFilters(f dtask.Filter) bool {
 		len(f.ExcludeAssigneeIDs) > 0 || len(f.ExcludeTags) > 0 ||
 		f.CreatedBefore != nil || f.CreatedAfter != nil ||
 		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil ||
-		f.CardText != "" || len(f.ComponentIDs) > 0 || len(f.FixVersionIDs) > 0 || len(f.MilestoneIDs) > 0
+		f.CardText != "" || len(f.ComponentIDs) > 0 || len(f.FixVersionIDs) > 0 || len(f.MilestoneIDs) > 0 ||
+		len(f.AffectsVersionIDs) > 0
 }
 
 // exactTaskCount walks the matching rows once; used when an estimate would be
 // meaningless or the caller needs a real total.
 func (r *TaskRepo) exactTaskCount(ctx context.Context, db dbtx, where string, args []any) (int64, error) {
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, taskQueryArgs(where, args)...).Scan(&total); err != nil {
 		return 0, wrapQuery(err, "count tasks")
 	}
 	return total, nil
@@ -497,7 +507,7 @@ func (r *TaskRepo) ListForBoard(ctx context.Context, tenantID string, f dtask.Fi
 func (r *TaskRepo) CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error) {
 	where, args := buildTaskWhere(tenantID, f)
 	rows, err := r.store.db(ctx).Query(ctx, `SELECT state_key, count(*), count(*) FILTER (WHERE cancelled_at IS NULL)
-		FROM tasks WHERE `+where+` GROUP BY state_key`, args...)
+		FROM tasks WHERE `+where+` GROUP BY state_key`, taskQueryArgs(where, args)...)
 	if err != nil {
 		return nil, wrapQuery(err, "count tasks per state")
 	}
@@ -521,7 +531,7 @@ func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args
 	pageArgs = append(pageArgs, page.Limit, page.Offset)
 	orderBy, _, _ := taskSortSQL(sort)
 	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
-		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), pageArgs...)
+		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), taskQueryArgs(where, pageArgs)...)
 	if err != nil {
 		return nil, wrapQuery(err, "list tasks")
 	}
@@ -688,13 +698,13 @@ func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filt
 		return pagination.CursorPage[dtask.Task]{}, 0, err
 	}
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, args...).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM tasks WHERE `+where, taskQueryArgs(where, args)...).Scan(&total); err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "count tasks")
 	}
 	cursorArgs = append(cursorArgs, req.Limit+1)
 	orderBy, _, _ := taskSortSQL(sort)
 	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+cursorWhere+
-		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(cursorArgs)), cursorArgs...)
+		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(cursorArgs)), taskQueryArgs(where, cursorArgs)...)
 	if err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
 	}
