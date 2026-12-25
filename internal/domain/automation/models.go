@@ -128,9 +128,11 @@ type Definition struct {
 	Conditions  []Condition     `json:"conditions,omitempty"`
 	Actions     []Action        `json:"actions"`
 	Policy      ExecutionPolicy `json:"execution_policy,omitempty"`
-	CreatedBy   string          `json:"created_by"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Version starts at 1 and is raised by every update.
+	Version   int       `json:"version"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Run is one execution of an automation (auditable, PRD 22.5).

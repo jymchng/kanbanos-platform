@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Automations page: enabling, disabling or saving the routing of a rule no
+  longer drops its condition groups, `debounce` and `stop_on_action_error`, and
+  the routing card can no longer save one rule's definition over another.
+  Updating a rule checks its conditions as creating one does (card #339).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
@@ -246,6 +250,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation rules can be edited and deleted on the Automations page. Edit fills
+  the create form, keeps the parts it cannot show, and shows why a rule cannot
+  run next to the field concerned. `PUT /automations/{id}` accepts
+  `expected_version` and answers `409 concurrency_conflict` instead of
+  overwriting a newer version. Deleting asks first, because the run history goes
+  too. Both need the tenant-wide `configure` permission. Includes migration
+  000048 (card #339).
 - Automation action `assign_user` adds a person (`identity_id`) to a card's
   assignees, with the usual history and `task.assigned` event (card #294).
 - API performance harness: `tests/performance` seeds a sized, deterministic

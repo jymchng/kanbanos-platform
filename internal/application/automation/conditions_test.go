@@ -77,6 +77,9 @@ func (f *fakeAutoRepo) UpdateDefinitionWithRoutingAudit(_ context.Context, _ *da
 	f.routingAudits = append(f.routingAudits, *entry)
 	return nil
 }
+func (f *fakeAutoRepo) UpdateDefinitionIfUnchanged(context.Context, *dautomation.Definition, int, *dautomation.RoutingAudit) error {
+	return nil
+}
 func (f *fakeAutoRepo) ListRoutingAudit(_ context.Context, _, _ string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
 	f.lastAuditFilter = filter
 	f.lastAuditPage = page
