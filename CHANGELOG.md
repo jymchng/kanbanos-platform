@@ -61,6 +61,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   documented and stored, but never checked. Workflows that declare it deny
   callers who lack one of the permissions; workflows that do not are
   unaffected.
+- REST and MCP: `attributes` sent with a transition are now authorized and
+  validated. Changing a field outside the transition's `required_fields` needs
+  the `edit` permission (`403`), and a changed value must match the task type's
+  schema (`400`). Both were accepted before. Values equal to the stored ones are
+  ignored, and the web transition dialog sends only the fields that changed.
+- Completing a card (`complete_task`, `POST /agent/tasks/{id}/complete`) accepts
+  `resolution` and `duplicate_of_task_id`, prefers a done state, and returns
+  `invalid_transition` instead of cancelling the card.
+- MCP errors carry the application error `code` and `details` in `data`;
+  unclassified errors are no longer shown verbatim. `get_available_transitions`
+  returns `required_fields` and `guards`, `transition_task` accepts `attributes`
+  and rejects unknown arguments, and `release_task` requires `expected_version`.
 
 ### Added
 

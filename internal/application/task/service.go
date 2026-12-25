@@ -1163,21 +1163,6 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
 		return nil, err
 	}
-	// A transition screen may collect attributes the workflow requires.
-	// Merge them into the in-memory task and persist them with the state
-	// change only if the transition succeeds.
-	if len(in.Attributes) > 0 {
-		attrs := map[string]any{}
-		if len(t.Attributes) > 0 {
-			_ = json.Unmarshal(t.Attributes, &attrs)
-		}
-		for k, v := range in.Attributes {
-			attrs[k] = v
-		}
-		if raw, err := json.Marshal(attrs); err == nil {
-			t.Attributes = raw
-		}
-	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
 	if err != nil {
 		return nil, err
@@ -1190,7 +1175,14 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	// Who may execute it is decided before guards and fields, so a denied
 	// caller learns nothing about them.
 	if selected := dworkflow.SelectTransition(wf, t.StateKey, in.TransitionKey); selected != nil {
-		if err := transitionDenied(selected.Key, s.transitionGate(ctx, t).check(selected)); err != nil {
+		gate := s.transitionGate(ctx, t)
+		if err := transitionDenied(selected.Key, gate.check(selected)); err != nil {
+			return nil, err
+		}
+		// A transition screen may collect attributes the workflow requires.
+		// They change only the in-memory task here and are stored with the
+		// state change, if the transition succeeds.
+		if t.Attributes, err = gate.mergeAttributes(selected, in.Attributes); err != nil {
 			return nil, err
 		}
 	}
@@ -1857,30 +1849,6 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 		return nil, err
 	}
 	return t, nil
-}
-
-// CompleteTask moves a task to its terminal state via the first available
-// transition (convenience for agent completion flows).
-func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID, note string) (*dtask.Task, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
-	if err != nil {
-		return nil, err
-	}
-	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
-	if err != nil {
-		return nil, err
-	}
-	key := ""
-	for _, tr := range allowedTransitions(wf, t.StateKey) {
-		if isTerminal(wf, tr.ToKey) {
-			key = tr.Key
-			break
-		}
-	}
-	if key == "" {
-		return nil, apperrors.InvalidTransition("no transition to a terminal state from %q", t.StateKey)
-	}
-	return s.Transition(ctx, tenantID, taskID, TransitionInput{TransitionKey: key, Note: note})
 }
 
 // Cancellation bounds, in characters of the trimmed reason.

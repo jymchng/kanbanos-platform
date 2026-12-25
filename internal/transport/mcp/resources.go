@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	apptask "github.com/kanbanos/platform/internal/application/task"
+	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // resourceTemplate describes parameterized resources.
@@ -78,7 +80,7 @@ func readResource(ctx context.Context, deps Deps, idn appctx.IdentityContext, ur
 	if matchURI(uri, "platform://workflows/", &wfKey) {
 		return deps.ToolsDeps.Workflows.GetPublished(ctx, idn.TenantID, wfKey)
 	}
-	return nil, fmt.Errorf("unknown resource %q", uri)
+	return nil, apperrors.NotFound("unknown resource %q", uri)
 }
 
 func matchURI(uri, prefix string, out *string) bool {
@@ -156,7 +158,7 @@ func BuildPrompts() []Prompt {
 						"2. get_available_transitions: confirm the next allowed transition.\n"+
 						"3. claim_task with the current version (concurrency-safe claim).\n"+
 						"4. add_execution_progress as you work so humans can follow along.\n"+
-						"5. update_task to record results in attributes (e.g. pr_url) using the latest version.\n"+
+						"5. Record results in attributes (e.g. pr_url): pass the transition's required_fields as attributes to transition_task, which merges them. update_task replaces all attributes, so include the ones to keep.\n"+
 						"6. complete_task (or transition_task for intermediate states).\n"+
 						"7. complete_agent_execution with output references.\n"+
 						"If a guard blocks a transition, fix the underlying issue (e.g. add the missing attribute) rather than bypassing the workflow.", args["task_id"])),
@@ -234,6 +236,8 @@ func transitionsToMaps(transitions []apptask.AvailableTransition) []map[string]a
 			"key": t.Key, "label": t.Label, "from": t.FromKey, "to": t.ToKey,
 			"to_terminal": t.ToTerminal, "require_resolution": t.RequireResolution,
 			"require_duplicate_of": t.RequireDuplicateOf,
+			"required_fields":      append([]string{}, t.RequiredFields...),
+			"guards":               append([]dworkflow.Guard{}, t.Guards...),
 			"allowed":              t.Allowed,
 		}
 		if !t.Allowed {

@@ -31,7 +31,7 @@ func (r *rulePolicyRepo) MembershipsForIdentity(_ context.Context, tenant, who s
 func (r *rulePolicyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpolicy.Role, error) {
 	worker := []string{"transition", "archive", "restore"}
 	perms := map[string][]string{"member": worker, "lead": worker, "contractor": worker,
-		"approver": {"transition", "approve"}, "viewer": {"view"}}
+		"approver": {"transition", "approve"}, "editor": {"transition", "edit"}, "viewer": {"view"}}
 	var out []dpolicy.Role
 	for _, k := range keys {
 		if p, ok := perms[k]; ok {
@@ -70,7 +70,7 @@ func newRuleFixture(state string, transitions ...dworkflow.Transition) *ruleFixt
 	pol := &rulePolicyRepo{
 		members: map[string][]apppolicy.MembershipRow{
 			"t1/member": tenantRole("member"), "t1/assignee": tenantRole("member"), "t1/reporter": tenantRole("member"),
-			"t1/lead": tenantRole("lead"), "t1/contractor": tenantRole("contractor"), "t1/approver": tenantRole("approver"),
+			"t1/lead": tenantRole("lead"), "t1/contractor": tenantRole("contractor"), "t1/approver": tenantRole("approver"), "t1/editor": tenantRole("editor"),
 			"t1/agent": tenantRole("member"), "t1/viewer": tenantRole("viewer"),
 			"t1/lead-here": boardRole("b1"), "t1/lead-elsewhere": boardRole("b2"),
 			// Known in t1 as a member; lead and capable only in t2.
@@ -247,9 +247,9 @@ func TestTransitionRulesTenantScoping(t *testing.T) {
 
 func TestCompleteTaskObeysTransitionRules(t *testing.T) {
 	f := newRuleFixture("backlog", finish(allow(dworkflow.RuleRole, "lead")))
-	_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", "")
+	_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", apptask.CompleteInput{})
 	f.wantDenied(t, err, "backlog", "allowed only for role lead")
-	if _, err := f.svc.CompleteTask(as("lead"), "t1", "task-1", ""); err != nil {
+	if _, err := f.svc.CompleteTask(as("lead"), "t1", "task-1", apptask.CompleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 }

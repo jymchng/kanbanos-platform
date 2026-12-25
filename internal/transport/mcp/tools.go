@@ -345,7 +345,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "get_available_transitions",
-			Description: "List the workflow transitions out of a task's current state. allowed=false means you may not execute it; denied_reason says why. Call this before transition_task.",
+			Description: "List the workflow transitions out of a task's current state. allowed=false means you may not execute it; denied_reason says why. required_fields and guards say what the card must satisfy; they are checked when you execute it. Call this before transition_task.",
 			InputSchema: schema(map[string]any{"task_id": strProp("task id")}, "task_id"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -367,13 +367,15 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "transition_task",
-			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Declarative guards are validated by the backend; errors explain failing guards (e.g. missing pr_url).",
+			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Send missing required_fields in attributes. On failure, error data has the code and details (e.g. missing_fields).",
+			StrictArgs:  true,
 			InputSchema: schema(map[string]any{
 				"task_id":              strProp("task id"),
 				"transition_key":       strProp("transition key from get_available_transitions"),
 				"note":                 strProp("optional transition note"),
 				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
 				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
+				"attributes":           map[string]any{"type": "object", "description": "custom attributes to set with the move, merged into the existing ones; fields outside the transition's required_fields need edit permission"},
 				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link)",
 					"items": map[string]any{"type": "object", "additionalProperties": true}},
 			}, "task_id", "transition_key"),
@@ -399,11 +401,18 @@ func BuildTools(d ToolDeps) []Tool {
 						return nil, apperrors.Validation("actions: %v", err)
 					}
 				}
+				var attributes map[string]any
+				if raw, ok := a["attributes"]; ok && raw != nil {
+					if attributes, ok = raw.(map[string]any); !ok {
+						return nil, apperrors.Validation("attributes must be an object")
+					}
+				}
 				return d.Tasks.Transition(ctx, idn.TenantID, taskID, apptask.TransitionInput{
 					TransitionKey:     key,
 					Note:              argStringOr(a, "note", ""),
 					Resolution:        argStringOr(a, "resolution", ""),
 					DuplicateOfTaskID: argStringOr(a, "duplicate_of_task_id", ""),
+					Attributes:        attributes,
 					Actions:           actions,
 				})
 			},
@@ -567,7 +576,7 @@ func BuildTools(d ToolDeps) []Tool {
 				"description":      strProp("new description"),
 				"priority":         strProp("critical|high|medium|low"),
 				"assignee_ids":     strSliceProp("replace assignees"),
-				"attributes":       map[string]any{"type": "object", "description": "replace custom attributes"},
+				"attributes":       map[string]any{"type": "object", "description": "replaces all custom attributes: include the ones to keep"},
 			}, "task_id", "expected_version"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -627,7 +636,7 @@ func BuildTools(d ToolDeps) []Tool {
 			InputSchema: schema(map[string]any{
 				"task_id":          strProp("task id"),
 				"expected_version": numProp("version from get_task"),
-			}, "task_id"),
+			}, "task_id", "expected_version"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
 				_ = json.Unmarshal(args, &a)
@@ -638,16 +647,21 @@ func BuildTools(d ToolDeps) []Tool {
 				idn, err := caller(ctx)
 				if err != nil {
 					return nil, err
+				}
+				if _, ok := a["expected_version"].(float64); !ok {
+					return nil, apperrors.Validation("missing required argument %q", "expected_version")
 				}
 				return d.Agents.ReleaseTask(ctx, idn.TenantID, taskID, idn.ID, argIntOr(a, "expected_version", 0))
 			},
 		},
 		Tool{
 			Name:        "complete_task",
-			Description: "Move a task to its terminal workflow state (full completion flow with guard checks).",
+			Description: "Move a task to its completed workflow state, with the same checks as transition_task. Never cancels: returns invalid_transition when no completed state can be reached from the current one.",
 			InputSchema: schema(map[string]any{
-				"task_id": strProp("task id"),
-				"note":    strProp("completion note"),
+				"task_id":              strProp("task id"),
+				"note":                 strProp("completion note"),
+				"resolution":           strProp("completed, duplicate, wont_do or cancelled; needed when the transition has require_resolution"),
+				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
 			}, "task_id"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -660,7 +674,11 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				return d.Tasks.CompleteTask(ctx, idn.TenantID, taskID, argStringOr(a, "note", ""))
+				return d.Tasks.CompleteTask(ctx, idn.TenantID, taskID, apptask.CompleteInput{
+					Note:              argStringOr(a, "note", ""),
+					Resolution:        argStringOr(a, "resolution", ""),
+					DuplicateOfTaskID: argStringOr(a, "duplicate_of_task_id", ""),
+				})
 			},
 		},
 		Tool{

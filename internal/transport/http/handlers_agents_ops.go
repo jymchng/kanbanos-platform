@@ -239,11 +239,9 @@ func (s *Server) handleAgentCompleteTask(w http.ResponseWriter, r *http.Request)
 		writeError(w, errUnauthorized())
 		return
 	}
-	var in struct {
-		Note string `json:"note"`
-	}
+	var in apptask.CompleteInput
 	_ = decodeJSON(r, &in)
-	task, err := s.tasks.CompleteTask(r.Context(), idn.TenantID, pathValue(r, "id"), in.Note)
+	task, err := s.tasks.CompleteTask(r.Context(), idn.TenantID, pathValue(r, "id"), in)
 	if err != nil {
 		writeError(w, err)
 		return

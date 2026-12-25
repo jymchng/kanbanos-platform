@@ -354,12 +354,16 @@ curl -s -X POST .../api/v1/tasks/d1000000-.../transitions \
 
 ```json
 {"data": {"error": {"code": "invalid_transition",
-  "message": "guard failed on transition submit_review",
-  "details": {"failures": ["required field pr_url is missing"]}}}}
+  "message": "guard failed for transition \"submit_review\": required field pr_url is missing",
+  "details": null}}}
 ```
 
-Set `attributes.pr_url` and the same call succeeds, returning the updated
-task (state `review`) and appending history.
+Send `"attributes": {"pr_url": "..."}` with the call and it succeeds, returning
+the updated task (state `review`) and appending history. `attributes` are merged
+into the card's existing ones. Each one that changes a stored value must match
+the task type's schema (`400 validation_failed`) and, unless the transition
+lists it in `required_fields`, needs the `edit` permission (`403 forbidden`).
+Fields that only a guard inspects need `edit` too.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
 duplicates, clones, caused_by, implements, tests, references`. Lineage and
@@ -458,7 +462,7 @@ POST /agent/tasks   {title, description, type_key, priority, board_id,
 GET  /agent/tasks/filed?limit=&offset=
 POST /agent/tasks/{id}/claim    {expected_version}   -> {task, execution}
 POST /agent/tasks/{id}/release  {expected_version}
-POST /agent/tasks/{id}/complete {note}
+POST /agent/tasks/{id}/complete {note, resolution, duplicate_of_task_id}
 POST /agent/tasks/{id}/comments {body}
 GET  /agent/tasks/{id}/transitions
 POST /agent/tasks/{id}/delegate {delegate_agent_id, note}
