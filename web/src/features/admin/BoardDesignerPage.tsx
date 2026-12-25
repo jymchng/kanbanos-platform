@@ -43,6 +43,7 @@ import { conflictRows, mergeEdits, type FieldTexts } from "./saveConflict";
 
 // ---------------------------------------------------------------- helpers
 
+/** A column; settings that this page does not show stay on the object. */
 interface BoardColumn {
   key: string;
   label: string;
@@ -65,6 +66,7 @@ interface BoardDef {
   swimlanes_mode: string;
   wip_behavior: string;
   default_view: string;
+  allowed_views: string[];
 }
 
 interface WfStateLite {
@@ -75,7 +77,8 @@ interface WfStateLite {
 
 const SWIMLANE_MODES = ["none", "assignee", "agent", "task_type", "tag", "parent", "custom_field", "state"];
 const WIP_BEHAVIORS = ["warn", "block", "require_justification"];
-const VIEW_TYPES = ["kanban", "table", "list", "calendar"];
+/** The views of a board that names none. */
+const DEFAULT_VIEWS = ["kanban", "table", "list"];
 
 const COLUMN_PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a"];
 
@@ -97,6 +100,7 @@ function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
     workflow_key: b.workflow_key,
     task_types: b.task_types ?? [],
     columns: (b.columns ?? []).map((c, i) => ({
+      ...c,
       key: c.key,
       label: c.label,
       state_keys: c.state_keys ?? [],
@@ -107,7 +111,30 @@ function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
     swimlanes_mode: b.swimlanes?.mode ?? "none",
     wip_behavior: b.wip?.behavior ?? "warn",
     default_view: b.default_view ?? "kanban",
+    allowed_views: b.allowed_views?.length ? b.allowed_views : DEFAULT_VIEWS,
   };
+}
+
+/**
+ * The fields edited since `base`. The server keeps what is left out, so the
+ * settings that this page does not show stay as they are.
+ */
+function changedFields(board: BoardDef, base: BoardDef, workflow?: WorkflowDefinition): Record<string, unknown> {
+  const edited = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+  const body: Record<string, unknown> = {};
+  for (const key of ["name", "description", "workflow_key", "task_types", "default_view"] as const) {
+    if (edited(board[key], base[key])) body[key] = board[key];
+  }
+  let columns = board.columns;
+  if (workflow && board.workflow_key !== base.workflow_key) {
+    // States of the previous workflow have no checkbox to remove them with.
+    const states = new Set(workflowStates(workflow).map((s) => s.key));
+    columns = columns.map((c) => ({ ...c, state_keys: c.state_keys.filter((k) => states.has(k)) }));
+  }
+  if (edited(columns, base.columns)) body.columns = columns.map((c, i) => ({ ...c, position: i }));
+  if (board.swimlanes_mode !== base.swimlanes_mode) body.swimlanes = { mode: board.swimlanes_mode };
+  if (board.wip_behavior !== base.wip_behavior) body.wip = { behavior: board.wip_behavior };
+  return body;
 }
 
 /** The board as the texts shown when someone else changed it. */
@@ -261,29 +288,13 @@ export default function BoardDesignerPage() {
     if (selectedId) void loadBoard(selectedId);
   }, [selectedId, loadBoard]);
 
-  const saveBoard = async (board: BoardDef) => {
+  const saveBoard = async (board: BoardDef, base: BoardDef) => {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
       await api.put(`/boards/${board.id}`, {
-        workspace_id: board.workspace_id,
-        key: board.key,
-        name: board.name,
-        description: board.description ?? "",
-        workflow_key: board.workflow_key,
-        task_types: board.task_types,
-        columns: board.columns.map((c, i) => ({
-          key: c.key,
-          label: c.label,
-          state_keys: c.state_keys,
-          position: i,
-          ...(c.wip_limit ? { wip_limit: c.wip_limit } : {}),
-          ...(c.color ? { color: c.color } : {}),
-        })),
-        swimlanes: { mode: board.swimlanes_mode },
-        wip: { behavior: board.wip_behavior },
-        default_view: board.default_view,
+        ...changedFields(board, base, workflows.find((w) => w.key === board.workflow_key)),
         expected_version: board.version,
       });
       setConflict(null);
@@ -406,7 +417,7 @@ export default function BoardDesignerPage() {
                 <Badge className="font-mono normal-case">{board.key}</Badge>
                 {dirty ? <Badge variant="amber">unsaved changes</Badge> : null}
                 <span className="ml-auto">
-                  <Button size="sm" onClick={() => void saveBoard(board)} disabled={busy}>Save board</Button>
+                  <Button size="sm" onClick={() => void saveBoard(board, savedBoard ?? board)} disabled={busy}>Save board</Button>
                 </span>
               </div>
 
@@ -432,7 +443,7 @@ export default function BoardDesignerPage() {
                     value={board.default_view}
                     onChange={(e) => setBoard({ ...board, default_view: e.target.value })}
                   >
-                    {VIEW_TYPES.map((v) => (
+                    {[...new Set([...board.allowed_views, board.default_view])].map((v) => (
                       <option key={v} value={v}>{v}</option>
                     ))}
                   </Select>
@@ -634,7 +645,7 @@ export default function BoardDesignerPage() {
             setSavedBoard(conflict);
             setConflict(null);
           }}
-          onSaveAgain={() => void saveBoard(mergeEdits(savedBoard, board, conflict))}
+          onSaveAgain={() => void saveBoard(mergeEdits(savedBoard, board, conflict), conflict)}
           onClose={() => setConflict(null)}
         />
       ) : null}

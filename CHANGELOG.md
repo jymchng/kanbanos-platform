@@ -34,6 +34,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Saving in the board designer no longer clears the board's icon, color and card
+  fields, the swimlane field, the other WIP options, or a column's description
+  and collapsed state. Workflow and Default view are now saved; before, the page
+  said "Board saved." and dropped them. A board with cards keeps its workflow.
+  `PUT /boards/{id}` now keeps a field that is left out and clears one that is
+  sent empty; a client that cleared fields by leaving them out must send them
+  empty ([details](docs/api/rest-api.md#boards-and-views)). The entity designer
+  no longer drops the settings that it does not show, such as formulas,
+  sensitivity and lifecycle statuses, and renaming a transition in the workflow
+  designer no longer changes its key (card #397).
 - Saving tenant settings or a board definition no longer silently replaces what
   someone else saved meanwhile. `PUT /tenants/{id}` and `PUT /boards/{id}` accept
   an optional `expected_version` and answer 409 with the current version when it
