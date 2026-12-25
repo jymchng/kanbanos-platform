@@ -221,7 +221,7 @@ func (s *Store) ConsumeBatch(ctx context.Context, limit int, handler func([]deve
 		}
 		rows.Close()
 		if err := rows.Err(); err != nil {
-			return wrapQuery(err, "claim outbox events")
+			return err
 		}
 		if len(events) == 0 {
 			return nil
