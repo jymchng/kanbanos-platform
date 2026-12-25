@@ -51,6 +51,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the database is busy or the worker stops, is sent by a later run instead of
   being lost, and does not hold up the digests of other automations. The worker
   logs the failure with the automation's id (card #371).
+### Changed
+
+- Analytics: the report takes less than half the time on a tenant with a long
+  history. It reads only what it replays from each event, not the whole payload
+  and the card's title (card #398).
+- Development: the API performance harness covers list filters and sorts, card
+  details, create, inbox, activity, analytics and the worker, can seed a board
+  with 50,000 cards, and checks a budget of database pages per request with
+  `make perf-budget` (card #398).
 
 ## [1.1.0] - 2026-12-25
 
