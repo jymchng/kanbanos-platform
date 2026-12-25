@@ -16,7 +16,6 @@ import (
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
-	appid "github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -431,8 +430,9 @@ func containsString(values []string, want string) bool {
 }
 
 // enqueueEmail renders and stores one delivery when email routing applies.
-// It never sends: the worker drains the queue outside any transaction.
-func (s *Service) enqueueEmail(ctx context.Context, tenantID, recipientID, eventType, notifType, title, body, resourceType, resourceID string) error {
+// Storing the same id again does nothing. It never sends: the worker drains
+// the queue outside any transaction.
+func (s *Service) enqueueEmail(ctx context.Context, id, tenantID, recipientID, eventType, notifType, title, body, resourceType, resourceID string) error {
 	if !s.email.Enabled() || s.emailResolver == nil {
 		return nil
 	}
@@ -449,7 +449,7 @@ func (s *Service) enqueueEmail(ctx context.Context, tenantID, recipientID, event
 	})
 	now := clock.Now()
 	d := dnotification.EmailDelivery{
-		ID:            appid.NewID(),
+		ID:            id,
 		TenantID:      tenantID,
 		RecipientID:   recipientID,
 		ToAddress:     address,

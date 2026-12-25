@@ -80,8 +80,8 @@ Long-running work never runs in HTTP handlers (PRD 27.8):
   which `SELECT ... FOR UPDATE SKIP LOCKED` marks and processes batches of
   unpublished events; handlers run automations and notification dispatch.
   Any number of workers can run concurrently.
-- **Scheduled scans**: a 1-minute ticker runs the due-date scan (tasks due
-  within 24h produce notifications).
+- **Scheduled scans**: a 1-minute ticker runs the due-date scan (assignees
+  of open tasks due within 24h get one reminder per due date).
 - **WebSocket push** happens in-process in the API server when events are
   published; replay is served from the outbox (`ReplaySince`).
 - Webhook delivery is a named placeholder (see

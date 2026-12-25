@@ -15,6 +15,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Documentation refresh after the merge wave: README and COVERAGE counts,
   the testing matrix and migration range now match the current Go/Vitest
   suites, and the OpenAPI conventions describe both offset and cursor pages.
+- Due-date reminders are now sent. The worker scanned for cards due within 24
+  hours, but `task.due_date_approaching` had no recipients. Assignees get one
+  reminder per card and due date, subject to their preferences and mutes.
 
 ### Added
 

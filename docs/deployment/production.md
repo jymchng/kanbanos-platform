@@ -48,9 +48,8 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
   (subscriptions + replay), and same-process publishes are pushed directly.
 - **Workers**: run any number concurrently. Batch consumption uses
   `SELECT ... FOR UPDATE SKIP LOCKED`, so batches are distributed, never
-  double-processed. Due-date scans run per worker; the scan is idempotent
-  (notifications are per-recipient rows) -- if that duplication matters at
-  your scale, partition the scan or run a single scanner replica.
+  double-processed. Due-date scans run per worker, but each reminder has a
+  fixed id and is stored once.
 - **Migrations**: run once per release by a job/pipeline step
   (`kanbanos-migrate`), never concurrently; the `schema_migrations` bookkeeping
   makes reruns safe.
