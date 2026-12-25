@@ -11,19 +11,24 @@ import (
 const milestoneCols = `m.id, m.tenant_id, m.workspace_id, m.name, m.version, m.description,
 	m.due_date, m.closed_at, m.created_by, m.created_at, m.updated_at`
 
+// workflowStates lists each state st of each workflow definition wf.
+const workflowStates = `workflow_definitions wf
+	CROSS JOIN LATERAL jsonb_array_elements(
+		CASE WHEN jsonb_typeof(wf.document->'states') = 'array'
+		     THEN wf.document->'states' ELSE '[]'::jsonb END) st`
+
+// closedState is true when the state st of workflowStates is terminal.
+const closedState = `(st->>'is_terminal' = 'true' OR st->>'category' IN ('done','cancelled'))`
+
 // closedTaskExpr is true when the aliased task sits in a terminal workflow
 // state (same definition as the blocked-task expression).
 const closedTaskExpr = `EXISTS (
-	SELECT 1
-	FROM workflow_definitions wf
-	CROSS JOIN LATERAL jsonb_array_elements(
-		CASE WHEN jsonb_typeof(wf.document->'states') = 'array'
-		     THEN wf.document->'states' ELSE '[]'::jsonb END) st
+	SELECT 1 FROM ` + workflowStates + `
 	WHERE wf.tenant_id = t.tenant_id
 	  AND wf.key = t.workflow_key
 	  AND wf.version = t.workflow_version
 	  AND st->>'key' = t.state_key
-	  AND (st->>'is_terminal' = 'true' OR st->>'category' IN ('done','cancelled'))
+	  AND ` + closedState + `
 )`
 
 const milestoneRollup = `

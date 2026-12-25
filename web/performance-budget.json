@@ -1,8 +1,8 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 1090517,
-      "gzip": 339401
+      "raw": 1092373,
+      "gzip": 340125
     },
     "_BoardPage.js": {
       "raw": 128014,
@@ -21,8 +21,8 @@
       "gzip": 4846
     },
     "src/features/admin/AutomationsPage.tsx": {
-      "raw": 113343,
-      "gzip": 27496
+      "raw": 115130,
+      "gzip": 28054
     },
     "src/features/admin/BoardDesignerPage.tsx": {
       "raw": 51311,

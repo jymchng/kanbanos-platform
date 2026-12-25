@@ -63,8 +63,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   after it; the worker logs its ID. A threshold or board ID that is not valid is
   refused when the rule is saved; a rule that already has one shows the problem
   and can only be saved as disabled. `POST /automations/{id}/dry-run` lists and
-  records at most 100 cards, oldest first, and the new field `truncated` says
-  that more match.
+  records at most 100 cards, those not handled yet first; the new fields `total`,
+  `pending` and `truncated` say how many match, how many of them are not handled
+  yet and whether the list is cut off. The automations page has a button for it.
+- The scan of stale rules asks the database only for cards that a rule has not
+  handled yet, with one query per rule instead of one per card. Conditions that
+  skip old cards do not hold back the ones behind them (card #355).
 - Hierarchy: moving a node (`POST /hierarchy-nodes/{id}/move`) works again; it
   failed with `500` while rewriting the paths below the node.
 - Repositories: upserts of agent profiles, agent presence, reviews, tag
