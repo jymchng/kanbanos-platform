@@ -1,16 +1,18 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
+import { getPrefetchBudget } from "@/lib/prefetchBudget";
 import { readPrefetchSettings } from "@/lib/prefetchSettings";
 import { PrefetchSettingsDialog } from "../PrefetchSettingsDialog";
 
 function renderDialog() {
   const client = new QueryClient();
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <PrefetchSettingsDialog open onClose={() => {}} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 beforeEach(() => window.localStorage.clear());
@@ -55,5 +57,21 @@ describe("PrefetchSettingsDialog", () => {
     expect(telemetry.textContent).toContain("misses");
     expect(telemetry.textContent).toContain("evictions");
     expect(telemetry.textContent).toContain("active keys");
+  });
+
+  it("updates telemetry live and applies a lowered budget immediately", async () => {
+    const client = renderDialog();
+    const telemetry = screen.getByRole("region", { name: "Prefetch telemetry" });
+    await act(async () => {
+      for (const id of ["a", "b", "c"]) {
+        await getPrefetchBudget(client).prefetch({ queryKey: [id], queryFn: async () => id });
+      }
+    });
+    expect(telemetry.textContent).toContain("misses3");
+    expect(telemetry.textContent).toContain("active keys: 3");
+
+    fireEvent.change(screen.getByLabelText("Prefetch cache budget"), { target: { value: "1" } });
+    expect(telemetry.textContent).toContain("evictions2");
+    expect(telemetry.textContent).toContain("active keys: 1");
   });
 });

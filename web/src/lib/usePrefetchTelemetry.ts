@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import { getPrefetchBudget, PrefetchTelemetry } from "./prefetchBudget";
 
@@ -8,6 +8,6 @@ import { getPrefetchBudget, PrefetchTelemetry } from "./prefetchBudget";
  * changes.
  */
 export function usePrefetchTelemetry(client: QueryClient): PrefetchTelemetry {
-  const [budget] = useState(() => getPrefetchBudget(client));
+  const budget = useMemo(() => getPrefetchBudget(client), [client]);
   return useSyncExternalStore(budget.subscribe, budget.getTelemetry, budget.getTelemetry);
 }
