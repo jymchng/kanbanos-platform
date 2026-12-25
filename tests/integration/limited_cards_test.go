@@ -67,7 +67,7 @@ func TestLimitedCards(t *testing.T) {
 	changes := map[string]func(taskID string) error{
 		"get": func(taskID string) error { _, err := d.tasks.Get(as, seedTenantID, taskID); return err },
 		"update": func(taskID string) error {
-			_, err := d.tasks.Update(as, seedTenantID, taskID, apptask.UpdateInput{Title: &title, ExpectedVersion: 1})
+			_, err := d.tasks.Update(as, seedTenantID, taskID, dtask.UpdateInput{Title: &title, ExpectedVersion: 1})
 			return err
 		},
 		"comment": func(taskID string) error {
