@@ -39,8 +39,8 @@ type Repository interface {
 	UpdateView(ctx context.Context, v *dboard.SavedView) error
 	DeleteView(ctx context.Context, tenantID, viewID string) error
 
-	// HasNode reports whether the tenant has the hierarchy node.
-	HasNode(ctx context.Context, tenantID, nodeID string) (bool, error)
+	// HasCards reports whether any card, archived ones included, is on the board.
+	HasCards(ctx context.Context, tenantID, boardID string) (bool, error)
 	// InTx runs fn in one transaction that the other methods join through ctx.
 	InTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
@@ -585,7 +585,7 @@ func savedViewType(v dboard.ViewType) (dboard.ViewType, error) {
 
 func validateViewConfig(config json.RawMessage) error {
 	var object map[string]any
-	if len(config) > 0 && json.Unmarshal(config, &object) != nil {
+	if len(config) > 0 && (json.Unmarshal(config, &object) != nil || object == nil) {
 		return apperrors.Validation("config must be a JSON object")
 	}
 	return nil

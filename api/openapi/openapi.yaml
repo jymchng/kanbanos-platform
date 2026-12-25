@@ -322,7 +322,7 @@ paths:
     post:
       tags: [boards]
       summary: Import a board
-      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. An import is one transaction. Every exported board can be imported again while its workflow still has the states of its columns. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
+      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. An import is one transaction. Every exported board can be imported again while its workflow still has the states of its columns. replace stores all board settings except the key, keeps the owner node unless the document names another one in the workspace, and returns 409 when the document has another workflow and the board has cards. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
       requestBody:
         required: true
         content:

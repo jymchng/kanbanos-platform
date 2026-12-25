@@ -133,6 +133,9 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 			}
 			boardAction.Action, boardAction.Target = dboard.TransferActionRename, key
 		case dboard.ConflictReplace:
+			if err := s.requireReplaceableWorkflow(ctx, existing, exported.WorkflowKey); err != nil {
+				return nil, err
+			}
 			boardAction.Action, boardAction.Target = dboard.TransferActionReplace, existing.Key
 			targetBoard = existing
 		case dboard.ConflictSkip:
@@ -309,6 +312,24 @@ func (s *Service) importedOwner(ctx context.Context, tenantID, workspaceID strin
 	return owner, "", s.requireOwnerNode(ctx, tenantID, workspaceID, *owner)
 }
 
+// requireReplaceableWorkflow refuses to give a board with cards another
+// workflow. Its columns would show the states of the new workflow, and cards
+// keep the state and workflow they have, so they would vanish from the board.
+func (s *Service) requireReplaceableWorkflow(ctx context.Context, current *dboard.BoardDefinition, workflowKey string) error {
+	if current.WorkflowKey == workflowKey {
+		return nil
+	}
+	used, err := s.repo.HasCards(ctx, current.TenantID, current.ID)
+	if err != nil {
+		return err
+	}
+	if used {
+		return apperrors.Conflict("board %q has cards and uses workflow %q, so it cannot be replaced by a board with workflow %q; import with conflict rename instead",
+			current.Key, current.WorkflowKey, workflowKey)
+	}
+	return nil
+}
+
 // validateBoardExport returns the board to import with defaults filled in.
 func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, error) {
 	if !importedKey.MatchString(in.Key) {
@@ -374,7 +395,7 @@ func (s *Service) validateSavedViewExport(in dboard.SavedViewExport) (dboard.Sav
 			return in, "", apperrors.Validation("saved view %q config is not valid JSON", in.Name)
 		}
 		var object map[string]any
-		if err := json.Unmarshal(in.Config, &object); err != nil {
+		if json.Unmarshal(in.Config, &object) != nil || object == nil {
 			notes = append(notes, "the config is not a JSON object and was left out")
 			in.Config = nil
 		}

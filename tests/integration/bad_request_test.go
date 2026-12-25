@@ -13,7 +13,9 @@ import (
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
+	dboard "github.com/kanbanos/platform/internal/domain/board"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	httpserver "github.com/kanbanos/platform/internal/transport/http"
 )
@@ -114,6 +116,8 @@ func TestBadRequestsGetAClearClientError(t *testing.T) {
 		request{"remove an unknown card", http.MethodDelete, milestone + "/tasks/" + id.NewID(), "", 404, "is not in milestone"},
 		request{"save a view with an unknown type", http.MethodPost, "/views", `{"name":"x","view_type":"timeline"}`, 400, "view_type must be"},
 		request{"save a view with a list as config", http.MethodPost, "/views", `{"name":"x","config":[1]}`, 400, "config must be a JSON object"},
+		request{"save a view with null as config", http.MethodPost, "/views", `{"name":"x","config":null}`, 400, "config must be a JSON object"},
+		request{"change a view's config to null", http.MethodPut, "/views/" + viewID, `{"config":null}`, 400, "config must be a JSON object"},
 		request{"save a view on an unknown board", http.MethodPost, "/views", `{"name":"x","board_id":"` + id.NewID() + `"}`, 400, "board_id"},
 		request{"change a view to an unknown type", http.MethodPut, "/views/" + viewID, `{"view_type":"timeline"}`, 400, "view_type must be"},
 		request{"list the views of a malformed board", http.MethodGet, "/views?board_id=x", "", 400, "not a valid UUID"},
@@ -182,6 +186,7 @@ func TestExportedBoardsImportAgain(t *testing.T) {
 		(gen_random_uuid(),$1,$2,$3,'from the web','board','{"version":1}'),
 		(gen_random_uuid(),$1,$2,$3,'untyped','','{}'),
 		(gen_random_uuid(),$1,$2,$3,'other type','timeline','[1]'),
+		(gen_random_uuid(),$1,$2,$3,'null config','table','null'),
 		(gen_random_uuid(),$1,$2,$3,$4,'table','{}')`, seedTenantID, boardID, seedHumanID, strings.Repeat("n", 120)+" (imported 1)")
 	seeded := scalar[string](ctx, t, store, `SELECT id::text FROM board_definitions WHERE key='eng-kanban' AND tenant_id=$1`, seedTenantID)
 	var imported []string
@@ -234,5 +239,83 @@ func TestFailedBoardImportLeavesNothing(t *testing.T) {
 	}
 	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM board_definitions WHERE key='half_import'`); n != 0 {
 		t.Errorf("a failed import left %d board(s)", n)
+	}
+}
+
+// A replaced board gets everything that was checked, and nothing that would
+// lose its cards or its owner.
+func TestReplacingABoardStoresTheDocument(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	call := badRequestAPI(ctx, t, store)
+	flow := "replace_" + strings.ReplaceAll(id.NewID(), "-", "")
+	mustExec(ctx, t, store, `INSERT INTO workflow_definitions (id, tenant_id, key, version, document, published_by)
+		SELECT gen_random_uuid(), tenant_id, $2, 1, document, 'test' FROM workflow_definitions WHERE tenant_id=$1 AND key='software_dev' AND version=1`, seedTenantID, flow)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `DELETE FROM workflow_definitions WHERE key=$1`, flow)
+	})
+	node := scalar[string](ctx, t, store, `SELECT id::text FROM hierarchy_nodes WHERE workspace_id=$1 ORDER BY id LIMIT 1`, seedWorkspaceID)
+	replace := func(boardID string, changes map[string]any) (int, map[string]any, string) {
+		t.Helper()
+		_, doc, _ := call(http.MethodGet, "/boards/"+boardID+"/export", "")
+		board := doc["board"].(map[string]any)
+		for field, value := range changes {
+			board[field] = value
+		}
+		body, _ := json.Marshal(map[string]any{"workspace_id": seedWorkspaceID, "conflict": "replace", "document": doc})
+		return call(http.MethodPost, "/boards/import", string(body))
+	}
+	stored := func(boardID string) string {
+		t.Helper()
+		return scalar[string](ctx, t, store, `SELECT concat_ws(' ', name, type_key, workflow_key, default_view, allowed_views::text, owner_node_id)
+			FROM board_definitions WHERE id=$1`, boardID)
+	}
+
+	empty, _ := fixtureBoard(t, ctx, store, 0)
+	if code, _, message := replace(empty, map[string]any{"name": "Replaced", "type_key": "scrum", "workflow_key": flow,
+		"default_view": "table", "allowed_views": []string{"table"}, "owner_node_id": node}); code != 200 {
+		t.Fatalf("replace an empty board = %d %s", code, message)
+	}
+	want := `Replaced scrum ` + flow + ` table ["table"] ` + node
+	if got := stored(empty); got != want {
+		t.Errorf("replaced board = %q, want %q", got, want)
+	}
+	for name, owner := range map[string]any{"no owner": nil, "malformed owner": "node-1", "unknown owner": id.NewID()} {
+		code, result, message := replace(empty, map[string]any{"owner_node_id": owner})
+		if code != 200 || stored(empty) != want {
+			t.Errorf("replace with %s = %d %s, board = %q, want %q", name, code, message, stored(empty), want)
+			continue
+		}
+		reason, _ := result["actions"].([]any)[0].(map[string]any)["reason"].(string)
+		if noted := strings.Contains(reason, "left out"); noted != (owner != nil) {
+			t.Errorf("replace with %s: reason = %q", name, reason)
+		}
+	}
+
+	used, _ := fixtureBoard(t, ctx, store, 1)
+	before := stored(used)
+	if code, _, message := replace(used, map[string]any{"name": "Lost cards", "workflow_key": flow}); code != 409 || !strings.Contains(message, "has cards") {
+		t.Errorf("another workflow for a board with cards = %d %q, want 409", code, message)
+	}
+	if got := stored(used); got != before {
+		t.Errorf("refused import changed the board to %q, was %q", got, before)
+	}
+	if code, _, message := replace(used, map[string]any{"name": "Same workflow"}); code != 200 || !strings.HasPrefix(stored(used), "Same workflow ") {
+		t.Errorf("the same workflow for a board with cards = %d %s", code, message)
+	}
+}
+
+// A statement that fails is not a missing record.
+func TestFailedBoardWritesAreNotReportedAsMissing(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	repo := postgres.NewBoardRepo(store)
+	for name, err := range map[string]error{
+		"update board":  repo.UpdateDefinition(ctx, &dboard.BoardDefinition{ID: "x", TenantID: seedTenantID}),
+		"archive board": repo.ArchiveDefinition(ctx, seedTenantID, "x"),
+		"update view":   repo.UpdateView(ctx, &dboard.SavedView{ID: "x", TenantID: seedTenantID}),
+		"delete view":   repo.DeleteView(ctx, seedTenantID, "x"),
+	} {
+		if !apperrors.Is(err, apperrors.CodeValidation) {
+			t.Errorf("%s with a malformed id = %v, want a validation error", name, err)
+		}
 	}
 }
