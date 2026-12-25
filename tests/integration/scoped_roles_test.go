@@ -2,9 +2,11 @@ package integration
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 
+	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
@@ -171,6 +173,88 @@ func TestAccessReport(t *testing.T) {
 			if d := policy.Authorize(atlas, "assign", l.Resource.Res.Type, l.Resource.Res); d.Allowed {
 				t.Errorf("listed as lost but allowed: %s", l.Resource.Label)
 			}
+		}
+	}
+}
+
+// The web app offers "create board" from the caller's own membership list. For
+// every kind of scope, what it derives from that list must be what the policy
+// engine answers; useCanCreateBoard.test.tsx covers the same cases.
+func TestBoardCreationHintMatchesTheServer(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	otherWorkspace, otherNode, otherBoard, gone := id.NewID(), id.NewID(), id.NewID(), id.NewID()
+	mustExec(ctx, t, store, `INSERT INTO workspaces (id, tenant_id, name, slug) VALUES ($1::uuid,$2,'Other',$1::text)`, otherWorkspace, seedTenantID)
+	t.Cleanup(func() { _, _ = store.Exec(context.Background(), `DELETE FROM workspaces WHERE id=$1`, otherWorkspace) })
+	mustExec(ctx, t, store, `INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, name, path, created_by)
+		SELECT $1::uuid, tenant_id, $2, schema_id, node_type_key, 'Other', '/' || $1::text || '/', 'test' FROM hierarchy_nodes WHERE id=$3`, otherNode, otherWorkspace, projectNode)
+	mustExec(ctx, t, store, `INSERT INTO board_definitions (id, tenant_id, workspace_id, key, name, workflow_key, created_by)
+		VALUES ($1::uuid,$2,$3,'other','Other','software_dev','test')`, otherBoard, seedTenantID, otherWorkspace)
+
+	repo := postgres.NewPolicyRepo(store)
+	policy := apppolicy.NewService(repo)
+	for _, tc := range []struct {
+		name, kind, resource string
+		want                 bool
+	}{
+		{"tenant", "tenant", "", true},
+		{"this workspace", "workspace", seedWorkspaceID, true},
+		{"node here", "hierarchy_node", projectNode, true},
+		{"board here", "board", seededBoardID, true},
+		{"another workspace", "workspace", otherWorkspace, false},
+		{"node elsewhere", "hierarchy_node", otherNode, false},
+		{"board elsewhere", "board", otherBoard, false},
+		{"deleted node", "hierarchy_node", gone, false},
+	} {
+		who := id.NewID()
+		mustExec(ctx, t, store, `INSERT INTO identities (id, tenant_id, type, display_name) VALUES ($1,$2,'human','Hint')`, who, seedTenantID)
+		t.Cleanup(func() { _, _ = store.Exec(context.Background(), `DELETE FROM identities WHERE id=$1`, who) })
+		// As the admin pages grant it: no workspace for nodes and boards.
+		mustExec(ctx, t, store, `INSERT INTO memberships (id, tenant_id, identity_id, resource_type, resource_id, role_keys) VALUES
+			($1,$3,$4,'tenant',NULL,'["viewer"]'), ($2,$3,$4,$5,NULLIF($6,'')::uuid,'["workspace_admin"]')`,
+			id.NewID(), id.NewID(), seedTenantID, who, tc.kind, tc.resource)
+		as := seededCtx(ctx, who, appctx.ActorHuman)
+
+		server := policy.Authorize(as, dpolicy.ActionConfigure, "board", dpolicy.Resource{Type: "board", TenantID: seedTenantID,
+			AnyMembership: true, Attributes: map[string]any{"workspace_id": seedWorkspaceID}})
+		listed, err := appidentity.NewService(postgres.NewIdentityRepo(store), policy).ListMemberships(as, seedTenantID, who)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hint := false
+		for _, m := range listed {
+			inside := m.ResourceType == "tenant" || m.WorkspaceID != nil && *m.WorkspaceID == seedWorkspaceID
+			hint = hint || inside && slices.Contains(m.RoleKeys, "workspace_admin")
+		}
+		if server.Allowed != tc.want || hint != tc.want {
+			t.Errorf("%s: server = %v, web hint = %v, want %v (%s)", tc.name, server.Allowed, hint, tc.want, server.Reason)
+		}
+	}
+}
+
+// A transition with rules asks for an authorization and for the subject. Both
+// are answered from the same rows.
+func TestTransitionRuleQueryCount(t *testing.T) {
+	counter := &statementCounter{}
+	ctx, store := requireDatabase(t, postgres.WithQueryTracer(counter))
+	policy := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	for name, who := range map[string]string{"tenant": "a2000000-0000-4000-8000-000000000002", "tenant+node": seedAgentID} {
+		res := taskAt(projectNode, seededBoardID)
+		as := seededCtx(ctx, who, appctx.ActorAgent)
+		request := apppolicy.WithRequestMemo(as)
+		counter.reset()
+		policy.Authorize(request, "transition", "task", res)
+		if _, err := policy.ResolveSubject(request, res); err != nil {
+			t.Fatal(err)
+		}
+		both := len(counter.snapshot())
+		counter.reset()
+		if _, err := policy.ResolveSubject(as, res); err != nil {
+			t.Fatal(err)
+		}
+		alone := len(counter.snapshot())
+		t.Logf("%-12s decision and rules in a request: %d statements, rules alone: %d", name, both, alone)
+		if want := map[string][2]int{"tenant": {4, 3}, "tenant+node": {5, 4}}[name]; both != want[0] || alone != want[1] {
+			t.Errorf("%s: statements = %d and %d, want %v", name, both, alone, want)
 		}
 	}
 }

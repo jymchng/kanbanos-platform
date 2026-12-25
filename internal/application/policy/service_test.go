@@ -40,9 +40,6 @@ func (f *fakePolicyRepo) ListRules(_ context.Context, _ string) ([]dpolicy.Rule,
 func (f *fakePolicyRepo) MembershipsForIdentity(_ context.Context, _ string, identityID string) ([]apppolicy.MembershipRow, error) {
 	return f.memberships[identityID], nil
 }
-func (f *fakePolicyRepo) AncestorIDs(_ context.Context, _ string, nodeID string) ([]string, error) {
-	return f.ancestors[nodeID], nil
-}
 func (f *fakePolicyRepo) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
 	at := f.places[ref.TaskID+ref.BoardID]
 	if ref.NodeID != "" {

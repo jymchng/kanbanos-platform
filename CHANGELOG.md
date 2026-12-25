@@ -42,9 +42,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   transition opens one dialog instead of two stacked ones, and a closing
   transition with required fields collects the fields and the resolution
   together. Task list cells line up with their headers again (card #221).
+- "Create board" is offered only to people the server lets create one in that
+  workspace: a role held in another workspace no longer counts. The archive note
+  in the board's bulk bar follows the same rule. `workspace_id` of a node or
+  board membership in the API is now the workspace that node or board is in
+  (card #291).
 
 ### Security
 
+- Transition rules of type `role` count exactly the roles that permissions
+  count, including one held on the node that owns the card's board or above it
+  and, for a card on no node or board, one held inside its workspace. Such a role
+  satisfies an `allow` rule and triggers a `deny` rule.
 - Authorization counts only roles from memberships that cover the resource:
   tenant-wide, its workspace, its node or a node above it, its board, or the
   node that owns its board. A task or board named only by id is located first.
