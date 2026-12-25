@@ -118,6 +118,7 @@ func MaterializeFromDocument(tenantID, key string, document json.RawMessage) (*d
 		return nil, apperrors.ConfigurationInvalid("task type document must be an object")
 	}
 	return &dtask.TaskType{
+		ID:                   id.NewID(), // kept only when the key is new
 		TenantID:             tenantID,
 		Key:                  in.Key,
 		Name:                 in.Name,

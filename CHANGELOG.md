@@ -34,6 +34,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Publishing a `task_type` configuration creates or updates the task type. It
+  always failed because the new record had no id (card #399).
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).
