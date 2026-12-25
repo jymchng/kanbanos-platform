@@ -17,6 +17,7 @@ import (
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -174,9 +175,7 @@ func (s *Server) handleBoardSnapshot(w http.ResponseWriter, r *http.Request) {
 // /tasks, and returns nil when the request has none. Values within one filter
 // are alternatives; different filters must all match.
 func boardCardFilterFromQuery(q url.Values) *dtask.Filter {
-	values := func(key string) []string {
-		return slices.DeleteFunc(slices.Clone(q[key]), func(v string) bool { return v == "" })
-	}
+	values := func(key string) []string { return nonEmptyValues(q, key) }
 	f := dtask.Filter{
 		CardText:      strings.TrimSpace(q.Get("q")),
 		TypeKeys:      values("type"),
@@ -356,6 +355,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	unknown := unknownParams(r.URL.Query(), taskListParams)
 	page := pageFromRequest(r).Normalize()
 	cursor, err := pagination.DecodeNumberCursor(r.URL.Query().Get("cursor"))
 	if err != nil {
@@ -390,7 +390,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		writeTaskCursorPage(w, result, total, hidden)
+		writeTaskCursorPage(w, result, total, hidden, unknown)
 		return
 	}
 	result, err := s.tasks.List(r.Context(), tenantID, f, page)
@@ -415,7 +415,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 			Sort: string(f.Sort.Field), Order: string(f.Sort.Order), Key: last.SortKey(f.Sort),
 		}.Encode()
 	}
-	writeTaskPage(w, result, next, hidden)
+	writeTaskPage(w, result, next, hidden, unknown)
 }
 
 // Triage inbox (card #47): pending cards plus one bulk decision endpoint.
@@ -470,6 +470,35 @@ func (s *Server) handleTriageActions(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, batch)
 }
 
+// taskListParams are the query parameters GET /tasks reads. The specification
+// lists the same ones, and each filter among them must reach the task filter
+// (TestTaskListParameters).
+var taskListParams = []string{
+	"affects_version_id", "assignee", "blocked", "board_id", "cancelled", "component_id",
+	"count", "cursor", "due_after", "due_before", "duplicate_of", "fix_version_id",
+	"include_cancelled_archived", "limit", "milestone", "min_votes", "node_id", "offset",
+	"order", "parent_id", "priority", "q", "resolution", "sort", "state", "tag",
+	"triage_state", "type", "unassigned", "voted_by", "workspace_id",
+}
+
+// unknownParams names the query parameters that are not known, sorted. A list
+// reports them in meta.unknown_parameters: a mistyped filter would otherwise
+// look applied, while refusing the request would break clients that send one.
+func unknownParams(q url.Values, known []string) []string {
+	var unknown []string
+	for name := range q {
+		if !slices.Contains(known, name) {
+			unknown = append(unknown, name)
+		}
+	}
+	slices.Sort(unknown)
+	return unknown
+}
+
+func nonEmptyValues(q url.Values, key string) []string {
+	return slices.DeleteFunc(slices.Clone(q[key]), func(v string) bool { return v == "" })
+}
+
 func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	q := r.URL.Query()
 	f := dtask.Filter{
@@ -493,6 +522,22 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	}
 	if v := q.Get("parent_id"); v != "" {
 		f.ParentID = &v
+	}
+	for _, ids := range []struct {
+		param string
+		into  *[]string
+	}{
+		{"component_id", &f.ComponentIDs},
+		{"affects_version_id", &f.AffectsVersionIDs},
+		{"fix_version_id", &f.FixVersionIDs},
+		{"milestone", &f.MilestoneIDs},
+	} {
+		*ids.into = nonEmptyValues(q, ids.param)
+		for _, v := range *ids.into {
+			if !id.IsUUID(v) {
+				return f, apperrors.Validation("%s must be a UUID", ids.param)
+			}
+		}
 	}
 	if q.Get("unassigned") == "true" {
 		f.Unassigned = true

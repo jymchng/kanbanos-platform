@@ -1,0 +1,26 @@
+[
+  {
+    "name": "every field, across field borders",
+    "card": { "title": "Fix the Login page", "number": 987001, "type_key": "bug", "priority": "high", "state_key": "review", "cancelled": true, "tags": ["ops", "front end"], "assignees": ["Zoë Quartz", "Bo Li"] },
+    "find": ["login", "  LOGIN PAGE ", "page 987001", "87001 bug", "bug high review cancelled ops front end", "zoë q", "ZOË", "bo li"],
+    "miss": ["login  page", "ops,front", "end zoë", "quartz bo", "review ops", "bug review"]
+  },
+  {
+    "name": "empty fields leave no gap",
+    "card": { "title": "Plain", "number": 987002, "type_key": "task", "priority": "", "state_key": "ready", "cancelled": false, "tags": ["infra"], "assignees": [] },
+    "find": ["task ready", "ready infra"],
+    "miss": ["task  ready", "ready  infra", "cancelled", "null", "[", "\""]
+  },
+  {
+    "name": "special characters are literal",
+    "card": { "title": "Save 100%_done \\ now", "number": 987003, "type_key": "task", "priority": "low", "state_key": "ready", "cancelled": false, "tags": ["a\"b", "c, d"], "assignees": ["O'Neil"] },
+    "find": ["100%_done", "\\ now", "a\"b c, d", "o'neil"],
+    "miss": ["save%now", "100__done", "a\\\"b"]
+  },
+  {
+    "name": "short terms and no tags",
+    "card": { "title": "Übersicht", "number": 987004, "type_key": "feature", "priority": "medium", "state_key": "backlog", "cancelled": false, "tags": [], "assignees": ["Eve"] },
+    "find": ["ü", "üb", "ev", "m b"],
+    "miss": ["ub", "backlog eve"]
+  }
+]

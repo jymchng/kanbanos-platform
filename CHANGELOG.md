@@ -15,6 +15,22 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   The rule form shows the next runs, and `POST /automations/schedule-preview`
   computes them. Runs now record the rule's key and who last saved it (migration
   `000055_scheduled_automations`; card #384).
+### Upgrade notes
+
+- Run the migrations before starting the new server. Migration `000053` blocks
+  writes to cards for a moment while it builds an index: about 0.7 s per 50,000
+  cards, or 4 s on a busy machine. Reads continue (card #365).
+
+### Fixed
+
+- The task list applies its component, affected version, fix version and
+  milestone filters; `GET /tasks` ignored them. An id that is not a UUID returns
+  `400`. `GET /tasks` names query parameters that it does not know in
+  `meta.unknown_parameters` instead of ignoring them silently (card #365).
+- The text search of large boards uses an index (migration 000053). The browser
+  and the server now match the same cards: a search may span the state and a tag,
+  and an assignee is found by name only, not by a tag and a name together
+  (card #365).
 
 ## [1.1.0] - 2026-12-25
 
