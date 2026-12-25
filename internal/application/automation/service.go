@@ -40,6 +40,9 @@ type Repository interface {
 	UpdateDefinitionIfUnchanged(ctx context.Context, a *dautomation.Definition, expectedVersion int, entry *dautomation.RoutingAudit) error
 	ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error)
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
+	// DeleteDefinitionIfUnchanged deletes the rule, or returns a concurrency
+	// conflict when it is no longer at the expected version.
+	DeleteDefinitionIfUnchanged(ctx context.Context, tenantID, automationID string, expectedVersion int) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
 	ListEnabledByTrigger(ctx context.Context, trigger string) ([]dautomation.Definition, error)
 
@@ -51,10 +54,12 @@ type Repository interface {
 	GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error)
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
 	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
-	HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error)
-	// ListStaleTasks returns non-archived tasks whose current workflow state
-	// began at or before cutoff, optionally scoped to a board and state keys.
-	ListStaleTasks(ctx context.Context, tenantID string, cutoff time.Time, boardID string, stateKeys []string) ([]dautomation.StaleTask, error)
+	// ListStaleTasks returns up to limit cards that have been in their state
+	// since cutoff, match the config and have no run of the rule for it yet:
+	// oldest first, continuing behind the card after if there is one.
+	ListStaleTasks(ctx context.Context, def *dautomation.Definition, cutoff time.Time, config dautomation.StaleTriggerConfig, after *dautomation.StaleTask, limit int) ([]dautomation.StaleTask, error)
+	// PreviewStaleTasks returns all such cards and then those with a run.
+	PreviewStaleTasks(ctx context.Context, def *dautomation.Definition, cutoff time.Time, config dautomation.StaleTriggerConfig) ([]dautomation.StaleTask, error)
 	// ListDueTasks returns the open cards due in [from, until) that the rule
 	// has not run for, in a fixed order.
 	ListDueTasks(ctx context.Context, def *dautomation.Definition, eventType string, from, until time.Time) ([]dautomation.DueTask, error)
@@ -977,7 +982,7 @@ func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID s
 // also bounds a dry run, which records every card it lists.
 const maxStaleRunsPerScan = 100
 
-// StaleMatch is one card a stale rule would act on (or did act on).
+// StaleMatch is one card that a stale rule would act on or has acted on.
 type StaleMatch struct {
 	TaskID       string                   `json:"task_id"`
 	Title        string                   `json:"title"`
@@ -991,8 +996,13 @@ type StaleMatch struct {
 // StalePreview is the dry-run result for one rule: no action is executed, and
 // each listed match is recorded as a dry run.
 type StalePreview struct {
-	AutomationID string       `json:"automation_id"`
-	Matches      []StaleMatch `json:"matches"`
+	AutomationID string `json:"automation_id"`
+	// Total counts the cards that match, Pending those of them that the rule has
+	// not run for yet.
+	Total   int `json:"total"`
+	Pending int `json:"pending"`
+	// Matches lists the pending cards first, each group oldest first.
+	Matches []StaleMatch `json:"matches"`
 	// Truncated says that more cards match than are listed.
 	Truncated bool `json:"truncated"`
 }
@@ -1010,8 +1020,8 @@ func (s *Service) ScanStale(ctx context.Context, now time.Time) (int, error) {
 	fired := 0
 	var errs []error
 	for i := range defs {
-		preview, err := s.scanStaleDefinition(ctx, &defs[i], now, false)
-		fired += len(preview.Matches)
+		n, err := s.scanStaleRule(ctx, &defs[i], now)
+		fired += n
 		if err != nil {
 			errs = append(errs, fmt.Errorf("automation %q (%s): %w", defs[i].Key, defs[i].ID, err))
 			if ctx.Err() != nil {
@@ -1022,8 +1032,8 @@ func (s *Service) ScanStale(ctx context.Context, now time.Time) (int, error) {
 	return fired, errors.Join(errs...)
 }
 
-// DryRunStale reports what a stale rule would do right now, for at most
-// maxStaleRunsPerScan cards, without executing actions.
+// DryRunStale reports what a stale rule would do right now without executing
+// actions. It counts every card, but lists and records maxStaleRunsPerScan.
 func (s *Service) DryRunStale(ctx context.Context, tenantID, automationID string, now time.Time) (*StalePreview, error) {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return nil, err
@@ -1035,86 +1045,109 @@ func (s *Service) DryRunStale(ctx context.Context, tenantID, automationID string
 	if def.Trigger.Type != dautomation.TriggerTaskStale {
 		return nil, apperrors.Validation("automation %q is not a task_stale rule", def.Key)
 	}
-	preview, err := s.scanStaleDefinition(ctx, def, now, true)
+	config, threshold, err := def.Trigger.StaleConfig()
+	if err != nil {
+		return nil, apperrors.ConfigurationInvalid("%v", err)
+	}
+	tasks, err := s.repo.PreviewStaleTasks(ctx, def, now.Add(-threshold), config)
 	if err != nil {
 		return nil, err
 	}
-	return &preview, nil
-}
-
-func (s *Service) scanStaleDefinition(
-	ctx context.Context,
-	def *dautomation.Definition,
-	now time.Time,
-	dryRun bool,
-) (StalePreview, error) {
-	preview := StalePreview{AutomationID: def.ID, Matches: []StaleMatch{}}
-	cfg, threshold, err := def.Trigger.StaleConfig()
-	if err != nil {
-		return preview, apperrors.ConfigurationInvalid("%v", err)
-	}
-	tasks, err := s.repo.ListStaleTasks(ctx, def.TenantID, now.Add(-threshold), cfg.BoardID, cfg.StateKeys)
-	if err != nil {
-		return preview, err
-	}
-	var failed []error // cards of a scan whose run could not be recorded
+	preview := &StalePreview{AutomationID: def.ID, Matches: []StaleMatch{}}
 	for _, task := range tasks {
-		payload := stalePayload(task, threshold)
-		evt := devent.Event{
-			ID:            appid.NewID(),
-			TenantID:      task.TenantID,
-			Type:          "task.stale",
-			AggregateType: "task",
-			AggregateID:   task.ID,
-			ActorType:     "system",
-			ActorID:       staleActor(task),
-			Payload:       mustJSON(payload),
-			OccurredAt:    now,
-		}
+		evt, payload := staleEvent(task, threshold, now)
 		if !conditionsMatch(def.Conditions, payload, evt) {
 			continue
 		}
-		triggerEvent := fmt.Sprintf("task.stale:%s:%d", task.ID, task.EnteredAt.UnixNano())
-		already, err := s.repo.HasRunForTrigger(ctx, def.ID, triggerEvent)
-		if err != nil {
-			return preview, errors.Join(append(failed, err)...)
+		preview.Total++
+		if !task.AlreadyFired {
+			preview.Pending++
 		}
-		if already && !dryRun {
+		if len(preview.Matches) >= maxStaleRunsPerScan {
+			preview.Truncated = true
 			continue
 		}
-		if len(preview.Matches)+len(failed) >= maxStaleRunsPerScan {
-			preview.Truncated = true // the oldest cards went first; the next scan continues
-			break
-		}
-		// Counted again before each run, because other workers run the same rule.
-		if limit := def.Policy.MaxRunsPerHour; limit > 0 && !dryRun {
-			n, err := s.repo.CountRunsSince(ctx, def.ID, now.Add(-time.Hour))
-			if err != nil {
-				return preview, errors.Join(append(failed, err)...)
-			}
-			if n >= limit {
-				break
-			}
-		}
-		actions, err := s.executeActions(ctx, def, evt, triggerEvent, dryRun)
+		actions, err := s.executeActions(ctx, def, evt, task.TriggerEvent, true)
 		if err != nil {
-			// Another worker recorded this stale run first.
-			if apperrors.Is(err, apperrors.CodeConflict) {
-				continue
-			}
-			if dryRun || ctx.Err() != nil {
-				return preview, errors.Join(append(failed, err)...)
-			}
-			failed = append(failed, fmt.Errorf("card %s: %w", task.ID, err))
-			continue
+			return nil, err
 		}
 		preview.Matches = append(preview.Matches, StaleMatch{
 			TaskID: task.ID, Title: task.Title, StateKey: task.StateKey,
 			EnteredAt: task.EnteredAt, StaleFor: threshold.String(),
-			AlreadyFired: already, Actions: actions,
+			AlreadyFired: task.AlreadyFired, Actions: actions,
 		})
 	}
-	return preview, errors.Join(failed...)
+	return preview, nil
+}
+
+// scanStaleRule runs one rule for at most maxStaleRunsPerScan cards, oldest
+// first, and returns for how many it did. That many cards are asked for at
+// first. If conditions skip some, ten times as many follow each time, so that
+// skipped cards do not hold back the ones behind them.
+func (s *Service) scanStaleRule(ctx context.Context, def *dautomation.Definition, now time.Time) (int, error) {
+	config, threshold, err := def.Trigger.StaleConfig()
+	if err != nil {
+		return 0, apperrors.ConfigurationInvalid("%v", err)
+	}
+	fired := 0
+	var failed []error // cards whose run could not be recorded
+	var after *dautomation.StaleTask
+	for limit := maxStaleRunsPerScan; ; limit *= 10 {
+		tasks, err := s.repo.ListStaleTasks(ctx, def, now.Add(-threshold), config, after, limit)
+		if err != nil {
+			return fired, errors.Join(append(failed, err)...)
+		}
+		for _, task := range tasks {
+			evt, payload := staleEvent(task, threshold, now)
+			if !conditionsMatch(def.Conditions, payload, evt) {
+				continue
+			}
+			// Counted again before each run, because other workers run the same rule.
+			if limit := def.Policy.MaxRunsPerHour; limit > 0 {
+				n, err := s.repo.CountRunsSince(ctx, def.ID, now.Add(-time.Hour))
+				if err != nil {
+					return fired, errors.Join(append(failed, err)...)
+				}
+				if n >= limit {
+					return fired, errors.Join(failed...)
+				}
+			}
+			_, err := s.executeActions(ctx, def, evt, task.TriggerEvent, false)
+			switch {
+			case err == nil:
+				fired++
+			case apperrors.Is(err, apperrors.CodeConflict):
+				continue // another worker recorded this run first
+			case ctx.Err() != nil:
+				return fired, errors.Join(append(failed, err)...)
+			default:
+				failed = append(failed, fmt.Errorf("card %s: %w", task.ID, err))
+			}
+			if fired+len(failed) == maxStaleRunsPerScan {
+				return fired, errors.Join(failed...) // the next scan continues
+			}
+		}
+		if len(tasks) < limit {
+			return fired, errors.Join(failed...)
+		}
+		after = &tasks[len(tasks)-1]
+	}
+}
+
+// staleEvent describes the stale card to conditions and actions.
+func staleEvent(task dautomation.StaleTask, threshold time.Duration, now time.Time) (devent.Event, map[string]any) {
+	payload := stalePayload(task, threshold)
+	return devent.Event{
+		ID:            appid.NewID(),
+		TenantID:      task.TenantID,
+		Type:          "task.stale",
+		AggregateType: "task",
+		AggregateID:   task.ID,
+		ActorType:     "system",
+		ActorID:       staleActor(task),
+		Payload:       mustJSON(payload),
+		OccurredAt:    now,
+	}, payload
 }
 
 // staleActor makes notifications about a stale card address an assignee.
@@ -1406,9 +1439,14 @@ func (s *Service) ListRoutingAudit(ctx context.Context, tenantID, automationID s
 	return pagination.NewPage(items, total, page), nil
 }
 
-func (s *Service) Delete(ctx context.Context, tenantID, automationID string) error {
+// Delete removes the rule and its history. With an expectedVersion other than
+// 0, a rule that changed since the caller read it is kept.
+func (s *Service) Delete(ctx context.Context, tenantID, automationID string, expectedVersion int) error {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return err
+	}
+	if expectedVersion != 0 {
+		return s.repo.DeleteDefinitionIfUnchanged(ctx, tenantID, automationID, expectedVersion)
 	}
 	return s.repo.DeleteDefinition(ctx, tenantID, automationID)
 }

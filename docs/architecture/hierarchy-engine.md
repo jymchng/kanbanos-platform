@@ -70,6 +70,22 @@ Trade-offs accepted:
 - Node IDs are opaque strings embedded in paths; reparenting must rewrite
   prefixes atomically (below).
 
+## Workspace of a node
+
+A node is in the same workspace as its parent, because paths, inherited roles
+and board lists follow the parent. `POST /hierarchy-nodes` takes the parent's
+workspace when the request names none and answers 400 when it names another;
+moving a node under a parent in another workspace is refused too. Permission is
+checked on the parent, not on the workspace that the request names. Restoring a
+node changes neither its parent nor its workspace. MCP only reads nodes.
+
+Nodes stored by earlier versions are left alone. This read-only query lists
+those that are in another workspace than their parent:
+
+```
+psql "$DATABASE_URL" -f scripts/misplaced-nodes.sql
+```
+
 ## Reparenting algorithm (`POST /hierarchy-nodes/{id}/move`)
 
 `Service.MoveNode` (PRD 9.7):

@@ -29,6 +29,10 @@ type Repository interface {
 	GetDefinitionByKey(ctx context.Context, tenantID, workspaceID, key string) (*dboard.BoardDefinition, error)
 	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
+	// UpdateDefinitionIfVersion is UpdateDefinition that fails with a
+	// concurrency conflict unless the stored version is expectedVersion; 0
+	// saves over any version. Both raise the version and set it on b.
+	UpdateDefinitionIfVersion(ctx context.Context, b *dboard.BoardDefinition, expectedVersion int) error
 	ArchiveDefinition(ctx context.Context, tenantID, boardID string) error
 	// NodeWorkspace returns the workspace of a hierarchy node, or NotFound.
 	NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error)
@@ -141,6 +145,9 @@ type CreateInput struct {
 	DefaultView  dboard.ViewType        `json:"default_view"`
 	AllowedViews []dboard.ViewType      `json:"allowed_views"`
 	CardFields   []string               `json:"card_fields"`
+	// ExpectedVersion is the version an update is based on; 0 (or not sent)
+	// updates any version. Creation ignores it.
+	ExpectedVersion int `json:"expected_version,omitempty"`
 }
 
 // Create validates and persists a board definition. Columns must reference
@@ -214,6 +221,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 		DefaultView:  in.DefaultView,
 		AllowedViews: in.AllowedViews,
 		CardFields:   in.CardFields,
+		Version:      1,
 		CreatedBy:    idn.ID,
 		CreatedAt:    now,
 		UpdatedAt:    now,
@@ -317,6 +325,9 @@ func (s *Service) Update(ctx context.Context, tenantID, boardID string, in Creat
 	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(tenantID, b.ID, b.WorkspaceID)); err != nil {
 		return nil, err
 	}
+	if in.ExpectedVersion != 0 && b.Version != in.ExpectedVersion {
+		return nil, updateConflict(b, in)
+	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
@@ -341,10 +352,36 @@ func (s *Service) Update(ctx context.Context, tenantID, boardID string, in Creat
 	}
 	b.CardFields = in.CardFields
 	b.UpdatedAt = clock.Now()
-	if err := s.repo.UpdateDefinition(ctx, b); err != nil {
+	err = s.repo.UpdateDefinitionIfVersion(ctx, b, in.ExpectedVersion)
+	if apperrors.Is(err, apperrors.CodeConcurrencyConflict) {
+		// Another save came between the read and the write.
+		if b, err = s.repo.GetDefinition(ctx, tenantID, boardID); err == nil {
+			err = updateConflict(b, in)
+		}
+	}
+	if err != nil {
 		return nil, err
 	}
 	return b, nil
+}
+
+// updateConflict compares the fields Update would have saved.
+func updateConflict(current *dboard.BoardDefinition, in CreateInput) error {
+	diff := apperrors.FieldDiff{}
+	diff.Add("name", in.Name, current.Name)
+	diff.Add("description", in.Description, current.Description)
+	diff.Add("icon", in.Icon, current.Icon)
+	diff.Add("color", in.Color, current.Color)
+	diff.Add("task_types", in.TaskTypes, current.TaskTypes)
+	diff.Add("columns", in.Columns, current.Columns)
+	if in.Swimlanes != nil {
+		diff.Add("swimlanes", *in.Swimlanes, current.Swimlanes)
+	}
+	if in.WIP != nil {
+		diff.Add("wip", *in.WIP, current.WIP)
+	}
+	diff.Add("card_fields", in.CardFields, current.CardFields)
+	return apperrors.VersionConflict("board", in.ExpectedVersion, current.Version, current.UpdatedAt, diff)
 }
 
 func (s *Service) Archive(ctx context.Context, tenantID, boardID string) error {

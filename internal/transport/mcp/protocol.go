@@ -68,7 +68,7 @@ const (
 const (
 	protocolVersion = "2024-11-05"
 	serverName      = "kanbanos"
-	serverVersion   = "1.0.0"
+	serverVersion   = "1.1.0"
 
 	// maxSessions bounds the in-memory session table of the HTTP transport.
 	maxSessions = 512

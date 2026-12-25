@@ -14,7 +14,7 @@ import (
 
 // DefaultServiceVersion is reported as service.version when no version is
 // configured.
-const DefaultServiceVersion = "1.0.0"
+const DefaultServiceVersion = "1.1.0"
 
 // Kind mirrors the OpenTelemetry span kind enum (OTLP numeric values).
 type Kind int

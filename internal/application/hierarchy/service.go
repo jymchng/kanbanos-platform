@@ -219,7 +219,7 @@ func issue(path, code, format string, args ...any) dconfig.Issue {
 
 // CreateNodeInput is the input for hierarchy node creation.
 type CreateNodeInput struct {
-	WorkspaceID string          `json:"workspace_id"`
+	WorkspaceID string          `json:"workspace_id"` // the parent's when left out
 	SchemaID    string          `json:"schema_id"`
 	NodeTypeKey string          `json:"node_type_key"`
 	ParentID    *string         `json:"parent_id"`
@@ -259,9 +259,12 @@ func (s *Service) createNode(ctx context.Context, tenantID, actor string, in Cre
 		if err := s.require(ctx, dpolicy.ActionCreate, parent); err != nil {
 			return nil, err
 		}
-		if parent.WorkspaceID != in.WorkspaceID {
-			return nil, apperrors.Validation("the parent node belongs to another workspace")
+		if in.WorkspaceID != "" {
+			if err := requireParentWorkspace(parent, in.WorkspaceID); err != nil {
+				return nil, err
+			}
 		}
+		in.WorkspaceID = parent.WorkspaceID
 	} else if err := s.requireRoot(ctx, dpolicy.ActionCreate, tenantID); err != nil {
 		return nil, err
 	}

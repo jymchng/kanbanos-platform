@@ -1,12 +1,15 @@
 package integration
 
 import (
+	"encoding/json"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -71,6 +74,93 @@ func TestStaleRuleStatesOnRealDatabase(t *testing.T) {
 				t.Errorf("scan fired for %q, want %q", fired, want)
 			}
 		})
+	}
+}
+
+// TestStaleScanCost seeds 2,000 stale cards in a tenant of their own, handled by
+// one of two rules, and reads the plans of the scan: one query per rule, and no
+// lookup of each card.
+func TestStaleScanCost(t *testing.T) {
+	const cards = 2000
+	recorder := &sqlRecorder{}
+	ctx, store := requireDatabase(t, postgres.WithQueryTracer(recorder))
+	tenantID, handledBy, newRule := id.NewID(), id.NewID(), id.NewID()
+	t.Cleanup(func() {
+		for _, table := range []string{"automation_runs", "automation_definitions", "workflow_instances", "tasks"} {
+			mustExec(ctx, t, store, `DELETE FROM `+table+` WHERE tenant_id=$1`, tenantID)
+		}
+		mustExec(ctx, t, store, `DELETE FROM tenants WHERE id=$1`, tenantID)
+	})
+	mustExec(ctx, t, store, `INSERT INTO tenants (id, name, slug) VALUES ($1::uuid, $2, $2)`, tenantID, tenantID)
+	mustExec(ctx, t, store, `INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id)
+		SELECT gen_random_uuid(), $1, $2, n, 'task', 'Old card ' || n, 'software_dev', 1, 'ready', 'test' FROM generate_series(1, $3::int) n`, tenantID, seedWorkspaceID, cards)
+	mustExec(ctx, t, store, `INSERT INTO workflow_instances (id, tenant_id, workflow_key, workflow_version, task_id, current_state, entered_at)
+		SELECT gen_random_uuid(), tenant_id, workflow_key, workflow_version, id, state_key, now() - interval '9 days' + number * interval '1.000001 seconds'
+		FROM tasks WHERE tenant_id=$1`, tenantID)
+	for _, automationID := range []string{handledBy, newRule} {
+		mustExec(ctx, t, store, `INSERT INTO automation_definitions (id, tenant_id, key, name, enabled, trigger, created_by)
+			VALUES ($1::uuid, $2, $3, 'Stale', TRUE, '{"type":"task_stale"}', 'test')`, automationID, tenantID, automationID)
+	}
+	repo := postgres.NewAutomationRepo(store)
+	cutoff := time.Now().Add(-72 * time.Hour)
+	rule := func(automationID string) *dautomation.Definition {
+		return &dautomation.Definition{ID: automationID, TenantID: tenantID}
+	}
+	all, err := repo.PreviewStaleTasks(ctx, rule(handledBy), cutoff, dautomation.StaleTriggerConfig{})
+	if err != nil || len(all) != cards {
+		t.Fatalf("stale cards = %d, %v, want %d", len(all), err, cards)
+	}
+	// Every card but the last was handled, under the key the service used to
+	// build in Go. A retry repeats the key.
+	var keys, taskIDs []string
+	for _, task := range all[:cards-1] {
+		keys = append(keys, fmt.Sprintf("task.stale:%s:%d", task.ID, task.EnteredAt.UnixNano()))
+		taskIDs = append(taskIDs, task.ID)
+	}
+	mustExec(ctx, t, store, `INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status, trigger_type, task_id)
+		SELECT gen_random_uuid(), $1, $2, key, 'completed', 'task_stale', task_id FROM unnest($3::text[], $4::uuid[]) AS run(key, task_id)`, tenantID, handledBy, keys, taskIDs)
+	mustExec(ctx, t, store, `ANALYZE tasks, workflow_instances, automation_runs, workflow_definitions`)
+
+	for name, tc := range map[string]struct {
+		automationID string
+		want         []dautomation.StaleTask
+	}{
+		"handled but one": {handledBy, all[cards-1:]},
+		"nothing handled": {newRule, all[:100]},
+	} {
+		t.Run(name, func(t *testing.T) {
+			recorder.take()
+			got, err := repo.ListStaleTasks(ctx, rule(tc.automationID), cutoff, dautomation.StaleTriggerConfig{}, nil, 100)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.EqualFunc(got, tc.want, func(a, b dautomation.StaleTask) bool { return a.ID == b.ID }) {
+				t.Errorf("got %d cards, want %d, the oldest first", len(got), len(tc.want))
+			}
+			queries := recorder.take()
+			if len(queries) != 1 {
+				t.Fatalf("%d queries, want 1", len(queries))
+			}
+			var plan []struct {
+				Plan struct {
+					Hit  int `json:"Shared Hit Blocks"`
+					Read int `json:"Shared Read Blocks"`
+				}
+			}
+			raw := scalar[string](ctx, t, store, `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) `+queries[0].sql, queries[0].args...)
+			if err := json.Unmarshal([]byte(raw), &plan); err != nil {
+				t.Fatal(err)
+			}
+			// A lookup of each card reads at least two blocks per card.
+			if blocks := plan[0].Plan.Hit + plan[0].Plan.Read; blocks >= cards {
+				t.Errorf("the scan read %d blocks for %d cards:\n%s", blocks, cards, raw)
+			}
+		})
+	}
+	// The next page starts behind the last card of the previous one.
+	next, err := repo.ListStaleTasks(ctx, rule(newRule), cutoff, dautomation.StaleTriggerConfig{}, &all[99], 1)
+	if err != nil || len(next) != 1 || next[0].ID != all[100].ID {
+		t.Errorf("next page = %+v, %v, want %s", next, err, all[100].ID)
 	}
 }
 

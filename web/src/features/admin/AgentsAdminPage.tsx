@@ -28,6 +28,7 @@ import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { formatNumber } from "@/lib/format";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
 
@@ -92,6 +93,11 @@ export default function AgentsAdminPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const mayAddIdentity = useMayAdminister("manage_permissions", "identity");
+  const mayAddCredential = useMayAdminister("manage_permissions", "credential");
+  const mayManage = mayAddIdentity && mayAddCredential;
+  const mayConfigure = useMayAdminister("configure", "agent");
+  const mayRegister = mayManage && mayConfigure;
   const [showRegister, setShowRegister] = useState(false);
 
   const selected = identities.find((i) => i.id === selectedId) ?? null;
@@ -188,11 +194,19 @@ export default function AgentsAdminPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Agents</h1>
         <div className="ml-auto flex gap-2">
-          <Button variant="outline" onClick={() => setShowRegister(true)}>Register agent</Button>
+          {mayRegister ? (
+            <Button variant="outline" onClick={() => setShowRegister(true)}>Register agent</Button>
+          ) : null}
           <Button variant="ghost" onClick={() => void loadAll()}>Reload</Button>
         </div>
       </div>
 
+      {mayRegister ? null : (
+        <NeedsPermission
+          action="Registering an agent"
+          permission={[mayConfigure ? "" : "configure", mayManage ? "" : "manage_permissions"].filter(Boolean).join(" and ")}
+        />
+      )}
       {error ? <Banner kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
@@ -385,6 +399,7 @@ function MembershipEditor(props: {
 }) {
   const { identity, roles } = props;
   const [memberships, setMemberships] = useState<Membership[]>([]);
+  const mayManage = useMayAdminister("manage_permissions", "membership");
   const [loading, setLoading] = useState(false);
   const [resourceType, setResourceType] = useState("tenant");
   const [resourceId, setResourceId] = useState("");
@@ -465,7 +480,7 @@ function MembershipEditor(props: {
           <Spinner label="" /> Loading memberships...
         </div>
       ) : memberships.length === 0 ? (
-        <p className="mb-3 text-sm text-slate-500">No memberships. Grant one below.</p>
+        <p className="mb-3 text-sm text-slate-500">{mayManage ? "No memberships. Grant one below." : "No memberships."}</p>
       ) : (
         <div className="overflow-x-auto">
           <table className="mb-3 w-full text-sm">
@@ -488,9 +503,11 @@ function MembershipEditor(props: {
                   </td>
                   <td className="py-1.5 pr-3 text-slate-300">{m.role_keys.join(", ")}</td>
                   <td className="py-1.5 text-right">
-                    <Button size="sm" variant="destructive" onClick={() => void revoke(m)} disabled={props.busy}>
-                      Revoke
-                    </Button>
+                    {mayManage ? (
+                      <Button size="sm" variant="destructive" onClick={() => void revoke(m)} disabled={props.busy}>
+                        Revoke
+                      </Button>
+                    ) : null}
                   </td>
                 </tr>
               ))}
@@ -499,38 +516,42 @@ function MembershipEditor(props: {
         </div>
       )}
 
-      <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Grant membership</h3>
-        <div className="flex flex-wrap items-end gap-2">
-          <Field label="Resource type">
-            <Select className="w-44" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
-              {RESOURCE_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </Select>
-          </Field>
-          {resourceType !== "tenant" ? (
-            <Field label={resourceType === "workspace" ? "Workspace ID" : "Resource ID"}>
-              <Input
-                className="w-72 font-mono"
-                value={resourceId}
-                onChange={(e) => setResourceId(e.target.value)}
-                placeholder={resourceType === "workspace" ? "workspace uuid" : "node/board uuid"}
-              />
+      {mayManage ? (
+        <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Grant membership</h3>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Resource type">
+              <Select className="w-44" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
+                {RESOURCE_TYPES.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </Select>
             </Field>
-          ) : null}
-          <Button size="sm" onClick={() => void grant()} disabled={props.busy}>Grant</Button>
+            {resourceType !== "tenant" ? (
+              <Field label={resourceType === "workspace" ? "Workspace ID" : "Resource ID"}>
+                <Input
+                  className="w-72 font-mono"
+                  value={resourceId}
+                  onChange={(e) => setResourceId(e.target.value)}
+                  placeholder={resourceType === "workspace" ? "workspace uuid" : "node/board uuid"}
+                />
+              </Field>
+            ) : null}
+            <Button size="sm" onClick={() => void grant()} disabled={props.busy}>Grant</Button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-3">
+            {roles.map((r) => (
+              <label key={r.key} className="flex items-center gap-1.5 text-sm text-slate-300" title={r.description}>
+                <input type="checkbox" checked={selectedRoles.has(r.key)} onChange={() => toggleRole(r.key)} />
+                {r.key}
+              </label>
+            ))}
+            {roles.length === 0 ? <span className="text-sm text-slate-500">No roles found.</span> : null}
+          </div>
         </div>
-        <div className="mt-2 flex flex-wrap gap-3">
-          {roles.map((r) => (
-            <label key={r.key} className="flex items-center gap-1.5 text-sm text-slate-300" title={r.description}>
-              <input type="checkbox" checked={selectedRoles.has(r.key)} onChange={() => toggleRole(r.key)} />
-              {r.key}
-            </label>
-          ))}
-          {roles.length === 0 ? <span className="text-sm text-slate-500">No roles found.</span> : null}
-        </div>
-      </div>
+      ) : (
+        <NeedsPermission action="Changing memberships" permission="manage_permissions" />
+      )}
     </Card>
   );
 }
