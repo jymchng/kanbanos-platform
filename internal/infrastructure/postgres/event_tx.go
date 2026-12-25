@@ -37,6 +37,9 @@ func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(cont
 	if skip == nil {
 		skip = []int64{} // NULL would match nothing
 	}
+	// OFFSET 0 keeps the inner query a lookup for each candidate. As a join,
+	// PostgreSQL reads the whole backlog for every claim when its statistics are
+	// old, which is usual for a table whose rows are unpublished only briefly.
 	var evt devent.Event
 	err = tx.QueryRow(ctx, `
 		SELECT seq, id, tenant_id, workspace_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at
@@ -45,7 +48,8 @@ func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(cont
 		  AND NOT EXISTS (
 			SELECT 1 FROM domain_events p
 			WHERE p.published_at IS NULL AND p.seq < e.seq
-			  AND p.tenant_id = e.tenant_id AND p.aggregate_type = e.aggregate_type AND p.aggregate_id = e.aggregate_id)
+			  AND p.tenant_id = e.tenant_id AND p.aggregate_type = e.aggregate_type AND p.aggregate_id = e.aggregate_id
+			OFFSET 0)
 		ORDER BY seq LIMIT 1
 		FOR UPDATE OF e SKIP LOCKED`, skip).Scan(&evt.Seq, &evt.ID, &evt.TenantID, &evt.WorkspaceID, &evt.Type,
 		&evt.AggregateType, &evt.AggregateID, &evt.ActorType, &evt.ActorID, &evt.Payload, &evt.OccurredAt)
