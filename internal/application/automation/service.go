@@ -34,6 +34,10 @@ type Repository interface {
 	// UpdateDefinitionWithRoutingAudit saves the definition and the routing
 	// audit entry in one transaction.
 	UpdateDefinitionWithRoutingAudit(ctx context.Context, a *dautomation.Definition, entry *dautomation.RoutingAudit) error
+	// UpdateDefinitionIfUnchanged saves like the two methods above (entry may
+	// be nil), or returns a concurrency conflict when the stored rule is no
+	// longer at the expected version.
+	UpdateDefinitionIfUnchanged(ctx context.Context, a *dautomation.Definition, expectedVersion int, entry *dautomation.RoutingAudit) error
 	ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error)
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
@@ -120,6 +124,10 @@ type CreateInput struct {
 	Conditions  []dautomation.Condition      `json:"conditions"`
 	Actions     []dautomation.Action         `json:"actions"`
 	Policy      *dautomation.ExecutionPolicy `json:"execution_policy"`
+	// ExpectedVersion is the version the caller last read. An update with it
+	// fails when the rule changed since; without it the last write wins.
+	// Creation ignores it.
+	ExpectedVersion int `json:"expected_version"`
 }
 
 // Create validates and persists an automation definition (PRD 22.1).
@@ -159,6 +167,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		Conditions:  in.Conditions,
 		Actions:     in.Actions,
 		Policy:      orPolicy(in.Policy),
+		Version:     1,
 		CreatedBy:   idn.ID,
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -1315,6 +1324,10 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Actions: in.Actions}, a); err != nil {
 		return nil, err
 	}
+	// Like checkRunnable: a rule stored with bad conditions can still be disabled.
+	if err := validateConditions(in.Conditions, 0); err != nil && (in.Enabled || validateConditions(a.Conditions, 0) == nil) {
+		return nil, err
+	}
 	a.Name = in.Name
 	a.Description = in.Description
 	a.Enabled = in.Enabled
@@ -1330,18 +1343,23 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	}
 	after := dautomation.RoutingSnapshotOf(a.Policy)
 	a.UpdatedAt = time.Now().UTC()
-	if before.Equal(after) {
-		if err := s.repo.UpdateDefinition(ctx, a); err != nil {
-			return nil, err
+	var entry *dautomation.RoutingAudit
+	if !before.Equal(after) {
+		entry = &dautomation.RoutingAudit{
+			ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
+			ActorID: appctx.ActorID(ctx), ActorType: string(appctx.ActorTypeFrom(ctx)),
+			Before: before, After: after, ChangedAt: a.UpdatedAt,
 		}
-		return a, nil
 	}
-	entry := &dautomation.RoutingAudit{
-		ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
-		ActorID: appctx.ActorID(ctx), ActorType: string(appctx.ActorTypeFrom(ctx)),
-		Before: before, After: after, ChangedAt: a.UpdatedAt,
+	switch {
+	case in.ExpectedVersion != 0:
+		err = s.repo.UpdateDefinitionIfUnchanged(ctx, a, in.ExpectedVersion, entry)
+	case entry != nil:
+		err = s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry)
+	default:
+		err = s.repo.UpdateDefinition(ctx, a)
 	}
-	if err := s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return a, nil

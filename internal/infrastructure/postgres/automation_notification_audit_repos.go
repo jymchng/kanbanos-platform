@@ -41,7 +41,7 @@ func scanAutomation(row pgxRow) (*dautomation.Definition, error) {
 	var workspaceID *string
 	var trigger, conditions, actions, policy []byte
 	if err := row.Scan(&a.ID, &a.TenantID, &workspaceID, &a.Key, &a.Name, &a.Description, &a.Enabled,
-		&trigger, &conditions, &actions, &policy, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
+		&trigger, &conditions, &actions, &policy, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt, &a.Version); err != nil {
 		return nil, wrapQuery(err, "automation definition")
 	}
 	a.WorkspaceID = workspaceID
@@ -52,7 +52,7 @@ func scanAutomation(row pgxRow) (*dautomation.Definition, error) {
 	return &a, nil
 }
 
-const autoCols = `id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at`
+const autoCols = `id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at, version`
 
 func (r *AutomationRepo) GetDefinition(ctx context.Context, tenantID, automationID string) (*dautomation.Definition, error) {
 	return scanAutomation(r.store.db(ctx).QueryRow(ctx,
@@ -89,15 +89,12 @@ func (r *AutomationRepo) ListDefinitions(ctx context.Context, tenantID string, p
 
 func (r *AutomationRepo) updateDefinition(ctx context.Context, a *dautomation.Definition) error {
 	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `
+	err := db.QueryRow(ctx, `
 		UPDATE automation_definitions SET name=$3, description=$4, enabled=$5, trigger=$6, conditions=$7,
-			actions=$8, execution_policy=$9, updated_at=$10
-		WHERE tenant_id=$1 AND id=$2`,
+			actions=$8, execution_policy=$9, updated_at=$10, version=version+1
+		WHERE tenant_id=$1 AND id=$2 RETURNING version`,
 		a.TenantID, a.ID, a.Name, a.Description, a.Enabled, jsonOrObject(mustJSON(a.Trigger)),
-		jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)), jsonOrObject(mustJSON(a.Policy)), a.UpdatedAt)
-	if ct.RowsAffected() == 0 {
-		return errNotFound("automation")
-	}
+		jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)), jsonOrObject(mustJSON(a.Policy)), a.UpdatedAt).Scan(&a.Version)
 	return wrapQuery(err, "update automation")
 }
 

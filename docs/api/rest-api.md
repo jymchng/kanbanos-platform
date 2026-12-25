@@ -662,6 +662,14 @@ carries `problems[]`, which says why it cannot run and is empty when it can.
 Rules saved before this check stay readable and deletable, and can be saved with
 `enabled: false`.
 
+`PUT /automations/{id}` replaces the whole rule except its key and workspace:
+send back the parts you do not change (an omitted `execution_policy` is kept).
+Send the `version` you last read as `expected_version`; if the rule has changed
+since, nothing is saved and the answer is `409 concurrency_conflict`.
+Without it the last write wins. `DELETE /automations/{id}` also deletes the
+rule's runs, alert state and history, and routing audit; disable a rule to keep
+them.
+
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
 `30m`) and `alert_recipients`. Failure notices are deduped by consecutive
