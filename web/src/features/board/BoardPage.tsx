@@ -808,6 +808,8 @@ export default function BoardPage() {
       );
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions"] });
     },
     onError: (error) => {
       showToast("error", error instanceof ApiError ? error.message : "Redo failed");
@@ -838,6 +840,8 @@ export default function BoardPage() {
       else redoWindow.dismiss();
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions"] });
     },
     onError: (error) => {
       showToast("error", error instanceof ApiError ? error.message : "Undo failed");
@@ -925,6 +929,8 @@ export default function BoardPage() {
       offerUndo(undoCards);
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions"] });
     },
     onError: (error) => {
       showToast("error", error instanceof ApiError ? error.message : "Bulk action failed");

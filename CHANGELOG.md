@@ -59,6 +59,15 @@ Everything merged since the 1.0.0 snapshot.
 
 ### Fixed
 
+- Everyday tasks (card #413):
+  - New Task has a field for each attribute its card type requires. Before, a
+    bug or an agent execution could only be created by writing JSON by hand.
+  - A card opened just after it was moved, or changed by a bulk action, undo or
+    redo on the board, shows its new state instead of the old one.
+  - An assignee is no longer shown a second time on the board card, as an agent.
+  - The shortcut sheet lists the right keys for a board card: `o` opens it,
+    `Enter` edits its title.
+  - The keyboard stays in the search field after a link to a card is added.
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).
