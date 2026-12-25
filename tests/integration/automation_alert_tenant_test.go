@@ -103,11 +103,11 @@ func TestAlertMuteIsScopedToTheTenant(t *testing.T) {
 	}
 }
 
-// TestAlertStateTenantRepair runs migration 50 on one misplaced and one
+// TestAlertStateTenantRepair runs migration 51 on one misplaced and one
 // correct row.
 func TestAlertStateTenantRepair(t *testing.T) {
 	ctx, store := requireDatabase(t)
-	migration, err := os.ReadFile("../../migrations/000050_alert_state_tenant.up.sql")
+	migration, err := os.ReadFile("../../migrations/000051_alert_state_tenant.up.sql")
 	if err != nil {
 		t.Fatal(err)
 	}

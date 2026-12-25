@@ -47,7 +47,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   them before upgrading. Includes migration 000049 (card #293).
 - Automations: muting and unmuting alerts applies only to the automations of
   the caller's tenant; any other id, also one that does not exist, returns
-  `404`. Migration 50 moves alert states that were stored under another tenant
+  `404`. Migration 51 moves alert states that were stored under another tenant
   back to the tenant of their automation, keeps their failure counters and
   clears their snooze.
 - Attachments: an attachment is always created from the bytes in the request.
