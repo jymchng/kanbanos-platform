@@ -7,6 +7,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- Prefetch settings: the development-only telemetry (hits, misses, evictions,
+  active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the
   `(tenant_id, reviewer_id, status)` filter and its ordering are served by one
   index instead of filtering and then sorting.
