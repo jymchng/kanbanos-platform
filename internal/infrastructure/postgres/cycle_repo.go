@@ -61,7 +61,7 @@ func (r *CycleRepo) ListByBoard(ctx context.Context, tenantID, boardID string) (
 		}
 		out = append(out, *c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list cycles")
 }
 
 func (r *CycleRepo) Update(ctx context.Context, c *dcycle.Cycle) error {
@@ -134,7 +134,7 @@ func (r *CycleRepo) ListTasks(ctx context.Context, tenantID, cycleID string) ([]
 		}
 		out = append(out, t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "cycle task row")
 }
 
 func (r *CycleRepo) MoveTasks(ctx context.Context, tenantID, fromCycleID, toCycleID string, taskIDs []string) (int, error) {

@@ -1,9 +1,11 @@
 package automation_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +27,9 @@ type fakeAutoRepo struct {
 	dueTasks           []dautomation.DueTask
 	runs               map[string]*dautomation.Run
 	runOrder           []string
+	staleLimits        []int // of each ListStaleTasks call
 	runsSince          int
+	createRunErr       func(*dautomation.Run) error
 	lastFilter         dautomation.RunFilter
 	lastPage           pagination.PageRequest
 	alertState         *dautomation.AlertState
@@ -77,6 +81,12 @@ func (f *fakeAutoRepo) UpdateDefinitionWithRoutingAudit(_ context.Context, _ *da
 	f.routingAudits = append(f.routingAudits, *entry)
 	return nil
 }
+func (f *fakeAutoRepo) UpdateDefinitionIfUnchanged(context.Context, *dautomation.Definition, int, *dautomation.RoutingAudit) error {
+	return nil
+}
+func (f *fakeAutoRepo) DeleteDefinitionIfUnchanged(context.Context, string, string, int) error {
+	return nil
+}
 func (f *fakeAutoRepo) ListRoutingAudit(_ context.Context, _, _ string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
 	f.lastAuditFilter = filter
 	f.lastAuditPage = page
@@ -106,43 +116,58 @@ func (f *fakeAutoRepo) ListEnabledByTrigger(_ context.Context, trigger string) (
 	}
 	return out, nil
 }
-func (f *fakeAutoRepo) HasRunForTrigger(_ context.Context, automationID, triggerEvent string) (bool, error) {
-	for _, runID := range f.runOrder {
-		if run := f.runs[runID]; run != nil && !run.DryRun && run.AutomationID == automationID && run.TriggerEvent == triggerEvent {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-func (f *fakeAutoRepo) ListStaleTasks(_ context.Context, tenantID string, cutoff time.Time, boardID string, states []string) ([]dautomation.StaleTask, error) {
+func (f *fakeAutoRepo) ListStaleTasks(ctx context.Context, def *dautomation.Definition, cutoff time.Time, config dautomation.StaleTriggerConfig, after *dautomation.StaleTask, limit int) ([]dautomation.StaleTask, error) {
+	f.staleLimits = append(f.staleLimits, limit)
+	all, _ := f.PreviewStaleTasks(ctx, def, cutoff, config)
 	out := []dautomation.StaleTask{}
-	for _, task := range f.staleTasks {
-		if task.TenantID != tenantID || task.EnteredAt.After(cutoff) {
-			continue
+	for _, task := range all {
+		behind := after == nil || task.EnteredAt.After(after.EnteredAt) || task.EnteredAt.Equal(after.EnteredAt) && task.ID > after.ID
+		if !task.AlreadyFired && behind && len(out) < limit {
+			out = append(out, task)
 		}
-		if boardID != "" && task.BoardID != boardID {
-			continue
-		}
-		if len(states) > 0 {
-			found := false
-			for _, state := range states {
-				if task.StateKey == state {
-					found = true
-				}
-			}
-			if !found {
-				continue
-			}
-		}
-		out = append(out, task)
 	}
 	return out, nil
+}
+func (f *fakeAutoRepo) PreviewStaleTasks(_ context.Context, def *dautomation.Definition, cutoff time.Time, config dautomation.StaleTriggerConfig) ([]dautomation.StaleTask, error) {
+	pending, fired := []dautomation.StaleTask{}, []dautomation.StaleTask{}
+	for _, task := range f.staleTasks {
+		if task.TenantID != def.TenantID || task.EnteredAt.After(cutoff) || config.BoardID != "" && task.BoardID != config.BoardID ||
+			len(config.StateKeys) > 0 && !slices.Contains(config.StateKeys, task.StateKey) {
+			continue
+		}
+		task.TriggerEvent = fmt.Sprintf("task.stale:%s:%d", task.ID, task.EnteredAt.UnixNano())
+		for _, run := range f.runs {
+			if !run.DryRun && run.AutomationID == def.ID && run.TriggerEvent == task.TriggerEvent {
+				task.AlreadyFired = true
+			}
+		}
+		if task.AlreadyFired {
+			fired = append(fired, task)
+		} else {
+			pending = append(pending, task)
+		}
+	}
+	oldestFirst := func(a, b dautomation.StaleTask) int {
+		return cmp.Or(a.EnteredAt.Compare(b.EnteredAt), cmp.Compare(a.ID, b.ID))
+	}
+	slices.SortFunc(pending, oldestFirst)
+	slices.SortFunc(fired, oldestFirst)
+	return append(pending, fired...), nil
 }
 func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, string, time.Time, time.Time) ([]dautomation.DueTask, error) {
 	return f.dueTasks, nil
 }
 
+func (f *fakeAutoRepo) FailAbandonedRuns(context.Context, string, string, time.Time) error {
+	return nil
+}
+
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
+	if f.createRunErr != nil {
+		if err := f.createRunErr(r); err != nil {
+			return err
+		}
+	}
 	cp := *r
 	if f.runs == nil {
 		f.runs = map[string]*dautomation.Run{}

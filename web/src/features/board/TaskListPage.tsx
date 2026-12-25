@@ -1,6 +1,6 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { formatDate, formatNumber } from "@/lib/format";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   ApiError,
@@ -25,7 +25,7 @@ const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
-import { withDrawerTask } from "./boardTaskParam";
+import { TaskLink, useReturnFocusToTaskLink } from "./TaskLink";
 import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
 import { parseTaskListFilters, writeTaskListFilters } from "./taskListFilters";
 import { Button } from "@/components/ui/Button";
@@ -90,15 +90,7 @@ export default function TaskListPage() {
     if (deepLinkedTaskId) setDrawerTaskId(deepLinkedTaskId);
   }, [deepLinkedTaskId]);
 
-  // When the drawer closes, focus the card's row by id: a refetch may have
-  // replaced the element that opened it.
-  const lastOpenedId = useRef<string | null>(null);
-  useEffect(() => {
-    if (!drawerTaskId && lastOpenedId.current) {
-      document.getElementById(`task-link-${lastOpenedId.current}`)?.focus();
-    }
-    lastOpenedId.current = drawerTaskId;
-  }, [drawerTaskId]);
+  useReturnFocusToTaskLink(drawerTaskId);
 
   const closeDrawer = () => {
     setDrawerTaskId(null);
@@ -512,19 +504,13 @@ export default function TaskListPage() {
               >
                 <TableCell className="text-xs text-slate-500">#{task.number}</TableCell>
                 <TableCell>
-                  <Link
-                    id={`task-link-${task.id}`}
-                    to={{ search: withDrawerTask(searchParams, task.id).toString() }}
-                    onClick={(event) => {
-                      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-                      event.preventDefault();
-                      openDrawer(task);
-                    }}
-                    dir="auto"
-                    className="block max-w-md truncate rounded font-medium text-slate-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                  <TaskLink
+                    taskId={task.id}
+                    onOpen={() => openDrawer(task)}
+                    className="block max-w-md font-medium text-slate-100"
                   >
                     {task.title}
-                  </Link>
+                  </TaskLink>
                   {(task.tags ?? []).length > 0 ? (
                     <span className="mt-1 flex flex-wrap gap-1">
                       {(task.tags ?? []).map((tag) => (

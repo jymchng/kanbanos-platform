@@ -27,6 +27,7 @@ import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
 
@@ -75,9 +76,10 @@ async function rawCall<T>(method: string, path: string, body?: unknown): Promise
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
+    | { data?: T & { error?: { message?: string } } }
     | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
+  // Errors are wrapped like any other payload: {data: {error: {...}}}.
+  if (!res.ok) throw new Error(payload?.data?.error?.message ?? `Request failed (${res.status})`);
   return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
 }
 
@@ -144,6 +146,7 @@ export default function HierarchyDesignerPage() {
   const [issues, setIssues] = useState<ValidationIssue[] | null>(null);
   const [tab, setTab] = useState<Tab>("editor");
   const [busy, setBusy] = useState(false);
+  const mayEdit = useMayAdminister("configure", "configuration");
   const [showCreate, setShowCreate] = useState(false);
 
   const selected = configs.find((c) => c.id === selectedId) ?? null;
@@ -256,11 +259,14 @@ export default function HierarchyDesignerPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Hierarchy Schema Designer</h1>
         <div className="ml-auto flex gap-2">
-          <Button variant="outline" onClick={() => setShowCreate(true)}>New schema</Button>
+          {mayEdit ? (
+            <Button variant="outline" onClick={() => setShowCreate(true)}>New schema</Button>
+          ) : null}
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
         </div>
       </div>
 
+      {mayEdit ? null : <NeedsPermission action="Changing a schema" permission="configure" />}
       {error ? <Banner kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
@@ -341,20 +347,26 @@ export default function HierarchyDesignerPage() {
                   </button>
                 ))}
                 <span className="ml-auto flex items-center gap-2">
-                  <Input
-                    className="w-52"
-                    placeholder="Change summary..."
-                    value={changeSummary}
-                    onChange={(e) => setChangeSummary(e.target.value)}
-                  />
-                  <Button size="sm" onClick={() => void saveDraft()} disabled={busy || !doc}>Save draft</Button>
+                  {mayEdit ? (
+                    <>
+                      <Input
+                        className="w-52"
+                        placeholder="Change summary..."
+                        value={changeSummary}
+                        onChange={(e) => setChangeSummary(e.target.value)}
+                      />
+                      <Button size="sm" onClick={() => void saveDraft()} disabled={busy || !doc}>Save draft</Button>
+                    </>
+                  ) : null}
                   <Button size="sm" variant="outline" onClick={() => void runValidate()} disabled={busy}>Validate</Button>
-                  <Button size="sm" onClick={() => void publish()} disabled={busy}>Publish</Button>
+                  {mayEdit ? (
+                    <Button size="sm" onClick={() => void publish()} disabled={busy}>Publish</Button>
+                  ) : null}
                 </span>
               </div>
 
               {tab === "editor" && doc ? (
-                <EditorTab doc={doc} onChange={setDoc} />
+                <fieldset disabled={!mayEdit} className="min-w-0"><EditorTab doc={doc} onChange={setDoc} /></fieldset>
               ) : null}
               {tab === "versions" ? <VersionsTab versions={versions} /> : null}
               {tab === "effective" ? <EffectiveTab effective={effective} /> : null}

@@ -104,6 +104,7 @@ your orchestrator.
 | MCP `rate_limited` (-32000) | Tool calls exceeded the per-identity/session bucket | Back off for `retry_after_ms`; raise `MCP_RATE_LIMIT_RPS`/`MCP_RATE_LIMIT_BURST` or disable for trusted clients |
 | Metrics port in use | `METRICS_ADDR` already bound (e.g. another server) | Change or unset `METRICS_ADDR` |
 | WebSocket drops via proxy | Missing upgrade headers or short timeout | Forward `Upgrade`/`Connection`, disable read timeout on `/api/v1/ws` |
+| 503 `unavailable` with `Retry-After` | All database connections stayed in use for `DB_ACQUIRE_TIMEOUT` (`kanbanos_db_pool_acquire_timeouts_total` rises) | Look for slow queries or a slow dependency first; then raise `DB_MAX_CONNS` within PostgreSQL's `max_connections` |
 | Uploads return 413 `quota_exceeded` | Tenant byte quota or per-task attachment cap reached | Delete attachments or raise `STORAGE_TENANT_QUOTA_BYTES` / `STORAGE_MAX_ATTACHMENTS_PER_TASK` |
 | Uploads fail with "attachment storage is not configured" | Server started with a broken storage driver | Fix `STORAGE_*`/`S3_*`; startup errors name the exact variable |
 | Orphaned attachment files keep growing | Worker down or `STORAGE_GC_ENABLED=false` | Check worker logs for `attachment garbage collection`; GC runs at startup and every `STORAGE_GC_INTERVAL` with a `STORAGE_GC_GRACE` safety window |
@@ -135,6 +136,11 @@ PostgreSQL is the only state. The full strategy is in
 - A handler error is logged and the batch is still marked published. When
   automations or notifications go missing, read worker logs -- outbox lag
   alone will not reveal it.
+- `psql "$DATABASE_URL" -f scripts/foreign-references.sql` lists workspace,
+  board, node and task ids that do not belong to the tenant of their row. New
+  requests cannot store them; older rows are left alone. It only reads. For a row
+  marked `another tenant`, correct the id or delete the row; `nowhere` means
+  that the record is gone. It scans the whole tables, so run it at a quiet time.
 - Useful queries: outbox backlog
   (`SELECT count(*) FROM domain_events WHERE published_at IS NULL;`),
   automation runs by status (`SELECT status, count(*) FROM automation_runs

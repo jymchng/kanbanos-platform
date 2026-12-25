@@ -43,7 +43,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	store, err := postgres.New(ctx, databaseURL)
+	store, err := postgres.OpenFromEnv(ctx, databaseURL, time.Minute, logger)
 	if err != nil {
 		logger.Error("database connection failed", "error", err)
 		os.Exit(1)
@@ -212,10 +212,12 @@ func main() {
 			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
-			if fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC()); err != nil {
+			fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC())
+			if err != nil {
 				logger.Error("stale automation scan failed", "error", err)
 				staleSpan.RecordError(err)
-			} else if fired > 0 {
+			}
+			if fired > 0 {
 				logger.Info("stale automations fired", "count", fired)
 			}
 			if sent, err := automationSvc.FlushDigests(staleCtx, time.Now().UTC()); err != nil {

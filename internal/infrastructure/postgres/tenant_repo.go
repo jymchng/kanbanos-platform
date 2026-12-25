@@ -61,7 +61,7 @@ func (r *TenantRepo) ListTenants(ctx context.Context, page pagination.PageReques
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list tenants")
 }
 
 func (r *TenantRepo) UpdateTenant(ctx context.Context, t *dtenant.Tenant, expectedVersion int) error {
@@ -75,7 +75,7 @@ func (r *TenantRepo) UpdateTenant(ctx context.Context, t *dtenant.Tenant, expect
 func (r *TenantRepo) ArchiveTenant(ctx context.Context, tenantID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE tenants SET status='archived', archived_at=$2, updated_at=$2, version=version+1 WHERE id=$1`, tenantID, at)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("tenant")
 	}
 	return wrapQuery(err, "archive tenant")
@@ -162,7 +162,7 @@ func (r *TenantRepo) ListWorkspaces(ctx context.Context, tenantID string, page p
 		w.ArchivedAt = archivedAt
 		out = append(out, w)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "workspace row")
 }
 
 func (r *TenantRepo) UpdateWorkspace(ctx context.Context, w *dtenant.Workspace, expectedVersion int) error {
@@ -176,7 +176,7 @@ func (r *TenantRepo) UpdateWorkspace(ctx context.Context, w *dtenant.Workspace, 
 func (r *TenantRepo) ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE workspaces SET status='archived', archived_at=$3, updated_at=$3, version=version+1 WHERE id=$2 AND tenant_id=$1`, tenantID, workspaceID, at)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("workspace")
 	}
 	return wrapQuery(err, "archive workspace")

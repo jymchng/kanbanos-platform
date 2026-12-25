@@ -25,6 +25,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
 
@@ -174,6 +175,7 @@ export default function WorkflowDesignerPage() {
   const [issues, setIssues] = useState<ValidationIssue[] | null>(null);
   const [tab, setTab] = useState<Tab>("editor");
   const [busy, setBusy] = useState(false);
+  const mayEdit = useMayAdminister("configure", "configuration");
   const [showCreate, setShowCreate] = useState(false);
 
   const selected = configs.find((c) => c.id === selectedId) ?? null;
@@ -286,11 +288,14 @@ export default function WorkflowDesignerPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Workflow Designer</h1>
         <div className="ml-auto flex gap-2">
-          <Button variant="outline" onClick={() => setShowCreate(true)}>New workflow</Button>
+          {mayEdit ? (
+            <Button variant="outline" onClick={() => setShowCreate(true)}>New workflow</Button>
+          ) : null}
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
         </div>
       </div>
 
+      {mayEdit ? null : <NeedsPermission action="Changing a workflow" permission="configure" />}
       {error ? <Banner kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
@@ -365,19 +370,25 @@ export default function WorkflowDesignerPage() {
                   </button>
                 ))}
                 <span className="ml-auto flex items-center gap-2">
-                  <Input
-                    className="w-52"
-                    placeholder="Change summary..."
-                    value={changeSummary}
-                    onChange={(e) => setChangeSummary(e.target.value)}
-                  />
-                  <Button size="sm" variant="outline" onClick={() => void saveDraft()} disabled={busy || !doc}>Save draft</Button>
+                  {mayEdit ? (
+                    <>
+                      <Input
+                        className="w-52"
+                        placeholder="Change summary..."
+                        value={changeSummary}
+                        onChange={(e) => setChangeSummary(e.target.value)}
+                      />
+                      <Button size="sm" variant="outline" onClick={() => void saveDraft()} disabled={busy || !doc}>Save draft</Button>
+                    </>
+                  ) : null}
                   <Button size="sm" variant="outline" onClick={() => void runValidate()} disabled={busy}>Validate</Button>
-                  <Button size="sm" onClick={() => void publish()} disabled={busy}>Publish</Button>
+                  {mayEdit ? (
+                    <Button size="sm" onClick={() => void publish()} disabled={busy}>Publish</Button>
+                  ) : null}
                 </span>
               </div>
 
-              {tab === "editor" && doc ? <EditorTab doc={doc} onChange={setDoc} /> : null}
+              {tab === "editor" && doc ? <fieldset disabled={!mayEdit} className="min-w-0"><EditorTab doc={doc} onChange={setDoc} /></fieldset> : null}
               {tab === "versions" ? <VersionsTab versions={versions} /> : null}
               {tab === "effective" ? <EffectiveTab effective={effective} /> : null}
               {tab === "validation" ? <IssuesTab issues={issues} /> : null}

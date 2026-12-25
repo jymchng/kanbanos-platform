@@ -55,6 +55,7 @@ format (version 0.0.4). `POST` and other methods return `405`.
 | `kanbanos_db_pool_connections` | gauge | `state` (`total`, `idle`, `acquired`, `max`, `constructing`) | pgx pool, read at scrape time |
 | `kanbanos_db_pool_acquires_total` | counter | -- | pgx pool |
 | `kanbanos_db_pool_empty_acquires_total` | counter | -- | pgx pool |
+| `kanbanos_db_pool_acquire_timeouts_total` | counter | -- | callers that gave up after `DB_ACQUIRE_TIMEOUT`; any increase means the pool was exhausted |
 | `kanbanos_db_pool_acquire_duration_seconds_total` | counter | -- | pgx pool |
 | `go_goroutines`, `go_memstats_alloc_bytes`, `go_memstats_heap_inuse_bytes` | gauge | -- | Go runtime |
 | `process_start_time_seconds` | gauge | -- | process start |

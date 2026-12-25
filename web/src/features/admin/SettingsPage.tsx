@@ -35,6 +35,7 @@ import {
 } from "@/components/ui";
 import { SaveConflictDialog } from "./SaveConflictDialog";
 import { conflictRows, type FieldTexts } from "./saveConflict";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
 
@@ -174,6 +175,8 @@ export default function SettingsPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [showCreateUser, setShowCreateUser] = useState(false);
   const [conflict, setConflict] = useState<{ edit: ConfigEdit; latest: TenantLocal } | null>(null);
+  const mayConfigure = useMayAdminister("configure", "tenant");
+  const mayAddUser = useMayAdminister("manage_permissions", "identity");
 
   const selectedMember = members.find((m) => m.id === selectedMemberId) ?? null;
 
@@ -296,6 +299,7 @@ export default function SettingsPage() {
             tenant={tenant}
             terminology={terminology}
             onChange={setTerminology}
+            readOnly={!mayConfigure}
             onSave={() => void saveTerminology()}
             busy={busy}
           />
@@ -304,13 +308,13 @@ export default function SettingsPage() {
             members={members}
             selectedMemberId={selectedMemberId}
             onSelect={setSelectedMemberId}
-            onCreateUser={() => setShowCreateUser(true)}
+            onCreateUser={mayAddUser ? () => setShowCreateUser(true) : undefined}
           />
         </div>
       )}
 
       {tenant && !loading ? (
-        <LocaleCard value={localeDraft} onChange={setLocaleDraft} onSave={() => void saveLocale()} busy={busy} />
+        <LocaleCard readOnly={!mayConfigure} value={localeDraft} onChange={setLocaleDraft} onSave={() => void saveLocale()} busy={busy} />
       ) : null}
 
       <Card className="flex flex-wrap items-center gap-3 p-4">
@@ -380,6 +384,7 @@ function TerminologyCard(props: {
   tenant: TenantLocal | null;
   terminology: Record<string, string>;
   onChange: (t: Record<string, string>) => void;
+  readOnly: boolean;
   onSave: () => void;
   busy: boolean;
 }) {
@@ -395,6 +400,7 @@ function TerminologyCard(props: {
             {TERMS.map((t) => (
               <Field key={t} label={t}>
                 <Input
+                  readOnly={props.readOnly}
                   value={props.terminology[t] ?? ""}
                   placeholder={t.charAt(0).toUpperCase() + t.slice(1)}
                   onChange={(e) => props.onChange({ ...props.terminology, [t]: e.target.value })}
@@ -403,7 +409,11 @@ function TerminologyCard(props: {
             ))}
           </div>
           <div className="flex justify-end">
-            <Button onClick={props.onSave} disabled={props.busy}>Save terminology</Button>
+            {props.readOnly ? (
+              <NeedsPermission action="Changing labels" permission="configure" />
+            ) : (
+              <Button onClick={props.onSave} disabled={props.busy}>Save terminology</Button>
+            )}
           </div>
         </div>
       ) : (
@@ -420,6 +430,7 @@ const LOCALE_SUGGESTIONS = ["en-US", "en-GB", "de-DE", "fr-FR", "es-ES", "pt-BR"
 function LocaleCard(props: {
   value: string;
   onChange: (value: string) => void;
+  readOnly: boolean;
   onSave: () => void | Promise<void>;
   busy: boolean;
 }) {
@@ -439,7 +450,8 @@ function LocaleCard(props: {
         <Field label="Locale">
           <Input
             className="w-48 font-mono"
-            list={listId}
+            list={props.readOnly ? undefined : listId}
+            readOnly={props.readOnly}
             value={props.value}
             placeholder="browser default"
             aria-invalid={invalid ? true : undefined}
@@ -452,7 +464,11 @@ function LocaleCard(props: {
             <option key={tag} value={tag} />
           ))}
         </datalist>
-        <Button onClick={props.onSave} disabled={props.busy || invalid}>Save locale</Button>
+        {props.readOnly ? (
+          <NeedsPermission action="Changing the locale" permission="configure" />
+        ) : (
+          <Button onClick={props.onSave} disabled={props.busy || invalid}>Save locale</Button>
+        )}
         <p className="text-xs text-slate-400" data-testid="locale-sample">
           In use ({active ?? "browser default"}):{" "}
           <span className="font-mono text-slate-200">
@@ -475,7 +491,7 @@ function MembersCard(props: {
   members: Identity[];
   selectedMemberId: string | null;
   onSelect: (id: string) => void;
-  onCreateUser: () => void;
+  onCreateUser?: () => void;
 }) {
   return (
     <Card className="p-4">
@@ -483,12 +499,15 @@ function MembersCard(props: {
         <h2 className="text-sm font-semibold text-slate-100">
           Members <span className="ml-1 font-mono text-[10px] uppercase tracking-label text-slate-500">{formatNumber(props.members.length)}</span>
         </h2>
-        <Button size="sm" variant="secondary" className="ml-auto" onClick={props.onCreateUser}>
-          Create user
-        </Button>
+        {props.onCreateUser ? (
+          <Button size="sm" variant="secondary" className="ml-auto" onClick={props.onCreateUser}>
+            Create user
+          </Button>
+        ) : null}
       </div>
+      {props.onCreateUser ? null : <NeedsPermission action="Adding a user" permission="manage_permissions" />}
       {props.members.length === 0 ? (
-        <EmptyState title="No human members" description="Create the first user identity." />
+        <EmptyState title="No human members" description={props.onCreateUser ? "Create the first user identity." : undefined} />
       ) : (
         <ul className="space-y-1">
           {props.members.map((m) => (
@@ -526,6 +545,7 @@ function MemberMembershipCard(props: {
   const { member } = props;
   const [memberships, setMemberships] = useState<Membership[]>([]);
   const [roles, setRoles] = useState<string[]>(ROLE_KEYS_FALLBACK);
+  const mayManage = useMayAdminister("manage_permissions", "membership");
   const [resourceType, setResourceType] = useState("tenant");
   const [resourceId, setResourceId] = useState("");
   const [selectedRoles, setSelectedRoles] = useState<Set<string>>(new Set(["member"]));
@@ -633,9 +653,11 @@ function MemberMembershipCard(props: {
                 <td className="py-1.5 pr-3 font-mono text-xs text-slate-400">{m.resource_id || "tenant-wide"}</td>
                 <td className="py-1.5 pr-3 text-slate-300">{m.role_keys.join(", ")}</td>
                 <td className="py-1.5 text-right">
-                  <Button size="sm" variant="danger" onClick={() => void revoke(m)} disabled={busy}>
-                    Revoke
-                  </Button>
+                  {mayManage ? (
+                    <Button size="sm" variant="danger" onClick={() => void revoke(m)} disabled={busy}>
+                      Revoke
+                    </Button>
+                  ) : null}
                 </td>
               </tr>
             ))}
@@ -644,32 +666,36 @@ function MemberMembershipCard(props: {
         </div>
       )}
 
-      <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
-        <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Grant membership</h3>
-        <div className="flex flex-wrap items-end gap-2">
-          <Field label="Resource type">
-            <Select className="w-40" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
-              {RESOURCE_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
-              ))}
-            </Select>
-          </Field>
-          {resourceType !== "tenant" ? (
-            <Field label="Resource ID">
-              <Input className="w-64 font-mono" value={resourceId} onChange={(e) => setResourceId(e.target.value)} />
+      {mayManage ? (
+        <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
+          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Grant membership</h3>
+          <div className="flex flex-wrap items-end gap-2">
+            <Field label="Resource type">
+              <Select className="w-40" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
+                {RESOURCE_TYPES.map((t) => (
+                  <option key={t} value={t}>{t}</option>
+                ))}
+              </Select>
             </Field>
-          ) : null}
-          <Button size="sm" onClick={grant} disabled={busy}>Grant</Button>
+            {resourceType !== "tenant" ? (
+              <Field label="Resource ID">
+                <Input className="w-64 font-mono" value={resourceId} onChange={(e) => setResourceId(e.target.value)} />
+              </Field>
+            ) : null}
+            <Button size="sm" onClick={grant} disabled={busy}>Grant</Button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-3">
+            {roles.map((r) => (
+              <label key={r} className="flex items-center gap-1.5 text-sm text-slate-300">
+                <input type="checkbox" checked={selectedRoles.has(r)} onChange={() => toggleRole(r)} />
+                {r}
+              </label>
+            ))}
+          </div>
         </div>
-        <div className="mt-2 flex flex-wrap gap-3">
-          {roles.map((r) => (
-            <label key={r} className="flex items-center gap-1.5 text-sm text-slate-300">
-              <input type="checkbox" checked={selectedRoles.has(r)} onChange={() => toggleRole(r)} />
-              {r}
-            </label>
-          ))}
-        </div>
-      </div>
+      ) : (
+        <NeedsPermission action="Changing memberships" permission="manage_permissions" />
+      )}
     </Card>
   );
 }
@@ -683,6 +709,8 @@ function CredentialsCard(props: {
 }) {
   const { member } = props;
   const [credentials, setCredentials] = useState<CredentialLocal[]>([]);
+  // Revoking your own needs no permission, and only your own are listed without it.
+  const mayCreate = useMayAdminister("manage_permissions", "credential");
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [credName, setCredName] = useState("");
@@ -814,17 +842,21 @@ function CredentialsCard(props: {
         </div>
       )}
 
-      <div className="flex flex-wrap items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-3">
-        <Field label="New API key name">
-          <Input
-            className="w-full sm:w-64"
-            value={credName}
-            onChange={(e) => setCredName(e.target.value)}
-            placeholder="ci-integration"
-          />
-        </Field>
-        <Button onClick={createApiKey} disabled={busy}>Create API key</Button>
-      </div>
+      {mayCreate ? (
+        <div className="flex flex-wrap items-end gap-2 rounded border border-slate-800 bg-slate-950/60 p-3">
+          <Field label="New API key name">
+            <Input
+              className="w-full sm:w-64"
+              value={credName}
+              onChange={(e) => setCredName(e.target.value)}
+              placeholder="ci-integration"
+            />
+          </Field>
+          <Button onClick={createApiKey} disabled={busy}>Create API key</Button>
+        </div>
+      ) : (
+        <NeedsPermission action="Creating an API key" permission="manage_permissions" />
+      )}
       <p className="mt-2 text-xs text-slate-500">
         API keys authenticate REST/MCP calls as this identity; the secret is hashed with PBKDF2 and
         revocation is immediate.

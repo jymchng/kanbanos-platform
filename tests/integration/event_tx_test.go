@@ -6,8 +6,10 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
@@ -202,5 +204,32 @@ func TestDeadlockedEventIsHandledAgain(t *testing.T) {
 	}
 	if got := scalar[string](ctx, t, store, `SELECT string_agg(n::text, ' ') FROM deadlock_probe`); got != "1 1" {
 		t.Errorf("counters = %q, want each effect once", got)
+	}
+}
+
+// A handler that needs a second connection and gets none swallows the error.
+// The event must still stay unpublished, without what the handler wrote.
+func TestEventStaysOpenWhenItsHandlerGetsNoConnection(t *testing.T) {
+	ctx, store := requireDatabase(t, func(cfg *pgxpool.Config) { cfg.MaxConns, cfg.MinConns = 1, 0 })
+	mustExec(ctx, t, store, `UPDATE domain_events SET published_at=now() WHERE published_at IS NULL`)
+	evt, effect := assignment(ctx, t, store, id.NewID(), "busy"), id.NewID()
+	store.LimitWait(200 * time.Millisecond)
+	write := func(ctx context.Context) {
+		if _, err := store.Exec(ctx, `UPDATE domain_events SET actor_id=$1 WHERE id=$2`, effect, evt.ID); err != nil {
+			t.Error(err)
+		}
+	}
+	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) {
+		write(ctx)
+		_, _ = store.FetchBatch(ctx, 1) // uses the pool, not the event's transaction
+	})
+	if got == nil || !apperrors.Is(err, apperrors.CodeUnavailable) {
+		t.Fatalf("ConsumeNext = %v, %v; want the event and an unavailable error", got, err)
+	}
+	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM domain_events WHERE id=$1 AND published_at IS NULL AND actor_id::text<>$2`, evt.ID, effect); n != 1 {
+		t.Error("the event was published or kept a partial effect")
+	}
+	if got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) { write(ctx) }); got == nil || err != nil {
+		t.Fatalf("second attempt = %v, %v", got, err)
 	}
 }
