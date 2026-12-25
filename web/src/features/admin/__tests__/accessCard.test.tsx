@@ -107,7 +107,7 @@ describe("giving access", () => {
     await pick("hierarchy_node");
     const box = screen.getByRole("combobox", { name: "Node" });
     await user.type(box, "pay");
-    const options = await screen.findAllByRole("option");
+    const options = await within(await screen.findByRole("listbox")).findAllByRole("option");
     expect(options.map((o) => o.textContent)).toEqual(["PaymentsEngineering › Acme › Core", "PaymentsEngineering › Acme"]);
     await user.keyboard("{ArrowDown}");
     expect(box.getAttribute("aria-activedescendant")).toBe(options[1].id);
@@ -156,7 +156,7 @@ describe("giving access", () => {
     expect(await screen.findByText(/Could not search nodes/)).toBeTruthy();
     serve("tenant_admin");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
-    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    expect(await within(await screen.findByRole("listbox")).findAllByRole("option")).toHaveLength(2);
   });
 
   it("sends the person to what is missing", async () => {

@@ -102,7 +102,7 @@ func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID, 
 		where += ` AND workspace_id=$` + itoaArg(len(args))
 	}
 	if query != "" {
-		args = append(args, "%"+query+"%")
+		args = append(args, "%"+likeEscaper.Replace(query)+"%")
 		where += ` AND name ILIKE $` + itoaArg(len(args))
 	}
 	var total int64

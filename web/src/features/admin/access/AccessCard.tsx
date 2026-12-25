@@ -357,7 +357,7 @@ function GrantForm(props: {
                 }}
               />
               {r.name || r.key}
-              {beyondMe(r) ? <span className="text-xs text-slate-400">(allows more than you may)</span> : null}
+              {beyondMe(r) ? <>{" "}<span className="text-xs text-slate-400">(allows more than you may)</span></> : null}
             </label>
           ))}
         </div>

@@ -63,7 +63,8 @@ async function find(kind: LookupKind, id: string, signal?: AbortSignal): Promise
     return {
       id,
       name: found.name,
-      path: [workspace.name, ...above.map((node) => node.name)],
+      // Old data can have a parent in another workspace; the lists leave it out too.
+      path: [workspace.name, ...above.filter((node) => node.workspace_id === found.workspace_id).map((node) => node.name)],
       archived: !!found.archived_at,
       workspaceId: found.workspace_id,
     };

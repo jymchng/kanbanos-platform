@@ -124,7 +124,7 @@ describe("AgentsAdminPage agent list", () => {
     };
     mocks.listMemberships.mockResolvedValue(page([membership]));
     const view = renderPage();
-    const revoke = await screen.findByRole("button", { name: "Revoke" });
+    const revoke = await screen.findByRole("button", { name: /^Revoke/ });
 
     const table = revoke.closest("table");
     expect(table).toBeTruthy();

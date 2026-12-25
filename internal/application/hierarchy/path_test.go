@@ -295,6 +295,18 @@ func TestSearchNamesThePath(t *testing.T) {
 	if got := page.Items[1].PathNames; !slices.Equal(got, want) {
 		t.Errorf("path names = %v, want %v", got, want)
 	}
+
+	// Data from before the check can have a parent in another workspace.
+	foreign := repo.nodes["f1"]
+	foreign.WorkspaceID = "w2"
+	repo.nodes["f1"] = foreign
+	page, err = svc.Search(context.Background(), "t1", "", "", nil, pagination.PageRequest{})
+	if err != nil {
+		t.Fatalf("Search failed: %v", err)
+	}
+	if got := page.Items[1].PathNames; !slices.Equal(got, want[1:]) {
+		t.Errorf("path names = %v, want %v without the node of the other workspace", got, want[1:])
+	}
 }
 
 func TestAncestorsReturnsPathOrder(t *testing.T) {

@@ -87,3 +87,10 @@ it("keeps the tree when reloading it after a move fails", async () => {
   expect((await screen.findByRole("alert")).textContent).toBe("server unavailable");
   expect(row("Node child")).toBeTruthy();
 });
+
+it("opens on the node that a link names, with the nodes above it expanded", async () => {
+  render(<MemoryRouter initialEntries={["/?node=child"]}><HierarchyPage /></MemoryRouter>);
+  await waitFor(() => expect(row("Node child")).toBeTruthy(), { timeout: 5000 });
+  expect(screen.getByRole("heading", { name: "Node child" })).toBeTruthy();
+  expect(row("Node inner")).toBeUndefined();
+});

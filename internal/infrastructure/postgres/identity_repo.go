@@ -304,7 +304,7 @@ const membershipCols = `id, tenant_id, ` + membershipWorkspace + ` AS workspace_
 const membershipResource = `CASE memberships.resource_type
 	WHEN 'hierarchy_node' THEN (SELECT jsonb_build_object('name', n.name, 'archived', n.archived_at IS NOT NULL,
 			'path', jsonb_build_array(w.name) || COALESCE((SELECT jsonb_agg(a.name ORDER BY a.depth) FROM hierarchy_nodes a
-				WHERE a.tenant_id=n.tenant_id AND a.id<>n.id
+				WHERE a.tenant_id=n.tenant_id AND a.workspace_id=n.workspace_id AND a.id<>n.id
 				AND a.id = ANY(string_to_array(trim(both '/' from n.path), '/')::uuid[])), '[]'::jsonb))
 		FROM hierarchy_nodes n JOIN workspaces w ON w.id=n.workspace_id
 		WHERE n.tenant_id=memberships.tenant_id AND n.id=memberships.resource_id)

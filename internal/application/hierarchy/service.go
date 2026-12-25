@@ -543,7 +543,8 @@ func (s *Service) Search(ctx context.Context, tenantID, workspaceID, query strin
 	return pagination.NewPage(items, total, page), nil
 }
 
-// namePaths fills PathNames, so that equal names can be told apart.
+// namePaths fills PathNames, so that equal names can be told apart. Old data can
+// have a parent in another workspace; its name is left out.
 func (s *Service) namePaths(ctx context.Context, tenantID string, nodes []dhierarchy.Node) error {
 	above := map[string]bool{}
 	for _, n := range nodes {
@@ -560,14 +561,14 @@ func (s *Service) namePaths(ctx context.Context, tenantID string, nodes []dhiera
 	if err != nil {
 		return err
 	}
-	names := map[string]string{}
+	byID := map[string]dhierarchy.Node{}
 	for _, n := range found {
-		names[n.ID] = n.Name
+		byID[n.ID] = n
 	}
 	for i, n := range nodes {
 		for _, id := range splitPath(n.Path) {
-			if name, ok := names[id]; ok && id != n.ID {
-				nodes[i].PathNames = append(nodes[i].PathNames, name)
+			if a, ok := byID[id]; ok && id != n.ID && a.WorkspaceID == n.WorkspaceID {
+				nodes[i].PathNames = append(nodes[i].PathNames, a.Name)
 			}
 		}
 	}
