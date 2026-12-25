@@ -446,15 +446,13 @@ func ValidateBoardOrTaskID(field, value string) error {
 	return nil
 }
 
-// Dispatcher fans consumed outbox events out to matching subscriptions and
-// keeps storage bounded. It is used by the worker outbox consumer.
+// Dispatcher fans consumed outbox events out to matching subscriptions (Emit,
+// for the outbox consumer) and keeps storage bounded (Prune, a periodic job).
 type Dispatcher struct {
 	store     FanOutStore
 	logger    *slog.Logger
 	retain    time.Duration
 	maxPerSub int
-	now       func() time.Time
-	lastPrune time.Time
 }
 
 // DispatcherOptions configures retention.
@@ -473,12 +471,12 @@ func NewDispatcher(store FanOutStore, logger *slog.Logger, opts DispatcherOption
 	}
 	return &Dispatcher{
 		store: store, logger: logger, retain: opts.Retention,
-		maxPerSub: opts.MaxPerSubscription, now: clock.Now,
+		maxPerSub: opts.MaxPerSubscription,
 	}
 }
 
 // Emit delivers one domain event to every matching subscription. Errors do
-// not stop the outbox batch: the worker logs and continues (at-least-once).
+// not stop the outbox: the worker logs them and goes on.
 func (d *Dispatcher) Emit(ctx context.Context, evt devent.Event) error {
 	n, err := d.store.FanOut(ctx, evt)
 	if err != nil {
@@ -487,17 +485,12 @@ func (d *Dispatcher) Emit(ctx context.Context, evt devent.Event) error {
 	if n > 0 && d.logger != nil {
 		d.logger.Debug("agent event delivered", "event", evt.Type, "seq", evt.Seq, "subscriptions", n)
 	}
-	d.maybePrune(ctx)
 	return nil
 }
 
-// maybePrune bounds storage at most once a minute.
-func (d *Dispatcher) maybePrune(ctx context.Context) {
-	now := d.now()
-	if !d.lastPrune.IsZero() && now.Sub(d.lastPrune) < time.Minute {
-		return
-	}
-	d.lastPrune = now
+// Prune drops expired subscriptions and old deliveries. It scans whole tables,
+// so it must not run in an event's transaction.
+func (d *Dispatcher) Prune(ctx context.Context) {
 	if n, err := d.store.PruneExpiredSubscriptions(ctx); err != nil {
 		if d.logger != nil {
 			d.logger.Warn("prune expired agent subscriptions failed", "error", err)

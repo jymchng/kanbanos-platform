@@ -48,6 +48,24 @@ type WIPConfig struct {
 // ViewType enumerates view kinds; Kanban is primary (PRD 15.1).
 type ViewType string
 
+// Canonical maps other names of a view type to the stored one: the web app
+// saves board views as "board", and an unnamed view is a kanban view.
+func (v ViewType) Canonical() ViewType {
+	if v == "" || v == "board" {
+		return ViewKanban
+	}
+	return v
+}
+
+// Known reports whether v is a supported view type.
+func (v ViewType) Known() bool {
+	switch v {
+	case ViewKanban, ViewTable, ViewList, ViewCalendar:
+		return true
+	}
+	return false
+}
+
 const (
 	ViewKanban   ViewType = "kanban"
 	ViewTable    ViewType = "table"

@@ -252,9 +252,8 @@ func (r *AgentEventRepo) SubscriptionStats(ctx context.Context, tenantID, subscr
 	return pending, lag, nil
 }
 
-// FanOut inserts one delivery per matching active subscription. The deliveries
-// commit before the event is marked published; if the worker stops in between,
-// the event is consumed again and the existing deliveries are kept.
+// FanOut inserts one delivery per matching active subscription. In the worker
+// it joins the event's transaction; repeating it keeps existing deliveries.
 func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, error) {
 	db := r.store.db(ctx)
 	boardID := ""

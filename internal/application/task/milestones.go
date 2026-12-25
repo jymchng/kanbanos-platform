@@ -11,6 +11,7 @@ import (
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
+	"github.com/kanbanos/platform/internal/shared/validate"
 )
 
 // MilestoneInput creates or edits a milestone/release (card #165).
@@ -27,6 +28,9 @@ type MilestoneInput struct {
 
 func (s *Service) ListMilestones(ctx context.Context, tenantID, workspaceID string) ([]dtask.Milestone, error) {
 	if err := apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionView, "milestone", tenantID); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("workspace_id", workspaceID, 64); err != nil {
 		return nil, err
 	}
 	list, err := s.repo.ListMilestones(ctx, tenantID, workspaceID)
@@ -141,11 +145,13 @@ func (s *Service) AssignTaskToMilestone(ctx context.Context, tenantID, milestone
 	return s.repo.Get(ctx, tenantID, taskID)
 }
 
-func (s *Service) UnassignTaskFromMilestone(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
+// UnassignTaskFromMilestone removes a card from the named milestone. A card
+// that is not in it is not found, and keeps the milestone it has.
+func (s *Service) UnassignTaskFromMilestone(ctx context.Context, tenantID, milestoneID, taskID string) (*dtask.Task, error) {
 	if err := apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionAssign, "milestone", tenantID); err != nil {
 		return nil, err
 	}
-	if err := s.repo.UnassignMilestone(ctx, tenantID, taskID); err != nil {
+	if err := s.repo.UnassignMilestone(ctx, tenantID, milestoneID, taskID); err != nil {
 		return nil, err
 	}
 	return s.repo.Get(ctx, tenantID, taskID)
