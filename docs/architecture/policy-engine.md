@@ -128,7 +128,7 @@ reading to what a role with `view` covers. **It is not available yet:** not ever
 read path applies it, so there is no way to turn it on through the API, and a
 process refuses to start when the column is set by hand (see below).
 
-- The rule is `ReadScope` (`internal/application/policy/read_scope.go`): the
+- The rule is `ReadScope` (`internal/domain/policy/read_scope.go`): the
   caller's memberships with a `view` role, compiled into the workspaces, nodes
   (with everything below them) and boards they cover. It gives the same answer as
   the [scope rule for changes](../api/authorization.md#membership-scopes);

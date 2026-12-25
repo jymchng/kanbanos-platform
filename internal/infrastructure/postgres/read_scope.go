@@ -3,7 +3,7 @@ package postgres
 import (
 	"strings"
 
-	"github.com/kanbanos/platform/internal/application/policy"
+	"github.com/kanbanos/platform/internal/domain/policy"
 )
 
 // The conditions below are policy.ReadScope in SQL. Each is empty, or starts

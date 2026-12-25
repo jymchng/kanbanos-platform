@@ -26,11 +26,11 @@ import (
 // covered ones they must name every path there is.
 var exemptReadPaths = map[string][]string{
 	"the caller's own settings and messages": {
-		"GET /me", "GET /agent/me", "GET /agent/messages", "GET /agent/messages/stream", "GET /agent/subscriptions",
-		"GET /agent/subscriptions/{id}", "GET /notification-mutes", "GET /notification-preferences",
+		"GET /me", "GET /agent/me", "GET /agent/messages", "GET /agent/messages/stream",
+		"GET /notification-mutes", "GET /notification-preferences",
 		"GET /notification-rules", "GET /saved-searches", "GET /saved-searches/{id}",
 		"resource platform://identity/me", "tool get_my_identity", "tool get_my_memberships",
-		"tool list_agent_subscriptions", "tool get_agent_subscription", "tool receive_agent_messages",
+		"tool receive_agent_messages",
 	},
 	"people, roles and settings of the tenant, no cards": {
 		"GET /agent/capabilities", "GET /agent/endpoints", "GET /agent/topics", "GET /agents", "GET /agents/{id}",
@@ -49,6 +49,7 @@ var exemptReadPaths = map[string][]string{
 	},
 	"needs a tenant-wide role": {
 		"GET /analytics", "GET /automations/{id}/routing-audit", "GET /automations/{id}/routing-audit/export",
+		"GET /milestones", "GET /milestones/{id}", "GET /milestones/{id}/release-notes",
 		"GET /webhooks", "GET /webhooks/deliveries", "GET /webhooks/deliveries/{id}", "GET /webhooks/{id}",
 		"GET /worklogs/rollup",
 	},
@@ -86,10 +87,12 @@ func TestReadPaths(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE memberships SET resource_type='hierarchy_node', resource_id=$2, workspace_id=NULL, role_keys=jsonb_build_array($1::text)
 		WHERE tenant_id::text=$1`, tenant, ownNode)
 	mustExec(ctx, t, store, `UPDATE tasks SET assignee_ids=jsonb_build_array($1::text) WHERE id::text=$1`, tenant)
-	mustExec(ctx, t, store, `UPDATE tasks SET triage_state='pending' WHERE tenant_id=$1 AND title='child'`, tenant)
+	mustExec(ctx, t, store, `UPDATE tasks SET triage_state='pending', description=tenant_id::text WHERE tenant_id=$1 AND title='child'`, tenant)
 	mustExec(ctx, t, store, `UPDATE tag_bindings SET target_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE audit_events SET resource_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE agent_presence SET task_ids=jsonb_build_array(tenant_id) WHERE tenant_id=$1`, tenant)
+	// A message names a card only by the id its sender gave.
+	mustExec(ctx, t, store, `UPDATE agent_messages SET task_id=NULL WHERE tenant_id=$1`, tenant)
 	// Entities are not limited; the link to a node is all that would differ.
 	mustExec(ctx, t, store, `UPDATE entities SET hierarchy_node_id=NULL WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, name, path, created_by)
@@ -123,6 +126,7 @@ func TestReadPaths(t *testing.T) {
 		`DELETE FROM agent_executions WHERE tenant_id=$1`,
 		`DELETE FROM workflow_transition_history WHERE tenant_id=$1`,
 		`DELETE FROM card_templates WHERE tenant_id=$1`,
+		`DELETE FROM tag_bindings WHERE tenant_id=$1`,
 		`DELETE FROM automation_runs WHERE tenant_id=$1`,
 		`DELETE FROM email_deliveries WHERE tenant_id=$1`,
 		`UPDATE agent_presence SET task_ids='[]' WHERE tenant_id=$1`,
@@ -155,7 +159,12 @@ func TestReadPaths(t *testing.T) {
 			t.Errorf("%s is not classified; same answer = %v", path, same)
 		case with[path] == notCalled:
 		case (class[path] == "pending") == same:
-			t.Errorf("%s (%s): same answer = %v\n  with    %.300s\n  without %.300s", path, class[path], same, with[path], without[path])
+			from := 0 // show where they part
+			for from < min(len(with[path]), len(without[path])) && with[path][from] == without[path][from] {
+				from++
+			}
+			from = max(0, from-150)
+			t.Errorf("%s (%s): same answer = %v\n  with    %.400s\n  without %.400s", path, class[path], same, with[path][from:], without[path][from:])
 		}
 	}
 	for path := range class {
@@ -188,7 +197,7 @@ func TestReadPaths(t *testing.T) {
 const notCalled = "not called"
 
 var (
-	getRoute     = regexp.MustCompile(`\.HandleFunc\("GET (?:/api/v1)?(/[^"]*)"`)
+	getRoute     = regexp.MustCompile(`(?:api\.HandleFunc\("GET |mux\.HandleFunc\("GET /api/v1)(/[^"]*)"`)
 	pathVariable = regexp.MustCompile(`\{[^}]*\}`)
 	moments      = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+(Z|[+-]\d\d:\d\d)`)
 	readingTool  = regexp.MustCompile(`^(get|list|search)_`)

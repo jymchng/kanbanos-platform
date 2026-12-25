@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,9 +17,19 @@ import (
 func TestReadLimitsKeepTheLastKnownState(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var out strings.Builder
+		var mu sync.Mutex
 		var tenants []string
 		failure := errors.New("database is down")
-		l := &ReadLimits{logger: slog.New(slog.NewTextHandler(&out, nil)), load: func(context.Context) ([]string, error) { return tenants, failure }}
+		database := func(has []string, err error) {
+			mu.Lock()
+			defer mu.Unlock()
+			tenants, failure = has, err
+		}
+		l := &ReadLimits{logger: slog.New(slog.NewTextHandler(&out, nil)), load: func(context.Context) ([]string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return tenants, failure
+		}}
 		ctx, cancel := context.WithCancel(t.Context())
 		wake := make(chan struct{}, 1)
 		go l.Run(ctx, wake)
@@ -35,16 +46,16 @@ func TestReadLimitsKeepTheLastKnownState(t *testing.T) {
 		if _, err := l.Limited("a"); !apperrors.Is(err, apperrors.CodeUnavailable) {
 			t.Errorf("before the first successful read: %v, want unavailable", err)
 		}
-		tenants, failure = []string{"a"}, nil
+		database([]string{"a"}, nil)
 		time.Sleep(readLimitsPoll)
 		is("after a poll", true)
-		tenants, failure = nil, errors.New("database is down")
+		database(nil, errors.New("database is down"))
 		time.Sleep(time.Hour)
 		is("while the database is down", true)
 		if n := strings.Count(out.String(), "could not be refreshed"); n != 2 {
 			t.Errorf("logged %d outages, want 2:\n%s", n, out.String())
 		}
-		failure = nil
+		database(nil, nil)
 		wake <- struct{}{}
 		is("after a notification", false)
 		cancel()

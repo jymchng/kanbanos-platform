@@ -102,7 +102,7 @@ func loadConfig() config {
 
 // listenChannels are the PostgreSQL channels this process waits on. They all
 // share the one listener connection created in main.
-var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel, postgres.ReadLimitsChannel}
+var listenChannels = []string{postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
 
 func main() {
 	cfg := loadConfig()

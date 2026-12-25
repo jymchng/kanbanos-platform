@@ -49,15 +49,15 @@ func TestReadScopeAgreesWithCovers(t *testing.T) {
 	}
 	kinds := []struct {
 		name, from string
-		sql        func(apppolicy.ReadScope, string, *[]any) string
-		in         func(apppolicy.ReadScope, place) bool
+		sql        func(dpolicy.ReadScope, string, *[]any) string
+		in         func(dpolicy.ReadScope, place) bool
 	}{
 		{"task", `SELECT r.id::text, r.workspace_id::text, COALESCE(r.node_id::text,''), COALESCE(r.board_id::text,'') FROM tasks r WHERE r.tenant_id=$1`,
-			postgres.ReadableCards, func(s apppolicy.ReadScope, p place) bool { return s.Card(p.Workspace, p.Node, p.Board) }},
+			postgres.ReadableCards, func(s dpolicy.ReadScope, p place) bool { return s.Card(p.Workspace, p.Node, p.Board) }},
 		{"board", `SELECT r.id::text, r.workspace_id::text, '', r.id::text FROM board_definitions r WHERE r.tenant_id=$1`,
-			postgres.ReadableBoards, func(s apppolicy.ReadScope, p place) bool { return s.Board(p.Workspace, p.ID) }},
+			postgres.ReadableBoards, func(s dpolicy.ReadScope, p place) bool { return s.Board(p.Workspace, p.ID) }},
 		{"hierarchy_node", `SELECT r.id::text, r.workspace_id::text, r.id::text, '' FROM hierarchy_nodes r WHERE r.tenant_id=$1`,
-			postgres.ReadableNodes, func(s apppolicy.ReadScope, p place) bool { return s.Node(p.Workspace, p.ID) }},
+			postgres.ReadableNodes, func(s dpolicy.ReadScope, p place) bool { return s.Node(p.Workspace, p.ID) }},
 	}
 
 	mustExec(ctx, t, store, `INSERT INTO roles (id, tenant_id, key, name, permissions) VALUES ($1,$2,'read_scope_blind','No view','["edit"]')`, id.NewID(), seedTenantID)
@@ -114,10 +114,10 @@ func TestReadScopeAgreesWithCovers(t *testing.T) {
 	if scope, err := open.ReadScope(seededCtx(ctx, seedHumanID, appctx.ActorHuman), seedTenantID); err != nil || !scope.All {
 		t.Errorf("without the limit: %+v, %v", scope, err)
 	}
-	if got := postgres.ReadableCards(apppolicy.ReadScope{All: true}, "t", nil); got != "" {
+	if got := postgres.ReadableCards(dpolicy.ReadScope{All: true}, "t", nil); got != "" {
 		t.Errorf("without the limit the condition is %q", got)
 	}
-	if got := strings.TrimSpace(postgres.ReadableCards(apppolicy.ReadScope{}, "t", nil)); got != "AND FALSE" {
+	if got := strings.TrimSpace(postgres.ReadableCards(dpolicy.ReadScope{}, "t", nil)); got != "AND FALSE" {
 		t.Errorf("without any membership the condition is %q", got)
 	}
 }

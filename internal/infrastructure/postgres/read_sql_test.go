@@ -19,11 +19,11 @@ var unlimitedReads = map[string][]string{
 	"pending": {
 		"boardFeedCount", "boardFeedPage", "feedFloor", "AgentEventRepo.PendingPushes", "AgentRepo.ListFiledCards", "BoardRepo.GetDefinition",
 		"BoardRepo.ListDefinitions", "CycleRepo.ListTasks", "HierarchyRepo.GetNode", "HierarchyRepo.ListChildren",
-		"HierarchyRepo.DescendantsByPath", "HierarchyRepo.NodesByIDs", "HierarchyRepo.SearchNodes", "milestoneRollup",
-		"TaskRepo.MilestoneTasks", "blockedTaskExpr", "TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState",
+		"HierarchyRepo.DescendantsByPath", "HierarchyRepo.NodesByIDs", "HierarchyRepo.SearchNodes",
+		"blockedTaskExpr", "TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState",
 		"TaskRepo.listTaskPage", "estimateTaskCount", "TaskRepo.ListCursor", "TaskRepo.ListBoardDependencies", "TaskRepo.ReviewQueue",
 	},
-	"needs a tenant-wide view role, which reads everything": {"AnalyticsRepo.TaskEvents", "TaskRepo.WorklogRollup"},
+	"needs a tenant-wide view role, which reads everything": {"AnalyticsRepo.TaskEvents", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
 	"enforces a rule for changes and must count every card": {
 		"BoardRepo.HasCards", "BoardRepo.GetDefinitionByKey", "HierarchyRepo.SetNodePosition", "HierarchyRepo.CountChildren",
 		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates",

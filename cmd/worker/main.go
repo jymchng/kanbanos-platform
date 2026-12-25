@@ -170,7 +170,7 @@ func main() {
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
-	listener := store.NewListener(logger, postgres.EventsChannel, postgres.AgentPushChannel, postgres.ReadLimitsChannel)
+	listener := store.NewListener(logger, postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.AgentPushChannel)
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
 	go readLimits.Run(ctx, listener.Subscribe(postgres.ReadLimitsChannel, nil).C())

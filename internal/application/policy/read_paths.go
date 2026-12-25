@@ -27,7 +27,7 @@ var PendingReadPaths = []string{
 	"GET /boards/{id}/snapshot", "GET /boards/{id}/velocity", "GET /cycles/{id}/burndown", "GET /cycles/{id}/tasks",
 	"GET /hierarchy-nodes/{id}", "GET /hierarchy-nodes/{id}/ancestors", "GET /hierarchy-nodes/{id}/children",
 	"GET /hierarchy-nodes/{id}/descendants", "GET /hierarchy-nodes/{id}/relationships", "GET /hierarchy/search",
-	"GET /milestones", "GET /milestones/{id}", "GET /milestones/{id}/release-notes", "GET /activity",
+	"GET /activity",
 	"GET /card-templates", "GET /card-templates/{id}", "GET /views",
 	"tool list_boards", "tool get_board", "tool list_hierarchy_children", "tool get_hierarchy_ancestors",
 	"tool get_hierarchy_descendants", "tool get_hierarchy_node", "tool search_hierarchy",
@@ -35,7 +35,10 @@ var PendingReadPaths = []string{
 	// Messages about cards.
 	"GET /inbox", "GET /inbox/counts", "GET /inbox/groups", "GET /notifications", "GET /agent/events", "GET /agent/executions",
 	"GET /agent/presence", "GET /automations/{id}/runs", "GET /automations/{id}/runs/{runId}",
-	"GET /email/deliveries", "GET /email/deliveries/{id}", "tool list_agent_presence",
+	"GET /email/deliveries", "GET /email/deliveries/{id}",
+	// Subscriptions count the pending events of cards.
+	"GET /agent/subscriptions", "GET /agent/subscriptions/{id}", "tool list_agent_subscriptions", "tool get_agent_subscription",
+	"tool list_agent_presence",
 	"tool list_inbox", "tool get_inbox_counts", "tool list_agent_events",
 	"GET /ws", "GET /inbox/stream", "GET /agent/events/stream",
 	"worker: email", "worker: digests", "worker: agent push",
