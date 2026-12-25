@@ -21,6 +21,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { cn } from "@/components/ui/cn";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { BUILT_IN_BOARD_TEMPLATES, type BoardTemplate } from "./templates";
 import {
   filterTemplates,
@@ -79,8 +80,7 @@ export function presetSummary(config?: Record<string, unknown>): string {
 
 /** History timestamps are validated on read, but render defensively anyway. */
 function historyTime(timestamp: string): string {
-  const date = new Date(timestamp);
-  return Number.isNaN(date.getTime()) ? "unknown time" : date.toLocaleString();
+  return formatDateTime(timestamp) || "unknown time";
 }
 
 function errorText(error: unknown): string {
@@ -296,7 +296,7 @@ export function BoardTemplateGallery({
               ★ Favorites
               {preferences.favorites.length > 0 ? (
                 <span className="rounded-full bg-slate-700 px-1.5 text-[10px] text-slate-200">
-                  {preferences.favorites.length}
+                  {formatNumber(preferences.favorites.length)}
                 </span>
               ) : null}
             </Button>
@@ -491,7 +491,7 @@ export function BoardTemplateGallery({
                     </div>
                     <div>
                       <h4 className="mb-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
-                        Presets ({document.saved_views?.length ?? 0})
+                        Presets ({formatNumber(document.saved_views?.length ?? 0)})
                       </h4>
                       {document.saved_views?.length ? (
                         <ul className="space-y-0.5 text-[11px] text-slate-300">
@@ -516,8 +516,8 @@ export function BoardTemplateGallery({
                       {preview.isFetching ? <Spinner className="h-3 w-3" /> : null}
                       {preview.data ? (
                         <Badge variant={preview.data.skipped > 0 ? "amber" : "green"}>
-                          {preview.data.created} create · {preview.data.replaced} replace ·{" "}
-                          {preview.data.renamed} rename · {preview.data.skipped} skip
+                          {formatNumber(preview.data.created)} create · {formatNumber(preview.data.replaced)} replace ·{" "}
+                          {formatNumber(preview.data.renamed)} rename · {formatNumber(preview.data.skipped)} skip
                         </Badge>
                       ) : null}
                     </div>
@@ -566,8 +566,8 @@ export function BoardTemplateGallery({
                           </Badge>
                           {upgrade.changes.length > 0 ? (
                             <span className="text-[10px] text-slate-500">
-                              {upgrade.counts.renamed} renamed · {upgrade.counts.dropped} dropped ·{" "}
-                              {upgrade.counts.missing} missing
+                              {formatNumber(upgrade.counts.renamed)} renamed · {formatNumber(upgrade.counts.dropped)} dropped ·{" "}
+                              {formatNumber(upgrade.counts.missing)} missing
                             </span>
                           ) : null}
                         </div>

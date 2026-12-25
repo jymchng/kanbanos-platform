@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatNumber } from "@/lib/format";
 
 const PRIORITIES = ["critical", "high", "medium", "low"] as const;
 
@@ -164,9 +165,9 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
               {selectedTemplate.required_fields?.length
                 ? `Required: ${selectedTemplate.required_fields.join(", ")} · `
                 : ""}
-              {selectedTemplate.checklist?.length ?? 0} checklist items ·{" "}
-              {selectedTemplate.default_labels?.length ?? 0} labels ·{" "}
-              {selectedTemplate.default_assignee_ids?.length ?? 0} assignees
+              {formatNumber(selectedTemplate.checklist?.length ?? 0)} checklist items ·{" "}
+              {formatNumber(selectedTemplate.default_labels?.length ?? 0)} labels ·{" "}
+              {formatNumber(selectedTemplate.default_assignee_ids?.length ?? 0)} assignees
             </p>
           ) : null}
         </div>

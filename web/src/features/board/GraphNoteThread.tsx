@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { formatDate, formatNumber } from "@/lib/format";
 import type { GraphAnnotation } from "./dependencyAnnotations";
 
 export interface GraphNoteThreadProps {
@@ -57,7 +58,7 @@ export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onT
             onClick={() => setExpanded((value) => !value)}
             className="rounded border border-slate-700 px-1.5 py-0.5 hover:border-slate-500 hover:text-slate-300"
           >
-            {count} {count === 1 ? "reply" : "replies"}
+            {formatNumber(count)} {count === 1 ? "reply" : "replies"}
           </button>
         ) : null}
         <button
@@ -122,7 +123,7 @@ export function GraphNoteThread({ note, onReply, onEditReply, onDeleteReply, onT
                 </div>
               )}
               <span className="text-[10px] text-slate-500">
-                {reply.authorName || reply.authorId || "unknown"} · {reply.createdAt.slice(0, 10)}
+                {reply.authorName || reply.authorId || "unknown"} · {formatDate(reply.createdAt)}
               </span>
             </li>
           ))}

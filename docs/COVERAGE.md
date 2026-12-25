@@ -23,7 +23,7 @@ actually does.
 |---|-------------|--------|------|
 | 1 | Overview and Goals | Implemented | The platform is built and smoke-verified as described; README.md and docs/ serve the overview role. |
 | 2 | Core Concepts | Implemented | Configuration-vs-operational record split is enforced in schema, domain code, and API shapes (PRD 2.2). |
-| 3 | Terminology and Localization | Partial | Terminology map and locale live in tenant config and are seeded; the web shell loads the naming config at login, applies overrides and can edit them in settings. Locale-aware formatting/localization is still not plumbed. |
+| 3 | Terminology and Localization | Partial | Terminology map and locale live in tenant config and are seeded; the web shell loads the naming config at login, applies overrides and can edit them in settings. The tenant locale drives how the web app writes dates, times, relative times, durations, counts and percentages (`web/src/lib/format.ts`), is editable in settings and applies without a reload; a missing or invalid locale falls back to the browser's. Not covered: string translation (labels, plurals and the words around a formatted value stay English), the tenant `timezone` (times show in the browser's zone), week start (always Monday), sort order, byte unit names, native date inputs, raw values in version-conflict diffs, SVG graph and template diff exports, and server-generated text such as notifications. |
 | 4 | Runtime Configuration and Environment | Implemented | Env vars match `.env.example`; `AUTH_SECRET` is mandatory; server/worker/migrate/mcp-stdio all read them (PRD 4.1). |
 | 5 | System Architecture and Engine Catalogue | Implemented | Modular monolith with inward dependencies; all 16 engines mapped to packages (PRD 5.1, docs/architecture/overview.md). |
 | 6 | Multi-Tenancy | Implemented | Tenant table + slug login; every query is tenant-scoped; `tenant_mismatch` error class exists. |
@@ -63,7 +63,7 @@ actually does.
 
 ## Quick reading guide by status
 
-- **Partial (API/UI thin spots to finish next):** 3 (locale plumbing),
+- **Partial (API/UI thin spots to finish next):** 3 (string translation, tenant timezone),
   19 (resource subscribe), 23 (email channel), 26 (remaining view/search
   polish), 33 (quiet-machine baseline, regression gate, write-path benchmarks).
 - **Implemented (core), verified manually for UI:** 21 (web UI) and

@@ -15,7 +15,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { SkeletonList } from "@/components/ui/Skeleton";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber, formatPercent } from "@/lib/format";
 
 export function milestonePercent(m: Pick<Milestone, "total" | "closed">): number {
   return m.total === 0 ? 0 : Math.round((m.closed / m.total) * 100);
@@ -27,9 +27,9 @@ export function MilestoneProgress({ milestone }: { milestone: Milestone }) {
     <div className="min-w-0 flex-1">
       <div className="flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-500">
         <span>
-          {milestone.closed} closed · {milestone.open} open
+          {formatNumber(milestone.closed)} closed · {formatNumber(milestone.open)} open
         </span>
-        <span className="tabular-nums">{percent}%</span>
+        <span className="tabular-nums">{formatPercent(percent)}</span>
       </div>
       <div
         className="mt-1 h-1.5 overflow-hidden rounded bg-slate-800"
@@ -109,7 +109,7 @@ export default function MilestonesPage() {
     <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 md:px-6">
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Milestones &amp; releases</h1>
-        <Badge variant="slate">{milestones.length}</Badge>
+        <Badge variant="slate">{formatNumber(milestones.length)}</Badge>
       </div>
 
       <Card className="p-4">

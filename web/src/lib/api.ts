@@ -1140,6 +1140,16 @@ export async function getMe(signal?: AbortSignal): Promise<MeResponse> {
   return request<MeResponse>("/me", { signal });
 }
 
+export interface TenantSettings {
+  id: string;
+  config?: { locale?: string };
+}
+
+/** The caller's own tenant; every authenticated member may read it. */
+export async function getTenant(tenantId: string): Promise<TenantSettings> {
+  return request<TenantSettings>(`/tenants/${tenantId}`);
+}
+
 export async function listWorkspaces(): Promise<Page<Workspace>> {
   return list<Workspace>("/workspaces");
 }

@@ -1,6 +1,6 @@
 import type { AgentEndpoint } from "@/lib/api";
 import { Badge, Button, EmptyState, ErrorState, SkeletonList } from "@/components/ui";
-import { formatRelative, initialsOf } from "@/lib/format";
+import { formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import type { ComposeTarget } from "./messagingHelpers";
 
 export interface AgentDirectoryProps {
@@ -99,7 +99,7 @@ export function AgentDirectory({
                     </Badge>
                   ))}
                   {endpoint.capabilities.length > 3 ? (
-                    <span className="font-mono text-[10px] text-slate-500">+{endpoint.capabilities.length - 3}</span>
+                    <span className="font-mono text-[10px] text-slate-500">+{formatNumber(endpoint.capabilities.length - 3)}</span>
                   ) : null}
                 </div>
                 <div className="mt-1.5 flex items-center gap-2">

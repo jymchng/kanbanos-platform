@@ -1,3 +1,5 @@
+import { formatDate, formatDateRange, formatDateWith } from "@/lib/format";
+
 // Date helpers for the board calendar view. Due dates arrive as UTC instants;
 // they are grouped and rendered by the local calendar day they fall on. All
 // arithmetic uses the local timezone so DST and month lengths stay correct.
@@ -77,24 +79,16 @@ export function isOverdue(value: Date, now: Date = new Date()): boolean {
 }
 
 export function formatMonthTitle(anchor: Date): string {
-  return anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return formatDateWith(anchor, { month: "long", year: "numeric" });
 }
 
 export function formatWeekTitle(anchor: Date): string {
   const days = weekDays(anchor);
-  const start = days[0];
-  const end = days[6];
-  const sameMonth = start.getMonth() === end.getMonth();
-  const startLabel = start.toLocaleDateString(undefined, { month: "short", day: "numeric" });
-  const endLabel = end.toLocaleDateString(
-    undefined,
-    sameMonth ? { day: "numeric", year: "numeric" } : { month: "short", day: "numeric", year: "numeric" },
-  );
-  return `${startLabel} – ${endLabel}`;
+  return formatDateRange(days[0], days[6], { month: "short", day: "numeric", year: "numeric" });
 }
 
 export function formatDayLong(date: Date): string {
-  return date.toLocaleDateString(undefined, {
+  return formatDateWith(date, {
     weekday: "long",
     month: "long",
     day: "numeric",
@@ -104,7 +98,7 @@ export function formatDayLong(date: Date): string {
 
 export function formatDueDate(value?: string | null): string {
   const date = parseDueDate(value);
-  return date ? date.toLocaleDateString() : "";
+  return formatDate(date);
 }
 
 /**
@@ -149,7 +143,7 @@ export function groupCardsByDay<T extends { due_date?: string | null; number: nu
 export function weekdayLabels(): string[] {
   // 2024-01-01 was a Monday; only the weekday name is used.
   return Array.from({ length: 7 }, (_, index) =>
-    new Date(2024, 0, 1 + index).toLocaleDateString(undefined, { weekday: "short" }),
+    formatDateWith(new Date(2024, 0, 1 + index), { weekday: "short" }),
   );
 }
 

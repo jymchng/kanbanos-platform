@@ -1,3 +1,5 @@
+import { formatNumber } from "@/lib/format";
+
 // WIP warning thresholds. The server owns the hard limit; this decides when
 // the board turns a column amber (approaching) or red (breached).
 
@@ -62,5 +64,5 @@ export function wipState(
 export function wipLabel(usage: number, limit: number | null | undefined, state: WipState): string {
   if (state === "none" || limit === null || limit === undefined) return "";
   const suffix = state === "breach" ? " · breached" : state === "warning" ? " · near limit" : "";
-  return `WIP ${usage}/${limit}${suffix}`;
+  return `WIP ${formatNumber(usage)}/${formatNumber(limit)}${suffix}`;
 }

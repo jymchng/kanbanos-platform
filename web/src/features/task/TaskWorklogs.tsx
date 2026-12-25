@@ -9,16 +9,18 @@ import {
 } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { formatDay, formatUnit } from "@/lib/format";
 
 export interface TaskWorklogsProps {
   taskId: string;
 }
 
 function hm(minutes: number): string {
-  if (!Number.isFinite(minutes) || minutes <= 0) return "0m";
+  if (!Number.isFinite(minutes) || minutes <= 0) return formatUnit(0, "minute");
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
-  return hours > 0 ? `${hours}h ${rest}m` : `${rest}m`;
+  const restLabel = formatUnit(rest, "minute");
+  return hours > 0 ? `${formatUnit(hours, "hour")} ${restLabel}` : restLabel;
 }
 
 function today(): string {
@@ -100,7 +102,7 @@ export function TaskWorklogs({ taskId }: TaskWorklogsProps) {
             <div className="flex flex-wrap gap-1" aria-label="Spent time per day">
               {page.summary.by_day.map((day) => (
                 <span key={day.date} className="rounded border border-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
-                  {day.date} · {hm(day.minutes)}
+                  {formatDay(day.date)} · {hm(day.minutes)}
                 </span>
               ))}
             </div>
@@ -135,7 +137,7 @@ export function TaskWorklogs({ taskId }: TaskWorklogsProps) {
             <ul aria-label="Worklog entries" className="divide-y divide-slate-800 rounded border border-slate-800">
               {page.items.map((entry) => (
                 <li key={entry.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5 text-xs">
-                  <span className="font-mono text-[10px] text-slate-500">{entry.work_date}</span>
+                  <span className="font-mono text-[10px] text-slate-500">{formatDay(entry.work_date)}</span>
                   <span className="font-mono text-slate-200">{hm(entry.minutes)}</span>
                   <span className="text-[10px] text-slate-500">{entry.author_id.slice(0, 8)}</span>
                   {entry.note ? <span className="min-w-0 flex-1 truncate text-slate-400">{entry.note}</span> : <span className="flex-1" />}

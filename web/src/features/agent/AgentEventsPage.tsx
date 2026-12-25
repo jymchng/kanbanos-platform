@@ -19,6 +19,7 @@ import {
   Select,
   Spinner,
 } from "@/components/ui";
+import { formatDateTime, formatNumber, formatTime } from "@/lib/format";
 
 interface Subscription {
   id: string;
@@ -82,16 +83,12 @@ function shortId(value: string): string {
 
 function timeOf(iso?: string | null): string {
   if (!iso) return "–";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+  return formatTime(iso, { hour: "2-digit", minute: "2-digit", second: "2-digit" }) || iso;
 }
 
 function dateOf(iso?: string | null): string {
   if (!iso) return "–";
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleString();
+  return formatDateTime(iso) || iso;
 }
 
 function typeVariant(type: string): "indigo" | "blue" | "green" | "purple" | "amber" | "slate" {
@@ -429,8 +426,8 @@ export default function AgentEventsPage() {
           </div>
           <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-6">
             <Fact label="Cursor" value={String(cursor >= 0 ? cursor : selectedSub.cursor)} />
-            <Fact label="Pending" value={String(selectedSub.pending_deliveries)} />
-            <Fact label="Lag" value={String(selectedSub.lag_events)} />
+            <Fact label="Pending" value={formatNumber(selectedSub.pending_deliveries)} />
+            <Fact label="Lag" value={formatNumber(selectedSub.lag_events)} />
             <Fact label="Filters" value={selectedSub.event_types.length > 0 ? selectedSub.event_types.join(", ") : "all events"} />
             <Fact label="Board" value={selectedSub.board_id ? shortId(selectedSub.board_id) : "any"} />
             <Fact label="Expires" value={dateOf(selectedSub.expires_at)} />
@@ -441,9 +438,9 @@ export default function AgentEventsPage() {
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[1fr_340px]">
         <Card className="min-w-0 p-0">
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5">
-            <h2 className="text-sm font-semibold text-slate-100">Deliveries ({events.length})</h2>
+            <h2 className="text-sm font-semibold text-slate-100">Deliveries ({formatNumber(events.length)})</h2>
             <span className="text-xs text-slate-500">
-              retained for 7 days · newest first · max {MAX_EVENTS} on screen
+              retained for 7 days · newest first · max {formatNumber(MAX_EVENTS)} on screen
             </span>
           </div>
           {!selectedId ? (

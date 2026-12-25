@@ -1,4 +1,5 @@
 import type { BoardVelocity, CycleBurndown } from "@/lib/api";
+import { formatNumber } from "@/lib/format";
 
 /** Burndown line chart: remaining cards per day, with the ideal straight line. */
 export function BurndownChart({ burndown }: { burndown: CycleBurndown }) {
@@ -23,7 +24,7 @@ export function BurndownChart({ burndown }: { burndown: CycleBurndown }) {
     <figure>
       <svg
         role="img"
-        aria-label={`Burndown for the cycle: ${burndown.completed} of ${burndown.committed} cards completed, ${last.remaining} remaining`}
+        aria-label={`Burndown for the cycle: ${formatNumber(burndown.completed)} of ${formatNumber(burndown.committed)} cards completed, ${formatNumber(last.remaining)} remaining`}
         viewBox={`0 0 ${width} ${height}`}
         className="h-auto w-full max-w-md"
       >
@@ -48,7 +49,7 @@ export function BurndownChart({ burndown }: { burndown: CycleBurndown }) {
         />
       </svg>
       <figcaption className="mt-1 text-[11px] text-slate-400">
-        {burndown.completed} of {burndown.committed} completed · {last.remaining} remaining
+        {formatNumber(burndown.completed)} of {formatNumber(burndown.committed)} completed · {formatNumber(last.remaining)} remaining
         <span className="ml-2 text-slate-500">solid = remaining, dashed = ideal</span>
       </figcaption>
     </figure>
@@ -66,7 +67,7 @@ export function VelocityChart({ velocity }: { velocity: BoardVelocity }) {
           data-testid="velocity-average"
           className="rounded-full border border-indigo-800 bg-indigo-950/60 px-2 py-0.5 font-mono text-indigo-200"
         >
-          {velocity.average}
+          {formatNumber(velocity.average)}
         </span>
       </div>
       {velocity.cycles.length === 0 ? (
@@ -78,13 +79,13 @@ export function VelocityChart({ velocity }: { velocity: BoardVelocity }) {
               <div className="flex items-baseline justify-between gap-2 text-[11px]">
                 <span className="truncate text-slate-300">{entry.name}</span>
                 <span className="shrink-0 font-mono text-slate-500">
-                  {entry.completed}/{entry.committed}
+                  {formatNumber(entry.completed)}/{formatNumber(entry.committed)}
                 </span>
               </div>
               <div
                 className="mt-0.5 h-1.5 overflow-hidden rounded bg-slate-800"
                 role="img"
-                aria-label={`${entry.name}: ${entry.completed} of ${entry.committed} cards completed`}
+                aria-label={`${entry.name}: ${formatNumber(entry.completed)} of ${formatNumber(entry.committed)} cards completed`}
               >
                 <div
                   className="h-full rounded bg-indigo-400"

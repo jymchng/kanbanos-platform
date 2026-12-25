@@ -73,7 +73,8 @@ is reserved for the platform operator. Required permissions for this section
 and the next: [authorization](authorization.md#tenant-administration).
 
 Tenant shape: `{id, name, slug, description, status, config}` -- `config`
-carries the terminology map/locale. Workspace: `{id, tenant_id, name, slug,
+carries the terminology map, `locale` (a BCP 47 tag the web app formats dates
+and numbers with; stored as given, not validated) and `timezone`. Workspace: `{id, tenant_id, name, slug,
 description}`.
 
 ## Identities, credentials, memberships
