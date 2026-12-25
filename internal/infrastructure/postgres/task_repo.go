@@ -814,15 +814,20 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 
 // ListBoardDependencies returns relationship edges whose two task ends both
 // belong to the board. The board service splits dependency types from named
-// links.
+// links. The edges are looked up by the board's card ids, so the cost follows
+// the board and not every relationship of the tenant.
 func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
+		WITH outgoing AS MATERIALIZED (
+			SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
+			FROM task_relationships
+			WHERE tenant_id = $1
+			  AND from_task_id = ANY(ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2))
+		)
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
-		FROM task_relationships rel
-		JOIN tasks a ON a.id = rel.from_task_id AND a.tenant_id = rel.tenant_id
+		FROM outgoing rel
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
-		WHERE rel.tenant_id = $1
-		  AND a.board_id = $2 AND b.board_id = $2
+		WHERE b.board_id = $2
 		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
 	if err != nil {
 		return nil, wrapQuery(err, "list board dependencies")

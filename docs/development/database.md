@@ -74,7 +74,13 @@ Representative indexes from `000001_init.up.sql`:
 - **Materialized path**: `hierarchy_nodes(tenant_id, path
   text_pattern_ops)` makes `path LIKE '/prefix/%'` subtree queries
   index-range scans (see [hierarchy engine](../architecture/hierarchy-engine.md)).
-- **Board activity**: `domain_events(tenant_id, aggregate_id, occurred_at DESC)`
+- **Board activity**: `domain_events(tenant_id, aggregate_id, occurred_at DESC)`.
+  The page query first finds a time floor from the newest task events, then
+  range-scans events, comments and transitions of the board's cards from that
+  floor on (`internal/infrastructure/postgres/activity_repo.go`).
+- **Board dependencies**: read through the unique
+  `task_relationships(from_task_id, to_task_id, type_key)` index with the
+  board's card ids, so other boards' links are never read.
 - **Outbox**: partial index `domain_events(seq) WHERE published_at IS NULL`
   keeps the consumer's fetch cheap as the table grows.
 - **Uniqueness**: `identities(tenant_id, username)` / `(tenant_id, email)`
