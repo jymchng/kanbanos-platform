@@ -134,6 +134,8 @@ process refuses to start when the column is set by hand (see below).
   the [scope rule for changes](../api/authorization.md#membership-scopes);
   `TestReadScopeAgreesWithCovers` compares the two. A tenant-wide `view` role
   reads everything.
+- A card on no node and no board stays readable for everybody with a `view` role
+  anywhere in its workspace. Put a card on a board or node to limit who reads it.
 - Queries apply it in SQL with `ReadableCards`, `ReadableBoards` and
   `ReadableNodes`, so that totals, pages and cursors are right.
 - A card outside the scope is not found, like one that does not exist, for reads
