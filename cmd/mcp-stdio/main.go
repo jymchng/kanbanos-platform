@@ -71,6 +71,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
+	readLimits, err := store.NewReadLimits(ctx, logger)
+	if err != nil {
+		logger.Error("read limits", "error", err)
+		os.Exit(1)
+	}
+	go readLimits.Run(ctx, nil) // polls, like the agent messages below
 
 	// Optional tracing for tool calls; a no-op unless an OTLP endpoint is
 	// configured (stdio has no HTTP listener of its own, so no /metrics).
@@ -83,7 +89,7 @@ func main() {
 
 	// Services (same composition as the API server; PRD 19: shared
 	// application services, no duplicated business logic).
-	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store), apppolicy.WithReadLimits(readLimits))
 	tenantSvc := apptenant.NewService(postgres.NewTenantRepo(store), policySvc)
 	identitySvc := appidentity.NewService(postgres.NewIdentityRepo(store), policySvc)
 	hierarchySvc := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policySvc)

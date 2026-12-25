@@ -1,0 +1,87 @@
+package policy
+
+import (
+	"context"
+	"slices"
+
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
+)
+
+// ReadLimits tells which tenants limit reading to roles. An error means that
+// it is not known, and the caller must not read.
+type ReadLimits interface {
+	Limited(tenantID string) (bool, error)
+}
+
+// WithReadLimits gives the service the tenants' setting. ReadScope needs it.
+func WithReadLimits(limits ReadLimits) Option {
+	return func(s *Service) { s.limits = limits }
+}
+
+// ReadScope resolves what the caller may read in the tenant. It costs nothing
+// while the tenant does not limit reading. An error means that the caller may
+// read nothing.
+func (s *Service) ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error) {
+	if s.limits == nil {
+		return dpolicy.ReadScope{}, apperrors.Internal("read scope: the service has no read limits")
+	}
+	limited, err := s.limits.Limited(tenantID)
+	if err != nil {
+		return dpolicy.ReadScope{}, err
+	}
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !limited || !ok || idn.Type == appctx.ActorSystem {
+		return dpolicy.ReadScope{All: true}, nil
+	}
+	return s.resolveReadScope(ctx, tenantID, idn.ID)
+}
+
+// resolveReadScope reads the memberships and roles that authorization reads too,
+// and one more statement for a caller with node memberships. The request memo
+// keeps all of them.
+func (s *Service) resolveReadScope(ctx context.Context, tenantID, identityID string) (dpolicy.ReadScope, error) {
+	held, err := s.scopeForIdentity(ctx, tenantID, identityID)
+	if err != nil {
+		return dpolicy.ReadScope{}, err
+	}
+	roles, err := s.repo.RolesByKeys(ctx, tenantID, held.RoleKeys)
+	if err != nil {
+		return dpolicy.ReadScope{}, err
+	}
+	views := func(m MembershipRow) bool {
+		return slices.ContainsFunc(roles, func(r dpolicy.Role) bool {
+			return slices.Contains(m.RoleKeys, r.Key) && hasPermission(r.Permissions, dpolicy.ActionView)
+		})
+	}
+	var out dpolicy.ReadScope
+	for _, m := range held.Memberships {
+		if !views(m) {
+			continue
+		}
+		if m.tenantWide() {
+			return dpolicy.ReadScope{All: true}, nil
+		}
+		if !m.scoped() {
+			continue
+		}
+		out.Around = append(out.Around, m.workspace())
+		switch m.ResourceType {
+		case "workspace":
+			out.Workspaces = append(out.Workspaces, m.workspace())
+		case "hierarchy_node":
+			out.Nodes = append(out.Nodes, m.ResourceID)
+		case "board":
+			out.Boards = append(out.Boards, m.ResourceID)
+		}
+	}
+	if len(out.Nodes) > 0 {
+		nodes, boards, err := s.repo.NodesAndBoardsBelow(ctx, tenantID, out.Nodes)
+		if err != nil {
+			return dpolicy.ReadScope{}, err
+		}
+		out.Nodes, out.Boards = nodes, append(out.Boards, boards...)
+	}
+	return out, nil
+}

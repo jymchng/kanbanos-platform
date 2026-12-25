@@ -18,6 +18,7 @@ type requestMemo struct {
 	rules       map[string][]dpolicy.Rule
 	roles       map[string][]dpolicy.Role
 	places      map[string][]Placement
+	below       map[string][][]string
 }
 
 // WithRequestMemo returns a context in which every authorization check shares
@@ -31,6 +32,7 @@ func WithRequestMemo(ctx context.Context) context.Context {
 		rules:       map[string][]dpolicy.Rule{},
 		roles:       map[string][]dpolicy.Role{},
 		places:      map[string][]Placement{},
+		below:       map[string][][]string{},
 	})
 }
 
@@ -85,4 +87,16 @@ func (r memoRepository) Placement(ctx context.Context, tenantID string, ref Plac
 		return Placement{}, err
 	}
 	return places[0], nil
+}
+
+func (r memoRepository) NodesAndBoardsBelow(ctx context.Context, tenantID string, nodeIDs []string) (nodes, boards []string, err error) {
+	below, err := memoized(ctx, func(m *requestMemo) map[string][][]string { return m.below },
+		tenantID+"\x00"+strings.Join(nodeIDs, "\x00"), func() ([][]string, error) {
+			nodes, boards, err := r.Repository.NodesAndBoardsBelow(ctx, tenantID, nodeIDs)
+			return [][]string{nodes, boards}, err
+		})
+	if err != nil {
+		return nil, nil, err
+	}
+	return below[0], below[1], nil
 }

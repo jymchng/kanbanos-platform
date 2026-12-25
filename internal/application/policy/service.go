@@ -32,6 +32,9 @@ type Repository interface {
 	MembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]MembershipRow, error)
 	Placement(ctx context.Context, tenantID string, ref PlaceRef) (Placement, error)
 	ProfileCapabilities(ctx context.Context, tenantID, identityID string) ([]string, error)
+	// NodesAndBoardsBelow returns the given nodes with every node below them,
+	// and the boards those nodes own.
+	NodesAndBoardsBelow(ctx context.Context, tenantID string, nodeIDs []string) (nodes, boards []string, err error)
 }
 
 // Enforcer is the authorization boundary used by all application services.
@@ -41,11 +44,19 @@ type Enforcer interface {
 
 // Service is the concrete policy engine.
 type Service struct {
-	repo Repository
+	repo   Repository
+	limits ReadLimits
 }
 
-func NewService(repo Repository) *Service {
-	return &Service{repo: memoRepository{repo}}
+// Option configures NewService.
+type Option func(*Service)
+
+func NewService(repo Repository, opts ...Option) *Service {
+	s := &Service{repo: memoRepository{repo}}
+	for _, opt := range opts {
+		opt(s)
+	}
+	return s
 }
 
 var _ Enforcer = (*Service)(nil)

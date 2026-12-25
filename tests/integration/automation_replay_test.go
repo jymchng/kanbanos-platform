@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +26,12 @@ import (
 // the test covers the executor the API process is wired with.
 func startServer(ctx context.Context, t *testing.T) string {
 	t.Helper()
+	url, _ := runServer(ctx, t, buildServer(ctx, t))
+	return url
+}
+
+func buildServer(ctx context.Context, t *testing.T) string {
+	t.Helper()
 	bin := filepath.Join(t.TempDir(), "server")
 	build := exec.CommandContext(ctx, "go", "build", "-o", bin, "./cmd/server")
 	build.Dir = filepath.Join("..", "..")
@@ -32,17 +39,41 @@ func startServer(ctx context.Context, t *testing.T) string {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build ./cmd/server: %v\n%s", err, out)
 	}
-	probe, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	addr := probe.Addr().String()
-	_ = probe.Close()
-	var log strings.Builder
+	return bin
+}
+
+// serverLog collects the output of a running server.
+type serverLog struct {
+	mu  sync.Mutex
+	out strings.Builder
+}
+
+func (l *serverLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.out.Write(p)
+}
+
+func (l *serverLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.out.String()
+}
+
+func serverCommand(ctx context.Context, t *testing.T, bin, addr string) (*exec.Cmd, *serverLog) {
+	t.Helper()
+	log := &serverLog{}
 	cmd := exec.CommandContext(ctx, bin)
 	cmd.Env = append(os.Environ(), "DATABASE_URL="+databaseURL(t), "AUTH_SECRET="+authSecret,
 		"HTTP_ADDR="+addr, "METRICS_ADDR=127.0.0.1:0", "STORAGE_LOCAL_DIR="+t.TempDir())
-	cmd.Stdout, cmd.Stderr = &log, &log
+	cmd.Stdout, cmd.Stderr = log, log
+	return cmd, log
+}
+
+func runServer(ctx context.Context, t *testing.T, bin string) (string, *serverLog) {
+	t.Helper()
+	addr := freeAddr(t)
+	cmd, log := serverCommand(ctx, t, bin, addr)
 	if err := cmd.Start(); err != nil {
 		t.Fatalf("start server: %v", err)
 	}
@@ -61,7 +92,17 @@ func startServer(ctx context.Context, t *testing.T) string {
 		_ = conn.Close()
 		return true
 	})
-	return "http://" + addr
+	return "http://" + addr, log
+}
+
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer probe.Close()
+	return probe.Addr().String()
 }
 
 type childRun struct {

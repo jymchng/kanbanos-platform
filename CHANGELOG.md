@@ -5,6 +5,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Added
+
+- Groundwork for a tenant setting that limits which cards, boards and nodes a
+  person can read to what their roles cover. Nothing changes yet and the setting
+  cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
+  `tenants.limit_reading` is set by hand. Includes migration 000056. See
+  [limited reading](docs/architecture/policy-engine.md#limited-reading) (card #383).
+
 ## [1.1.0] - 2026-12-25
 
 Everything merged since the 1.0.0 snapshot.
