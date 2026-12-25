@@ -1,0 +1,3 @@
+ALTER TABLE board_definitions DROP COLUMN IF EXISTS version;
+ALTER TABLE workspaces DROP COLUMN IF EXISTS version;
+ALTER TABLE tenants DROP COLUMN IF EXISTS version;
