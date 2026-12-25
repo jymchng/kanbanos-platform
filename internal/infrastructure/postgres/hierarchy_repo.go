@@ -199,9 +199,9 @@ func (r *HierarchyRepo) MoveSubtree(ctx context.Context, tenantID, nodeID string
 		// Rewrite descendant paths: replace oldPath prefix with newPath.
 		if _, err := db.Exec(ctx, `
 			UPDATE hierarchy_nodes
-			SET path = $3 || substring(path FROM length($1)+1), depth = depth + $4, updated_at=now()
-			WHERE tenant_id=$1 AND path LIKE $2 AND id <> $5`,
-			oldPath, oldPath+"%", newPath, depthDelta, nodeID); err != nil {
+			SET path = $3::text || substring(path FROM length($2::text)+1), depth = depth + $4, updated_at=now()
+			WHERE tenant_id=$1 AND path LIKE $2::text || '%' AND id <> $5`,
+			tenantID, oldPath, newPath, depthDelta, nodeID); err != nil {
 			return wrapQuery(err, "rewrite descendant paths")
 		}
 		return nil

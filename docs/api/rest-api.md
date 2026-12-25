@@ -553,8 +553,9 @@ GET      /search?q=&workspace_id=
 
 A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
-states optional). The worker scans every minute; a rule fires once per card
-and state entry, and `POST /automations/{id}/dry-run` previews matches without
+states optional; without states, cards in every open state match). The worker
+scans every minute; a rule fires once per card and state entry, on at most 100
+cards per scan, oldest first, and `POST /automations/{id}/dry-run` previews matches without
 recording runs or executing actions. A `change_status` action config is
 `{"transition_key":"..."}`, for example the transition that moves a card to
 triage.

@@ -9,9 +9,24 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Automations: muting and unmuting alerts applies only to the automations of
   the caller's tenant; any other id, also one that does not exist, returns
-  `404`. Migration 50 moves alert states that were stored under another tenant
+  `404`. Migration 51 moves alert states that were stored under another tenant
   back to the tenant of their automation, keeps their failure counters and
   clears their snooze.
+- **Stale rules without `state_keys` now fire.** A `task_stale` automation whose
+  trigger config leaves `state_keys` out matched no card at all; it now matches
+  cards in every open state, in the scan and in the dry run. Existing enabled
+  rules of this kind start to act on the next scan after the upgrade: review or
+  disable them first. An empty list means the same and no longer includes cards
+  in a terminal state; name such a state to match it. One rule acts on at most
+  100 cards per scan (one scan a minute), oldest first, and reaches the rest in
+  the next scans.
+- Hierarchy: moving a node (`POST /hierarchy-nodes/{id}/move`) works again; it
+  failed with `500` while rewriting the paths below the node.
+- Repositories: upserts of agent profiles, agent presence, reviews, workflow
+  definitions and card classifications, and socket push leases check the tenant
+  in the SQL statement. A card for a workspace that the tenant does not have
+  returns `400`. An integration test runs every repository method that takes a
+  tenant with the ids of another one.
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.

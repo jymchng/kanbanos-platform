@@ -26,18 +26,8 @@ import (
 func TestRepositorySQLIsAcceptedByPostgres(t *testing.T) {
 	recorder := &sqlRecorder{}
 	ctx, store := requireDatabase(t, postgres.WithQueryTracer(recorder))
-	repos := []any{
-		postgres.NewActivityRepo(store), postgres.NewAgentEventRepo(store), postgres.NewAgentMessageRepo(store),
-		postgres.NewAgentRepo(store), postgres.NewAnalyticsRepo(store), postgres.NewAutomationRepo(store),
-		postgres.NewNotificationRepo(store), postgres.NewAuditRepo(store), postgres.NewBoardRepo(store),
-		postgres.NewConfigRepo(store), postgres.NewCycleRepo(store), postgres.NewEntityRepo(store),
-		postgres.NewFeatureFlagRepo(store), postgres.NewHierarchyRepo(store), postgres.NewIdentityRepo(store),
-		postgres.NewPolicyRepo(store), postgres.NewSavedSearchRepo(store), postgres.NewTagRepo(store),
-		postgres.NewTaskRepo(store), postgres.NewTaskTypeRepo(store), postgres.NewTaskVersionRepo(store),
-		postgres.NewTenantRepo(store), postgres.NewWorkflowRepo(store),
-	}
 	errRollback := errors.New("roll back")
-	for _, repo := range repos {
+	for _, repo := range repositories(store) {
 		value := reflect.ValueOf(repo)
 		for i := range value.NumMethod() {
 			method := value.Type().Method(i)
@@ -79,6 +69,20 @@ func TestRepositorySQLIsAcceptedByPostgres(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// repositories returns one of every repository.
+func repositories(store *postgres.Store) []any {
+	return []any{
+		postgres.NewActivityRepo(store), postgres.NewAgentEventRepo(store), postgres.NewAgentMessageRepo(store),
+		postgres.NewAgentRepo(store), postgres.NewAnalyticsRepo(store), postgres.NewAutomationRepo(store),
+		postgres.NewNotificationRepo(store), postgres.NewAuditRepo(store), postgres.NewBoardRepo(store),
+		postgres.NewConfigRepo(store), postgres.NewCycleRepo(store), postgres.NewEntityRepo(store),
+		postgres.NewFeatureFlagRepo(store), postgres.NewHierarchyRepo(store), postgres.NewIdentityRepo(store),
+		postgres.NewPolicyRepo(store), postgres.NewSavedSearchRepo(store), postgres.NewTagRepo(store),
+		postgres.NewTaskRepo(store), postgres.NewTaskTypeRepo(store), postgres.NewTaskVersionRepo(store),
+		postgres.NewTenantRepo(store), postgres.NewWorkflowRepo(store),
 	}
 }
 

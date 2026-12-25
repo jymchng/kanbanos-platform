@@ -132,6 +132,10 @@ func (r *TaskRepo) DeleteReleaseVersion(ctx context.Context, tenantID, versionID
 func (r *TaskRepo) SetClassification(ctx context.Context, tenantID, taskID string, classification dtask.Classification) error {
 	return r.store.InTx(ctx, func(txCtx context.Context) error {
 		db := r.store.db(txCtx)
+		var owned bool
+		if err := db.QueryRow(txCtx, `SELECT TRUE FROM tasks WHERE tenant_id=$1 AND id=$2`, tenantID, taskID).Scan(&owned); err != nil {
+			return wrapQuery(err, "task")
+		}
 		for _, query := range []string{
 			`DELETE FROM task_components WHERE task_id=$1`,
 			`DELETE FROM task_affects_versions WHERE task_id=$1`,
@@ -143,22 +147,22 @@ func (r *TaskRepo) SetClassification(ctx context.Context, tenantID, taskID strin
 		}
 		for _, componentID := range classification.ComponentIDs {
 			if _, err := db.Exec(txCtx,
-				`INSERT INTO task_components (task_id, component_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-				taskID, componentID); err != nil {
+				`INSERT INTO task_components (task_id, component_id) SELECT $1, id FROM components WHERE tenant_id=$3 AND id=$2 ON CONFLICT DO NOTHING`,
+				taskID, componentID, tenantID); err != nil {
 				return wrapQuery(err, "link component")
 			}
 		}
 		for _, versionID := range classification.AffectsVersionIDs {
 			if _, err := db.Exec(txCtx,
-				`INSERT INTO task_affects_versions (task_id, version_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-				taskID, versionID); err != nil {
+				`INSERT INTO task_affects_versions (task_id, version_id) SELECT $1, id FROM versions WHERE tenant_id=$3 AND id=$2 ON CONFLICT DO NOTHING`,
+				taskID, versionID, tenantID); err != nil {
 				return wrapQuery(err, "link affects version")
 			}
 		}
 		for _, versionID := range classification.FixVersionIDs {
 			if _, err := db.Exec(txCtx,
-				`INSERT INTO task_fix_versions (task_id, version_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
-				taskID, versionID); err != nil {
+				`INSERT INTO task_fix_versions (task_id, version_id) SELECT $1, id FROM versions WHERE tenant_id=$3 AND id=$2 ON CONFLICT DO NOTHING`,
+				taskID, versionID, tenantID); err != nil {
 				return wrapQuery(err, "link fix version")
 			}
 		}

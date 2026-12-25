@@ -923,6 +923,10 @@ func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID s
 	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", original.ID, plans)
 }
 
+// maxStaleRunsPerScan bounds how many cards one rule acts on per scan, so a
+// rule that suddenly matches a large backlog works through it gradually.
+const maxStaleRunsPerScan = 100
+
 // StaleMatch is one card a stale rule would act on (or did act on).
 type StaleMatch struct {
 	TaskID       string                   `json:"task_id"`
@@ -934,8 +938,8 @@ type StaleMatch struct {
 	Actions      []dautomation.ActionType `json:"actions"`
 }
 
-// StalePreview is the dry-run result for one rule: no run is recorded and no
-// action is executed.
+// StalePreview is the dry-run result for one rule: no action is executed, and
+// each match is recorded as a dry run.
 type StalePreview struct {
 	AutomationID string       `json:"automation_id"`
 	Matches      []StaleMatch `json:"matches"`
@@ -1006,6 +1010,9 @@ func (s *Service) scanStaleDefinition(
 	}
 	matches := []StaleMatch{}
 	for _, task := range tasks {
+		if !dryRun && len(matches) >= maxStaleRunsPerScan {
+			break // the oldest cards went first; the next scan continues
+		}
 		payload := stalePayload(task, threshold)
 		evt := devent.Event{
 			ID:            appid.NewID(),

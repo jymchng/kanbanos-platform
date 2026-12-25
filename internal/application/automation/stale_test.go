@@ -3,6 +3,7 @@ package automation_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -145,5 +146,28 @@ func TestStaleRuleDryRunDoesNotActOrRecord(t *testing.T) {
 	}
 	if !preview.Matches[0].AlreadyFired {
 		t.Error("AlreadyFired must be true after the rule ran")
+	}
+}
+
+// A rule that starts to match a large backlog acts on at most 100 cards per
+// scan and reaches the rest, oldest first, in later scans.
+func TestStaleScanIsBoundedPerRule(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var tasks []dautomation.StaleTask
+	for i := range 250 {
+		tasks = append(tasks, staleTask(fmt.Sprintf("task-%03d", i), "ready", now.Add(-48*time.Hour)))
+	}
+	svc, repo, _ := newStaleService([]dautomation.Definition{staleDef("stale", true, "24h")}, tasks)
+	for scan, want := range []int{100, 100, 50, 0} {
+		fired, err := svc.ScanStale(context.Background(), now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fired != want {
+			t.Errorf("scan %d fired %d cards, want %d", scan+1, fired, want)
+		}
+	}
+	if len(repo.runOrder) != 250 {
+		t.Errorf("runs = %d, want 250", len(repo.runOrder))
 	}
 }

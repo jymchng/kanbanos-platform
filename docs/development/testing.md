@@ -21,6 +21,7 @@ package test covers is tabulated in [tests/README.md](../../tests/README.md).
 | MCP protocol | `tests/integration/mcp_protocol_test.go` | JSON-RPC lifecycle: initialize, tools/list, tools/call, resources, prompts, auth, batch requests, audit records | implemented (in-memory fakes) |
 | MCP stdio E2E | `tests/integration/mcp_stdio_test.go` | real binary against seeded Postgres, guarded by `KANBANOS_INTEGRATION=1` | implemented (opt-in) |
 | Repository SQL smoke | `tests/integration/repository_sql_test.go` | every exported repository method called once with placeholder arguments in a rolled-back transaction; fails on SQLSTATE class 42 (bad column, operator or syntax) | implemented (opt-in) |
+| Repository tenant sweep | `tests/integration/repository_tenant_test.go` | every repository method that takes a tenant called with the ids of another tenant's rows (one row per table, `testdata/tenant_sweep.sql`): no row of that tenant changes, and the answer is the one for an unknown id. The owner's call is the control. The test lists the methods without a tenant, those it cannot prove, and those that store a reference | implemented (opt-in) |
 | HTTP | `internal/transport/http` | routing, envelope/error mapping, middleware auth + revocation | implemented |
 | Web (Vitest) | `web/src/**/*.test.{ts,tsx}` | board, admin, shell, graph, accessibility and render-performance suites | implemented; runs in the CI Web build job |
 | E2E scenarios | `tests/e2e` | the PRD acceptance scenarios A-H (below) against a seeded stack | not created; planned |
