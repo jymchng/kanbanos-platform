@@ -241,6 +241,13 @@ type WorklogRollup struct {
 // IsCancelled reports whether the task carries cancellation metadata.
 func (t *Task) IsCancelled() bool { return t.CancelledAt != nil }
 
+// StateCount is how many cards sit in one workflow state. Active leaves out
+// cancelled cards.
+type StateCount struct {
+	Total  int
+	Active int
+}
+
 // TaskRelationship is a directed typed link between two tasks.
 type TaskRelationship struct {
 	ID         string    `json:"id"`

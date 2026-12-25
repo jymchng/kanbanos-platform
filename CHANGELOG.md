@@ -16,6 +16,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the testing matrix and migration range now match the current Go/Vitest
   suites, and the OpenAPI conventions describe both offset and cursor pages.
 
+### Fixed
+
+- Boards with more than 200 cards no longer lose the older ones: the snapshot
+  returns up to 1,000 cards (`limit` up to 2,000) instead of being cut to the
+  public page size. Beyond that it reports `truncated`, and `total`, the new
+  per-column `card_count` and WIP usage cover every card. The web board says
+  when older cards are not shown.
+
 ### Added
 
 - Task resolution: terminal workflow transitions record a resolution

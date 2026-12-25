@@ -102,7 +102,13 @@ type SavedView struct {
 type BoardSnapshot struct {
 	Definition BoardDefinition   `json:"definition"`
 	Columns    []ColumnWithCards `json:"columns"`
-	Total      int               `json:"total"`
+	// Total counts every card on the board, including cards left out below.
+	Total int `json:"total"`
+	// Limit is the most cards this snapshot could hold. Truncated says the
+	// board has more: the newest Limit cards are in Columns, while Total and
+	// the column counts still cover all of them.
+	Limit     int  `json:"limit"`
+	Truncated bool `json:"truncated"`
 	// Dependencies are the blocks/depends_on edges whose endpoints are both
 	// on this board. The graph view consumes them read-only.
 	Dependencies []TaskDependency `json:"dependencies,omitempty"`
@@ -122,6 +128,7 @@ type TaskDependency struct {
 type ColumnWithCards struct {
 	Column    Column `json:"column"`
 	Cards     []Card `json:"cards"`
+	CardCount int    `json:"card_count"` // all cards in the column, returned or not
 	WIPUsage  int    `json:"wip_usage"`
 	WIPLimit  *int   `json:"wip_limit"`
 	OverLimit bool   `json:"over_limit"`

@@ -184,7 +184,7 @@ export default function DashboardPage() {
                               key={column.column.key}
                               className="border border-slate-800 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-500"
                             >
-                              {column.column.label} · {column.cards.length}
+                              {column.column.label} · {column.card_count ?? column.cards.length}
                             </span>
                           ))}
                           {snapshot.columns.length > 5 ? (

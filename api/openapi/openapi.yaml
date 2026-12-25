@@ -309,7 +309,10 @@ paths:
     get:
       tags: [boards]
       summary: Get board snapshot
-      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals.
+      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals. A board with more cards than the limit returns its newest ones with truncated set; totals, card counts and WIP usage still cover every card.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, default: 1000, maximum: 2000}, description: "Most cards to return. Larger values are lowered to 2000."}
+        - {name: include_cancelled, in: query, schema: {type: boolean, default: false}, description: "Also return cancelled cards that were archived."}
       responses:
         '200':
           description: Board snapshot with definition, columns, cards and WIP usage.
@@ -1632,13 +1635,13 @@ components:
     BoardSnapshotColumn:
       type: object
       description: Snapshot entry for one board column with its cards and WIP usage.
-      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards ordered by position."}, wip_usage: {type: integer, description: "Number of cards currently in the column."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
+      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards of this column, newest first within each state."}, card_count: {type: integer, description: "All cards in the column, including any a truncated snapshot left out."}, wip_usage: {type: integer, description: "Cards in the column that are not cancelled, returned or not."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
 
     BoardSnapshot:
       type: object
       description: Full board state combining the definition, per-column card projections and totals.
       required: [definition, columns, total]
-      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board."}, dependencies: {type: array, items: {type: object, properties: {from_task_id: {type: string, format: uuid}, to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [blocks, depends_on]}}}, description: "blocks/depends_on edges whose endpoints are both on this board; feeds the dependency graph view."}}
+      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board, returned or not."}, limit: {type: integer, description: "Most cards this snapshot could hold."}, truncated: {type: boolean, description: "The board has more cards than limit; only the newest are in columns."}, dependencies: {type: array, items: {type: object, properties: {from_task_id: {type: string, format: uuid}, to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [blocks, depends_on]}}}, description: "blocks/depends_on edges whose endpoints are both on this board; feeds the dependency graph view."}}
 
     Cycle:
       type: object

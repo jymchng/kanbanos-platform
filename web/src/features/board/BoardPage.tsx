@@ -42,6 +42,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
+import { TruncatedBoardNotice } from "./TruncatedBoardNotice";
 import { ActionHistoryPanel } from "./ActionHistoryPanel";
 import { BulkUndoToast } from "./BulkUndoToast";
 import { InlineUndoToast } from "./InlineUndoToast";
@@ -1163,6 +1164,8 @@ export default function BoardPage() {
         />
       ) : null}
 
+      <TruncatedBoardNotice snapshot={snapshotQuery.data} />
+
       <CyclePanel
         boardId={boardId}
         cards={allCards}
@@ -1308,6 +1311,7 @@ export default function BoardPage() {
                   onDragLeave={handleDragLeaveColumn}
                   onDrop={handleDrop}
                   wipThresholds={wipThresholds}
+                  truncated={snapshotQuery.data?.truncated}
                 >
                   <VirtualizedCardList
                     items={column.cards}

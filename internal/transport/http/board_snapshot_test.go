@@ -15,7 +15,6 @@ import (
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/shared/authx"
-	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
 type snapshotBoards struct{ appboard.Repository }
@@ -29,8 +28,12 @@ func (snapshotBoards) GetDefinition(_ context.Context, _, boardID string) (*dboa
 
 type snapshotTasks struct{ tasks []dtask.Task }
 
-func (s *snapshotTasks) List(context.Context, string, dtask.Filter, pagination.PageRequest) (pagination.Page[dtask.Task], error) {
-	return pagination.Page[dtask.Task]{Items: s.tasks, Total: int64(len(s.tasks))}, nil
+func (s *snapshotTasks) ListForBoard(context.Context, string, dtask.Filter, int) ([]dtask.Task, error) {
+	return s.tasks, nil
+}
+
+func (s *snapshotTasks) CountPerState(context.Context, string, dtask.Filter) (map[string]dtask.StateCount, error) {
+	return nil, nil
 }
 
 func (s *snapshotTasks) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
