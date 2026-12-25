@@ -44,7 +44,7 @@ cycles impossible by construction (path-prefix check on move).
 ### Workflow (`domain/workflow`)
 `DefinitionDocument{Name, InitialState, States[], Transitions[]}`,
 `State{Key, Label, Category(open|active|done|cancelled), IsInitial,
-IsTerminal}`, `Transition{Key, From, To, RequiredPermissions,
+IsTerminal}`, `Transition{Key, From, To, RequiredPermissions, Rules,
 RequiredFields, Guards[], AssignOnEnter, NotifyOnEnter, AutomaticActions,
 AuditNote}`, `Guard{Type, Field, Config}` with 9 `GuardType` constants;
 `Instance{TaskID, WorkflowKey, WorkflowVersion, CurrentState, EnteredAt}`;

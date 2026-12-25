@@ -43,6 +43,10 @@ export class PrefetchBudget {
   private misses = 0;
   private evictions = 0;
   private enabled = true;
+  private listeners = new Set<() => void>();
+  // Cached snapshot for useSyncExternalStore. Cleared on change and rebuilt on
+  // read, so prefetching never serializes keys while nobody is watching.
+  private telemetry: PrefetchTelemetry | null = null;
 
   constructor(
     private readonly client: QueryClient,
@@ -61,26 +65,44 @@ export class PrefetchBudget {
 
   setMax(max: number): void {
     this.max = Math.max(1, max);
+    // getPrefetchBudget() calls this on every lookup: stay silent unless the
+    // limit actually dropped keys.
+    const before = this.keys.length;
     this.evict();
+    if (this.keys.length !== before) this.notify();
   }
 
   setEnabled(enabled: boolean): void {
     this.enabled = enabled;
   }
 
-  getTelemetry(): PrefetchTelemetry {
-    return {
+  /** Subscribes to telemetry changes; returns an unsubscribe function. */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  /** Current snapshot; the reference only changes after a notification. */
+  getTelemetry = (): PrefetchTelemetry =>
+    (this.telemetry ??= {
       hits: this.hits,
       misses: this.misses,
       evictions: this.evictions,
       activeKeys: this.keys.map((key) => JSON.stringify(key)),
-    };
+    });
+
+  private notify(): void {
+    this.telemetry = null;
+    for (const listener of this.listeners) listener();
   }
 
   resetTelemetry(): void {
     this.hits = 0;
     this.misses = 0;
     this.evictions = 0;
+    this.notify();
   }
 
   prefetch<T>(options: BudgetPrefetchOptions<T>): Promise<void> {
@@ -93,6 +115,7 @@ export class PrefetchBudget {
     if (index >= 0) this.keys.splice(index, 1);
     this.keys.push(options.queryKey);
     this.evict();
+    this.notify();
     return this.client.prefetchQuery(options);
   }
 

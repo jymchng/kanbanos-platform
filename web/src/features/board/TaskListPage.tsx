@@ -475,7 +475,7 @@ export default function TaskListPage() {
           <TableBody key={group.key}>
             {groupBy !== "none" ? (
               <TableRow className="hover:bg-transparent">
-                <TableCell colSpan={7} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
+                <TableCell colSpan={8} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
                   {group.label} · {formatNumber(group.tasks.length)}
                 </TableCell>
               </TableRow>
@@ -533,15 +533,6 @@ export default function TaskListPage() {
                       <span className="text-xs text-slate-400">Unassigned</span>
                     ) : null}
                   </div>
-                </TableCell>
-                <TableCell className="text-xs text-slate-400">
-                  {task.resolution ? (
-                    <Badge variant={task.resolution === "completed" ? "green" : task.resolution === "duplicate" ? "blue" : task.resolution === "cancelled" ? "red" : "amber"}>
-                      {task.resolution.replace("_", " ")}
-                    </Badge>
-                  ) : (
-                    "-"
-                  )}
                 </TableCell>
                 <TableCell className="text-xs text-slate-400">
                   {task.resolution ? (

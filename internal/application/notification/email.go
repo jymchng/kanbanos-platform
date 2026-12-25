@@ -468,7 +468,8 @@ func (s *Service) enqueueEmail(ctx context.Context, tenantID, recipientID, event
 
 // DeliverDueEmails claims due email deliveries and sends them. It runs in the
 // worker, outside any transaction, and returns how many were processed. With
-// no sender configured it is a no-op.
+// no sender configured it is a no-op. As with webhooks, one delivery that
+// cannot be recorded does not stop the others.
 func (s *Service) DeliverDueEmails(ctx context.Context, limit int) (int, error) {
 	if s.emailSender == nil {
 		return 0, nil
@@ -480,14 +481,7 @@ func (s *Service) DeliverDueEmails(ctx context.Context, limit int) (int, error) 
 	if err != nil {
 		return 0, err
 	}
-	processed := 0
-	for i := range claimed {
-		if err := s.deliverOneEmail(ctx, &claimed[i]); err != nil {
-			return processed, err
-		}
-		processed++
-	}
-	return processed, nil
+	return deliverEach(ctx, claimed, emailConcurrency, s.deliverOneEmail)
 }
 
 // deliverOneEmail sends one claimed delivery and records the outcome. A
@@ -498,13 +492,18 @@ func (s *Service) deliverOneEmail(ctx context.Context, d *dnotification.EmailDel
 	err := s.emailSender.Send(ctx, EmailMessage{
 		To: d.ToAddress, Subject: d.Subject, Text: d.TextBody, HTML: d.HTMLBody,
 	})
+	if err != nil && deliveryStopped(ctx) {
+		return errDeliveryStopped
+	}
 	now := clock.Now()
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
 	if err == nil {
 		return s.repo.CompleteEmailDelivery(ctx, d.ID, EmailAttemptResult{
 			Status: dnotification.EmailDelivered, Attempts: attempts, NextAttemptAt: now, DeliveredAt: &now,
 		})
 	}
-	result := EmailAttemptResult{Attempts: attempts, LastError: err.Error(), NextAttemptAt: now}
+	result := EmailAttemptResult{Attempts: attempts, LastError: storableText(err.Error(), maxLastError), NextAttemptAt: now}
 	if IsPermanentEmailError(err) || attempts >= d.MaxAttempts {
 		result.Status = dnotification.EmailDeadLetter
 	} else {

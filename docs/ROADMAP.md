@@ -92,7 +92,7 @@ These are the Partial areas documented in
 | Notifications (23) | Implemented (email pending) | In-app + webhook delivery; the email channel is modeled, never dispatched. |
 | Events/integrations (24) | Implemented | Outbox, WebSocket hub and webhook fan-out with durable delivery records. |
 | Views/search (26) | Partial | Saved views and board/list/calendar rendering with switching are wired; see COVERAGE 26 for what remains. |
-| Performance (33) | Partial | Pooling and indexes exist; no benchmarks or load harness. |
+| Performance (33) | Partial | Pooling, indexes and an opt-in API latency harness exist; no regression gate, and claims, outbox and subtree moves are unmeasured. |
 | MCP rate limiting (29) | Done | Per-identity/session token bucket around `tools/call` on stdio and HTTP; `MCP_RATE_LIMIT_ENABLED/RPS/BURST`; structured `rate_limited` errors with retry hints. |
 | Terminology/localization (3) | Partial | Map stored and served; the tenant locale drives web date and number formatting. No string translation, and the tenant timezone is not applied. |
 | Acceptance scenarios (36) | Implemented (partial) | Automated suite exists, but PRD scenarios A-H remain manual. |
@@ -120,8 +120,9 @@ and each would need design review before implementation.
   throughout the UI, translate UI strings and apply the tenant timezone.
 - **Row-level security as defense in depth.** The database notes describe RLS
   as viable without schema changes; today isolation is application-level.
-- **Benchmarks and automated acceptance scenarios.** Fill `tests/performance`
-  and turn the manual PRD scenarios A-H into repeatable end-to-end tests.
+- **Benchmarks and automated acceptance scenarios.** Extend
+  `tests/performance` to claim races, outbox throughput and subtree moves, and
+  turn the manual PRD scenarios A-H into repeatable end-to-end tests.
 - **Cleaner production bootstrap.** Separate the demo seed from the schema
   migration path so a fresh production database cannot accidentally receive
   demo tenants (see the runbook's migration caveat).

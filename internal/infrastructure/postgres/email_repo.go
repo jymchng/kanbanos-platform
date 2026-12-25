@@ -80,10 +80,13 @@ func (r *NotificationRepo) CompleteEmailDelivery(ctx context.Context, id string,
 		    last_attempt_at=now(), updated_at=now()
 		WHERE id=$1`,
 		id, result.Status, result.Attempts, next, result.LastError, timePtr(result.DeliveredAt))
+	if err != nil {
+		return wrapQuery(err, "complete email delivery")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("email delivery")
 	}
-	return wrapQuery(err, "complete email delivery")
+	return nil
 }
 
 const emailDeliveryColumns = `id, tenant_id, recipient_id, to_address, event_type, subject,

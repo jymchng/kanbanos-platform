@@ -53,7 +53,10 @@ full. Otherwise it blocks until one of these happens:
 - a notification arrives;
 - `WORKER_POLL_INTERVAL` (default `2s`) has passed since the last fetch, which
   covers lost notifications and batches abandoned by a crashed worker;
-- the webhook tick (same interval) or the one-minute due-date tick fires.
+- the one-minute due-date tick fires.
+
+Webhook and email delivery do not run in this loop; see
+[Webhook and email delivery](#webhook-and-email-delivery).
 
 Every worker is notified; `SKIP LOCKED` lets one take the batch while the
 others find nothing and wait again.
@@ -235,8 +238,38 @@ record per endpoint inside the outbox transaction; the worker then drains due
 records outside any transaction, signing each request with the endpoint's
 HMAC secret and retrying with exponential backoff until success or
 dead-letter (see [docs/COVERAGE.md](../COVERAGE.md) sections 23-24). Email
-remains enumerated in the domain but is not dispatched. The board activity
-feed merges these events with comments, transitions and presence heartbeats.
+for recipients who opted in is queued in `email_deliveries` and drained the
+same way. The board activity feed merges these events with comments,
+transitions and presence heartbeats.
+
+## Webhook and email delivery
+
+Each channel has its own goroutine beside the outbox loop (`startDelivery` in
+`cmd/worker/loop.go`), so a receiver that hangs delays neither events nor the
+other channel. Every `WORKER_POLL_INTERVAL` it claims and sends batches until
+nothing is due or an error occurs (`internal/application/notification/deliver.go`).
+
+- **Claim and lease.** A claim takes up to 20 due rows with `SKIP LOCKED` and
+  leases them for 2 minutes. A row whose outcome was not recorded becomes due
+  again when its lease ends.
+- **Concurrency.** A batch is sent 8 at a time for webhooks and 4 at a time for
+  email. A process claims the next batch only after the current one has ended.
+  With the 10 s request timeout, 20 webhooks to receivers that all hang take
+  30 s.
+- **Batch limit.** After 90 s the sends in progress are cut off and count as a
+  failed attempt, and the rest are not started. Recording an outcome may take
+  10 s more, so a batch ends before its lease even with a long `SMTP_TIMEOUT`.
+- **Shutdown.** On SIGTERM nothing more is claimed or started. Sends in
+  progress get 5 s to finish and be recorded. After that they are cut off
+  without counting an attempt, and are sent again when their lease ends.
+- **Order.** There is none, not even per endpoint: deliveries of a batch are
+  sent at the same time, and a retry arrives after later events. Receivers
+  should order by `occurred_at`.
+- **Duplicates.** Delivery is at least once. A repeated delivery has the same
+  `X-KanbanOS-Delivery`, so receivers can discard it.
+
+The remaining limit is that one endpoint with many due deliveries can occupy
+all slots of its channel, which delays other webhooks but nothing else.
 
 ## Extension points
 
