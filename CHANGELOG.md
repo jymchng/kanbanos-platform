@@ -5,6 +5,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Changed
+
+- Analytics: the report takes less than half the time on a tenant with a long
+  history. It reads only what it replays from each event, not the whole payload
+  and the card's title (card #398).
+- Development: the API performance harness covers list filters and sorts, card
+  details, create, inbox, activity, analytics and the worker, can seed a board
+  with 50,000 cards, and checks a budget of database pages per request with
+  `make perf-budget` (card #398).
+
 ## [1.1.0] - 2026-12-25
 
 Everything merged since the 1.0.0 snapshot.
@@ -397,13 +407,6 @@ Everything merged since the 1.0.0 snapshot.
 
 ### Changed
 
-- Analytics: the report takes less than half the time on a tenant with a long
-  history. It reads only what it replays from each event, not the whole payload
-  and the card's title (card #398).
-- Development: the API performance harness covers list filters and sorts, card
-  details, create, inbox, activity, analytics and the worker, can seed a board
-  with 50,000 cards, and checks a budget of database pages per request with
-  `make perf-budget` (card #398).
 - MCP: every tool rejects arguments it does not know with `validation_failed`
   and names them. They were ignored before, except by `transition_task`. Tool
   schemas say so with `additionalProperties: false`, and `tools/list` returns
