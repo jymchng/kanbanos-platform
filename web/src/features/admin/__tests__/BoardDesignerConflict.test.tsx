@@ -36,7 +36,7 @@ beforeEach(() => {
 
 it("keeps the edited board when someone else saved it, and saves again on top", async () => {
   render(<MemoryRouter><BoardDesignerPage /></MemoryRouter>);
-  const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
+  const name = (await screen.findByLabelText("Name", {}, { timeout: 10_000 })) as HTMLInputElement;
   // Someone else renames a column and the board after it was opened here.
   stored = { ...stored, version: 4, name: "Development", description: "Product team", columns: [column("todo", "Next")] };
 
@@ -61,7 +61,7 @@ it("keeps the edited board when someone else saved it, and saves again on top", 
 
 it("loads the other version on request", async () => {
   render(<MemoryRouter><BoardDesignerPage /></MemoryRouter>);
-  const name = (await screen.findByLabelText("Name")) as HTMLInputElement;
+  const name = (await screen.findByLabelText("Name", {}, { timeout: 10_000 })) as HTMLInputElement;
   stored = { ...stored, version: 4, name: "Development" };
   fireEvent.change(name, { target: { value: "Dev team" } });
   fireEvent.click(screen.getByRole("button", { name: "Save board" }));

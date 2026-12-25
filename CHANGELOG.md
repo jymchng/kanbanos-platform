@@ -5,6 +5,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+Everything merged since the 1.0.0 snapshot.
+
 ### Upgrade notes
 
 - **Scoped roles now stay in their scope; some people may lose access.** A role
@@ -32,8 +36,43 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
     a board with a node of another workspace, or move or create a node under a
     parent in another workspace. Existing data that does so is left as it is.
 
+- **Run the migrations before starting the new server and worker**, and stop old
+  workers first. Migration `000045` blocks card writes for about 3 s per 50,000
+  cards while it builds an index.
+
+- **Requests now have time limits.** Ordinary requests end after 2 minutes and
+  attachments after 15; event streams have no limit. A server without a free
+  database connection answers `503` with `Retry-After`. The variables are in
+  `.env.example` (`HTTP_*_TIMEOUT`, `HTTP_TRANSFER_TIMEOUT`,
+  `DB_ACQUIRE_TIMEOUT`).
+
+- **API clients that update boards:** `PUT /boards/{id}` keeps a field that is
+  left out; send it empty to clear it. `workflow_key`, `default_view` and
+  `allowed_views` used to be ignored and now take effect.
+
+- **MCP clients must send only the arguments a tool knows.** Unknown ones were
+  ignored and now fail with `validation_failed`.
+
+- **Ids of another tenant or of nothing are refused** in requests that store
+  them. `scripts/foreign-references.sql` and `scripts/misplaced-nodes.sql` list
+  existing rows of that kind; they change nothing.
+
+- **Automation rules for stale cards without `state_keys` start to act**, on at
+  most 100 cards per rule and scan. Review them, or preview them with the dry
+  run on the automations page.
+
 ### Fixed
 
+- Saving in the board designer no longer clears the board's icon, color and card
+  fields, the swimlane field, the other WIP options, or a column's description
+  and collapsed state. Workflow and Default view are now saved; before, the page
+  said "Board saved." and dropped them. A board with cards keeps its workflow.
+  `PUT /boards/{id}` now keeps a field that is left out and clears one that is
+  sent empty; a client that cleared fields by leaving them out must send them
+  empty ([details](docs/api/rest-api.md#boards-and-views)). The entity designer
+  no longer drops the settings that it does not show, such as formulas,
+  sensitivity and lifecycle statuses, and renaming a transition in the workflow
+  designer no longer changes its key (card #397).
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).

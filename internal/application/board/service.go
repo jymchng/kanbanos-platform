@@ -145,9 +145,6 @@ type CreateInput struct {
 	DefaultView  dboard.ViewType        `json:"default_view"`
 	AllowedViews []dboard.ViewType      `json:"allowed_views"`
 	CardFields   []string               `json:"card_fields"`
-	// ExpectedVersion is the version an update is based on; 0 (or not sent)
-	// updates any version. Creation ignores it.
-	ExpectedVersion int `json:"expected_version,omitempty"`
 }
 
 // Create validates and persists a board definition. Columns must reference
@@ -189,7 +186,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 		in.DefaultView = dboard.ViewKanban
 	}
 	if len(in.AllowedViews) == 0 {
-		in.AllowedViews = []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
+		in.AllowedViews = defaultAllowedViews()
 	}
 	if err := validateViews(in.DefaultView, in.AllowedViews); err != nil {
 		return nil, err
@@ -282,6 +279,11 @@ func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error
 	return nil
 }
 
+// defaultAllowedViews are the views of a board that names none.
+func defaultAllowedViews() []dboard.ViewType {
+	return []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
+}
+
 // Get returns a board definition.
 func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
 	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, boardID, "")); err != nil {
@@ -315,47 +317,102 @@ func (s *Service) List(ctx context.Context, tenantID, workspaceID string, page p
 	return pagination.NewPage(items, total, page), nil
 }
 
-// Update modifies a board definition with column validation.
-func (s *Service) Update(ctx context.Context, tenantID, boardID string, in CreateInput) (*dboard.BoardDefinition, error) {
-	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+// UpdateInput changes a board. A field that is left out (or null) keeps its
+// value and one sent empty is cleared; the same goes for each option inside
+// swimlanes and wip. Columns are replaced as a whole.
+type UpdateInput struct {
+	Name         *string           `json:"name"`
+	Description  *string           `json:"description"`
+	Icon         *string           `json:"icon"`
+	Color        *string           `json:"color"`
+	WorkflowKey  *string           `json:"workflow_key"`
+	TaskTypes    []string          `json:"task_types"`
+	Columns      []dboard.Column   `json:"columns"`
+	Swimlanes    json.RawMessage   `json:"swimlanes"`
+	WIP          json.RawMessage   `json:"wip"`
+	DefaultView  *dboard.ViewType  `json:"default_view"`
+	AllowedViews []dboard.ViewType `json:"allowed_views"`
+	CardFields   []string          `json:"card_fields"`
+	// ExpectedVersion is the version the update is based on; 0 (or not sent)
+	// updates any version.
+	ExpectedVersion int `json:"expected_version"`
+}
+
+// applyTo returns b with the sent fields changed.
+func (in UpdateInput) applyTo(b dboard.BoardDefinition) (*dboard.BoardDefinition, error) {
+	for _, f := range []struct{ sent, field *string }{
+		{in.Name, &b.Name}, {in.Description, &b.Description}, {in.Icon, &b.Icon}, {in.Color, &b.Color},
+		{in.WorkflowKey, &b.WorkflowKey},
+	} {
+		if f.sent != nil {
+			*f.field = *f.sent
+		}
+	}
+	if in.TaskTypes != nil {
+		b.TaskTypes = in.TaskTypes
+	}
+	if in.Columns != nil {
+		b.Columns = in.Columns
+	}
+	if in.CardFields != nil {
+		b.CardFields = in.CardFields
+	}
+	if in.DefaultView != nil && *in.DefaultView != b.DefaultView {
+		b.DefaultView = in.DefaultView.Canonical()
+	}
+	if in.AllowedViews != nil {
+		b.AllowedViews = in.AllowedViews
+	}
+	if len(in.Swimlanes) > 0 {
+		if err := json.Unmarshal(in.Swimlanes, &b.Swimlanes); err != nil {
+			return nil, apperrors.Validation("swimlanes is invalid: %v", err)
+		}
+	}
+	if len(in.WIP) > 0 {
+		if b.WIP.BoardLevel != nil { // Unmarshal would write through the shared pointer
+			level := *b.WIP.BoardLevel
+			b.WIP.BoardLevel = &level
+		}
+		if err := json.Unmarshal(in.WIP, &b.WIP); err != nil {
+			return nil, apperrors.Validation("wip is invalid: %v", err)
+		}
+	}
+	return &b, nil
+}
+
+// Update modifies a board definition. Only what changes is validated, and an
+// update that changes nothing is not written, so the version stays.
+func (s *Service) Update(ctx context.Context, tenantID, boardID string, in UpdateInput) (*dboard.BoardDefinition, error) {
+	current, err := s.repo.GetDefinition(ctx, tenantID, boardID)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(tenantID, b.ID, b.WorkspaceID)); err != nil {
+	if err := s.require(ctx, dpolicy.ActionConfigure, boardResource(tenantID, current.ID, current.WorkspaceID)); err != nil {
 		return nil, err
 	}
-	if in.ExpectedVersion != 0 && b.Version != in.ExpectedVersion {
-		return nil, updateConflict(b, in)
-	}
-	if err := validate.RequiredString("name", in.Name, 120); err != nil {
-		return nil, err
-	}
-	wf, err := s.workflows.GetPublished(ctx, tenantID, b.WorkflowKey)
+	b, err := in.applyTo(*current)
 	if err != nil {
 		return nil, err
 	}
-	if err := validateColumns(wf, in.Columns); err != nil {
+	diff := boardDiff(b, current)
+	if in.ExpectedVersion != 0 && current.Version != in.ExpectedVersion {
+		return nil, apperrors.VersionConflict("board", in.ExpectedVersion, current.Version, current.UpdatedAt, diff)
+	}
+	if len(diff) == 0 {
+		return current, nil
+	}
+	if err := s.validateUpdate(ctx, b, current, diff); err != nil {
 		return nil, err
 	}
-	b.Name = in.Name
-	b.Description = in.Description
-	b.Icon = in.Icon
-	b.Color = in.Color
-	b.TaskTypes = in.TaskTypes
-	b.Columns = in.Columns
-	if in.Swimlanes != nil {
-		b.Swimlanes = *in.Swimlanes
-	}
-	if in.WIP != nil {
-		b.WIP = *in.WIP
-	}
-	b.CardFields = in.CardFields
 	b.UpdatedAt = clock.Now()
 	err = s.repo.UpdateDefinitionIfVersion(ctx, b, in.ExpectedVersion)
 	if apperrors.Is(err, apperrors.CodeConcurrencyConflict) {
 		// Another save came between the read and the write.
-		if b, err = s.repo.GetDefinition(ctx, tenantID, boardID); err == nil {
-			err = updateConflict(b, in)
+		if current, err = s.repo.GetDefinition(ctx, tenantID, boardID); err != nil {
+			return nil, err
+		}
+		if b, err = in.applyTo(*current); err == nil {
+			err = apperrors.VersionConflict("board", in.ExpectedVersion, current.Version, current.UpdatedAt, boardDiff(b, current))
 		}
 	}
 	if err != nil {
@@ -364,23 +421,56 @@ func (s *Service) Update(ctx context.Context, tenantID, boardID string, in Creat
 	return b, nil
 }
 
-// updateConflict compares the fields Update would have saved.
-func updateConflict(current *dboard.BoardDefinition, in CreateInput) error {
+func (s *Service) validateUpdate(ctx context.Context, b, current *dboard.BoardDefinition, diff apperrors.FieldDiff) error {
+	changed := func(field string) bool { _, ok := diff[field]; return ok }
+	if changed("name") {
+		if err := validate.RequiredString("name", b.Name, 120); err != nil {
+			return err
+		}
+	}
+	if changed("workflow_key") {
+		used, err := s.repo.HasCards(ctx, current.TenantID, current.ID)
+		if err != nil {
+			return err
+		}
+		if used {
+			return apperrors.Conflict("the board has cards, which keep workflow %q, so its workflow cannot change", current.WorkflowKey)
+		}
+	}
+	if changed("workflow_key") || changed("columns") {
+		wf, err := s.workflows.GetPublished(ctx, current.TenantID, b.WorkflowKey)
+		if err != nil {
+			return apperrors.ConfigurationInvalid("workflow %q is not published", b.WorkflowKey)
+		}
+		if err := validateColumns(wf, b.Columns); err != nil {
+			return err
+		}
+	}
+	if changed("default_view") || changed("allowed_views") {
+		if len(b.AllowedViews) == 0 {
+			b.AllowedViews = defaultAllowedViews()
+		}
+		return validateViews(b.DefaultView, b.AllowedViews)
+	}
+	return nil
+}
+
+// boardDiff compares the fields that Update can change.
+func boardDiff(submitted, current *dboard.BoardDefinition) apperrors.FieldDiff {
 	diff := apperrors.FieldDiff{}
-	diff.Add("name", in.Name, current.Name)
-	diff.Add("description", in.Description, current.Description)
-	diff.Add("icon", in.Icon, current.Icon)
-	diff.Add("color", in.Color, current.Color)
-	diff.Add("task_types", in.TaskTypes, current.TaskTypes)
-	diff.Add("columns", in.Columns, current.Columns)
-	if in.Swimlanes != nil {
-		diff.Add("swimlanes", *in.Swimlanes, current.Swimlanes)
-	}
-	if in.WIP != nil {
-		diff.Add("wip", *in.WIP, current.WIP)
-	}
-	diff.Add("card_fields", in.CardFields, current.CardFields)
-	return apperrors.VersionConflict("board", in.ExpectedVersion, current.Version, current.UpdatedAt, diff)
+	diff.Add("name", submitted.Name, current.Name)
+	diff.Add("description", submitted.Description, current.Description)
+	diff.Add("icon", submitted.Icon, current.Icon)
+	diff.Add("color", submitted.Color, current.Color)
+	diff.Add("workflow_key", submitted.WorkflowKey, current.WorkflowKey)
+	diff.Add("task_types", submitted.TaskTypes, current.TaskTypes)
+	diff.Add("columns", submitted.Columns, current.Columns)
+	diff.Add("swimlanes", submitted.Swimlanes, current.Swimlanes)
+	diff.Add("wip", submitted.WIP, current.WIP)
+	diff.Add("default_view", submitted.DefaultView, current.DefaultView)
+	diff.Add("allowed_views", submitted.AllowedViews, current.AllowedViews)
+	diff.Add("card_fields", submitted.CardFields, current.CardFields)
+	return diff
 }
 
 func (s *Service) Archive(ctx context.Context, tenantID, boardID string) error {
