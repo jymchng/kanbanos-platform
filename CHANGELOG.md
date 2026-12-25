@@ -5,6 +5,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing or reopening a milestone in the web app no longer erases its version,
+  description and due date, and a failed close, reopen or delete now shows an
+  error (card #220).
+
 ### Changed
 
 - Performance: the review queue index now includes `requested_at`, so the

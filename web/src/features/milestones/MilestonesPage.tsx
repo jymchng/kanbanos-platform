@@ -79,14 +79,28 @@ export default function MilestonesPage() {
       invalidate();
     },
   });
+  const [actionError, setActionError] = useState<string | null>(null);
+  const reportFailure = (action: string, milestone: Milestone, error: unknown) =>
+    setActionError(`Could not ${action} ${milestone.name}: ${error instanceof Error ? error.message : "unknown error"}`);
   const closeMutation = useMutation({
+    // The PUT replaces every field: anything left out here would be erased.
     mutationFn: (milestone: Milestone) =>
-      updateMilestone(milestone.id, { name: milestone.name, closed: !milestone.closed_at }),
+      updateMilestone(milestone.id, {
+        name: milestone.name,
+        version: milestone.version,
+        description: milestone.description,
+        due_date: milestone.due_date,
+        closed: !milestone.closed_at,
+      }),
+    onMutate: () => setActionError(null),
     onSuccess: invalidate,
+    onError: (error, milestone) => reportFailure(milestone.closed_at ? "reopen" : "close", milestone, error),
   });
   const deleteMutation = useMutation({
-    mutationFn: (milestoneId: string) => deleteMilestone(milestoneId),
+    mutationFn: (milestone: Milestone) => deleteMilestone(milestone.id),
+    onMutate: () => setActionError(null),
     onSuccess: invalidate,
+    onError: (error, milestone) => reportFailure("delete", milestone, error),
   });
 
   const milestones = milestonesQuery.data ?? [];
@@ -130,6 +144,12 @@ export default function MilestonesPage() {
         ) : null}
       </Card>
 
+      {actionError ? (
+        <p role="alert" className="text-xs text-red-400">
+          {actionError}
+        </p>
+      ) : null}
+
       {milestonesQuery.isLoading ? (
         <SkeletonList rows={3} />
       ) : milestonesQuery.isError ? (
@@ -168,7 +188,7 @@ export default function MilestonesPage() {
                   size="sm"
                   variant="ghost"
                   className="text-red-400 hover:text-red-300"
-                  onClick={() => deleteMutation.mutate(milestone.id)}
+                  onClick={() => deleteMutation.mutate(milestone)}
                   disabled={deleteMutation.isPending}
                 >
                   Delete
