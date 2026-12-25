@@ -135,6 +135,8 @@ GET  /hierarchy-schemas/{schemaID}/node-types | /rules
 GET  /hierarchy/search?workspace_id=&q=
 POST /hierarchy-nodes            {workspace_id, schema_id, node_type_key,
                                   parent_id, name, description, metadata}
+                                 # with parent_id, workspace_id may be left out;
+                                 # another workspace than the parent's is a 400
 GET|PUT|DELETE /hierarchy-nodes/{id}
 POST /hierarchy-nodes/{id}/move        {new_parent_id, position}
 POST /hierarchy-nodes/{id}/restore
