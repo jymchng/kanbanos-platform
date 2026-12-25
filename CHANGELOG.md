@@ -5,6 +5,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- Automation loop protection now works: events caused by an automation carry
+  the rule and chain depth, so rules that trigger each other stop after 5 runs
+  and a rule no longer reacts to its own action. The stop appears as a failed
+  run that names the rules. Clients cannot set these markers.
+
 ### Changed
 
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,

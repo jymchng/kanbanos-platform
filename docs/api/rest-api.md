@@ -627,6 +627,10 @@ to done), `flow` has one point per day with counts per state, and `summary`
 aggregates completed cards. Results are cached per tenant and range for 30
 seconds.
 
+A run stopped by loop protection has status `failed`, no `action_results` and an
+`error` starting with `loop protection:` that names the rules involved (see
+[event architecture](../architecture/event-architecture.md)).
+
 Automation shape: `{key, name, enabled, trigger:{type, config},
 conditions:[{type: field|tag_present|assignee_is|state_in|and|or|not, field,
 op, value, children}], actions:[{type, config}], execution_policy:{
