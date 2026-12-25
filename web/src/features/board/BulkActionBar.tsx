@@ -25,6 +25,8 @@ export interface BulkActionBarProps {
   onAssign: (assigneeIds: string[]) => void;
   onTag: (tag: string) => void;
   onArchive: () => void;
+  /** True when none of the caller's roles grants archiving. */
+  archiveNotGranted?: boolean;
   onCancel: (reason: string) => void;
   onClear: () => void;
 }
@@ -40,6 +42,7 @@ export function BulkActionBar({
   onAssign,
   onTag,
   onArchive,
+  archiveNotGranted = false,
   onCancel,
   onClear,
 }: BulkActionBarProps) {
@@ -122,9 +125,20 @@ export function BulkActionBar({
           Tag
         </Button>
 
-        <Button size="sm" variant="outline" disabled={pending} onClick={onArchive}>
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={pending}
+          aria-describedby={archiveNotGranted ? "bulk-archive-note" : undefined}
+          onClick={onArchive}
+        >
           Archive
         </Button>
+        {archiveNotGranted ? (
+          <span id="bulk-archive-note" className="text-[11px] text-amber-300">
+            Your role does not include archiving
+          </span>
+        ) : null}
 
         <Input
           aria-label="Cancel reason"

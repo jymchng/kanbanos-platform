@@ -42,6 +42,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
+import { useRolesLack } from "./useRolesLack";
 import { ActionHistoryPanel } from "./ActionHistoryPanel";
 import { BulkUndoToast } from "./BulkUndoToast";
 import { InlineUndoToast } from "./InlineUndoToast";
@@ -887,6 +888,7 @@ export default function BoardPage() {
   });
   useHistoryShortcuts({ onUndo: undoLast, onRedo: redoLast });
 
+  const archiveNotGranted = useRolesLack("archive");
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
       const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));
@@ -1149,6 +1151,7 @@ export default function BoardPage() {
           onMove={(toState) => bulkMutation.mutate({ type: "move", toState })}
           onAssign={(assigneeIds) => bulkMutation.mutate({ type: "assign", assigneeIds })}
           onTag={(tag) => bulkMutation.mutate({ type: "tag", tag })}
+          archiveNotGranted={archiveNotGranted}
           onArchive={() => bulkMutation.mutate({ type: "archive" })}
           onCancel={(reason) => bulkMutation.mutate({ type: "cancel", reason })}
           onClear={clearSelection}
