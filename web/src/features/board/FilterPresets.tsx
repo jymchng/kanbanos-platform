@@ -3,6 +3,7 @@
 // read-only, so they never show the remove affordance.
 
 import { Badge } from "@/components/ui/Badge";
+import { formatNumber } from "@/lib/format";
 import { BoardViewOption } from "./useBoardSavedViews";
 
 export interface FilterPresetsProps {
@@ -66,7 +67,7 @@ export function FilterPresets({ views, activeViewId, onApply, onRemove, max = 8 
           </span>
         );
       })}
-      {hidden > 0 ? <span className="text-[11px] text-slate-500">+{hidden} more in Views</span> : null}
+      {hidden > 0 ? <span className="text-[11px] text-slate-500">+{formatNumber(hidden)} more in Views</span> : null}
     </div>
   );
 }

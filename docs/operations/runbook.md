@@ -167,8 +167,8 @@ never reach production; do not apply `000002_seed_demo` there.
   served by the same fleet on `MCP_HTTP_ADDR`; **MCP stdio** is one process
   per client, connecting straight to PostgreSQL.
 - **Workers**: run N; `SKIP LOCKED` distributes batches. The due-date scan
-  runs per worker and is idempotent by recipient; use one scanner replica if
-  duplicate notifications matter.
+  runs per worker; a reminder's id is derived from the card, the assignee and
+  the due date, so it is stored once.
 - **Migrations**: once per release, never concurrently.
 - **PostgreSQL**: the bottleneck and the single point of state. Size it, keep
   its indexes, back it up, and use read replicas only for read-heavy

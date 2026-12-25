@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { Badge, Button, Input, Textarea } from "@/components/ui";
+import { formatNumber } from "@/lib/format";
 import {
   AlertRoute,
   applyRoutingAdd,
@@ -123,7 +124,7 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
       return;
     }
     setAdditions([]);
-    setNotice(`Added ${additions.length} rule${additions.length === 1 ? "" : "s"}.`);
+    setNotice(`Added ${formatNumber(additions.length)} rule${additions.length === 1 ? "" : "s"}.`);
   };
 
   return (
@@ -172,7 +173,7 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
 
       {additions.length > 0 ? (
         <div>
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Draft ({additions.length})</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Draft ({formatNumber(additions.length)})</p>
           <ul className="mt-1 space-y-1">
             {additions.map((route, index) => (
               <li key={index} className="flex items-center gap-2 rounded border border-slate-800 px-2 py-1 text-xs text-slate-300">
@@ -233,7 +234,7 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
 
       <div className="flex justify-end">
         <Button size="sm" variant="primary" disabled={saving || additions.length === 0 || existingError !== null} onClick={() => void append()}>
-          {saving ? "Appending…" : `Append ${additions.length || ""} rule${additions.length === 1 ? "" : "s"}`.trim()}
+          {saving ? "Appending…" : `Append ${additions.length ? formatNumber(additions.length) : ""} rule${additions.length === 1 ? "" : "s"}`.trim()}
         </Button>
       </div>
     </div>

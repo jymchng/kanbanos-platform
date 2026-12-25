@@ -1,0 +1,13 @@
+-- Text search filters with `(title ILIKE '%q%' OR description ILIKE '%q%')`
+-- (TaskRepo.buildTaskWhere). PostgreSQL can only use an index for an OR when
+-- every arm has one: with tasks_title_trgm alone, each search read every card
+-- of the workspace. This index covers the second arm, so both are combined in
+-- one BitmapOr.
+--
+-- The build holds a SHARE lock on tasks: reads continue, writes wait until the
+-- migration commits. It took about 3 s for 50,000 cards with descriptions of
+-- about 440 characters. The migration runner uses a transaction, where CREATE
+-- INDEX CONCURRENTLY is not allowed; to avoid the pause on a large table,
+-- create the index concurrently under this name before migrating, and IF NOT
+-- EXISTS skips the build. See docs/development/database.md.
+CREATE INDEX IF NOT EXISTS tasks_description_trgm ON tasks USING GIN (description gin_trgm_ops);

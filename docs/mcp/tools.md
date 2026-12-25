@@ -62,7 +62,9 @@ Error semantics for `transition_task`:
   `required field pr_url is missing`).
 - `forbidden` -- caller's roles do not grant the `transition` action, or the
   transition's `required_permissions` or `rules` deny the caller (details
-  carry `reason` and `matched_rules`).
+  carry `reason` and `matched_rules`), or the caller lacks the permission that
+  an entry in the optional `actions` needs (`assign`, `edit` or `comment`; retry
+  without that action). Nothing is changed.
 
 ## G. Tasks
 

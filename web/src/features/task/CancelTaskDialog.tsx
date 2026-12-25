@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatNumber } from "@/lib/format";
 
 export const CANCEL_REASON_MIN = 3;
 export const CANCEL_REASON_MAX = 2000;
@@ -58,7 +59,7 @@ export function CancelTaskDialog({
         />
         <div className="flex items-center justify-between gap-3">
           <span id="cancellation-reason-help" className={trimmed.length > 0 && !valid ? "text-[11px] text-red-400" : "text-[11px] text-slate-500"}>
-            {trimmed.length}/{CANCEL_REASON_MAX} · at least {CANCEL_REASON_MIN} characters
+            {formatNumber(trimmed.length)}/{formatNumber(CANCEL_REASON_MAX)} · at least {formatNumber(CANCEL_REASON_MIN)} characters
           </span>
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" disabled={pending} onClick={onClose}>

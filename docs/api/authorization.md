@@ -118,6 +118,7 @@ answer with the same `forbidden` error.
 | `POST /hierarchy-nodes/{id}/move` | `move` | the node and its new parent; for a move to the root, the tenant |
 | `POST /hierarchy-node-relationships` | `edit` on the source, `view` on the target | the nodes |
 | `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
+| `actions` on `POST /tasks/{id}/transitions` (MCP `transition_task`) | `transition`, plus per action: `assign` for `assign`; `edit` for `set_fields`, `add_tags`, `remove_tags`, `create_link`; `comment` for `comment`, `notify` | the card; the workflow's published `automatic_actions` need only `transition` |
 
 An entity on no node can be reached from any membership, like an unplaced task.
 The seeded `member` role has no `archive`, `restore` or `configure`, so members

@@ -8,7 +8,7 @@ import { Input } from "@/components/ui/Input";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
-import { formatDateTime, formatRelative } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import {
   emptyHandoffDraft,
   HandoffDraft,
@@ -51,7 +51,7 @@ export function HandoffTimeline({ taskId, handoffs, isLoading, error, onRetry, n
         <h3 id="handoff-timeline-heading" className="text-xs font-semibold uppercase tracking-wide text-slate-400">
           Handoffs
         </h3>
-        {handoffs.length > 0 ? <Badge variant="slate">{handoffs.length}</Badge> : null}
+        {handoffs.length > 0 ? <Badge variant="slate">{formatNumber(handoffs.length)}</Badge> : null}
         <p className="text-[11px] text-slate-500">Structured baton passes, newest first.</p>
         {!formOpen ? (
           <Button size="sm" variant="outline" className="ml-auto" onClick={() => setFormOpen(true)}>
@@ -232,7 +232,7 @@ function RecordHandoffForm({ taskId, onCancel }: { taskId: string; onCancel: () 
         </Field>
       </div>
 
-      <Field label="Summary" required hint={`${draft.summary.length}/5000`}>
+      <Field label="Summary" required hint={`${formatNumber(draft.summary.length)}/${formatNumber(5000)}`}>
         <Textarea
           data-autofocus
           rows={3}
@@ -274,7 +274,7 @@ function RecordHandoffForm({ taskId, onCancel }: { taskId: string; onCancel: () 
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         <span className="mr-auto text-[11px] text-slate-500">
-          {draft.summary.trim() ? `${draft.summary.trim().length}/5000 characters` : "Summary is required."}
+          {draft.summary.trim() ? `${formatNumber(draft.summary.trim().length)}/${formatNumber(5000)} characters` : "Summary is required."}
         </span>
         <Button type="button" size="sm" variant="ghost" onClick={onCancel} disabled={mutation.isPending}>
           Cancel

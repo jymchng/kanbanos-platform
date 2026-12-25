@@ -17,6 +17,7 @@ import {
   type CycleBurndown,
   type CycleTask,
 } from "@/lib/api";
+import { formatNumber } from "@/lib/format";
 import { BurndownChart, VelocityChart } from "./CycleCharts";
 
 export interface CyclePanelProps {
@@ -159,7 +160,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
       if (!cycleId) return;
       const result = await rollForwardCycle(cycleId);
       setNotice(
-        `Rolled ${result.moved} incomplete card${result.moved === 1 ? "" : "s"} into the next cycle.`,
+        `Rolled ${formatNumber(result.moved)} incomplete card${result.moved === 1 ? "" : "s"} into the next cycle.`,
       );
       await loadCycles();
       await loadVelocity();
@@ -179,7 +180,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
         >
           Cycles
           {cycles.length > 0 ? (
-            <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{cycles.length}</span>
+            <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{formatNumber(cycles.length)}</span>
           ) : null}
         </button>
         {cycles.length > 0 ? (

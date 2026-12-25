@@ -165,7 +165,8 @@ maps to a concrete type or table it is noted; deep dives live in
   Every query is tenant-scoped from the token's `tid`.
 - **Terminology map** -- a key-to-label map in tenant config (for example
   `{"task": "Task", "board": "Board"}`), seeded per tenant. It is stored and
-  served; full localization plumbing is a documented partial area.
+  served; the tenant locale formats dates and numbers in the web app, while
+  string translation is a documented partial area.
 - **Web app** -- the React 18 + TypeScript SPA under `web/` (Vite, TanStack
   Query, React Router, Tailwind). It is a separate deployable frontend that
   talks to `/api/v1` and `/api/v1/ws`; the Go backend never serves HTML.

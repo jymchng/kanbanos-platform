@@ -24,6 +24,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -295,7 +296,7 @@ export default function WorkflowDesignerPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(260px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Workflows ({configs.length})
+            Workflows ({formatNumber(configs.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -358,7 +359,7 @@ export default function WorkflowDesignerPage() {
                   >
                     {t}
                     {t === "validation" && issues ? (
-                      <span className="ml-1 text-xs text-slate-500">({issues.length})</span>
+                      <span className="ml-1 text-xs text-slate-500">({formatNumber(issues.length)})</span>
                     ) : null}
                   </button>
                 ))}
@@ -775,7 +776,7 @@ function VersionsTab(props: { versions: ConfigVersion[] }) {
               <td className="py-1.5 pr-3"><Badge className="normal-case">{v.status}</Badge></td>
               <td className="py-1.5 pr-3 text-slate-300">{v.change_summary || "-"}</td>
               <td className="py-1.5 text-slate-500">
-                {v.created_at ? v.created_at.slice(0, 19).replace("T", " ") : "-"}
+                {formatDateTime(v.created_at) || "-"}
               </td>
             </tr>
           ))}

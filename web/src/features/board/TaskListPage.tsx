@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -18,6 +18,7 @@ import {
   SavedSearch,
   Task,
 } from "@/lib/api";
+import { useSearchInput } from "@/lib/useSearchInput";
 import { useTerminology } from "@/lib/terminology";
 import TaskDrawer from "@/features/task/TaskDrawer";
 const CreateTaskDialog = lazy(() =>
@@ -98,7 +99,7 @@ export default function TaskListPage() {
   };
 
   const tasksQuery = useQuery({
-    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, resolutionFilter, sortBy, votedOnly, milestoneFilter, componentFilter, affectsFilter, fixFilter, search],
+    queryKey: ["tasks", workspaceId, typeFilter, stateFilter, priorityFilter, blockedFilter, resolutionFilter, sortBy, votedOnly, milestoneFilter, componentFilter, affectsFilter, fixFilter, search.trim()],
     queryFn: ({ signal }) =>
       listTasks({
         workspace_id: workspaceId,
@@ -117,6 +118,10 @@ export default function TaskListPage() {
         limit: 100,
       }, signal),
     enabled: workspaceId !== "",
+    // Keep the rows on screen while a new search or filter loads, but never
+    // another workspace's.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[1] === workspaceId ? previous : undefined,
   });
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
@@ -160,6 +165,7 @@ export default function TaskListPage() {
   }, [identitiesQuery.data]);
 
   const tasks = tasksQuery.data ?? [];
+  const updating = tasksQuery.isPlaceholderData;
   const componentNames = useMemo(
     () => new Map((componentsQuery.data ?? []).map((component) => [component.id, component.name])),
     [componentsQuery.data],
@@ -191,15 +197,23 @@ export default function TaskListPage() {
     if (savedId) next.set("saved", savedId); else next.delete("saved");
     setSearchParams(next, { replace: true });
   };
+  const searchInput = useSearchInput(search, (term) => {
+    // Editing the text means the applied saved search no longer describes
+    // the query.
+    setActiveSavedId("");
+    syncUrl(term, "");
+  });
+  const searchText = searchInput.text.trim();
   const applySaved = (saved: SavedSearch) => {
+    searchInput.setText(saved.query);
     updateFilters({ q: saved.query });
     setActiveSavedId(saved.id);
     syncUrl(saved.query, saved.id);
   };
   const saveCurrent = async () => {
-    if (!savedName.trim() || !search.trim()) return;
+    if (!savedName.trim() || !searchText) return;
     try {
-      const created = await createSavedSearch({ name: savedName.trim(), query: search.trim() });
+      const created = await createSavedSearch({ name: savedName.trim(), query: searchText });
       setSavedName("");
       setActiveSavedId(created.id);
       setSavedNotice(`Saved "${created.name}".`);
@@ -221,7 +235,7 @@ export default function TaskListPage() {
   };
   const copySavedLink = async () => {
     const url = new URL(window.location.href);
-    if (search.trim()) url.searchParams.set("q", search.trim()); else url.searchParams.delete("q");
+    if (searchText) url.searchParams.set("q", searchText); else url.searchParams.delete("q");
     if (activeSavedId) url.searchParams.set("saved", activeSavedId); else url.searchParams.delete("saved");
     try {
       await navigator.clipboard.writeText(url.toString());
@@ -235,20 +249,15 @@ export default function TaskListPage() {
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-6 md:px-6">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         <h1 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">{terms.task}s</h1>
-        <Badge variant="slate">{tasksQuery.data?.total ?? 0}</Badge>
+        <Badge variant="slate">{formatNumber(tasksQuery.data?.total ?? 0)}</Badge>
+        <span role="status" className="text-[11px] text-slate-400">
+          {updating ? "Updating…" : ""}
+        </span>
         <div className="ml-auto grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Input
-            value={search}
-            onChange={(event) => {
-              const value = event.target.value;
-              updateFilters({ q: value });
-              // Editing the text means the applied saved search no longer
-              // describes the query.
-              if (activeSavedId) {
-                setActiveSavedId("");
-                syncUrl(value, "");
-              }
-            }}
+            value={searchInput.text}
+            onChange={(event) => searchInput.setText(event.target.value)}
+            onKeyDown={searchInput.onKeyDown}
             placeholder="Search tasks..."
             aria-label="Search tasks"
             className="col-span-2 w-full sm:w-52"
@@ -428,7 +437,7 @@ export default function TaskListPage() {
           value={savedName}
           onChange={(event) => setSavedName(event.target.value)}
         />
-        <Button size="sm" variant="outline" onClick={() => void saveCurrent()} disabled={!savedName.trim() || !search.trim()}>
+        <Button size="sm" variant="outline" onClick={() => void saveCurrent()} disabled={!savedName.trim() || !searchText}>
           Save search
         </Button>
         <Button size="sm" variant="ghost" onClick={() => void copySavedLink()}>Copy link</Button>
@@ -440,7 +449,7 @@ export default function TaskListPage() {
         </span>
       </div>
 
-      {tasksQuery.isLoading ? (
+      {tasksQuery.isLoading || (updating && tasks.length === 0) ? (
         <div className="space-y-2">
           {Array.from({ length: 6 }).map((_, index) => (
             <Skeleton key={index} className="h-10 w-full" />
@@ -458,7 +467,7 @@ export default function TaskListPage() {
           action={<Button onClick={() => setCreateOpen(true)}>New {terms.task}</Button>}
         />
       ) : (
-        <Table>
+        <Table aria-busy={updating} className={updating ? "opacity-60" : undefined}>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="w-16">#</TableHead>
@@ -476,7 +485,7 @@ export default function TaskListPage() {
             {groupBy !== "none" ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={8} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
-                  {group.label} · {group.tasks.length}
+                  {group.label} · {formatNumber(group.tasks.length)}
                 </TableCell>
               </TableRow>
             ) : null}

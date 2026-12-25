@@ -36,6 +36,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -537,7 +538,7 @@ function FlatRow(props: {
       >
         <Badge className="normal-case">{props.typeLabel}</Badge>
         <span className="truncate text-slate-200">{node.name}</span>
-        <span className="ml-auto shrink-0 text-xs text-slate-500">depth {node.depth}</span>
+        <span className="ml-auto shrink-0 text-xs text-slate-500">depth {formatNumber(node.depth)}</span>
       </button>
     </li>
   );
@@ -638,12 +639,12 @@ function NodeDetail(props: {
       <div className="grid grid-cols-2 gap-3 text-sm md:grid-cols-4">
         <Fact label="Node ID" value={node.id} mono />
         <Fact label="Schema ID" value={node.schema_id || "-"} mono />
-        <Fact label="Depth" value={String(node.depth)} />
+        <Fact label="Depth" value={formatNumber(node.depth)} />
         <Fact label="Path" value={node.path || "-"} mono />
-        <Fact label="Descendants" value={String(descendants.length)} />
-        <Fact label="Related entities" value={String(entities.length)} />
-        <Fact label="Created" value={node.created_at ? node.created_at.slice(0, 19).replace("T", " ") : "-"} />
-        <Fact label="Updated" value={node.updated_at ? node.updated_at.slice(0, 19).replace("T", " ") : "-"} />
+        <Fact label="Descendants" value={formatNumber(descendants.length)} />
+        <Fact label="Related entities" value={formatNumber(entities.length)} />
+        <Fact label="Created" value={formatDateTime(node.created_at) || "-"} />
+        <Fact label="Updated" value={formatDateTime(node.updated_at) || "-"} />
       </div>
 
       <section className="mt-4">

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { setLocale } from "@/lib/locale";
 import {
   applyRoutingImport,
   exportRoutingVersions,
@@ -103,6 +104,17 @@ describe("import modes", () => {
     expect(names).toContain("main (imported 2)");
     expect(result.plan.renamed).toHaveLength(2);
     expect(result.plan.conflicts.map((conflict) => conflict.kind)).toEqual(["name", "duplicate-in-import"]);
+  });
+
+  it("stores the same names whatever the display locale", () => {
+    const data = { ...exportRoutingVersions(SOURCE.tenantId, SOURCE.rulesetKey), versions: [1, 2, 3].map(() => version("main")) };
+    setLocale("ar-EG"); // writes digits as ١٢٣
+    try {
+      const plan = planRoutingImport(data, { ...TARGET, mode: "rename" });
+      expect(plan.added).toEqual(["main", "main (imported)", "main (imported 2)"]);
+    } finally {
+      setLocale(null);
+    }
   });
 
   it("merge folds the import into the existing version", () => {

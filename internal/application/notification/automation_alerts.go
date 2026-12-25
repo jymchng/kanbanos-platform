@@ -44,7 +44,7 @@ func (s *Service) DispatchAutomationAlert(ctx context.Context, alert dautomation
 			}
 		}
 		if hasChannel(alert.Channels, "email") {
-			if err := s.enqueueEmail(ctx, alert.TenantID, recipient, "automation."+alert.Kind,
+			if err := s.enqueueEmail(ctx, appid.NewID(), alert.TenantID, recipient, "automation."+alert.Kind,
 				"automation_"+alert.Kind, alert.Title, alert.Body+" "+alert.Link,
 				"automation", alert.AutomationID); err != nil {
 				return err
