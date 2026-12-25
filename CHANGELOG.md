@@ -42,6 +42,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at-least-once, with an unchanged delivery id. An event that keeps
   losing its database connection is set aside for a while instead of blocking
   the others. Stop old workers before starting new ones (card #272).
+- Task list rows open from the keyboard: the card title is a link with a visible
+  focus ring that also opens in a new tab, and focus returns to the row when the
+  drawer closes. Version rows in the hierarchy and workflow designers open from
+  the keyboard too (card #289).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
