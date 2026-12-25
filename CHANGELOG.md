@@ -71,6 +71,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   nothing behind. An import that replaces a board now also stores its type,
   workflow, owner node and views; a board with cards keeps its workflow, and an
   import with another one is refused with `409` (card #325).
+- "Create board" is offered only to people the server lets create one in that
+  workspace: a role held in another workspace no longer counts. The archive note
+  in the board's bulk bar follows the same rule. `workspace_id` of a node or
+  board membership in the API is now the workspace that node or board is in
+  (card #291).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive

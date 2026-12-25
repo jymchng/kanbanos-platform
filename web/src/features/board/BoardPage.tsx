@@ -896,7 +896,7 @@ export default function BoardPage() {
   });
   useHistoryShortcuts({ onUndo: undoLast, onRedo: redoLast });
 
-  const archiveNotGranted = useRolesLack("archive");
+  const archiveNotGranted = useRolesLack("archive", workspaceId, boardId);
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
       const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));

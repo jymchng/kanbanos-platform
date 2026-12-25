@@ -71,12 +71,9 @@ func (r *PolicyRepo) ListRules(ctx context.Context, tenantID string) ([]dpolicy.
 // lies in. A membership on a node that no longer exists grants nothing.
 func (r *PolicyRepo) MembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]policy.MembershipRow, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT m.resource_type, COALESCE(m.resource_id::text, ''),
-			COALESCE(COALESCE(n.workspace_id, b.workspace_id, m.workspace_id)::text, ''), m.role_keys
-		FROM memberships m
-		LEFT JOIN hierarchy_nodes n ON m.resource_type='hierarchy_node' AND n.tenant_id=m.tenant_id AND n.id=m.resource_id
-		LEFT JOIN board_definitions b ON m.resource_type='board' AND b.tenant_id=m.tenant_id AND b.id=m.resource_id
-		WHERE m.tenant_id=$1 AND m.identity_id=$2 AND (m.resource_type<>'hierarchy_node' OR n.id IS NOT NULL)`, tenantID, identityID)
+		SELECT resource_type, COALESCE(resource_id::text, ''), COALESCE(scope_workspace_id::text, ''), role_keys
+		FROM (SELECT *, `+membershipWorkspace+` AS scope_workspace_id FROM memberships WHERE tenant_id=$1 AND identity_id=$2) m
+		WHERE resource_type<>'hierarchy_node' OR scope_workspace_id IS NOT NULL`, tenantID, identityID)
 	if err != nil {
 		return nil, wrapQuery(err, "policy memberships")
 	}

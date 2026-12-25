@@ -273,7 +273,16 @@ func scanMembership(row pgxRow) (*didentity.Membership, error) {
 	return &m, nil
 }
 
-const membershipCols = `id, tenant_id, workspace_id, identity_id, resource_type, resource_id, role_keys, created_at`
+// membershipWorkspace is the workspace a membership's scope lies in. A node or
+// board has its own; the stored column is optional and entered by hand. It is
+// NULL for a node that no longer exists: that membership grants nothing.
+const membershipWorkspace = `CASE memberships.resource_type
+	WHEN 'hierarchy_node' THEN (SELECT n.workspace_id FROM hierarchy_nodes n WHERE n.tenant_id=memberships.tenant_id AND n.id=memberships.resource_id)
+	WHEN 'board' THEN COALESCE((SELECT b.workspace_id FROM board_definitions b WHERE b.tenant_id=memberships.tenant_id AND b.id=memberships.resource_id), memberships.workspace_id)
+	WHEN 'workspace' THEN COALESCE(memberships.resource_id, memberships.workspace_id)
+	ELSE memberships.workspace_id END`
+
+const membershipCols = `id, tenant_id, ` + membershipWorkspace + ` AS workspace_id, identity_id, resource_type, resource_id, role_keys, created_at`
 
 func (r *IdentityRepo) GetMembership(ctx context.Context, tenantID, membershipID string) (*didentity.Membership, error) {
 	return scanMembership(r.store.db(ctx).QueryRow(ctx,
