@@ -116,3 +116,24 @@ describe("useMoveCard", () => {
     await waitFor(() => expect(client.getQueryState(snapshotKey("b1"))?.isInvalidated).toBe(true));
   });
 });
+
+describe("useMoveCard with a filtered answer", () => {
+  it("moves a card the board has not loaded, and restores it on failure", async () => {
+    let reject!: (error: Error) => void;
+    vi.mocked(transitionTask).mockImplementation(() => new Promise((_done, fail) => (reject = fail)));
+    const { client, result, onFailed } = setup();
+    const filteredKey = [...snapshotKey("b1"), "filtered", "{}"];
+    client.setQueryData(filteredKey, boardSnapshot());
+    client.setQueryData<BoardSnapshot>(snapshotKey("b1"), (board) => ({
+      ...board!,
+      columns: board!.columns.map((column) => ({ ...column, cards: [] })),
+    }));
+    const found = () => client.getQueryData<BoardSnapshot>(filteredKey)!.columns.map((column) => column.cards.length);
+
+    act(() => result.current.mutate(input));
+    await waitFor(() => expect(found()).toEqual([0, 1]));
+    act(() => reject(new ApiError("not allowed", "forbidden", 403)));
+    await waitFor(() => expect(onFailed).toHaveBeenCalled());
+    expect(found()).toEqual([1, 0]);
+  });
+});

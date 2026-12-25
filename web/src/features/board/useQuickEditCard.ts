@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ApiError, BoardSnapshot, Card, Task, UpdateTaskInput, getTask, updateTask } from "@/lib/api";
-import { patchCardInSnapshot, snapshotKey } from "./useRescheduleCard";
+import { ApiError, Card, Task, UpdateTaskInput, getTask, updateTask } from "@/lib/api";
+import { cachedCard, patchCardInSnapshot, snapshotKey, updateSnapshots } from "./useRescheduleCard";
 import { useRedoWindow } from "./useRedoWindow";
 
 /** Fields the inline editor can change. Absent fields are left untouched. */
@@ -65,15 +65,8 @@ export function useQuickEditCard({ boardId, onSaved, onFailed }: QuickEditOption
   const queryClient = useQueryClient();
   const key = snapshotKey(boardId);
   const patchCard = (cardId: string, patch: Partial<Card>) =>
-    queryClient.setQueryData<BoardSnapshot>(
-      key,
-      (snapshot) => snapshot && patchCardInSnapshot(snapshot, cardId, patch),
-    );
-  const currentCard = (cardId: string): Card | undefined =>
-    queryClient
-      .getQueryData<BoardSnapshot>(key)
-      ?.columns.flatMap((column) => column.cards)
-      .find((item) => item.id === cardId);
+    updateSnapshots(queryClient, boardId, (snapshot) => patchCardInSnapshot(snapshot, cardId, patch));
+  const currentCard = (cardId: string) => cachedCard(queryClient, boardId, cardId);
 
   const [undoOffer, setUndoOffer] = useState<QuickEditUndo | null>(null);
   const [undoOutcome, setUndoOutcome] = useState<QuickEditUndoOutcome | null>(null);

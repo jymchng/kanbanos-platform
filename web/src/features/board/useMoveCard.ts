@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, BoardSnapshot, Task, transitionTask } from "@/lib/api";
 import { useOfflineMutation } from "@/lib/offline";
-import { patchCardInSnapshot, snapshotKey } from "./useRescheduleCard";
+import { patchCardInSnapshot, snapshotKey, updateSnapshots } from "./useRescheduleCard";
 
 /**
  * Moves a card to `toState` in a snapshot copy, keeping WIP counters coherent.
@@ -75,22 +75,21 @@ export function useMoveCard({ boardId, onMoved, onFailed }: MoveCardOptions) {
     mutationFn: (input: MoveCardInput) => transitionTask(input.taskId, input.transitionKey),
     onMutate: async (input) => {
       await queryClient.cancelQueries({ queryKey: key });
-      const previous = queryClient.getQueryData<BoardSnapshot>(key);
-      if (previous) queryClient.setQueryData(key, moveCardInSnapshot(previous, input.taskId, input.toState));
+      const previous = queryClient.getQueriesData<BoardSnapshot>({ queryKey: key });
+      updateSnapshots(queryClient, boardId, (snapshot) => moveCardInSnapshot(snapshot, input.taskId, input.toState));
       return { previous };
     },
     onSuccess: (task: Task, input) => {
       // Reconcile with the server row: it may have landed in a different
       // state than the optimistic guess, and its version supersedes ours.
-      queryClient.setQueryData<BoardSnapshot>(key, (snapshot) => {
-        if (!snapshot) return snapshot;
+      updateSnapshots(queryClient, boardId, (snapshot) => {
         const reconciled = moveCardInSnapshot(snapshot, task.id, task.state_key);
         return patchCardInSnapshot(reconciled, task.id, { version: task.version, state_key: task.state_key });
       });
       onMoved(input);
     },
     onError: (error, input, context) => {
-      if (context?.previous) queryClient.setQueryData(key, context.previous);
+      for (const [previousKey, snapshot] of context?.previous ?? []) queryClient.setQueryData(previousKey, snapshot);
       onFailed(`Move of #${input.cardNumber} reverted: ${failureReason(error)}`, input);
     },
     onSettled: (_task, _error, input) => {

@@ -50,6 +50,9 @@ export interface CardMatchContext {
 }
 
 /**
+ * The server applies the same rules to boards that are not fully loaded
+ * (boardCardFilterFromQuery and cardTextExpr); change both together.
+ *
  * A card matches when every active filter group matches (AND across groups,
  * OR within a group, e.g. any of the selected tags).
  */
@@ -94,8 +97,6 @@ export function matchesFilters(card: Card, filters: BoardFilters, context: CardM
     card.cancelled_at ? "cancelled" : "",
     ...(card.tags ?? []),
     ...(card.assignee_ids ?? []).map((id) => context.assigneeName?.(id) ?? id),
-    ...(card.component_ids ?? []),
-    ...(card.fix_version_ids ?? []),
   ]
     .join(" ")
     .toLowerCase();

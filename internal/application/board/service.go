@@ -370,11 +370,19 @@ type SnapshotOptions struct {
 	// IncludeCancelled keeps cancelled cards in the snapshot even when the
 	// cancellation archived them, so the board filter can select them.
 	IncludeCancelled bool `json:"include_cancelled"`
+	// Filter narrows the cards; nil returns the whole board. Its board,
+	// workspace and cancelled-archived scope is set by Snapshot.
+	Filter *dtask.Filter `json:"-"`
 }
 
 // Snapshot builds the kanban payload: columns with their card projections
 // and WIP usage (PRD 11.4, 11.7). A board with more cards than the limit keeps
 // its newest ones and is marked truncated; its counts still cover every card.
+//
+// With a filter, cards, card counts and the total describe the matching cards,
+// searched among all cards of the board. WIP usage still covers the whole
+// board, because a limit applies to all work in a column. The parts that do not
+// depend on the filter (edges and pending triage) are left out.
 func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOptions) (*dboard.BoardSnapshot, error) {
 	b, err := s.repo.GetDefinition(ctx, tenantID, opts.BoardID)
 	if err != nil {
@@ -388,13 +396,19 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		limit = DefaultSnapshotLimit
 	}
 	limit = min(limit, MaxSnapshotLimit)
-	filter := dtask.Filter{
+	scope := dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
 		IncludeCancelledArchived: opts.IncludeCancelled,
 	}
-	filter.ApplyBoardTriageDefault()
-	hiddenPending, err := s.tasks.CountHiddenPending(ctx, tenantID, filter)
-	if err != nil {
+	scope.ApplyBoardTriageDefault()
+	filter := scope
+	hiddenPending := int64(0)
+	if opts.Filter != nil {
+		filter = *opts.Filter
+		filter.BoardID, filter.WorkspaceID = scope.BoardID, scope.WorkspaceID
+		filter.IncludeCancelledArchived = scope.IncludeCancelledArchived
+		filter.ApplyBoardTriageDefault()
+	} else if hiddenPending, err = s.tasks.CountHiddenPending(ctx, tenantID, scope); err != nil {
 		return nil, err
 	}
 	// One card beyond the limit tells whether any were left out, so only a
@@ -418,6 +432,12 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 				c.Active++
 			}
 			counts[t.StateKey] = c
+		}
+	}
+	wipCounts := counts
+	if opts.Filter != nil {
+		if wipCounts, err = s.tasks.CountPerState(ctx, tenantID, scope); err != nil {
+			return nil, err
 		}
 	}
 	enteredAt := map[string]time.Time{}
@@ -455,7 +475,7 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 			cardCount += counts[sk].Total
 			// Cancelled cards stay visible but do not consume WIP capacity:
 			// they are no longer active work.
-			wipUsage += counts[sk].Active
+			wipUsage += wipCounts[sk].Active
 			used[sk] = true
 		}
 		cwc := dboard.ColumnWithCards{
@@ -469,6 +489,9 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 			cwc.OverLimit = true
 		}
 		snapshot.Columns = append(snapshot.Columns, cwc)
+	}
+	if opts.Filter != nil {
+		return snapshot, nil
 	}
 	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID)
 	if err != nil {
@@ -513,6 +536,8 @@ func taskToCard(t dtask.Task, stateEnteredAt *time.Time) dboard.Card {
 		CancelReason:   t.CancelReason,
 		Blocked:        t.Blocked,
 		MilestoneID:    t.MilestoneID,
+		ComponentIDs:   t.ComponentIDs,
+		FixVersionIDs:  t.FixVersionIDs,
 	}
 }
 

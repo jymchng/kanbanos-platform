@@ -102,7 +102,8 @@ type SavedView struct {
 type BoardSnapshot struct {
 	Definition BoardDefinition   `json:"definition"`
 	Columns    []ColumnWithCards `json:"columns"`
-	// Total counts every card on the board, including cards left out below.
+	// Total counts every card on the board, or every card that matches when the
+	// snapshot was filtered, including cards left out below.
 	Total int `json:"total"`
 	// Limit is the most cards this snapshot could hold. Truncated says the
 	// board has more: the newest Limit cards are in Columns, while Total and
@@ -162,4 +163,7 @@ type Card struct {
 	Blocked bool `json:"blocked,omitempty"`
 	// MilestoneID groups the card into a release (card #165).
 	MilestoneID *string `json:"milestone_id,omitempty"`
+	// Classification the board filters on (card #166).
+	ComponentIDs  []string `json:"component_ids,omitempty"`
+	FixVersionIDs []string `json:"fix_version_ids,omitempty"`
 }

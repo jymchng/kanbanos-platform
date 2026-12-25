@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -213,6 +214,18 @@ func containsAnyArg(values []string) []string {
 	return out
 }
 
+var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+
+// cardTextExpr is the server's copy of the board's text filter (matchesFilters
+// in web/src/features/board/boardFilters.ts): the fields a card shows, joined
+// by spaces so a search can span two of them. Assignees are matched apart, by
+// the name the board displays; their ids are looked up once per query.
+const cardTextExpr = `(concat_ws(' ', title, number, type_key, priority, state_key,
+		CASE WHEN cancelled_at IS NOT NULL THEN 'cancelled' END,
+		(SELECT string_agg(tag, ' ') FROM jsonb_array_elements_text(tags) tag)) ILIKE $n
+	OR assignee_ids @> ANY(ARRAY(SELECT jsonb_build_array(i.id::text) FROM identities i
+		WHERE i.tenant_id = $1 AND COALESCE(NULLIF(i.display_name, ''), NULLIF(i.username, ''), i.id::text) ILIKE $n)))`
+
 // buildTaskWhere constructs the WHERE clause and args for task filtering. The
 // exclusions keep ?|: no index serves a negated condition.
 func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
@@ -265,7 +278,11 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	}
 	if len(f.AssigneeIDs) > 0 {
 		args = append(args, containsAnyArg(f.AssigneeIDs))
-		where += ` AND assignee_ids @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
+		match := `assignee_ids @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
+		if f.OrUnassigned {
+			match = `(` + match + ` OR assignee_ids = '[]'::jsonb)`
+		}
+		where += ` AND ` + match
 	}
 	if f.Unassigned {
 		where += ` AND assignee_ids = '[]'::jsonb`
@@ -286,6 +303,24 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		args = append(args, "%"+f.Search+"%")
 		n := itoaArg(len(args))
 		where += ` AND (title ILIKE $` + n + ` OR description ILIKE $` + n + `)`
+	}
+	if f.CardText != "" {
+		args = append(args, "%"+likeEscaper.Replace(f.CardText)+"%")
+		where += ` AND ` + strings.ReplaceAll(cardTextExpr, "$n", "$"+itoaArg(len(args)))
+	}
+	// Ids are compared as text: an id that is not a uuid (an edited link)
+	// matches nothing instead of failing the request.
+	if len(f.ComponentIDs) > 0 {
+		args = append(args, f.ComponentIDs)
+		where += ` AND EXISTS (SELECT 1 FROM task_components tc WHERE tc.task_id = tasks.id AND tc.component_id::text = ANY($` + itoaArg(len(args)) + `))`
+	}
+	if len(f.FixVersionIDs) > 0 {
+		args = append(args, f.FixVersionIDs)
+		where += ` AND EXISTS (SELECT 1 FROM task_fix_versions fv WHERE fv.task_id = tasks.id AND fv.version_id::text = ANY($` + itoaArg(len(args)) + `))`
+	}
+	if len(f.MilestoneIDs) > 0 {
+		args = append(args, f.MilestoneIDs)
+		where += ` AND milestone_id::text = ANY($` + itoaArg(len(args)) + `)`
 	}
 	if f.VotedBy != "" {
 		args = append(args, f.VotedBy)
@@ -392,7 +427,8 @@ func hasNarrowingTaskFilters(f dtask.Filter) bool {
 		len(f.ExcludeStateKeys) > 0 || len(f.ExcludePriorities) > 0 ||
 		len(f.ExcludeAssigneeIDs) > 0 || len(f.ExcludeTags) > 0 ||
 		f.CreatedBefore != nil || f.CreatedAfter != nil ||
-		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil
+		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil ||
+		f.CardText != "" || len(f.ComponentIDs) > 0 || len(f.FixVersionIDs) > 0 || len(f.MilestoneIDs) > 0
 }
 
 // exactTaskCount walks the matching rows once; used when an estimate would be
