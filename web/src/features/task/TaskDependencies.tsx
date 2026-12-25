@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { useToast } from "@/components/feedback/Toast";
+import { useSearchInput } from "@/lib/useSearchInput";
 import { linkLabel } from "./taskLinkLabels";
 
 type AddMode = "blocked_by" | "blocks" | "duplicates" | "relates_to" | "clones" | "caused_by";
@@ -115,6 +116,8 @@ export function TaskDependencies({ task }: { task: Task }) {
   const toast = useToast();
   const [mode, setMode] = useState<AddMode>("blocked_by");
   const [search, setSearch] = useState("");
+  const searchInput = useSearchInput(search, setSearch);
+  const searchText = searchInput.text.trim();
 
   const relsQuery = useQuery({
     queryKey: ["task-relationships", task.id],
@@ -155,21 +158,29 @@ export function TaskDependencies({ task }: { task: Task }) {
   };
 
   const candidateQuery = useQuery({
-    queryKey: ["tasks", "dependency-search", task.workspace_id, search],
+    queryKey: ["tasks", "dependency-search", task.workspace_id, search.trim()],
     queryFn: ({ signal }) =>
       listTasks({ workspace_id: task.workspace_id, q: search.trim(), limit: 10 }, signal),
     enabled: search.trim().length >= 2,
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey[2] === task.workspace_id ? previous : undefined,
   });
   const existingIds = useMemo(
     () => new Set([task.id, ...relationships.map((rel) => otherEnd(rel, task.id))]),
     [relationships, task.id],
   );
+  // Matches on screen belong to an earlier term until this one is answered.
+  const updating = searchText !== search.trim() || candidateQuery.isPlaceholderData;
   const candidates = (candidateQuery.data ?? []).filter((candidate) => !existingIds.has(candidate.id));
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["task-relationships", task.id] });
     void queryClient.invalidateQueries({ queryKey: ["task", task.id] });
-    void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    // Links do not change which cards match a term, so spare the open search.
+    void queryClient.invalidateQueries({
+      queryKey: ["tasks"],
+      predicate: (query) => query.queryKey[1] !== "dependency-search",
+    });
     void queryClient.invalidateQueries({ queryKey: ["board-snapshot"] });
   };
 
@@ -178,6 +189,7 @@ export function TaskDependencies({ task }: { task: Task }) {
       createTaskRelationship(task.id, { to_task_id: toTaskId, type_key: typeKey }),
     onSuccess: () => {
       setSearch("");
+      searchInput.setText("");
       refresh();
       toast({ variant: "success", title: "Dependency added" });
     },
@@ -255,17 +267,21 @@ export function TaskDependencies({ task }: { task: Task }) {
           ))}
         </Select>
         <Input
-          value={search}
-          onChange={(event) => setSearch(event.target.value)}
+          value={searchInput.text}
+          onChange={(event) => searchInput.setText(event.target.value)}
+          onKeyDown={searchInput.onKeyDown}
           placeholder="Search tasks to link…"
           aria-label="Search tasks to link"
           className="min-w-0 flex-1"
         />
       </div>
-      {search.trim().length >= 2 ? (
-        <div className="space-y-1">
-          {candidateQuery.isLoading ? <p className="text-xs text-slate-500">Searching…</p> : null}
-          {candidates.length === 0 && !candidateQuery.isLoading ? (
+      {searchText.length >= 2 ? (
+        <div className="space-y-1" aria-busy={updating || candidateQuery.isLoading}>
+          {updating || candidateQuery.isLoading ? (
+            <p role="status" className="text-xs text-slate-500">
+              {candidates.length > 0 ? "Updating…" : "Searching…"}
+            </p>
+          ) : candidates.length === 0 ? (
             <p className="text-xs text-slate-500">No matching tasks.</p>
           ) : null}
           {candidates.map((candidate) => (
