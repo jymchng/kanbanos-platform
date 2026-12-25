@@ -1,5 +1,6 @@
 import { FormEvent, ReactNode, useState } from "react";
-import { ApiError, TaskHandoff } from "@/lib/api";
+import { TaskHandoff } from "@/lib/api";
+import { errTextWithCode } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -28,12 +29,6 @@ export interface HandoffTimelineProps {
   error: unknown;
   onRetry: () => void;
   nameOf: (identityId: string) => string;
-}
-
-function errorText(error: unknown): string | undefined {
-  if (error instanceof ApiError) return `${error.message} (${error.code})`;
-  if (error instanceof Error) return error.message;
-  return undefined;
 }
 
 /**
@@ -72,7 +67,7 @@ export function HandoffTimeline({ taskId, handoffs, isLoading, error, onRetry, n
       ) : error ? (
         <ErrorState
           title="Could not load handoffs"
-          description={errorText(error) ?? "The handoff timeline is unavailable right now."}
+          description={errTextWithCode(error, "The handoff timeline is unavailable right now.")}
           onRetry={onRetry}
         />
       ) : ordered.length === 0 ? (
@@ -215,7 +210,7 @@ function RecordHandoffForm({ taskId, onCancel }: { taskId: string; onCancel: () 
         toast({
           variant: "error",
           title: "Could not record the handoff",
-          description: errorText(error) ?? "Request failed",
+          description: errTextWithCode(error, "Request failed"),
         });
       },
     });

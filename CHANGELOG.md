@@ -5,6 +5,109 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-25
+
+### Upgrade notes
+
+- **Automation rules now assign cards with the rights of whoever last saved
+  them.** An `assign_user` action fails, and its run says why, if that person is
+  no longer active or lacks the `assign` permission on the card. Somebody with
+  the permission has to save the rule again. Rules last saved before the upgrade
+  count as saved by their creator (card #403).
+- Run the migrations before starting the new server. Migration `000053` blocks
+  writes to cards for a moment while it builds an index: about 0.7 s per 50,000
+  cards, or 4 s on a busy machine. Reads continue (card #365).
+
+### Added
+
+- Automation rules can use the trigger `wip_limit_exceeded`, for all boards, one
+  board or one column. A rule runs once when a card puts a column over its limit
+  and again only after the column was back within it. The dry run shows how full
+  the watched columns are. A rule whose board is archived, deleted or has no
+  limit shows that in its `problems` and as one failed run. Migration
+  `000052_automation_wip_over` adds a table; moving a card does no extra work
+  (card #403).
+- The automation action `assign_user` also assigns agents that have the
+  capabilities the card type requires, and the card's reporter with
+  `"identity_id":"reporter"`. The rule form has pickers for it. An assignee who
+  was deleted or is no longer active shows at the action (card #403).
+- Recurring cards: automation rules can use the trigger `scheduled` (daily,
+  weekly, monthly or a cron expression, in a time zone) and the action
+  `create_task`. Each due time creates one card, also with several workers,
+  after a restart and over daylight saving changes; after downtime only the
+  latest missed time is made up. Saving such a rule needs `create` on its board.
+  The rule form shows the next runs, and `POST /automations/schedule-preview`
+  computes them. Runs now record the rule's key and who last saved it (migration
+  `000055_scheduled_automations`; card #384).
+
+### Changed
+
+- Analytics: the report takes less than half the time on a tenant with a long
+  history. It reads only what it replays from each event, not the whole payload
+  and the card's title (card #398).
+- Development: the API performance harness covers list filters and sorts, card
+  details, create, inbox, activity, analytics and the worker, can seed a board
+  with 50,000 cards, and checks a budget of database pages per request with
+  `make perf-budget` (card #398).
+
+### Fixed
+
+- The task list applies its component, affected version, fix version and
+  milestone filters; `GET /tasks` ignored them. An id that is not a UUID returns
+  `400`. `GET /tasks` names query parameters that it does not know in
+  `meta.unknown_parameters` instead of ignoring them silently (card #365).
+- The text search of large boards uses an index (migration 000053). The browser
+  and the server now match the same cards: a search may span the state and a tag,
+  and an assignee is found by name only, not by a tag and a name together
+  (card #365).
+- Operations with several writes are now all or nothing: creating, importing,
+  redrafting and publishing a configuration, registering a person or an agent,
+  creating a tenant, claiming and releasing a card, execution progress and
+  results, handoffs, agent presence, reviews, rolling a cycle forward and
+  changing notification preferences. Their events are stored in the same
+  transaction. A configuration version whose publication fails stays a draft. A
+  configuration key that an earlier failure left without a version can be
+  created again. `scripts/incomplete-writes.sql` lists older leftovers
+  (card #399).
+- Publishing a `task_type` configuration creates or updates the task type. It
+  always failed because the new record had no id (card #399).
+- Automation alert digests: a digest that cannot be sent, for example because
+  the database is busy or the worker stops, is sent by a later run instead of
+  being lost, and does not hold up the digests of other automations. The worker
+  logs the failure with the automation's id (card #371).
+- The workflow, board, entity and agent administration pages show the server's
+  reason when it refuses a change; before, they showed only `Request failed
+  (409)`. Errors about one field name it in `details.field`, and the forms mark
+  and focus that field (card #385).
+- Moving a hierarchy node publishes `hierarchy.node.moved` with the old and new
+  parent, and the hierarchy page and open boards refresh on it. The event list
+  in the documentation names only events that are published: `task.started`,
+  `board.created`, `board.updated`, `hierarchy.node.created`,
+  `hierarchy.node.updated`, `entity.created`, `entity.updated`,
+  `entity.archived`, `configuration.published` and `automation.executed` never
+  were, and are gone from it (card #385).
+- Access is granted and reviewed by name on the Agents and Settings pages: pick
+  a workspace, node or board by searching or by pasting an id, read in words
+  what the person will be able to do and where, and see names and links instead
+  of ids. Revoking a person's last access or your own administration warns
+  first, and nothing is requested that the server would refuse. Automation
+  recipients, assignees and boards are picked by name too. `GET /memberships`
+  returns `resource` (name, path, archived), `GET /hierarchy/search` returns
+  `path_names`, and `GET /boards` accepts `q` (card #411).
+- Everyday tasks (card #413):
+  - An open card can be assigned: "Assign to me" and "Change assignees" in the
+    card panel. Before, a card already on its board could only be given to
+    people who had another card on that board. Assigning a card that waits in
+    triage puts it on its board.
+  - New Task has a field for each attribute its card type requires. Before, a
+    bug or an agent execution could only be created by writing JSON by hand.
+  - A card opened just after it was moved, or changed by a bulk action, undo or
+    redo on the board, shows its new state instead of the old one.
+  - An assignee is no longer shown a second time on the board card, as an agent.
+  - The shortcut sheet lists the right keys for a board card: `o` opens it,
+    `Enter` edits its title.
+  - The keyboard stays in the search field after a link to a card is added.
+
 ## [1.1.0] - 2026-12-25
 
 Everything merged since the 1.0.0 snapshot.

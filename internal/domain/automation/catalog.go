@@ -3,7 +3,9 @@ package automation
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/kanbanos/platform/internal/shared/id"
 )
@@ -12,11 +14,12 @@ import (
 // saving a rule checks against it, and the executor reads its required config.
 // Add a type here together with the code that fires or performs it.
 
-// ConfigField is one setting of an action. Every setting is a string.
+// ConfigField is one setting of an action: a string, or a list of strings.
 type ConfigField struct {
 	Key         string `json:"key"`
 	Description string `json:"description"`
 	Required    bool   `json:"required"`
+	List        bool   `json:"list,omitempty"`
 }
 
 // SupportedTrigger is a trigger that fires.
@@ -34,6 +37,8 @@ type SupportedAction struct {
 	Config      []ConfigField `json:"config"`
 	// NeedsCard says that the action only works on a card.
 	NeedsCard bool `json:"needs_card"`
+	// NotWith lists the triggers that the action must not be used with.
+	NotWith []TriggerType `json:"not_with,omitempty"`
 }
 
 // Catalog lists the supported triggers and actions.
@@ -54,21 +59,29 @@ func SupportedTypes() Catalog {
 			{TriggerTaskStale, "A card stays in one state for too long", true},
 			{TriggerDueDateApproaching, "A card is due soon", true},
 			{TriggerDueDateExceeded, "A card is overdue", true},
+			{TriggerWIPLimitExceeded, "A card puts a column over its WIP limit", true},
+			{TriggerScheduled, "A time comes: daily, weekly, monthly or by a cron expression", false},
 			{TriggerAgentExecStarted, "An agent execution starts", false},
 			{TriggerAgentExecCompleted, "An agent execution completes", false},
 			{TriggerAgentExecFailed, "An agent execution fails", false},
 		},
 		Actions: []SupportedAction{
-			{ActionChangeState, "Move the card", []ConfigField{
-				{"transition_key", "workflow transition to apply", true},
-				{"note", "note for the card's history", false}}, true},
-			{ActionAssignUser, "Add a person to the card's assignees", []ConfigField{
-				{"identity_id", "ID of the person", true}}, true},
-			{ActionAddTag, "Add a tag to the card", []ConfigField{{"tag_key", "key of the tag", true}}, true},
-			{ActionRemoveTag, "Remove a tag from the card", []ConfigField{{"tag_key", "key of the tag", true}}, true},
-			{ActionCreateComment, "Comment on the card", []ConfigField{{"body", "text of the comment", true}}, true},
-			{ActionSendNotification, "Notify a person", []ConfigField{
-				{"identity_id", "ID of the person; whoever caused the event if empty", false}}, false},
+			{Type: ActionChangeState, Description: "Move the card", NeedsCard: true, Config: []ConfigField{
+				{Key: "transition_key", Description: "workflow transition to apply", Required: true},
+				{Key: "note", Description: "note for the card's history"}}},
+			{Type: ActionAssignUser, Description: "Add a person or an agent to the card's assignees", NeedsCard: true, Config: []ConfigField{
+				{Key: "identity_id", Description: "ID of the person or agent, or \"reporter\" for the card's reporter", Required: true}}},
+			{Type: ActionAddTag, Description: "Add a tag to the card", NeedsCard: true, Config: []ConfigField{
+				{Key: "tag_key", Description: "key of the tag", Required: true}}},
+			{Type: ActionRemoveTag, Description: "Remove a tag from the card", NeedsCard: true, Config: []ConfigField{
+				{Key: "tag_key", Description: "key of the tag", Required: true}}},
+			{Type: ActionCreateComment, Description: "Comment on the card", NeedsCard: true, Config: []ConfigField{
+				{Key: "body", Description: "text of the comment", Required: true}}},
+			{Type: ActionSendNotification, Description: "Notify a person", Config: []ConfigField{
+				{Key: "identity_id", Description: "ID of the person; whoever caused the event if empty"}}},
+			// A card that a stale rule creates goes stale as well and would start
+			// the rule again, without end.
+			{Type: ActionCreateTask, Description: "Create a card", Config: createTaskFields, NotWith: []TriggerType{TriggerTaskStale}},
 		},
 	}
 }
@@ -90,11 +103,18 @@ func (a Action) Problem() string {
 		if supported.Type != a.Type {
 			continue
 		}
+		if a.Type == ActionCreateTask {
+			if _, err := a.CreateTaskConfig(); err != nil {
+				return fmt.Sprintf("%s action %s", a.Type, err)
+			}
+			return ""
+		}
 		for _, field := range supported.Config {
 			if field.Required && strings.TrimSpace(a.ConfigString(field.Key)) == "" {
 				return fmt.Sprintf("%s action requires %s (%s)", a.Type, field.Key, field.Description)
 			}
-			if value := a.ConfigString(field.Key); field.Key == "identity_id" && value != "" && !id.IsValid(value) {
+			if value := a.ConfigString(field.Key); field.Key == "identity_id" && value != "" && !id.IsValid(value) &&
+				(a.Type != ActionAssignUser || value != AssignReporter) {
 				return fmt.Sprintf("%s action has identity_id %q, which is not an identity ID", a.Type, value)
 			}
 		}
@@ -125,22 +145,42 @@ func (d *Definition) Problems() []string {
 			problems = append(problems, err.Error())
 		}
 	}
+	if d.Trigger.Type == TriggerWIPLimitExceeded {
+		if _, err := d.Trigger.WIPConfig(); err != nil {
+			problems = append(problems, "trigger wip_limit_exceeded: "+err.Error())
+		}
+	}
+	if d.Trigger.Type == TriggerScheduled {
+		if _, err := ParseSchedule(d.Trigger.Config, time.Now()); err != nil {
+			problems = append(problems, "trigger scheduled: "+err.Error())
+		}
+		if len(d.Conditions) > 0 {
+			problems = append(problems, "conditions are about a card or an event, so trigger scheduled cannot have any")
+		}
+	}
 	if len(d.Actions) == 0 {
 		problems = append(problems, "at least one action is required")
 	}
-	needsCard := map[ActionType]bool{}
+	needsCard, notWith := map[ActionType]bool{}, map[ActionType][]TriggerType{}
 	for _, supported := range catalog.Actions {
-		needsCard[supported.Type] = supported.NeedsCard
+		needsCard[supported.Type], notWith[supported.Type] = supported.NeedsCard, supported.NotWith
 	}
 	for i, action := range d.Actions {
+		if d.Trigger.Type == TriggerScheduled && action.Type == ActionSendNotification && action.ConfigString("identity_id") == "" {
+			problems = append(problems, fmt.Sprintf("actions[%d]: %s action requires identity_id with trigger scheduled, which nobody causes", i, action.Type))
+			continue
+		}
 		if problem := action.Problem(); problem != "" {
 			problems = append(problems, fmt.Sprintf("actions[%d]: %s", i, problem))
 		} else if trigger != nil && !trigger.AboutCard && needsCard[action.Type] {
 			problems = append(problems, fmt.Sprintf("actions[%d]: %s action needs a card, but trigger %s is not about one",
 				i, action.Type, trigger.Type))
+		} else if slices.Contains(notWith[action.Type], d.Trigger.Type) {
+			problems = append(problems, fmt.Sprintf("actions[%d]: %s action cannot be used with trigger %s: the new card would start the rule again",
+				i, action.Type, d.Trigger.Type))
 		}
 	}
-	return problems
+	return append(problems, d.Unmet...)
 }
 
 // MarshalJSON adds the rule's problems, so every reader sees why it cannot run.

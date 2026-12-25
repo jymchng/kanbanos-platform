@@ -93,6 +93,9 @@ type Node struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 	ArchivedAt  *time.Time      `json:"archived_at,omitempty"`
+	// PathNames holds the names of the nodes above it, root first. Search
+	// results only.
+	PathNames []string `json:"path_names,omitempty"`
 }
 
 // NodeRelationship is a cross-hierarchy typed relationship instance (PRD 9.9):

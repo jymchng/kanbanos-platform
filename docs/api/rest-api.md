@@ -14,6 +14,8 @@ concurrency_conflict | rate_limited | unavailable | internal_error`.
 `Retry-After` and send the request again. For `internal_error` the message says
 nothing about the cause; the server log has the full error under the
 `X-Request-ID` of the response.
+An error about one request field names it in `details.field` as a JSON path, such
+as `name`, `columns[2].key` or `attributes.owner`. Not every such error does yet.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
@@ -96,6 +98,10 @@ DELETE /credentials/{id}          (revocation)
 GET|POST /memberships             DELETE /memberships/{id}
 ```
 
+`GET /memberships` adds `resource` to each item: `{name, path, archived}`, with
+the names above it from the workspace down. It is left out for a tenant
+membership and when the workspace, node or board no longer exists.
+
 Identity: `{id, tenant_id, type: human|agent|service_account, username,
 display_name, email, avatar_url, description, status, metadata}`.
 
@@ -155,7 +161,7 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ## Boards and views
 
 ```
-GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
+GET|POST /boards?workspace_id=&q=   GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot?limit=&include_cancelled=
 GET /boards/{id}/export              # portable JSON: board + your saved views
 POST /boards/import                 # {workspace_id, conflict, dry_run, document}
@@ -289,8 +295,9 @@ Workflow definition document shape: see
 GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          assignee=&tag=&q=&unassigned=&cancelled=&blocked=&include_cancelled_archived=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=&
-         voted_by=&min_votes=
-         component_id=&affects_version_id=&fix_version_id=
+         voted_by=&min_votes=&parent_id=&resolution=&duplicate_of=
+         component_id=&affects_version_id=&fix_version_id=&milestone=
+         # these four take ids: 400 if one is not a UUID; repeat for alternatives
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states;
@@ -355,6 +362,13 @@ leaves the milestone open or closed as it was.
 Board task listings (`board_id=...`) may report a planner-estimated
 `meta.total`; pass `count=exact` to force an exact `COUNT(*)`. A short page
 or any narrowing filter still reports an exact total.
+
+`GET /tasks` ignores a query parameter that it does not know, such as a
+mistyped filter, and names it in `meta.unknown_parameters` (sorted; absent when
+there are none). It does not refuse the request, because that would break
+clients that send an extra parameter today: check the field if you build
+queries. MCP tools declare their arguments in a schema and do refuse unknown
+ones, naming them in `details.unknown_arguments`.
 
 **Triage inbox (card #47).** New cards start with `triage_state=pending`
 and are listed by `GET /triage`; board listings exclude them until
@@ -585,11 +599,12 @@ POST     /agent/tickets          POST /agent/tickets/verify
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/catalog          # supported triggers and actions with their config
 GET      /automations/routing-schema   # published JSON schema for routing rules
+POST     /automations/schedule-preview  # next due times of a schedule
 GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
-POST     /automations/{id}/dry-run   # stale rules: preview matches, no actions
+POST     /automations/{id}/dry-run   # stale and WIP limit rules: preview, no actions
 POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
@@ -632,6 +647,29 @@ the run history as a dry run; `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
 
+A `wip_limit_exceeded` automation's trigger config is
+`{"board_id":"...","column_key":"doing"}`, both optional; `column_key` needs a
+`board_id`. Without a board, every column with a WIP limit counts, or those of
+the rule's workspace. The rule runs once when a card puts a column over its
+limit, for that card, and again only after the column was back within it. Cards
+count as on the board: cancelled, archived and pending triage cards do not. The
+worker judges a column when it handles the card's event, so changes that follow
+each other faster count as one, and moving a card does no extra work. A column
+that is over its limit when the rule is created or enabled, or when its board or
+column changes, has to be back within the limit first. Lowering a limit starts
+nothing by itself; the next card that enters the column does. Conditions see
+`task_id`, `board_id`, `column_key`, `wip_count`, `wip_limit`, `state_key`,
+`title`, `type_key`, `priority`, `assignee_ids` and `tags`. The dry run lists at
+most 100 watched columns, the fullest first, each with `count`, `limit` and
+`over`, and records no run.
+
+`assign_user` adds a person, an agent or, with `"identity_id":"reporter"`, the
+card's reporter. The assignee must exist in the tenant and be active. An agent
+needs the capabilities that the card's type requires, as for claiming the card;
+its concurrency limits apply to claims, not to assigned cards. The rule's owner,
+who is whoever last saved it, must be active and have the `assign` permission on
+the card. Otherwise the action fails and the run says why.
+
 `due_date_approaching` and `due_date_exceeded` rules need no trigger config.
 Every minute the worker runs them for open cards that are due within the next
 24 hours, or whose due date passed within the last 24 hours. Cards overdue for
@@ -643,8 +681,57 @@ again by later scans while they are in the window. Conditions see `task_id`,
 `board_id`, `state_key`, `title`, `type_key`, `priority`, `assignee_ids`, `tags`
 and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 
+A `scheduled` rule runs when a time comes. Its trigger config is
+`{"frequency", "time", "timezone", ...}`:
+
+| `frequency` | Further settings |
+|---|---|
+| `daily` | `time`, such as `"09:00"` |
+| `weekly` | `time`, `weekdays` such as `["mon","fri"]` |
+| `monthly` | `time`, `day_of_month` from 1 to 31; a shorter month uses its last day |
+| `cron` | `cron` with the five fields minute, hour, day, month and weekday. The minute is one number, so a rule runs at most once an hour. If day and weekday are both restricted, either is enough |
+
+- **Time zone.** `timezone` is an IANA name such as `Europe/Berlin`; without it
+  the times are UTC. A rule keeps its local time when the clocks change. A time
+  that is skipped then runs at the first moment after the gap, and a time that
+  comes twice runs only the first time.
+- **Once per due time.** The worker looks every minute. The run is recorded
+  under its due time (`trigger_event`, such as `scheduled:2026-03-29T07:00:00Z`)
+  and commits together with what its actions did, so several workers, a restart
+  or a crash neither repeat nor lose it.
+- **After downtime** only the latest missed due time is made up. Times from
+  before the rule was created or enabled, or before its trigger last changed, are
+  never made up.
+- **A failed run stays failed** until somebody retries it; the next due time runs
+  as usual.
+- Conditions are refused, because there is no card or event for them to check.
+
+`POST /automations/schedule-preview` takes `{"config": {...}}` and returns the
+next five due times in `next_runs`, or `400` with the reason. It needs
+`configure`, like saving a rule.
+
+`create_task` creates a card through the task service, so required fields and the
+workflow's start state apply. Its creator is the system actor `automation` and
+its reporter is whoever created the rule. The config needs `title`, a board and a
+card type. Board and type may come from the template; the board decides the
+workspace. Assignees and tags are added to those of the template.
+
+- Saving an enabled rule needs `create` on the board, besides `configure`. It is
+  refused if the board, template, type, an assignee or a tag does not exist in the
+  tenant, if the board is archived, or if it lies outside the rule's workspace.
+  Disabling a rule is not checked.
+- The worker checks the same again at each run, except the permission of a person
+  and whether an assignee is still active. What is gone by then makes the run
+  fail; other rules go on.
+- A retry or replay of a run that created its card does not create another.
+- It works with every trigger except `task_stale`: the new card would go stale
+  too and start the rule again. A card's events never start the rule that created
+  it; such an attempt is recorded as a failed run with the reason
+  `loop protection`.
+
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
+`automation_key`, `saved_by` (who had last saved the rule when it ran),
 `trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,
 error and timestamps) and the run's started/finished times. `POST
 /automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
@@ -682,14 +769,17 @@ list that saving a rule is checked against and that the web form offers.
 | `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
 | `task_stale` | a card stays in one state longer than the threshold |
 | `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
-| `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` can follow, because the event is not about a card |
+| `wip_limit_exceeded` | a card puts a column over its WIP limit |
+| `scheduled` | a due time comes; only `create_task` and `send_notification` with an `identity_id` can follow |
+| `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` and `create_task` can follow, because the event is not about a card |
 
 | Action | Config | Effect |
 |---|---|---|
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
-| `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
+| `assign_user` | `identity_id` (required; an ID or `reporter`) | Adds that active person or agent, or the card's reporter, to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
 | `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
+| `create_task` | `title` (required), `board_id`, `type_key`, `template_id`, `description`, `priority`, `assignee_ids`, `tags` | Creates a card, once per original run and action; not with `task_stale` |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on
@@ -698,7 +788,11 @@ is recorded as `failed` with the reason, and so is the run.
 Creating or updating a rule that can never run is refused with `400`: an
 unsupported trigger or action, missing required config, an `identity_id` that is
 not an ID, or a card action after a trigger that is not about a card. Every rule
-carries `problems[]`, which says why it cannot run and is empty when it can.
+carries `problems[]`, which says why it cannot run and is empty when it can. It
+also names an assignee who was deleted or is no longer active, and the board of a
+`wip_limit_exceeded` rule that is archived, deleted or has no limit on the chosen
+columns; such a rule can only be saved with `enabled: false`. The worker records
+a failed run once when it finds an enabled rule with such a board.
 Rules saved before this check stay readable and deletable, and can be saved with
 `enabled: false`.
 
@@ -715,7 +809,8 @@ An automation's `execution_policy` may set `alert_channels`
 `30m`) and `alert_recipients`. Failure notices are deduped by consecutive
 failures plus the cooldown, carry the failing run's link, and a single recovery
 notice is sent when a later run succeeds. `alert_digest` (hourly/daily) batches
-notices into clock windows, `alert_escalation_after` plus
+notices into clock windows; a digest that cannot be sent is tried again every
+minute, with the notices that arrived since. `alert_escalation_after` plus
 `alert_escalation_recipients`/`alert_escalation_webhook` sends one escalation
 per unresolved alert period, and `quiet_hours` (`{start,end,timezone}`)
 suppresses sends while history and state continue to update.

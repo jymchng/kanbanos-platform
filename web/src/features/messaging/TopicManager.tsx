@@ -1,5 +1,6 @@
 import { FormEvent, useState } from "react";
 import type { AgentTopic } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { Badge, Button, EmptyState, ErrorState, Input, SkeletonList } from "@/components/ui";
 import { formatRelative } from "@/lib/format";
 
@@ -14,11 +15,6 @@ export interface TopicManagerProps {
   onUnsubscribe: (topic: string) => void;
   subscribing?: boolean;
   unsubscribingTopic?: string | null;
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return error ? String(error) : "";
 }
 
 /** Topic subscriptions: a message to a topic reaches every subscriber at that moment. */
@@ -83,7 +79,7 @@ export function TopicManager({
             <SkeletonList rows={2} />
           </div>
         ) : error ? (
-          <ErrorState title="Could not load topics" description={errorText(error)} onRetry={onRetry} retryLabel="Retry" />
+          <ErrorState title="Could not load topics" description={errText(error, "")} onRetry={onRetry} retryLabel="Retry" />
         ) : topics.length === 0 ? (
           <EmptyState title="No topics joined" description="Join a topic to receive messages sent to it." />
         ) : (

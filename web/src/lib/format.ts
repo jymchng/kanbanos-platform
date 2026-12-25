@@ -145,3 +145,8 @@ export function shortId(id?: string | null): string {
   if (!id) return "?";
   return id.length > 8 ? id.slice(0, 8) : id;
 }
+
+/** The IANA time zone of the browser. */
+export function browserTimeZone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+}

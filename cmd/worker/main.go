@@ -14,8 +14,10 @@ import (
 	"syscall"
 	"time"
 
+	appagent "github.com/kanbanos/platform/internal/application/agent"
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
+	appboard "github.com/kanbanos/platform/internal/application/board"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
@@ -145,18 +147,21 @@ func main() {
 	// dedicated task service still uses the real workflow engine (guards,
 	// history, events) but authorizes the trusted worker path.
 	identitySvc := appidentity.NewService(identityRepo, policySvc)
+	automationTypes := apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policySvc)
 	automationTasks := apptask.NewService(
 		taskRepo,
 		appworkflow.NewService(postgres.NewWorkflowRepo(store)),
-		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policySvc),
+		automationTypes,
 		automationEnforcer{},
 		postgres.NewOutboxPublisher(store),
 		store,
 		identitySvc,
 	)
 
-	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc, identitySvc)
-	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
+	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc, identitySvc,
+		appagent.NewAssignCheck(postgres.NewAgentRepo(store), automationTypes), policySvc)
+	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc).
+		WithBoardLoads(appboard.NewLoadReader(postgres.NewBoardRepo(store), taskRepo))
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
 
@@ -212,6 +217,14 @@ func main() {
 			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
+			if err := automationSvc.ScanSchedules(staleCtx, clock.Now(), store.InSteps); err != nil && ctx.Err() == nil {
+				logger.Error("schedule scan failed", "error", err)
+				staleSpan.RecordError(err)
+			}
+			if err := automationSvc.ScanWIPRules(staleCtx, clock.Now(), store.InSteps); err != nil && ctx.Err() == nil {
+				logger.Error("WIP limit rule scan failed", "error", err)
+				staleSpan.RecordError(err)
+			}
 			fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC())
 			if err != nil {
 				logger.Error("stale automation scan failed", "error", err)
@@ -362,8 +375,8 @@ func envDuration(logger *slog.Logger, key string, def time.Duration) time.Durati
 }
 
 // automationEnforcer authorizes the worker's trusted automation actions.
-// Nothing here is reachable from an HTTP request; the real permission check
-// happens when the rule is configured.
+// Nothing here is reachable from an HTTP request; the real permission checks
+// happen when the rule is configured and, for assigning, for the rule's owner.
 type automationEnforcer struct{}
 
 func (automationEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {

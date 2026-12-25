@@ -53,6 +53,28 @@ type fakeAutoRepo struct {
 	lastAuditFilter    dautomation.RoutingAuditFilter
 	lastAuditPage      pagination.PageRequest
 	auditListCalls     int
+	wipOver            []dautomation.WIPColumn
+}
+
+func (f *fakeAutoRepo) MarkWIPOver(_ context.Context, _, _ string, column dautomation.WIPColumn) (bool, error) {
+	if slices.Contains(f.wipOver, column) {
+		return false, nil
+	}
+	f.wipOver = append(f.wipOver, column)
+	return true, nil
+}
+func (f *fakeAutoRepo) ClearWIPOver(_ context.Context, _, _, boardID string, except []string) error {
+	f.wipOver = slices.DeleteFunc(f.wipOver, func(c dautomation.WIPColumn) bool {
+		return c.BoardID == boardID && !slices.Contains(except, c.ColumnKey)
+	})
+	return nil
+}
+func (f *fakeAutoRepo) ListWIPOver(context.Context, string, string) ([]dautomation.WIPColumn, error) {
+	return slices.Clone(f.wipOver), nil
+}
+func (f *fakeAutoRepo) ReplaceWIPOver(ctx context.Context, _, _ string, over []dautomation.WIPColumn, save func(context.Context) error) error {
+	f.wipOver = over
+	return save(ctx)
 }
 
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
@@ -271,13 +293,13 @@ func (f *fakeAutoRepo) IncrementPendingAlert(_ context.Context, automationID str
 	f.alertState.PendingAlerts++
 	return f.alertState.PendingAlerts, nil
 }
-func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, now time.Time) (int, bool, error) {
+func (f *fakeAutoRepo) ClaimDigest(ctx context.Context, automationID string, _, now time.Time, send func(context.Context, int) error) (bool, error) {
 	f.digestCalls++
 	if f.digestErr != nil {
-		return 0, false, f.digestErr
+		return false, f.digestErr
 	}
 	if !f.digestOK {
-		return 0, false, nil
+		return false, nil
 	}
 	count := f.digestCount
 	if f.alertState != nil {
@@ -288,9 +310,10 @@ func (f *fakeAutoRepo) ClaimDigest(_ context.Context, automationID string, _, no
 		f.alertState.LastDigestAt = &now
 	}
 	if count == 0 {
-		return 0, false, nil
+		return false, nil
 	}
-	return count, true, nil
+	err := send(ctx, count)
+	return err == nil, err
 }
 func (f *fakeAutoRepo) ForEachPendingDigestState(_ context.Context, fn func(dautomation.AlertState) error) error {
 	f.listPendingCalls++

@@ -308,7 +308,7 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				return d.Boards.List(ctx, idn.TenantID, workspaceID, pageParams(a))
+				return d.Boards.List(ctx, idn.TenantID, workspaceID, "", pageParams(a))
 			},
 		},
 		Tool{

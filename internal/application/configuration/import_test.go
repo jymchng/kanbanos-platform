@@ -20,7 +20,8 @@ func (versionTakenRepo) CreateVersion(context.Context, *dconfig.Version) error {
 
 // An import skips a key that is taken, not a definition it failed to write.
 func TestImportReportsATakenVersion(t *testing.T) {
-	svc := appconfig.NewService(versionTakenRepo{newFakeConfigRepo()}, policytest.AllowAll{})
+	repo := newFakeConfigRepo()
+	svc := appconfig.NewService(versionTakenRepo{repo}, policytest.AllowAll{})
 	doc := &dconfig.ImportDocument{Format: "kanbanos.config/v1", Definitions: []dconfig.ExportedDefinition{{
 		Domain: dconfig.DomainTemplate, Key: "tpl", Name: "Template",
 		Versions: []dconfig.ExportedVersion{{Version: 1, Document: json.RawMessage(`{"name":"n"}`)}},
@@ -29,8 +30,10 @@ func TestImportReportsATakenVersion(t *testing.T) {
 	if !apperrors.Is(err, apperrors.CodeConcurrencyConflict) || created != 0 || skipped != 0 {
 		t.Errorf("import = %d created, %d skipped, %v; want a concurrency conflict", created, skipped, err)
 	}
-	// The definition exists now, so its key is taken and the import skips it.
-	if _, skipped, err := svc.Import(context.Background(), "t1", "u", doc); err != nil || skipped != 1 {
-		t.Errorf("import of a taken key = %d skipped, %v; want 1", skipped, err)
+	svc = appconfig.NewService(repo, policytest.AllowAll{})
+	for i, want := range []int{0, 1} {
+		if _, skipped, err := svc.Import(context.Background(), "t1", "u", doc); err != nil || skipped != want {
+			t.Errorf("import %d = %d skipped, %v; want %d", i+1, skipped, err, want)
+		}
 	}
 }

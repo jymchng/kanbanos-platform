@@ -12,13 +12,18 @@ import (
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	didentity "github.com/kanbanos/platform/internal/domain/identity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // recordingEngines notes every call and the identity it was made as.
-type recordingEngines struct{ calls []string }
+type recordingEngines struct {
+	calls           []string
+	lacksCapability bool
+	denied          string
+}
 
 func (r *recordingEngines) note(ctx context.Context, format string, args ...any) error {
 	idn, _ := appctx.IdentityFrom(ctx)
@@ -30,6 +35,25 @@ func (r *recordingEngines) Transition(ctx context.Context, _, taskID string, in 
 }
 func (r *recordingEngines) AssignUser(ctx context.Context, _, _, identityID string) error {
 	return r.note(ctx, "assign %s", identityID)
+}
+
+// Get returns a card reported by execPerson.
+func (r *recordingEngines) Get(_ context.Context, tenantID, taskID string) (*dtask.Task, error) {
+	return &dtask.Task{ID: taskID, TenantID: tenantID, TypeKey: "task", ReporterID: execPerson}, nil
+}
+
+// CheckAssignable accepts every agent for rules of an owner who is no agent.
+func (r *recordingEngines) CheckAssignable(_ context.Context, _, agentID, _ string) error {
+	if r.lacksCapability {
+		return apperrors.Validation("agent %s lacks required capabilities", agentID)
+	}
+	return nil
+}
+
+// Authorize denies r.denied and allows everybody else.
+func (r *recordingEngines) Authorize(ctx context.Context, action, _ string, _ dpolicy.Resource) dpolicy.Decision {
+	idn, _ := appctx.IdentityFrom(ctx)
+	return dpolicy.Decision{Allowed: r.denied == "" || idn.ID != r.denied, Reason: "no role grants " + action}
 }
 
 // GetIdentity knows execPerson, the agent execActor and a suspended execCard.
@@ -49,6 +73,13 @@ func (r *recordingEngines) GetIdentity(_ context.Context, _, identityID string) 
 func (r *recordingEngines) AddSystemComment(ctx context.Context, _, _, marker, body string) error {
 	return r.note(ctx, "comment %s %s", marker, body)
 }
+func (r *recordingEngines) CheckAutomatedCard(context.Context, apptask.AutomatedCard) error {
+	return nil
+}
+func (r *recordingEngines) CreateAutomatedCard(ctx context.Context, card apptask.AutomatedCard) (*dtask.Task, error) {
+	return nil, r.note(ctx, "create %s %q reported by %s", card.Input.ID, card.Input.Title, card.Input.ReporterID)
+}
+func (r *recordingEngines) RequireTag(context.Context, string, string) error { return nil }
 func (r *recordingEngines) TagTarget(ctx context.Context, _, tag, _, _ string) error {
 	return r.note(ctx, "tag %s", tag)
 }
@@ -89,9 +120,10 @@ func TestExecutorActsOrExplains(t *testing.T) {
 
 		{"assign, nobody named", "assign_user", `{}`, card, "", "requires identity_id"},
 		{"assign, not an ID", "assign_user", `{"identity_id":"bob"}`, card, "", "not an identity ID"},
-		{"assign, unknown", "assign_user", `{"identity_id":"44444444-4444-4444-8444-444444444444"}`, card, "", "identity not found"},
-		{"assign, agent", "assign_user", `{"identity_id":"` + execActor + `"}`, card, "", "not an active person"},
-		{"assign, suspended", "assign_user", `{"identity_id":"` + execCard + `"}`, card, "", "not an active person"},
+		{"assign, unknown", "assign_user", `{"identity_id":"44444444-4444-4444-8444-444444444444"}`, card, "", "does not exist"},
+		{"assign, agent", "assign_user", `{"identity_id":"` + execActor + `"}`, card, "assign " + execActor, ""},
+		{"assign, reporter", "assign_user", `{"identity_id":"reporter"}`, card, "assign " + execPerson, ""},
+		{"assign, suspended", "assign_user", `{"identity_id":"` + execCard + `"}`, card, "", "is not active"},
 		{"add tag, no key", "add_tag", ``, card, "", "requires tag_key"},
 		{"remove tag, wrong type", "remove_tag", `{"tag_key":7}`, card, "", "requires tag_key"},
 		{"comment, blank", "create_comment", `{"body":" "}`, card, "", "requires body"},
@@ -100,7 +132,7 @@ func TestExecutorActsOrExplains(t *testing.T) {
 		{"notify nobody", "send_notification", ``, nobody, "", "nobody to notify"},
 	}
 	for _, unsupported := range []dautomation.ActionType{
-		dautomation.ActionUpdateEntity, dautomation.ActionAssignAgent, dautomation.ActionCreateTask,
+		dautomation.ActionUpdateEntity, dautomation.ActionAssignAgent,
 		dautomation.ActionTriggerWebhook, dautomation.ActionStartAgentExec, dautomation.ActionRequestApproval, dautomation.ActionMoveEntity, "typo",
 	} {
 		cases = append(cases, struct {
@@ -112,7 +144,7 @@ func TestExecutorActsOrExplains(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			engines := &recordingEngines{}
-			exec := appautomation.NewExecutor(engines, engines, engines, engines)
+			exec := appautomation.NewExecutor(engines, engines, engines, engines, engines, engines)
 			err := exec.Execute(context.Background(), &dautomation.Definition{Key: "rule", Name: "Rule"},
 				dautomation.Action{Type: dautomation.ActionType(tc.action), Config: json.RawMessage(tc.config)}, tc.evt)
 			if tc.failure != "" {
@@ -135,7 +167,7 @@ func TestExecutorKeepsTheCallersIdentity(t *testing.T) {
 	config := json.RawMessage(`{"identity_id":"` + execPerson + `","tag_key":"bug","body":"hi","transition_key":"start"}`)
 	run := func(ctx context.Context) []string {
 		engines := &recordingEngines{}
-		exec := appautomation.NewExecutor(engines, engines, engines, engines)
+		exec := appautomation.NewExecutor(engines, engines, engines, engines, engines, engines)
 		for _, action := range []dautomation.ActionType{dautomation.ActionChangeState, dautomation.ActionCreateComment, dautomation.ActionAssignUser, dautomation.ActionAddTag, dautomation.ActionRemoveTag} {
 			if err := exec.Execute(ctx, &dautomation.Definition{}, dautomation.Action{Type: action, Config: config}, evt); err != nil {
 				t.Fatal(err)
@@ -150,5 +182,43 @@ func TestExecutorKeepsTheCallersIdentity(t *testing.T) {
 	}
 	if got := run(context.Background())[0]; !strings.HasSuffix(got, " as system:automation") {
 		t.Errorf("worker ran %q, want the automation system actor", got)
+	}
+}
+
+func TestAssignFollowsThePoliciesOfItsOwner(t *testing.T) {
+	card := devent.Event{TenantID: "t1", Type: "task.updated", AggregateType: "task", AggregateID: execCard}
+	const owner, gone = "55555555-5555-4555-8555-555555555555", "66666666-6666-4666-8666-666666666666"
+	for name, tc := range map[string]struct {
+		engines    recordingEngines
+		by, saved  string
+		assignee   string
+		wantReason string
+	}{
+		"owner may assign":           {by: execPerson, assignee: execActor},
+		"created by the system":      {by: "system", assignee: execPerson},
+		"owner may not assign":       {engines: recordingEngines{denied: execPerson}, by: execPerson, assignee: execActor, wantReason: "may not assign this card"},
+		"last saver counts":          {engines: recordingEngines{denied: execActor}, by: execPerson, saved: execActor, assignee: execPerson, wantReason: execActor},
+		"creator no longer counts":   {engines: recordingEngines{denied: execPerson}, by: execPerson, saved: execActor, assignee: execPerson},
+		"owner suspended":            {by: execCard, assignee: execPerson, wantReason: "not active"},
+		"owner deleted":              {by: gone, assignee: execPerson, wantReason: "not active"},
+		"agent lacks a capability":   {engines: recordingEngines{lacksCapability: true}, by: execPerson, assignee: execActor, wantReason: "capabilities"},
+		"people have no such check":  {engines: recordingEngines{lacksCapability: true}, by: execPerson, assignee: execPerson},
+		"nobody has the assignee ID": {by: execPerson, assignee: owner, wantReason: "does not exist"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			engines := &tc.engines
+			err := appautomation.NewExecutor(engines, engines, engines, engines, engines, engines).Execute(context.Background(),
+				&dautomation.Definition{CreatedBy: tc.by, UpdatedBy: tc.saved},
+				dautomation.Action{Type: dautomation.ActionAssignUser, Config: json.RawMessage(`{"identity_id":"` + tc.assignee + `"}`)}, card)
+			if tc.wantReason != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantReason) || len(engines.calls) != 0 {
+					t.Fatalf("err = %v, calls = %v, want a failure containing %q and no call", err, engines.calls, tc.wantReason)
+				}
+				return
+			}
+			if err != nil || len(engines.calls) != 1 || !strings.HasPrefix(engines.calls[0], "assign "+tc.assignee) {
+				t.Fatalf("err = %v, calls = %v", err, engines.calls)
+			}
+		})
 	}
 }

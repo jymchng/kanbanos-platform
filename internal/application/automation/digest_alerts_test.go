@@ -3,12 +3,14 @@ package automation_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 func TestDigestBatchesAndDedupesWithinWindow(t *testing.T) {
@@ -191,24 +193,33 @@ func TestFlushDigestsLoadsOnlyPendingStates(t *testing.T) {
 	}
 }
 
-func TestFlushDigestsStopsWhenAClaimFails(t *testing.T) {
+func TestFlushDigestsContinuesUnlessTheDatabaseIsBusy(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 30, 0, 0, time.UTC)
-	due := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
-	due.ID, due.Key = "auto-due", "due"
-	claimErr := errors.New("claim unavailable")
-	repo := &fakeAutoRepo{
-		enabled:        []dautomation.Definition{due},
-		digestOK:       true,
-		digestErr:      claimErr,
-		pendingDigests: []dautomation.AlertState{{AutomationID: "auto-due", TenantID: "t1", Status: "open", PendingAlerts: 2}},
-	}
-	svc := appautomation.NewService(repo, policytest.AllowAll{}, &fakeExecutor{}).WithAlerts(&fakeAlertDispatcher{})
+	for _, tc := range []struct {
+		name   string
+		err    error
+		claims int
+	}{
+		{"one digest fails", errors.New("sending failed"), 2},
+		{"no free database connection", apperrors.Unavailable("busy"), 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &fakeAutoRepo{digestOK: true, digestErr: tc.err}
+			for _, id := range []string{"auto-1", "auto-2"} {
+				def := alertDef(dautomation.ExecutionPolicy{AlertChannels: []string{"in_app"}, AlertDigest: "hourly"})
+				def.ID = id
+				repo.enabled = append(repo.enabled, def)
+				repo.pendingDigests = append(repo.pendingDigests, dautomation.AlertState{AutomationID: id, TenantID: "t1", Status: "open", PendingAlerts: 2})
+			}
+			svc := appautomation.NewService(repo, policytest.AllowAll{}, &fakeExecutor{}).WithAlerts(&fakeAlertDispatcher{})
 
-	sent, err := svc.FlushDigests(context.Background(), now)
-	if !errors.Is(err, claimErr) {
-		t.Fatalf("err = %v, want %v", err, claimErr)
-	}
-	if sent != 0 {
-		t.Fatalf("sent = %d, want 0", sent)
+			sent, err := svc.FlushDigests(context.Background(), now)
+			if !errors.Is(err, tc.err) || !strings.Contains(err.Error(), "auto-1") {
+				t.Errorf("err = %v, want %v with the automation's id", err, tc.err)
+			}
+			if sent != 0 || repo.digestCalls != tc.claims {
+				t.Errorf("sent = %d, claims = %d; want 0 and %d", sent, repo.digestCalls, tc.claims)
+			}
+		})
 	}
 }

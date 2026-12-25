@@ -54,7 +54,7 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 	})
 
 	policy := apppolicy.NewService(postgres.NewPolicyRepo(store))
-	nodes := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policy)
+	nodes := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policy, postgres.NewOutboxPublisher(store))
 	entities := appentity.NewService(postgres.NewEntityRepo(store), policy)
 	tagRepo := postgres.NewTagRepo(store)
 	tags := apptag.NewService(tagRepo, policy)

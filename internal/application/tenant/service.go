@@ -18,6 +18,9 @@ import (
 
 // Repository abstracts tenant persistence.
 type Repository interface {
+	// InTx runs fn in one transaction that the repository joins through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+
 	CreateTenant(ctx context.Context, t *dtenant.Tenant) error
 	GetTenant(ctx context.Context, tenantID string) (*dtenant.Tenant, error)
 	GetTenantBySlug(ctx context.Context, slug string) (*dtenant.Tenant, error)
@@ -117,6 +120,21 @@ func (s *Service) CreateTenant(ctx context.Context, in CreateTenantInput) (*dten
 		return nil, err
 	}
 	return t, nil
+}
+
+// ProvisionTenant creates a tenant with its default workspace.
+func (s *Service) ProvisionTenant(ctx context.Context, in CreateTenantInput) (tenant *dtenant.Tenant, workspace *dtenant.Workspace, err error) {
+	err = s.repo.InTx(ctx, func(ctx context.Context) (err error) {
+		if tenant, err = s.CreateTenant(ctx, in); err != nil {
+			return err
+		}
+		workspace, err = s.CreateWorkspace(ctx, tenant.ID, CreateWorkspaceInput{Name: "Default Workspace", Slug: "default"})
+		return err
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return tenant, workspace, nil
 }
 
 func (s *Service) GetTenant(ctx context.Context, tenantID string) (*dtenant.Tenant, error) {

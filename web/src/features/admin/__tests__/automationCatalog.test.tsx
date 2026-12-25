@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -24,12 +25,16 @@ const catalog = {
     { type: "agent_execution_failed", description: "", about_card: false },
   ],
   actions: [
-    { type: "assign_user", description: "", needs_card: true, config: [{ key: "identity_id", description: "ID of the person", required: true }] },
+    { type: "add_tag", description: "", needs_card: true, config: [{ key: "tag_key", description: "key of the tag", required: true }] },
     { type: "send_notification", description: "", needs_card: false, config: [] },
   ],
 };
 
 const options = (select: HTMLElement) => within(select).getAllByRole("option").map((o) => o.textContent);
+
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+);
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -39,16 +44,16 @@ beforeEach(() => {
 
 describe("automation types", () => {
   it("offers only the server's types, and card actions only for card triggers", async () => {
-    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />, { wrapper });
     const trigger = screen.getByLabelText("Trigger type");
     await waitFor(() => expect((trigger as HTMLSelectElement).disabled).toBe(false));
     expect(options(trigger)).toEqual(["task_assigned", "agent_execution_failed"]);
 
     const action = screen.getByLabelText("Action 1 type") as HTMLSelectElement;
-    expect(options(action)).toEqual(["assign_user", "send_notification"]);
-    fireEvent.change(action, { target: { value: "assign_user" } });
-    expect(screen.getByText(/ID of the person/).textContent).toContain("identity_id (required)");
-    expect(screen.getByLabelText("Action 1 config").getAttribute("placeholder")).toBe('{"identity_id":"..."}');
+    expect(options(action)).toEqual(["add_tag", "send_notification"]);
+    fireEvent.change(action, { target: { value: "add_tag" } });
+    expect(screen.getByText(/key of the tag/).textContent).toContain("tag_key (required)");
+    expect(screen.getByLabelText("Action 1 config").getAttribute("placeholder")).toBe('{"tag_key":"..."}');
 
     fireEvent.change(trigger, { target: { value: "agent_execution_failed" } });
     expect(options(action)).toEqual(["send_notification"]);
@@ -57,7 +62,7 @@ describe("automation types", () => {
 
   it("blocks creation when the list cannot be loaded", async () => {
     mocks.getAutomationCatalog.mockRejectedValue(new Error("offline"));
-    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />, { wrapper });
     expect((await screen.findByRole("alert")).textContent).toContain("offline");
     expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(true);
   });

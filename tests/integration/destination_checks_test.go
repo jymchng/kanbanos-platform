@@ -43,7 +43,7 @@ func newDestinations(t *testing.T) *destinations {
 	policy := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	workflows := appworkflow.NewService(postgres.NewWorkflowRepo(store))
 	d := &destinations{ctx: ctx, store: store, otherWorkspace: id.NewID(), otherNode: id.NewID(),
-		nodes: apphierarchy.NewService(postgres.NewHierarchyRepo(store), policy)}
+		nodes: apphierarchy.NewService(postgres.NewHierarchyRepo(store), policy, postgres.NewOutboxPublisher(store))}
 	d.tasks = apptask.NewService(postgres.NewTaskRepo(store), workflows,
 		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policy), policy, postgres.NewOutboxPublisher(store), store,
 		appidentity.NewService(postgres.NewIdentityRepo(store), policy))

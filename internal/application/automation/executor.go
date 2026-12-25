@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
@@ -17,15 +18,19 @@ import (
 
 // TaskActions is what actions need from the task engine.
 type TaskActions interface {
+	Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error)
 	Transition(ctx context.Context, tenantID, taskID string, in apptask.TransitionInput) (*dtask.Task, error)
 	AssignUser(ctx context.Context, tenantID, taskID, identityID string) error
 	AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error
+	CheckAutomatedCard(ctx context.Context, card apptask.AutomatedCard) error
+	CreateAutomatedCard(ctx context.Context, card apptask.AutomatedCard) (*dtask.Task, error)
 }
 
 // TagActions is what actions need from the tag engine.
 type TagActions interface {
 	TagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error
 	UntagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error
+	RequireTag(ctx context.Context, tenantID, tagKey string) error
 }
 
 // NotificationActions is what actions need from the notification engine.
@@ -33,7 +38,7 @@ type NotificationActions interface {
 	DispatchEvent(ctx context.Context, evt map[string]any, tenantID, eventType, resourceType, resourceID string) error
 }
 
-// IdentityReader looks up the person an action names.
+// IdentityReader looks up the people and agents that a rule names.
 type IdentityReader interface {
 	GetIdentity(ctx context.Context, tenantID, identityID string) (*didentity.Identity, error)
 }
@@ -49,11 +54,14 @@ type executor struct {
 	tags          TagActions
 	notifications NotificationActions
 	identities    IdentityReader
+	agents        AgentCheck
+	policies      apppolicy.Enforcer
 }
 
 // NewExecutor builds the executor shared by every process that runs actions.
-func NewExecutor(tasks TaskActions, tags TagActions, notifications NotificationActions, identities IdentityReader) ActionExecutor {
-	return &executor{tasks: tasks, tags: tags, notifications: notifications, identities: identities}
+// policies decides what the owner of a rule may do.
+func NewExecutor(tasks TaskActions, tags TagActions, notifications NotificationActions, identities IdentityReader, agents AgentCheck, policies apppolicy.Enforcer) ActionExecutor {
+	return &executor{tasks: tasks, tags: tags, notifications: notifications, identities: identities, agents: agents, policies: policies}
 }
 
 // Execute performs one action or returns why it did not: an unsupported type,
@@ -95,15 +103,10 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 		return err
 
 	case dautomation.ActionAssignUser:
-		identityID, err := cardAction(action, evt, "identity_id")
-		if err != nil {
-			return err
-		}
-		person, err := e.person(ctx, evt.TenantID, identityID)
-		if err != nil {
-			return err
-		}
-		return e.tasks.AssignUser(systemUnlessCaller(ctx, evt.TenantID), evt.TenantID, evt.AggregateID, person.ID)
+		return e.assign(ctx, def, action, evt)
+
+	case dautomation.ActionCreateTask:
+		return e.createTask(systemUnlessCaller(ctx, evt.TenantID), def, action, evt)
 
 	case dautomation.ActionSendNotification:
 		// Stale events set ActorID to an assignee; an explicit identity_id in
@@ -129,19 +132,6 @@ func systemUnlessCaller(ctx context.Context, tenantID string) context.Context {
 		return ctx
 	}
 	return appctx.WithIdentity(ctx, appctx.IdentityContext{ID: "automation", TenantID: tenantID, Type: appctx.ActorSystem})
-}
-
-// person returns an active human of the tenant. A card keeps whatever assignee
-// ID it is given, so a wrong one must be refused here.
-func (e *executor) person(ctx context.Context, tenantID, identityID string) (*didentity.Identity, error) {
-	person, err := e.identities.GetIdentity(ctx, tenantID, identityID)
-	if err != nil {
-		return nil, err
-	}
-	if person.Type != didentity.TypeHuman || person.Status != didentity.StatusActive {
-		return nil, apperrors.Validation("identity %s is not an active person", identityID)
-	}
-	return person, nil
 }
 
 // cardAction returns a setting of an action on a card, and checks that the

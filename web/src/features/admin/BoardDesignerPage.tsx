@@ -22,6 +22,8 @@ import {
   versionConflictDetails,
 } from "@/lib/api";
 import type { BoardDefinition, WorkflowDefinition } from "@/lib/api";
+import { errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
 import { readableChip } from "@/lib/color";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -81,12 +83,6 @@ const WIP_BEHAVIORS = ["warn", "block", "require_justification"];
 const DEFAULT_VIEWS = ["kanban", "table", "list"];
 
 const COLUMN_PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a"];
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
-}
 
 function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
   if (!b || !b.id) return null;
@@ -208,6 +204,7 @@ export default function BoardDesignerPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { errorId, point, at } = useFieldError();
   const [conflict, setConflict] = useState<BoardDef | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
@@ -291,6 +288,7 @@ export default function BoardDesignerPage() {
   const saveBoard = async (board: BoardDef, base: BoardDef) => {
     setBusy(true);
     setError(null);
+    point(null);
     setNotice(null);
     try {
       await api.put(`/boards/${board.id}`, {
@@ -309,6 +307,7 @@ export default function BoardDesignerPage() {
       } catch (failure) {
         setConflict(null);
         setError(errText(failure));
+        point(failure);
       }
     } finally {
       setBusy(false);
@@ -368,7 +367,7 @@ export default function BoardDesignerPage() {
         </div>
       </div>
 
-      {error ? <Banner kind="error" text={error} /> : null}
+      {error ? <Banner id={errorId} kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
@@ -423,7 +422,7 @@ export default function BoardDesignerPage() {
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                 <Field label="Name">
-                  <Input value={board.name} onChange={(e) => setBoard({ ...board, name: e.target.value })} />
+                  <Input {...at("name")} value={board.name} onChange={(e) => setBoard({ ...board, name: e.target.value })} />
                 </Field>
                 <Field label="Key">
                   <Input value={board.key} disabled className="font-mono opacity-70" />
@@ -512,7 +511,7 @@ export default function BoardDesignerPage() {
                     <div key={i} className="rounded border border-slate-800 bg-slate-900/50 p-2">
                       <div className="flex flex-wrap items-end gap-2">
                         <Field label="Key">
-                          <Input className="w-32" value={c.key} onChange={(e) => patchColumn(i, { key: e.target.value })} />
+                          <Input {...at(`columns[${i}].key`)} className="w-32" value={c.key} onChange={(e) => patchColumn(i, { key: e.target.value })} />
                         </Field>
                         <Field label="Label">
                           <Input className="w-36" value={c.label} onChange={(e) => patchColumn(i, { label: e.target.value })} />

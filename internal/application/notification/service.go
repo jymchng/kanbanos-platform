@@ -22,6 +22,9 @@ import (
 
 // Repository abstracts notification persistence.
 type Repository interface {
+	// InTx runs fn in one transaction that the repository joins through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+
 	// CreateNotification does nothing when the id is already stored.
 	CreateNotification(ctx context.Context, n *dnotification.Notification) error
 	ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
@@ -524,6 +527,7 @@ func (s *Service) UpdatePreferences(ctx context.Context, tenantID string, in []P
 	if err != nil {
 		return nil, err
 	}
+	prefs := make([]*dnotification.Preference, 0, len(in))
 	for _, p := range in {
 		eventType := strings.TrimSpace(p.EventType)
 		if eventType == "" {
@@ -535,15 +539,23 @@ func (s *Service) UpdatePreferences(ctx context.Context, tenantID string, in []P
 		if !dnotification.ValidChannel(p.Channel) {
 			return nil, apperrors.Validation("unknown notification channel %q", p.Channel)
 		}
-		pref := &dnotification.Preference{
+		prefs = append(prefs, &dnotification.Preference{
 			EventType: eventType,
 			Channel:   p.Channel,
 			Enabled:   p.Enabled,
 			UpdatedAt: clock.Now(),
+		})
+	}
+	err = s.repo.InTx(ctx, func(ctx context.Context) error {
+		for _, pref := range prefs {
+			if err := s.repo.UpsertPreference(ctx, tenantID, idn.ID, pref); err != nil {
+				return err
+			}
 		}
-		if err := s.repo.UpsertPreference(ctx, tenantID, idn.ID, pref); err != nil {
-			return nil, err
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.repo.ListPreferences(ctx, tenantID, idn.ID)
 }

@@ -21,6 +21,7 @@ import {
   type AgentEndpoint,
   type AgentMessage,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { lastWorkspaceId } from "@/lib/workspace";
 import { AgentDirectory } from "./AgentDirectory";
 import { ComposeMessage } from "./ComposeMessage";
@@ -57,12 +58,6 @@ const PANEL_TABS = [
   { key: "agents", label: "Agents" },
   { key: "topics", label: "Topics" },
 ];
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object" && "message" in error) return String((error as { message: unknown }).message);
-  return String(error);
-}
 
 export default function MessagingPage() {
   const params = useParams();
@@ -161,7 +156,7 @@ export default function MessagingPage() {
         }
       },
       onError: (error) => {
-        pushToast({ title: "Could not mark the message handled", description: errorText(error), variant: "error" });
+        pushToast({ title: "Could not mark the message handled", description: errText(error), variant: "error" });
       },
     });
   }
@@ -176,7 +171,7 @@ export default function MessagingPage() {
     subscribeTopic.mutate(topic, {
       onSuccess: () => pushToast({ title: `Joined #${topic}`, variant: "success" }),
       onError: (error) =>
-        pushToast({ title: "Could not join the topic", description: errorText(error), variant: "error" }),
+        pushToast({ title: "Could not join the topic", description: errText(error), variant: "error" }),
     });
   }
 
@@ -184,7 +179,7 @@ export default function MessagingPage() {
     unsubscribeTopic.mutate(topic, {
       onSuccess: () => pushToast({ title: `Left #${topic}`, variant: "success" }),
       onError: (error) =>
-        pushToast({ title: "Could not leave the topic", description: errorText(error), variant: "error" }),
+        pushToast({ title: "Could not leave the topic", description: errText(error), variant: "error" }),
     });
   }
 
@@ -192,7 +187,7 @@ export default function MessagingPage() {
     withdrawEndpoint.mutate(endpoint.id, {
       onSuccess: () => pushToast({ title: "Endpoint withdrawn", variant: "success" }),
       onError: (error) =>
-        pushToast({ title: "Could not withdraw the endpoint", description: errorText(error), variant: "error" }),
+        pushToast({ title: "Could not withdraw the endpoint", description: errText(error), variant: "error" }),
     });
   }
 
