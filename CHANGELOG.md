@@ -96,6 +96,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   nothing behind. An import that replaces a board now also stores its type,
   workflow, owner node and views; a board with cards keeps its workflow, and an
   import with another one is refused with `409` (card #325).
+- Administration pages (automations, workflow, hierarchy, entity types, agents,
+  feature flags, settings) offer an action only to people the server allows it.
+  Others can read as before and see which permission is needed. When roles
+  cannot be loaded, the actions stay and the server decides. Deleting an
+  automation rule that someone changed in the meantime warns first;
+  `DELETE /automations/{id}` accepts `expected_version` (card #375).
+- Automations page: enabling, disabling or saving the routing of a rule no
+  longer drops its condition groups, `debounce` and `stop_on_action_error`, and
+  the routing card can no longer save one rule's definition over another.
+  Updating a rule checks its conditions as creating one does (card #339).
 - "Create board" is offered only to people the server lets create one in that
   workspace: a role held in another workspace no longer counts. The archive note
   in the board's bulk bar follows the same rule. `workspace_id` of a node or

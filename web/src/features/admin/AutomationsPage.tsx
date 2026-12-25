@@ -71,7 +71,7 @@ import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
 import { changedParts, mergePolicy, ruleBody, sortProblems } from "./automationEdit";
-import { useCanConfigureTenant } from "./useCanConfigureTenant";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 import {
   applyRoutingImport,
   type ApplyResult,
@@ -187,6 +187,14 @@ function conditionValue(v: unknown): string {
 
 function isStale(e: unknown): boolean {
   return e instanceof ApiError && e.code === "concurrency_conflict";
+}
+
+const CHANGED = "Someone else changed this rule after you opened it.";
+
+/** Says that the rule changed, in which parts, and what that means here. */
+function changedByOthers(before: AutomationDef, after: AutomationDef, result: string): string {
+  const parts = changedParts(before, after);
+  return (parts.length > 0 ? CHANGED.replace(/\.$/, ` (${parts.join(", ")}).`) : CHANGED) + ` ${result}`;
 }
 
 const idList = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
@@ -327,7 +335,7 @@ export default function AutomationsPage() {
   const [showCreate, setShowCreate] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<AutomationLocal | null>(null);
-  const canConfigure = useCanConfigureTenant();
+  const canConfigure = useMayAdminister("configure", "automation");
   const editButton = useRef<HTMLButtonElement>(null);
   const rulesHeading = useRef<HTMLHeadingElement>(null);
   const [runsFor, setRunsFor] = useState<string | null>(null);
@@ -381,11 +389,14 @@ export default function AutomationsPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Automations</h1>
         <div className="ml-auto flex gap-2">
-          <Button variant="secondary" onClick={() => setShowCreate(true)}>New rule</Button>
+          {canConfigure ? (
+            <Button variant="secondary" onClick={() => setShowCreate(true)}>New rule</Button>
+          ) : null}
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
         </div>
       </div>
 
+      {canConfigure ? null : <NeedsPermission action="Changing or testing rules" permission="configure" />}
       {error ? <Banner kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
@@ -449,20 +460,22 @@ export default function AutomationsPage() {
                     <>
                       <Button ref={editButton} size="sm" variant="secondary" onClick={() => setEditingId(selected.id)}>Edit</Button>
                       <Button size="sm" variant="danger" onClick={() => setDeleting(selected)}>Delete</Button>
+                      <Button size="sm" variant={selected.enabled ? "danger" : "secondary"} onClick={() => void toggleEnabled(selected)} disabled={busy}>
+                        {selected.enabled ? "Disable" : "Enable"}
+                      </Button>
                     </>
                   ) : null}
-                  <Button size="sm" variant={selected.enabled ? "danger" : "secondary"} onClick={() => void toggleEnabled(selected)} disabled={busy}>
-                    {selected.enabled ? "Disable" : "Enable"}
-                  </Button>
                   <Button size="sm" variant="secondary" onClick={() => setRunsFor(runsFor === selected.id ? null : selected.id)}>
                     {runsFor === selected.id ? "Hide runs" : "View runs"}
                   </Button>
                   <Button size="sm" variant="secondary" onClick={() => setAlertsFor(alertsFor === selected.id ? null : selected.id)}>
                     {alertsFor === selected.id ? "Hide alerts" : "View alerts"}
                   </Button>
-                  <Button size="sm" variant="secondary" onClick={() => setSimulatorFor(simulatorFor === selected.id ? null : selected.id)}>
-                    {simulatorFor === selected.id ? "Hide simulator" : "Routing simulator"}
-                  </Button>
+                  {canConfigure ? (
+                    <Button size="sm" variant="secondary" onClick={() => setSimulatorFor(simulatorFor === selected.id ? null : selected.id)}>
+                      {simulatorFor === selected.id ? "Hide simulator" : "Routing simulator"}
+                    </Button>
+                  ) : null}
                   <Button size="sm" variant="secondary" onClick={() => setRoutingFor(routingFor === selected.id ? null : selected.id)}>
                     {routingFor === selected.id ? "Hide routing" : "View routing"}
                   </Button>
@@ -478,9 +491,7 @@ export default function AutomationsPage() {
                     <Button size="sm" variant="secondary" className="mt-2" onClick={() => setEditingId(selected.id)}>
                       Fix this rule
                     </Button>
-                  ) : (
-                    <p className="mt-1">Someone who can configure this tenant has to correct or delete it.</p>
-                  )}
+                  ) : null}
                 </div>
               ) : null}
               {selected.description ? (
@@ -574,11 +585,12 @@ export default function AutomationsPage() {
             </Card>
           )}
 
-          {selected?.trigger_type === "task_stale" ? <StaleDryRun key={selected.id} automationId={selected.id} /> : null}
-          {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
+          {canConfigure && selected?.trigger_type === "task_stale" ? <StaleDryRun key={selected.id} automationId={selected.id} /> : null}
+          {runsFor && selected ? <RunsCard key={runsFor} canConfigure={canConfigure} automationId={runsFor} name={selected.name} /> : null}
           {alertsFor && selected ? (
             <AlertsCard
               key={alertsFor}
+              canConfigure={canConfigure}
               automationId={alertsFor}
               name={selected.name}
               channels={selected.alert_channels}
@@ -594,6 +606,7 @@ export default function AutomationsPage() {
           {routingFor && selected && routingFor === selected.id ? (
             <RoutingCard
               key={routingFor}
+              canConfigure={canConfigure}
               automationId={routingFor}
               name={selected.name}
               initialRouting={selected.alert_routing}
@@ -665,13 +678,26 @@ function DeleteAutomationDialog(props: {
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // What the person is about to delete: the rule on the page, or someone
+  // else's newer version once this dialog has shown it.
+  const [def, setDef] = useState(props.rule.def);
   const confirm = async () => {
     setBusy(true);
     setError(null);
     try {
-      await api.del(`/automations/${props.rule.id}`);
+      await api.del(`/automations/${def.id}?expected_version=${def.version ?? 0}`);
     } catch (e) {
-      setError(errText(e));
+      if (isStale(e)) {
+        try {
+          const current = await getAutomation(def.id);
+          setError(changedByOthers(def, current, "Nothing was deleted. Check it below, then delete it or cancel."));
+          setDef(current);
+        } catch (loadError) {
+          setError(`${CHANGED} Nothing was deleted. Their version could not be loaded: ${errText(loadError)}`);
+        }
+      } else {
+        setError(errText(e));
+      }
       setBusy(false);
       return;
     }
@@ -681,10 +707,10 @@ function DeleteAutomationDialog(props: {
     <Dialog open onClose={props.onClose} title="Delete automation rule">
       {error ? <Banner kind="error" text={error} /> : null}
       <p className="break-words text-sm text-slate-300">
-        Delete <strong className="text-slate-100">{props.rule.name}</strong> (<span className="font-mono">{props.rule.key}</span>)?
+        Delete <strong className="text-slate-100">{def.name}</strong> (<span className="font-mono">{def.key}</span>)?
         Its run history, alert history and routing audit are deleted with it. This cannot be undone.
       </p>
-      {props.rule.enabled ? (
+      {def.enabled ? (
         <p className="mt-2 text-sm text-slate-400">To stop the rule and keep its history, disable it instead.</p>
       ) : null}
       <div className="mt-4 flex justify-end gap-2">
@@ -699,7 +725,7 @@ function DeleteAutomationDialog(props: {
 
 // ---------------------------------------------------------------- runs
 
-function RunsCard(props: { automationId: string; name: string }) {
+function RunsCard(props: { canConfigure: boolean; automationId: string; name: string }) {
   const { workspaceId = "" } = useParams();
   const [runs, setRuns] = useState<AutomationRun[]>([]);
   const [total, setTotal] = useState(0);
@@ -962,7 +988,7 @@ function RunsCard(props: { automationId: string; name: string }) {
                   </td>
                   <td className="py-1.5 pr-3">
                     <div className="flex flex-col items-start gap-1">
-                      {canRetry(r) ? (
+                      {props.canConfigure && canRetry(r) ? (
                         <Button
                           size="sm"
                           variant="secondary"
@@ -972,7 +998,7 @@ function RunsCard(props: { automationId: string; name: string }) {
                           Retry failed
                         </Button>
                       ) : null}
-                      {canReplay(r) ? (
+                      {props.canConfigure && canReplay(r) ? (
                         <Button
                           size="sm"
                           variant="outline"
@@ -1054,7 +1080,7 @@ function RunsCard(props: { automationId: string; name: string }) {
 
 // ---------------------------------------------------------------- alerts
 
-function AlertsCard(props: { automationId: string; name: string; channels: string[] }) {
+function AlertsCard(props: { canConfigure: boolean; automationId: string; name: string; channels: string[] }) {
   const { workspaceId = "" } = useParams();
   const [state, setState] = useState<AutomationAlertState | null>(null);
   const [history, setHistory] = useState<AutomationAlertHistory[]>([]);
@@ -1144,16 +1170,18 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
     <Card className="p-4">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-slate-100">Alerts: {props.name}</h2>
-        <Button
-          size="sm"
-          variant="outline"
-          className="ml-auto"
-          disabled={busy || props.channels.length === 0}
-          title={props.channels.length === 0 ? "Configure alert channels first" : "Send a labelled test alert"}
-          onClick={() => void testAlert()}
-        >
-          Send test alert
-        </Button>
+        {props.canConfigure ? (
+          <Button
+            size="sm"
+            variant="outline"
+            className="ml-auto"
+            disabled={busy || props.channels.length === 0}
+            title={props.channels.length === 0 ? "Configure alert channels first" : "Send a labelled test alert"}
+            onClick={() => void testAlert()}
+          >
+            Send test alert
+          </Button>
+        ) : null}
         <Button size="sm" variant="ghost" onClick={() => void load()}>Refresh</Button>
       </div>
 
@@ -1171,30 +1199,32 @@ function AlertsCard(props: { automationId: string; name: string; channels: strin
         ) : null}
       </div>
 
-      <div className="mb-3 flex flex-wrap items-end gap-2">
-        <Field label="Snooze minutes">
-          <Input
-            aria-label="Snooze minutes"
-            type="number"
-            min={1}
-            className="w-28"
-            value={minutes}
-            onChange={(event) => setMinutes(event.target.value)}
-          />
-        </Field>
-        <Field label="Reason (optional)">
-          <Input
-            aria-label="Snooze reason"
-            className="w-56"
-            value={reason}
-            onChange={(event) => setReason(event.target.value)}
-          />
-        </Field>
-        <Button size="sm" variant="secondary" disabled={busy} onClick={() => void mute()}>Mute alerts</Button>
-        <Button size="sm" variant="ghost" disabled={busy || !state?.muted_until} onClick={() => void unmute()}>
-          Unmute
-        </Button>
-      </div>
+      {props.canConfigure ? (
+        <div className="mb-3 flex flex-wrap items-end gap-2">
+          <Field label="Snooze minutes">
+            <Input
+              aria-label="Snooze minutes"
+              type="number"
+              min={1}
+              className="w-28"
+              value={minutes}
+              onChange={(event) => setMinutes(event.target.value)}
+            />
+          </Field>
+          <Field label="Reason (optional)">
+            <Input
+              aria-label="Snooze reason"
+              className="w-56"
+              value={reason}
+              onChange={(event) => setReason(event.target.value)}
+            />
+          </Field>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={() => void mute()}>Mute alerts</Button>
+          <Button size="sm" variant="ghost" disabled={busy || !state?.muted_until} onClick={() => void unmute()}>
+            Unmute
+          </Button>
+        </div>
+      ) : null}
 
       {loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400"><Spinner label="" /> Loading alerts...</div>
@@ -1954,13 +1984,10 @@ function RuleDialog(props: {
       if (base && isStale(e)) {
         try {
           const current = await getAutomation(base.id);
-          const parts = changedParts(rule?.def ?? base, current);
           setLatest(current);
-          setError("Someone else changed this rule after you opened it"
-            + (parts.length > 0 ? ` (${parts.join(", ")})` : "")
-            + ". Nothing was saved, and your changes are still in the form.");
+          setError(changedByOthers(rule?.def ?? base, current, "Nothing was saved, and your changes are still in the form."));
         } catch (loadError) {
-          setError(`Someone else changed this rule after you opened it. Nothing was saved. Their version could not be loaded: ${errText(loadError)}`);
+          setError(`${CHANGED} Nothing was saved. Their version could not be loaded: ${errText(loadError)}`);
         }
         return;
       }

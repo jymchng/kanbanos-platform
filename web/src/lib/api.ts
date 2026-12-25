@@ -2617,6 +2617,18 @@ export async function listRoles(signal?: AbortSignal): Promise<Page<Role>> {
   return list<Role>("/roles", { signal });
 }
 
+/** An enabled ABAC rule. No actions or resource type means any. */
+export interface PolicyRule {
+  key: string;
+  effect: "allow" | "deny";
+  actions?: string[] | null;
+  resource_type?: string;
+}
+
+export async function listPolicyRules(signal?: AbortSignal): Promise<Page<PolicyRule>> {
+  return list<PolicyRule>("/policies/rules", { signal, query: { limit: 200 } });
+}
+
 export interface FeatureFlag {
   key: string;
   description: string;
