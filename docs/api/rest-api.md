@@ -660,7 +660,8 @@ test, channels, recipients, suppressed flag, run link, timestamp; paginated).
 `GET /automations/{id}/alert-state` returns the open/resolved state and any
 snooze. `POST /automations/{id}/alert-mute` takes `{minutes, reason}` (or
 `until`) to snooze sends, `DELETE` clears it, and `POST /automations/{id}/
-test-alert` sends a labelled test. Muting suppresses delivery but failures and
+test-alert` sends a labelled test. An id that is not one of the tenant's
+automations returns `404`. Muting suppresses delivery but failures and
 recoveries still update state and appear in history as suppressed entries.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of

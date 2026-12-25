@@ -30,6 +30,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   passed within the last 24 hours count, so an upgrade does not announce or act
   on old cards. Existing enabled rules with these triggers start to run: review
   them before upgrading. Includes migration 000049 (card #293).
+- Automations: muting and unmuting alerts applies only to the automations of
+  the caller's tenant; any other id, also one that does not exist, returns
+  `404`. Migration 50 moves alert states that were stored under another tenant
+  back to the tenant of their automation, keeps their failure counters and
+  clears their snooze.
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.
