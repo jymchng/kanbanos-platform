@@ -64,7 +64,7 @@ func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinit
 
 // NodeWorkspace returns the workspace a hierarchy node is in.
 func (r *BoardRepo) NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error) {
-	return nodeWorkspace(ctx, r.store, tenantID, nodeID)
+	return nodeWorkspace(ctx, r.store.db(ctx), tenantID, nodeID)
 }
 
 func (r *BoardRepo) GetDefinition(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
