@@ -40,6 +40,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.archived` event in the same transaction, so automations with the
   `entity_archived` trigger also run for archived cards. The board's bulk bar
   tells people whose roles do not include archiving.
+- Automation loop protection now works: events caused by an automation carry
+  the rule and chain depth, so rules that trigger each other stop after 5 runs
+  and a rule no longer reacts to its own action. The stop appears as a failed
+  run that names the rules. Clients cannot set these markers.
 
 ### Changed
 
