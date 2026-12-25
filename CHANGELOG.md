@@ -14,6 +14,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   is an `application/octet-stream` download. A delete or a failed upload no
   longer removes stored bytes that another attachment uses, also when the two
   happen at the same time.
+- Attachments: the worker's garbage collection checks each file again and
+  removes it under the same per-file lock, so a file uploaded again during a
+  run is kept. Uploads write their bytes before the database transaction, so
+  slow storage no longer holds database connections that other requests need.
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
   that hangs no longer delays events, notifications, automations and due scans.
   Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
