@@ -2366,6 +2366,35 @@ func terminalCancelledState(wf *dworkflow.Definition) *dworkflow.State {
 
 // Comments, relationships, attachments.
 
+// AddSystemComment writes an automation's comment on a card, authored by the
+// system. It needs the comment permission of whoever the automation runs as.
+// marker starts the comment and identifies it: a card that already has a
+// comment starting with marker is left alone. Like the automation comments
+// before it, it publishes no event, so it cannot trigger notifications.
+func (s *Service) AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error {
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
+		return err
+	}
+	comments, err := s.repo.ListComments(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	for _, c := range comments {
+		if strings.HasPrefix(c.Body, marker) {
+			return nil
+		}
+	}
+	now := clock.Now()
+	return s.repo.AddComment(ctx, &dtask.Comment{
+		ID: id.NewID(), TenantID: tenantID, TaskID: taskID, AuthorID: "system", AuthorType: "system",
+		Body: marker + " " + body, CreatedAt: now, UpdatedAt: now,
+	})
+}
+
 // CommentInput creates a comment or a reply. ParentCommentID is optional:
 // empty keeps the flat (pre-threading) shape.
 type CommentInput struct {

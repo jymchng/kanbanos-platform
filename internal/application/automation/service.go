@@ -67,8 +67,8 @@ type Repository interface {
 	TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error)
 }
 
-// ActionExecutor executes one declarative action. Implemented in the
-// composition root, bridging to the task/tag/notification/agent engines.
+// ActionExecutor executes one declarative action, or returns why it could not.
+// NewExecutor builds the implementation.
 type ActionExecutor interface {
 	Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error
 }

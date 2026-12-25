@@ -7,7 +7,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -22,7 +21,6 @@ import (
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
-	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -30,9 +28,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
-	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
-	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
@@ -160,12 +156,7 @@ func main() {
 		appidentity.NewService(identityRepo, policySvc),
 	)
 
-	// Automation engine consumes task/tag/notification actions; the task
-	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{
-		store: store, tags: apptag.NewService(tagRepo, policySvc),
-		notifications: notificationSvc, tasks: automationTasks,
-	}
+	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
@@ -433,114 +424,6 @@ type automationEnforcer struct{}
 
 func (automationEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
 	return dpolicy.Decision{Allowed: true, Reason: "trusted automation worker"}
-}
-
-// workerActionExecutor executes declarative automation actions inside the
-// worker process (PRD 22.4).
-type workerActionExecutor struct {
-	store         *postgres.Store
-	tags          *apptag.Service
-	notifications *appnotification.Service
-	tasks         *apptask.Service
-}
-
-func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error {
-	switch action.Type {
-	case "add_tag":
-		tagKey, _ := jsonStr(action.Config, "tag_key")
-		if tagKey != "" {
-			// Replays/retries must not fail (or duplicate) when the tag is
-			// already on the card.
-			if existing, err := e.tags.TagsForTarget(ctx, evt.TenantID, "task", evt.AggregateID); err == nil {
-				for _, key := range existing {
-					if key == tagKey {
-						return nil
-					}
-				}
-			}
-			return e.tags.TagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
-		}
-	case "remove_tag":
-		tagKey, _ := jsonStr(action.Config, "tag_key")
-		if tagKey != "" {
-			return e.tags.UntagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
-		}
-	case "create_comment":
-		body, _ := jsonStr(action.Config, "body")
-		if body != "" {
-			// The marker is derived from the original run and action index, so
-			// a retry/replay of the same action recognizes its earlier comment.
-			origin, index := automationMeta(evt)
-			marker := fmt.Sprintf("[automation:%s:%s:%d]", def.Key, origin, index)
-			var exists bool
-			rows, err := e.store.Query(ctx,
-				`SELECT EXISTS(SELECT 1 FROM task_comments WHERE tenant_id=$1 AND task_id=$2 AND strpos(body, $3) = 1)`,
-				evt.TenantID, evt.AggregateID, marker)
-			if err != nil {
-				return err
-			}
-			if rows.Next() {
-				if err := rows.Scan(&exists); err != nil {
-					rows.Close()
-					return err
-				}
-			}
-			rows.Close()
-			if exists {
-				return nil
-			}
-			_, err = e.store.Exec(ctx, `
-				INSERT INTO task_comments (id, tenant_id, task_id, author_id, author_type, body, internal, mentions, created_at, updated_at)
-				VALUES ($1,$2,$3,'system','system',$4,false,'[]'::jsonb,now(),now())`,
-				id.NewID(), evt.TenantID, evt.AggregateID, marker+" "+body)
-			return err
-		}
-	case "send_notification":
-		// Stale events set ActorID to an assignee; an explicit identity_id in
-		// the action config wins when the rule targets someone specific.
-		recipient := evt.ActorID
-		if who, _ := jsonStr(action.Config, "identity_id"); who != "" {
-			recipient = who
-		}
-		return e.notifications.DispatchEvent(ctx, map[string]any{
-			"automation": def.Key, "title": def.Name, "assignee_ids": []any{recipient},
-		}, evt.TenantID, "task.assigned", evt.AggregateType, evt.AggregateID)
-	case dautomation.ActionChangeState:
-		transitionKey, _ := jsonStr(action.Config, "transition_key")
-		if transitionKey == "" {
-			return apperrors.Validation("change_status action requires transition_key")
-		}
-		note, _ := jsonStr(action.Config, "note")
-		actor := appctx.IdentityContext{ID: "automation", TenantID: evt.TenantID, Type: appctx.ActorSystem}
-		_, err := e.tasks.Transition(appctx.WithIdentity(ctx, actor), evt.TenantID, evt.AggregateID,
-			apptask.TransitionInput{TransitionKey: transitionKey, Note: note})
-		return err
-	}
-	return nil
-}
-
-func jsonStr(raw json.RawMessage, key string) (string, error) {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return "", err
-	}
-	v, _ := m[key].(string)
-	return v, nil
-}
-
-// automationMeta reads the idempotency identity the automation service adds to
-// every action event: the original run and the action's definition index.
-func automationMeta(evt devent.Event) (origin string, index int) {
-	var payload map[string]any
-	_ = json.Unmarshal(evt.Payload, &payload)
-	origin, _ = payload["_automation_origin"].(string)
-	if origin == "" {
-		origin = "unknown"
-	}
-	if v, ok := payload["_automation_action"].(float64); ok {
-		index = int(v)
-	}
-	return origin, index
 }
 
 func envOr(key, def string) string {
