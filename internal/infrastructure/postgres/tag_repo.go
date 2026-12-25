@@ -149,10 +149,13 @@ func (r *TagRepo) Unbind(ctx context.Context, tenantID, tagKey, targetType, targ
 	ct, err := db.Exec(ctx, `
 		DELETE FROM tag_bindings WHERE tenant_id=$1 AND tag_key=$2 AND target_type=$3 AND target_id=$4`,
 		tenantID, tagKey, targetType, targetID)
+	if err != nil {
+		return wrapQuery(err, "unbind tag")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("tag binding")
 	}
-	return wrapQuery(err, "unbind tag")
+	return nil
 }
 
 func (r *TagRepo) ListBindingsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]dtag.Binding, error) {

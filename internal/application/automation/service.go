@@ -355,7 +355,13 @@ func (s *Service) executePlan(
 	if origin == "" {
 		origin = run.ID
 	}
-	if err := s.repo.CreateRun(ctx, run); err != nil {
+	// Without a caller nothing may start: a recorded run counts as done.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	createCtx, cancelCreate := recordContext(ctx)
+	defer cancelCreate()
+	if err := s.repo.CreateRun(createCtx, run); err != nil {
 		return nil, err
 	}
 	// Whatever the actions publish carries this run's place in the chain.
@@ -402,10 +408,12 @@ func (s *Service) executePlan(
 		run.Status = "completed"
 	}
 	run.FinishedAt = &now
-	if err := s.repo.FinishRun(ctx, run); err != nil {
+	finishCtx, cancelFinish := recordContext(ctx)
+	defer cancelFinish()
+	if err := s.repo.FinishRun(finishCtx, run); err != nil {
 		return run, err
 	}
-	s.noteOutcome(ctx, def, run)
+	s.noteOutcome(finishCtx, def, run)
 	return run, nil
 }
 
@@ -871,7 +879,7 @@ func resumeEvent(run *dautomation.Run) devent.Event {
 }
 
 // RetryRun re-executes only the actions that failed in a finished run. The new
-// run is linked to the original and inherits its idempotency keys.
+// run is linked to the first run and inherits its idempotency keys.
 func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return nil, err
@@ -890,16 +898,15 @@ func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID st
 	if err != nil {
 		return nil, err
 	}
-	plans := []plannedAction{}
-	for _, result := range original.ActionResults {
-		if result.Status == "failed" && result.Index >= 0 && result.Index < len(def.Actions) {
-			plans = append(plans, plannedAction{action: def.Actions[result.Index], index: result.Index})
-		}
+	plans, err := failedActions(def, original)
+	if err != nil {
+		return nil, err
 	}
-	if len(plans) == 0 {
-		return nil, apperrors.Validation("run %q has no failed actions to retry", runID)
+	first, err := s.firstRunID(ctx, original)
+	if err != nil {
+		return nil, err
 	}
-	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, false, "retry", original.ID, plans)
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, false, "retry", first, plans)
 }
 
 // ReplayRun re-executes every action of a finished run. dryRun previews the
@@ -923,7 +930,11 @@ func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID s
 	for i, action := range def.Actions {
 		plans[i] = plannedAction{action: action, index: i}
 	}
-	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", original.ID, plans)
+	first, err := s.firstRunID(ctx, original)
+	if err != nil {
+		return nil, err
+	}
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", first, plans)
 }
 
 // StaleMatch is one card a stale rule would act on (or did act on).

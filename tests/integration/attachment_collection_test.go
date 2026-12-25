@@ -17,6 +17,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // hookedStore runs a test's step just before bytes are written or removed.
@@ -269,5 +270,21 @@ func TestSlowUploadsLeaveTheDatabaseFree(t *testing.T) {
 		if err := <-uploaded; err != nil {
 			t.Errorf("upload: %v", err)
 		}
+	}
+}
+
+func TestUploadOfAFileThatStaysLockedIsAConflict(t *testing.T) {
+	r := newCollectionRig(t)
+	_, data := r.blobs.orphan(t)
+	var uploadErr error
+	r.blobs.beforeDelete = func(string) error {
+		uploadErr = r.upload(r.outbox(), data) // gives up while storage is slow
+		return nil
+	}
+	if _, err := r.collect(r.ctx); err != nil {
+		t.Errorf("collect: %v", err)
+	}
+	if !apperrors.Is(uploadErr, apperrors.CodeConcurrencyConflict) {
+		t.Errorf("upload = %v, want concurrency_conflict", uploadErr)
 	}
 }

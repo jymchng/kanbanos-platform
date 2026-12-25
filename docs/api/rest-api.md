@@ -585,8 +585,13 @@ and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 error and timestamps) and the run's started/finished times. `POST
 /automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
 run, and `/replay` re-executes all of them: it is a dry run unless
-`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
-and `kind`, and action side effects reuse the original run's idempotency keys.
+`?dry_run=false` is passed explicitly. Both child runs carry `kind` and
+`origin_run_id`, which is always the first run, also when a retry or replay is
+itself repeated. Action side effects reuse the first run's idempotency keys. A
+retry returns `400` when the rule now has an action of another type, or none, at
+the position of a failed one; a replay performs the rule's current actions. If
+the caller disconnects, the remaining actions are recorded as failed and the run
+can be retried.
 Retries and replays perform actions exactly as the worker does, but as the
 caller: besides `configure` on the tenant, the caller needs the permission for
 each action on the card (`transition`, including the workflow's transition
@@ -599,7 +604,7 @@ rule but fails when it runs):
 |---|---|---|
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
-| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on

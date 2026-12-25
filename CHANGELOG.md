@@ -7,6 +7,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Retrying and replaying the run of a `task_stale` rule works; it always
+  answered with a conflict. Replaying a replay no longer posts its comment
+  twice, `remove_tag` succeeds when the tag is already gone, a caller that
+  disconnects no longer leaves a run in `running`, and a retry is refused when
+  the rule has another type of action at that position. Includes migration
+  000050 (card #332).
+- Attachments: uploading a file that stays locked for more than 5 seconds
+  returns `409` instead of `500`, and garbage collection ends its run after 3
+  storage timeouts in a row (card #332).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
