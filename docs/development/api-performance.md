@@ -4,7 +4,8 @@
 [`tests/performance`](../../tests/performance/hot_paths_test.go) measures the
 hot API paths over HTTP: it creates and seeds a database, starts the real
 `cmd/server` binary on it, and reports throughput and latency percentiles per
-path. It measures only; it has no pass/fail threshold and CI does not run it.
+path. It measures only, unless you ask for the [budget check](#budget-check);
+CI does not run it.
 
 ## Run it
 
@@ -29,12 +30,19 @@ down whatever the database is called.
 
 | Setting | Default | Meaning |
 |---|---|---|
-| `KANBANOS_PERF_CARDS` | `10000` | cards to seed (at least 2000) |
+| `KANBANOS_PERF_SHAPE` | `default` | `default`: 10,000 cards, 1,000 on each of 10 boards. `large`: 200,000 cards on 200 boards, 50,000 of them on the measured board. Each card has 5 events |
+| `KANBANOS_PERF_CARDS` | per shape | cards to seed (at least 2000), spread as the shape says |
+| `KANBANOS_PERF_BUDGET` | none | `check` or `update` the [budget](#budget-check) |
+| `KANBANOS_PERF_KEEP` | none | `1` keeps the database, to run `EXPLAIN` by hand; drop it yourself |
 | `-cpu` | all cores | concurrent clients; each sends its next request when the last one is answered |
 | `-benchtime` | `1s` | time per path, or `500x` for a fixed number of requests |
 | `-count` | `1` | repetitions of each path, all on the one seeded database |
 
-The default run takes about a minute. Without `KANBANOS_INTEGRATION=1` the
+The `large` shape needs about 1.1 GB of disk for the database, plus the server's
+write-ahead log (seen at a tenth of its size: 115 MB). Pick paths with, for
+example, `-bench 'HotPaths/^list_'`; seeding is the same for one path or all.
+
+A run takes a few minutes, more on a busy machine. Without `KANBANOS_INTEGRATION=1` the
 benchmark skips, and without `-bench` it is not started at all, so
 `go test ./...` needs no database.
 
@@ -43,26 +51,45 @@ benchmark skips, and without `-bench` it is not started at all, so
 | Name | Request |
 |---|---|
 | `board_snapshot` | `GET /boards/{id}/snapshot?include_cancelled=true`, what the web board loads, without `If-None-Match` |
-| `board_list` | `GET /tasks?board_id=…&limit=50` |
-| `filtered_list` | the same with `state`, `priority` and `tag` filters |
+| `board_snapshot_filtered`, `_text` | the same with type, priority and tag filters, or with a text |
+| `board_list`, `filtered_list` | `GET /tasks?board_id=…&limit=50`, plain and with `state`, `priority` and `tag` filters |
+| `list`, `list_*` | `GET /tasks?workspace_id=…&limit=100`, what the web task list loads: plain, a page halfway by cursor, and with each sort or filter alone |
 | `task_search` | `GET /search`, rotating through a term matching 1 card in 11, one matching 1 in 77 and one matching a single title |
+| `task_detail`, `task_timeline`, `task_duplicates` | what opening a card loads |
+| `inbox`, `inbox_counts`, `inbox_groups` | the notifications of one person, who has one for every tenth card |
+| `activity`, `board_activity` | the audit log and a board's activity feed |
+| `analytics` | `GET /analytics`, each time for another range, because the report is cached for 30 seconds |
 | `transition` | `POST /tasks/{id}/transitions`, moving cards between `implementation` and `blocked` |
+| `create` | `POST /tasks` |
+| `worker_events` | `cmd/worker` handling events that wait in the outbox, in events per second |
 
-The cards are spread evenly over 10 boards and the board paths read one of
-them. Every seeded value, ids and timestamps included, is computed from the
-card number, so a given size always produces the same rows; `dataset-md5` in
+Every seeded value, ids and timestamps included, is computed from the card
+number, so a given shape and size always produce the same rows; `dataset-md5` in
 the output is a checksum over the card content, and results are comparable
 only when it matches.
 
 Latency is measured in the client, from sending the request to reading the
 last body byte, and includes authentication, authorization and gzip. The
 client, the server and usually PostgreSQL share the machine, so throughput is
-a figure for that machine, not the server's capacity. No worker runs, so the
-events written by `transition` stay unpublished.
+a figure for that machine, not the server's capacity.
 
-The snapshot returns up to 1,000 cards, so at the default size it holds the
-whole measured board. A larger dataset measures a truncated snapshot, which
-also counts the board's cards per state.
+`buffers/op` is how many 8 kB pages PostgreSQL read for one request, from memory
+or disk. It hardly depends on what else the machine does, so on a busy machine
+compare it before you compare times. It does not show time spent in the server
+itself: `analytics` reads few pages and is slow.
+
+## Budget check
+
+```bash
+make perf-budget DATABASE_URL='postgres://kanbanos:kanbanos@localhost:5544/kanbanos_perf?sslmode=disable'
+```
+
+Run it before a release. It fails when a path reads clearly more pages per
+request (a quarter and 50 pages more) than
+[`budget.json`](../../tests/performance/budget.json) records for the shape. It
+judges pages, not times, so the result does not depend on the machine's load.
+After an intended change, record the new numbers with
+`KANBANOS_PERF_BUDGET=update` in place of `check` and commit the file.
 
 ## Baseline
 
