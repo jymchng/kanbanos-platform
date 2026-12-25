@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	appagent "github.com/kanbanos/platform/internal/application/agent"
@@ -28,6 +29,7 @@ import (
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/observability"
+	"github.com/kanbanos/platform/internal/transport/limits"
 	"github.com/kanbanos/platform/internal/transport/websocket"
 )
 
@@ -38,6 +40,8 @@ type Config struct {
 	// instrumentation without changing behavior.
 	Metrics *observability.Metrics
 	Tracer  *observability.Tracer
+	// TransferTimeout limits one attachment upload or download; 0 does not.
+	TransferTimeout time.Duration
 }
 
 // Server is the REST transport adapter. It holds application services
@@ -115,6 +119,9 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		store: deps.Store, hub: deps.Hub,
 	}
 }
+
+// busyBody is the error envelope for a request that got no database connection.
+const busyBody = `{"data":{"error":{"code":"unavailable","message":"the database is busy; try again","details":{"retry_after_seconds":2}}}}`
 
 // Handler builds the fully-wired HTTP handler chain.
 func (s *Server) Handler() http.Handler {
@@ -277,7 +284,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /tasks/{id}/relationships", s.handleCreateTaskRelationship)
 	api.HandleFunc("DELETE /task-relationships/{id}", s.handleDeleteTaskRelationship)
 	api.HandleFunc("GET /tasks/{id}/attachments", s.handleListAttachments)
-	api.HandleFunc("POST /tasks/{id}/attachments", s.handleAddAttachment)
+	api.HandleFunc("POST /tasks/{id}/attachments", limits.Transfer(s.config.TransferTimeout, s.handleAddAttachment))
 	api.HandleFunc("GET /tasks/{id}/worklogs", s.handleListWorklogs)
 	api.HandleFunc("POST /tasks/{id}/worklogs", s.handleCreateWorklog)
 	api.HandleFunc("PUT /tasks/{id}/worklogs/{worklogId}", s.handleUpdateWorklog)
@@ -292,7 +299,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /versions/{id}", s.handleUpdateReleaseVersion)
 	api.HandleFunc("DELETE /versions/{id}", s.handleDeleteReleaseVersion)
 	api.HandleFunc("PUT /tasks/{id}/classification", s.handleSetClassification)
-	api.HandleFunc("GET /attachments/{id}/content", s.handleGetAttachmentContent)
+	api.HandleFunc("GET /attachments/{id}/content", limits.Transfer(s.config.TransferTimeout, s.handleGetAttachmentContent))
 	api.HandleFunc("DELETE /attachments/{id}", s.handleDeleteAttachment)
 
 	// Tags.
@@ -357,7 +364,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PATCH /agent/subscriptions/{id}", s.handleUpdateAgentSubscription)
 	api.HandleFunc("DELETE /agent/subscriptions/{id}", s.handleDeleteAgentSubscription)
 	api.HandleFunc("GET /agent/events", s.handleListAgentEvents)
-	api.HandleFunc("GET /agent/events/stream", s.handleAgentEventStream)
+	api.HandleFunc("GET /agent/events/stream", limits.LongLived(s.handleAgentEventStream))
 	api.HandleFunc("POST /agent/events/{id}/ack", s.handleAckAgentEvent)
 
 	// Agent endpoints and agent-to-agent messages (KOS-IMP-36).
@@ -368,8 +375,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("PUT /agent/topics/{topic}", s.handleSubscribeTopic)
 	api.HandleFunc("DELETE /agent/topics/{topic}", s.handleUnsubscribeTopic)
 	api.HandleFunc("POST /agent/messages", s.handleSendMessage)
-	api.HandleFunc("GET /agent/messages", s.handleReceiveMessages)
-	api.HandleFunc("GET /agent/messages/stream", s.handleMessageStream)
+	api.HandleFunc("GET /agent/messages", limits.LongLived(s.handleReceiveMessages))
+	api.HandleFunc("GET /agent/messages/stream", limits.LongLived(s.handleMessageStream))
 	api.HandleFunc("POST /agent/messages/{id}/ack", s.handleAckMessage)
 	api.HandleFunc("POST /agent/tickets", s.handleIssueTicket)
 	api.HandleFunc("POST /agent/tickets/verify", s.handleVerifyTicket)
@@ -432,7 +439,7 @@ func (s *Server) Handler() http.Handler {
 	// stream, per-identity preferences and mute/snooze.
 	api.HandleFunc("GET /inbox/groups", s.handleInboxGroups)
 	api.HandleFunc("POST /inbox/groups/{resourceType}/{resourceId}/read", s.handleMarkInboxGroupRead)
-	api.HandleFunc("GET /inbox/stream", s.handleInboxStream)
+	api.HandleFunc("GET /inbox/stream", limits.LongLived(s.handleInboxStream))
 	api.HandleFunc("GET /notification-preferences", s.handleListNotificationPreferences)
 	api.HandleFunc("PUT /notification-preferences", s.handleUpdateNotificationPreferences)
 	api.HandleFunc("DELETE /notification-preferences/{eventType}/{channel}", s.handleDeleteNotificationPreference)
@@ -459,7 +466,7 @@ func (s *Server) Handler() http.Handler {
 	// outside recover so a panic's error response is written through the
 	// compressor rather than after a partially written stream.
 	handler := requestIDMiddleware(gzipMiddleware(recoverMiddleware(s.logger, loggingMiddleware(s.logger,
-		noStoreMiddleware(corsMiddleware(s.authMiddleware(mux)))))))
+		limits.Unavailable(busyBody, noStoreMiddleware(corsMiddleware(s.authMiddleware(mux))))))))
 	// Observability wraps the whole chain: the span covers auth, routing and
 	// the handler; the metrics recorder sits just inside it.
 	if s.config.Metrics != nil {

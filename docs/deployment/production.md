@@ -24,7 +24,9 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
 
 - Terminate TLS; forward to `HTTP_ADDR` (`:8080`). Suggested timeouts:
   read/write generous enough for WebSocket (hours) -- disable proxy read
-  timeout on the WS route or use a dedicated listener.
+  timeout on the WS route or use a dedicated listener. The server has its own
+  timeouts and exempts its long-lived routes, see
+  [configuration](configuration.md#requests-that-outlive-the-http-timeouts).
 - **WebSocket**: `/api/v1/ws` needs `Upgrade`/`Connection` header
   forwarding (e.g. nginx `proxy_set_header Upgrade $http_upgrade; ...`
   plus `proxy_http_version 1.1`).

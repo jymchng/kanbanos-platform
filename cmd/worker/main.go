@@ -29,6 +29,7 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	"github.com/kanbanos/platform/internal/shared/dbwait"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
@@ -46,7 +47,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	store, err := postgres.New(ctx, databaseURL)
+	store, err := postgres.OpenFromEnv(ctx, databaseURL, time.Minute, logger)
 	if err != nil {
 		logger.Error("database connection failed", "error", err)
 		os.Exit(1)
@@ -219,6 +220,7 @@ func main() {
 				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
 					observability.Int("outbox.batch_size", int64(len(events))))
 				defer batchSpan.End()
+				batchCtx, wait := dbwait.Watch(batchCtx)
 				for _, evt := range events {
 					evtCtx, evtSpan := tracer.Start(batchCtx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
 						observability.String("event.id", evt.ID),
@@ -254,6 +256,10 @@ func main() {
 						evtSpan.RecordError(err)
 					}
 					evtSpan.End()
+					if wait.TimedOut() {
+						// Leave the batch unpublished, so it is handled again.
+						return apperrors.Unavailable("no database connection for event %s", evt.ID)
+					}
 				}
 				metrics.ObserveOutboxBatch("ok", len(events), time.Since(batchStart))
 				return nil

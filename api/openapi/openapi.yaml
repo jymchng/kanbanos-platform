@@ -2307,7 +2307,7 @@ components:
               type: object
               required: [code, message]
               properties:
-                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, internal_error], description: "Stable machine-readable error code."}
+                code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, unavailable, internal_error], description: "Stable machine-readable error code."}
                 message: {type: string, description: "Human-readable summary safe to surface in UIs."}
                 details: {type: object, nullable: true, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
 

@@ -19,6 +19,7 @@ the process environment directly; compose reads `.env` for `${AUTH_SECRET}`).
 |----------|----------------|---------|---------|
 | `HTTP_ADDR` | `:8080` | server | REST + WebSocket listen address |
 | `DATABASE_URL` | `postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable` | all | Postgres DSN |
+| `HTTP_*_TIMEOUT`, `DB_MAX_CONNS`, `DB_ACQUIRE_TIMEOUT` | see [configuration](../deployment/configuration.md) | server, worker | HTTP timeouts and database pool limits |
 | `AUTH_SECRET` | -- (required) | server, worker, mcp-stdio | HS256 JWT signing secret; server exits without it |
 | `MCP_HTTP_ENABLED` | `false` | server | start the MCP Streamable HTTP listener |
 | `MCP_HTTP_ADDR` | `:8081` | server | MCP HTTP listen address |

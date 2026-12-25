@@ -9,7 +9,14 @@ Complete environment variable reference. Sources of truth:
 | Variable | Default | Consumers | Description |
 |----------|---------|-----------|-------------|
 | `HTTP_ADDR` | `:8080` | server | Listen address for REST + WebSocket. |
+| `HTTP_READ_HEADER_TIMEOUT` | `10s` | server | Time a client has to send its request headers. |
+| `HTTP_READ_TIMEOUT` | `2m` | server | Time a client has to send a whole request. |
+| `HTTP_WRITE_TIMEOUT` | `2m` | server | Time from the request headers to the end of the response. |
+| `HTTP_IDLE_TIMEOUT` | `2m` | server | How long a connection may stay open between requests. Keep it longer than the idle timeout of a proxy that reuses connections. |
+| `HTTP_TRANSFER_TIMEOUT` | `15m` | server | Replaces the read and write timeouts for attachment uploads and downloads. |
 | `DATABASE_URL` | `postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable` | server, worker, migrate (flag `-database`), mcp-stdio (flag `-database`) | PostgreSQL DSN. Compose builds the service DNS name variant. |
+| `DB_MAX_CONNS` | `20` | server, worker | Database connections per process. The total over all processes must stay below PostgreSQL's `max_connections`; each process opens one more for notifications. |
+| `DB_ACQUIRE_TIMEOUT` | `5s` server, `1m` worker | server, worker | How long to wait for a free connection when all are in use. It does not limit queries. |
 | `AUTH_SECRET` | **required** (server exits if empty) | server, worker, mcp-stdio (flag `-auth-secret`) | HS256 signing secret for all platform JWTs. Must be identical across processes; changing it invalidates all tokens. |
 | `MCP_HTTP_ENABLED` | `false` | server | When `"true"`, serves MCP Streamable HTTP on `MCP_HTTP_ADDR`. Not set in compose. |
 | `MCP_HTTP_ADDR` | `:8081` | server | Listen address for the MCP HTTP endpoint (`POST /mcp`). |
@@ -41,6 +48,40 @@ Complete environment variable reference. Sources of truth:
 
 See [operations/observability.md](../operations/observability.md) for the
 metric catalogue and span names.
+
+The timeouts are Go durations; `0` removes a limit and an invalid value logs a
+warning and keeps the default. They also apply to the MCP listener.
+
+### Requests that outlive the HTTP timeouts
+
+These routes are exempt by name, in `internal/transport/http/server.go` and
+`internal/transport/mcp/protocol.go`. Every other route has the limits above.
+
+| Route | Why it is long | Limit that still applies |
+|-------|----------------|--------------------------|
+| `GET /api/v1/inbox/stream` | server-sent events | `HTTP_WRITE_TIMEOUT` per write |
+| `GET /api/v1/agent/events/stream` | server-sent events | `HTTP_WRITE_TIMEOUT` per write |
+| `GET /api/v1/agent/messages/stream` | server-sent events | `HTTP_WRITE_TIMEOUT` per write |
+| `GET /api/v1/agent/messages` | long poll, up to 30 s | `HTTP_WRITE_TIMEOUT` per write |
+| `GET /mcp` | server-sent events | `HTTP_WRITE_TIMEOUT` per write |
+| `POST /mcp` | tool calls that wait for messages, also in batches | `HTTP_READ_TIMEOUT` for the body, `HTTP_WRITE_TIMEOUT` per write |
+| `GET /api/v1/ws` | WebSocket; the upgrade ends the HTTP limits | the hub's ping and write deadlines |
+| `POST /api/v1/tasks/{id}/attachments` | upload on a slow connection | `HTTP_TRANSFER_TIMEOUT` |
+| `GET /api/v1/attachments/{id}/content` | download on a slow connection | `HTTP_TRANSFER_TIMEOUT` |
+
+The profiling listener (`PPROF_ADDR`) has only the header and idle timeouts,
+because a CPU profile takes as long as it is asked to.
+
+### When all database connections are in use
+
+The server answers `503` with code `unavailable` and `Retry-After`. In the
+worker, events stay unpublished and deliveries stay due, so both are handled
+again. As after a crash, handling a batch of events again can repeat effects
+that it already had. Two things are not repeated: an action of a scheduled
+automation (due date, stale card) is recorded on its run as failed and can be
+retried from there, and an alert digest that was already claimed is not sent
+again. Watch
+`kanbanos_db_pool_acquire_timeouts_total`.
 
 Worker-adjacent:
 

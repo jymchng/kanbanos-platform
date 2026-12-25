@@ -41,6 +41,7 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/observability"
 	"github.com/kanbanos/platform/internal/transport/http"
+	"github.com/kanbanos/platform/internal/transport/limits"
 	mcpserver "github.com/kanbanos/platform/internal/transport/mcp"
 	"github.com/kanbanos/platform/internal/transport/pprof"
 	"github.com/kanbanos/platform/internal/transport/websocket"
@@ -110,7 +111,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	store, err := postgres.New(ctx, cfg.DatabaseURL)
+	store, err := postgres.OpenFromEnv(ctx, cfg.DatabaseURL, 5*time.Second, logger)
 	if err != nil {
 		logger.Error("database connection failed", "error", err)
 		os.Exit(1)
@@ -244,7 +245,8 @@ func main() {
 		listener.Subscribe(postgres.NotificationsChannel, nil).C())
 
 	// HTTP server.
-	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer}, http.ServerDeps{
+	httpLimits := limits.FromEnv(logger)
+	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer, TransferTimeout: httpLimits.Transfer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
 		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, FeatureFlags: featureFlagSvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
@@ -288,7 +290,7 @@ func main() {
 		mcpHandler = tracer.Middleware(mcpHandler)
 		go func() {
 			logger.Info("mcp http listening", "addr", cfg.MCPAddr)
-			if err := nethttp.ListenAndServe(cfg.MCPAddr, mcpHandler); err != nil {
+			if err := httpLimits.Server(cfg.MCPAddr, mcpHandler).ListenAndServe(); err != nil {
 				logger.Error("mcp http server failed", "error", err)
 			}
 		}()
@@ -298,7 +300,8 @@ func main() {
 	// Off by default; every request is authenticated and tenant-admin only.
 	var pprofServer *nethttp.Server
 	if cfg.PProfAddr != "" && cfg.PProfAddr != "off" {
-		pprofServer = &nethttp.Server{Addr: cfg.PProfAddr, Handler: pprof.Handler(pprof.Config{
+		// No write timeout: a CPU profile takes as long as it is asked to.
+		pprofServer = &nethttp.Server{Addr: cfg.PProfAddr, ReadHeaderTimeout: httpLimits.ReadHeader, IdleTimeout: httpLimits.Idle, Handler: pprof.Handler(pprof.Config{
 			AuthSecret:  cfg.AuthSecret,
 			Enforcer:    policySvc,
 			Credentials: identitySvc,
@@ -311,7 +314,7 @@ func main() {
 		}()
 	}
 
-	httpServer := &nethttp.Server{Addr: cfg.HTTPAddr, Handler: mux}
+	httpServer := httpLimits.Server(cfg.HTTPAddr, mux)
 	go func() {
 		logger.Info("http listening", "addr", cfg.HTTPAddr)
 		if err := httpServer.ListenAndServe(); err != nil && err != nethttp.ErrServerClosed {
