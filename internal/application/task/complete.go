@@ -3,6 +3,7 @@ package task
 import (
 	"context"
 
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -17,15 +18,27 @@ type CompleteInput struct {
 
 // CompleteTask moves a task to a finished state in one step (convenience for
 // agent completion flows). It never cancels a card: that needs a reason and
-// its own permission, so it has its own operation.
+// its own permission, so it has its own operation. A cancelled or archived card
+// is refused: Transition would reopen it instead.
 func (s *Service) CompleteTask(ctx context.Context, tenantID, taskID string, in CompleteInput) (*dtask.Task, error) {
 	t, err := s.repo.Get(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
+	if err := s.require(ctx, dpolicy.ActionTransition, taskResource(t)); err != nil {
+		return nil, err
+	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, t.WorkflowKey)
 	if err != nil {
 		return nil, err
+	}
+	if IsCancelledTask(wf, t) {
+		return nil, apperrors.InvalidTransition("the task is cancelled, so it cannot be completed; reopen it first").
+			WithDetail("current_state", t.StateKey)
+	}
+	if t.ArchivedAt != nil {
+		return nil, apperrors.InvalidTransition("the task is archived, so it cannot be completed; restore it first").
+			WithDetail("current_state", t.StateKey)
 	}
 	key := completingTransition(wf, t.StateKey)
 	if key == "" {

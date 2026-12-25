@@ -34,6 +34,22 @@ func scanDefinition(row pgxRow) (*dconfig.Definition, error) {
 }
 
 func (r *ConfigRepo) CreateDefinition(ctx context.Context, def *dconfig.Definition) error {
+	refs := []reference{{aWorkspace, "workspace_id", def.WorkspaceID}}
+	switch def.ScopeType {
+	case dconfig.ScopeWorkspace:
+		refs = append(refs, reference{aWorkspace, "scope_id", def.ScopeID})
+	case dconfig.ScopeNode:
+		refs = append(refs, reference{aNode, "scope_id", def.ScopeID})
+	case dconfig.ScopeBoard:
+		refs = append(refs, reference{aBoard, "scope_id", def.ScopeID})
+	case dconfig.ScopeTenant:
+		if def.ScopeID != nil && *def.ScopeID != def.TenantID {
+			return apperrors.Validation("scope_id must be left out for a tenant scope")
+		}
+	}
+	if err := r.store.requireReferences(ctx, def.TenantID, refs...); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO configuration_definitions
@@ -96,7 +112,7 @@ func (r *ConfigRepo) ListDefinitions(ctx context.Context, tenantID string, domai
 		}
 		out = append(out, *d)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list configurations")
 }
 
 func (r *ConfigRepo) UpdateDefinition(ctx context.Context, def *dconfig.Definition) error {
@@ -108,7 +124,7 @@ func (r *ConfigRepo) UpdateDefinition(ctx context.Context, def *dconfig.Definiti
 		WHERE tenant_id=$1 AND id=$2`,
 		def.TenantID, def.ID, def.Name, def.Description, interfaceOrNil(def.ParentID), intPtrAny(def.ParentVersion),
 		def.ScopeType, interfaceOrNil(def.ScopeID), def.LatestVersion, def.Status, def.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("configuration definition")
 	}
 	return wrapQuery(err, "update configuration definition")
@@ -119,7 +135,7 @@ func (r *ConfigRepo) SetDefinitionStatus(ctx context.Context, tenantID, definiti
 	ct, err := db.Exec(ctx,
 		`UPDATE configuration_definitions SET status=$3, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
 		tenantID, definitionID, status)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("configuration definition")
 	}
 	return wrapQuery(err, "set configuration status")
@@ -198,7 +214,7 @@ func (r *ConfigRepo) ListVersions(ctx context.Context, tenantID, definitionID st
 		}
 		out = append(out, *v)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list configuration versions")
 }
 
 func (r *ConfigRepo) UpdateVersionDocument(ctx context.Context, tenantID, versionID string, document json.RawMessage) error {
@@ -206,7 +222,7 @@ func (r *ConfigRepo) UpdateVersionDocument(ctx context.Context, tenantID, versio
 	ct, err := db.Exec(ctx,
 		`UPDATE configuration_versions SET document=$3 WHERE tenant_id=$1 AND id=$2 AND status='draft'`,
 		tenantID, versionID, jsonOrObject(document))
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return apperrors.Conflict("only draft versions can be modified")
 	}
 	return wrapQuery(err, "update configuration draft")

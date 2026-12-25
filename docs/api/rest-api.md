@@ -9,7 +9,11 @@ Base path: `/api/v1`. All responses are enveloped:
 Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 `not_found | unauthorized | forbidden | validation_failed | conflict |
 invalid_transition | configuration_invalid | tenant_mismatch |
-concurrency_conflict | rate_limited | internal_error`.
+concurrency_conflict | rate_limited | unavailable | internal_error`.
+`unavailable` (`503`) means the database was too busy: wait for the seconds in
+`Retry-After` and send the request again. For `internal_error` the message says
+nothing about the cause; the server log has the full error under the
+`X-Request-ID` of the response.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
@@ -156,9 +160,17 @@ GET|POST /views                     PUT|DELETE /views/{id}
 `{format:"kanbanos.board", format_version:2, exported_at, board, saved_views}`
 with no ids, tenant/owner fields, timestamps or credential-looking config
 values. `POST /boards/import` validates the document (format version,
-workflow, columns, views, sharing) and returns a dry-run diff or applies it.
+workflow, columns, sharing) and returns a dry-run diff or applies it in one
+transaction. A board can be imported again from any export while its workflow
+still has the states of its columns: keys may contain dashes, and an owner node,
+view type or view config that cannot be kept is left out or replaced and named
+in that action's `reason`.
 `conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
-action is reported separately. Dry runs never write. Version 1 documents
+action is reported separately. `replace` stores the document's board settings but
+not its key, and the board keeps its owner node unless the document names another
+one in the workspace. A board with cards cannot get another `workflow_key` that
+way (`409`), because its cards would keep states the new columns do not have; use
+`rename`, or empty the board first. Dry runs never write. Version 1 documents
 (`kanbanos.board/v1` or no `format_version`) still import with a warning and
 are upgraded to v2; newer versions preview with a warning but are rejected for
 import until the server supports them.
@@ -189,7 +201,8 @@ view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
 takes `board_id` and returns the caller's views plus views shared with
 `workspace`/`tenant`. `POST /views` creates one (owner = caller). `PUT
 /views/{id}` is a partial update (`name`, `view_type`, `config`, `sharing`,
-`shared_with`) allowed only for the owner. `DELETE /views/{id}` removes it,
+`shared_with`) allowed only for the owner. `view_type` is `kanban` (default),
+`table`, `list` or `calendar`; `board` is accepted for `kanban`. `DELETE /views/{id}` removes it,
 also owner-only.
 
 Snapshot:
@@ -214,6 +227,17 @@ apply. When the board has more cards, `truncated` is `true` and only the newest
 `wip_usage` and `over_limit` always cover every card on the board;
 `wip_usage` leaves out cancelled cards. Cards that await triage are not board
 cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
+
+The snapshot accepts card filters, which search every card of the board and not
+only its newest: `type`, `priority`, `assignee`, `tag`, `milestone`,
+`component_id` and `fix_version_id` (repeat one for alternatives),
+`unassigned=true` (with `assignee`, cards that match either), `cancelled` and
+`q`. Unlike on `GET /tasks`, `q` is plain text matched against what a card
+shows: title, number, type, priority, state, tags and assignee names, not the
+description. In a filtered snapshot `columns`, `card_count`, `total` and
+`truncated` describe the matching cards, `wip_usage` and `over_limit` still
+cover the whole board, and `dependencies`, `links` and `hidden_pending_triage`
+are left out.
 
 ## Workflows and task types
 
@@ -298,6 +322,9 @@ GET|DELETE /milestones/{id}             GET /milestones/{id}/release-notes
 PUT  /milestones/{id}                   {name, version, description, due_date, closed?}
 PUT|DELETE /milestones/{id}/tasks/{taskId}
 ```
+
+`DELETE /milestones/{id}/tasks/{taskId}` returns `404` and changes nothing when
+the card is not in that milestone.
 
 **`PUT /milestones/{id}` replaces the milestone.** An omitted `version`,
 `description` or `due_date` is cleared, so send the current values with
@@ -602,8 +629,23 @@ and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 error and timestamps) and the run's started/finished times. `POST
 /automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
 run, and `/replay` re-executes all of them: it is a dry run unless
-`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
-and `kind`, and action side effects reuse the original run's idempotency keys.
+`?dry_run=false` is passed explicitly. Both child runs carry `kind` and
+`origin_run_id`, which is always the first run, also when a retry or replay is
+itself repeated. Action side effects reuse the first run's idempotency keys. A
+retry returns `400` when the rule now has an action of another type, or none, at
+the position of a failed one. A replay performs all of the rule's current
+actions, also those that succeeded before, except that a `create_comment` action
+is skipped when an earlier run already commented for an action at its position.
+If the caller disconnects, the actions that did not finish are recorded as
+failed and can be retried; this does not count as a failure for the rule's
+alerts. With `stop_on_action_error` a run ends at its first failed action, also
+after a disconnect: the actions behind it are not recorded and a retry does not
+perform them, only a replay does.
+
+One retry or replay of the same first run executes at a time, others get `409`.
+A run may take 10 minutes; what is left then fails. A retry or replay whose
+server was killed stays `running`; the next retry or replay marks it as failed
+once it is an hour old.
 Retries and replays perform actions exactly as the worker does, but as the
 caller: besides `configure` on the tenant, the caller needs the permission for
 each action on the card (`transition`, including the workflow's transition
@@ -627,7 +669,7 @@ list that saving a rule is checked against and that the web form offers.
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
 | `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
-| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on
@@ -639,6 +681,14 @@ not an ID, or a card action after a trigger that is not about a card. Every rule
 carries `problems[]`, which says why it cannot run and is empty when it can.
 Rules saved before this check stay readable and deletable, and can be saved with
 `enabled: false`.
+
+`PUT /automations/{id}` replaces the whole rule except its key and workspace:
+send back the parts you do not change (an omitted `execution_policy` is kept).
+Send the `version` you last read as `expected_version`; if the rule has changed
+since, nothing is saved and the answer is `409 concurrency_conflict`.
+Without it the last write wins. `DELETE /automations/{id}` also deletes the
+rule's runs, alert state and history, and routing audit; disable a rule to keep
+them.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.

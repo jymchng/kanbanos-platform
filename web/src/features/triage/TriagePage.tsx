@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Suspense, lazy, useMemo, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   getTask,
@@ -10,6 +10,8 @@ import {
   type TriageBatch,
 } from "@/lib/api";
 import { AssigneePicker } from "@/features/board/AssigneePicker";
+import { drawerTaskFromParams, withDrawerTask } from "@/features/board/boardTaskParam";
+import { TaskLink, useReturnFocusToTaskLink } from "@/features/board/TaskLink";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { getPrefetchBudget } from "@/lib/prefetchBudget";
 import { useListPrefetch } from "@/lib/useListPrefetch";
@@ -30,6 +32,8 @@ import {
   triageValidationError,
   type TriageDraft,
 } from "./triageHelpers";
+
+const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
 
 interface Decision {
   action: TriageAction;
@@ -74,6 +78,18 @@ export default function TriagePage() {
 
   const cards = useMemo(() => inbox.data ?? [], [inbox.data]);
   const cardIds = useMemo(() => cards.map((card) => card.id), [cards]);
+  // The open card is part of the URL, so its link also works in a new tab.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const openTaskId = drawerTaskFromParams(searchParams);
+  const showTask = (taskId: string | null) =>
+    setSearchParams(withDrawerTask(searchParams, taskId), { replace: true });
+  const closeDrawer = () => {
+    showTask(null);
+    // The drawer may have changed the card, or taken it out of the inbox.
+    void queryClient.invalidateQueries({ queryKey: ["triage", workspaceId] });
+  };
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useReturnFocusToTaskLink(openTaskId, cardIds, headingRef);
   const allSelected = cardIds.length > 0 && cardIds.every((id) => selected.includes(id));
   const validation = decision ? triageValidationError(decision.action, draft) : null;
 
@@ -98,7 +114,7 @@ export default function TriagePage() {
   return (
     <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 md:px-6">
       <div className="flex flex-wrap items-center gap-2">
-        <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Triage inbox</h1>
+        <h1 ref={headingRef} tabIndex={-1} className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Triage inbox</h1>
         <Badge variant="slate">{formatNumber(inbox.data?.total ?? 0)}</Badge>
         <p className="text-xs text-slate-500">
           New cards wait here. Boards do not show them until they are accepted or assigned.
@@ -164,7 +180,9 @@ export default function TriagePage() {
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-1.5">
                   <span className="font-mono text-[11px] text-slate-500">#{card.number}</span>
-                  <span className="truncate text-sm text-slate-200">{card.title}</span>
+                  <TaskLink taskId={card.id} onOpen={() => showTask(card.id)} className="text-sm text-slate-200 hover:underline">
+                    {card.title}
+                  </TaskLink>
                   <Badge variant="slate">{card.type_key}</Badge>
                   {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
                 </div>
@@ -254,6 +272,12 @@ export default function TriagePage() {
           </div>
         ) : null}
       </Dialog>
+
+      {openTaskId ? (
+        <Suspense fallback={null}>
+          <TaskDrawer taskId={openTaskId} onClose={closeDrawer} />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

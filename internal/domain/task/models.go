@@ -507,6 +507,16 @@ type Filter struct {
 	AffectsVersionID string `json:"-"`
 	FixVersionID     string `json:"-"`
 
+	// Board view filters (card #338): what the board's own filter panel can
+	// select. OrUnassigned widens AssigneeIDs to cards nobody is assigned to.
+	// CardText matches the text a card shows (title, number, type, priority,
+	// state, tags, assignee names), unlike Search, which reads descriptions.
+	OrUnassigned  bool     `json:"-"`
+	CardText      string   `json:"-"`
+	ComponentIDs  []string `json:"-"`
+	FixVersionIDs []string `json:"-"`
+	MilestoneIDs  []string `json:"-"`
+
 	// Cancelled selects cards by cancellation metadata: true keeps only
 	// cancelled cards, false excludes them. Nil means "no constraint".
 	Cancelled *bool `json:"cancelled,omitempty"`

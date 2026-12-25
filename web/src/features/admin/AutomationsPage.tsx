@@ -1,12 +1,12 @@
 /**
  * AutomationsPage — automation rules administration.
  *
- * Lists automation rules, toggles enabled (PUT /automations/{id} with the
- * full definition), creates rules (POST /automations) with a trigger type
- * select, a simple conditions builder (field/op/value rows), an actions
- * builder (type select + config JSON) and an execution policy
- * (max_runs_per_hour). Per-rule runs are fetched from
- * GET /automations/{id}/runs.
+ * Lists automation rules, toggles, edits (PUT /automations/{id} with the full
+ * definition), deletes and creates them. One form creates and edits: a trigger
+ * type select, a simple conditions builder (field/op/value rows), an actions
+ * builder (type select + config JSON) and an execution policy. What the form
+ * cannot show is sent back unchanged (see automationEdit.ts). Per-rule runs
+ * are fetched from GET /automations/{id}/runs.
  *
  * Raw `api` calls: create/update automation — the typed createAutomation /
  * updateAutomation signatures are not part of the shared contract; the raw
@@ -23,6 +23,8 @@ import { Link, useParams } from "react-router-dom";
 import {
   analyzeAutomationRouting,
   api,
+  ApiError,
+  getAutomation,
   getAutomationAlertState,
   getAutomationCatalog,
   getSessionIdentity,
@@ -68,6 +70,8 @@ import {
 import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
+import { changedParts, mergePolicy, ruleBody, sortProblems } from "./automationEdit";
+import { useCanConfigureTenant } from "./useCanConfigureTenant";
 import {
   applyRoutingImport,
   type ApplyResult,
@@ -111,6 +115,8 @@ interface ActionRow {
 }
 
 interface AutomationLocal {
+  /** The rule as the server sent it. */
+  def: AutomationDef;
   id: string;
   key: string;
   name: string;
@@ -168,6 +174,23 @@ function jsonOrEmpty(v: unknown): string {
   }
 }
 
+/** Form text for a condition value; saving parses it, so "123" keeps its quotes. */
+function conditionValue(v: unknown): string {
+  if (typeof v !== "string") return jsonOrEmpty(v);
+  try {
+    JSON.parse(v);
+    return JSON.stringify(v);
+  } catch {
+    return v;
+  }
+}
+
+function isStale(e: unknown): boolean {
+  return e instanceof ApiError && e.code === "concurrency_conflict";
+}
+
+const idList = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
+
 function asAutomation(v: unknown): AutomationLocal | null {
   const a = (v ?? {}) as Record<string, unknown>;
   if (!a.id) return null;
@@ -176,6 +199,7 @@ function asAutomation(v: unknown): AutomationLocal | null {
   const conds = Array.isArray(a.conditions) ? a.conditions : [];
   const acts = Array.isArray(a.actions) ? a.actions : [];
   return {
+    def: v as AutomationDef,
     id: String(a.id),
     key: String(a.key ?? ""),
     name: String(a.name ?? ""),
@@ -190,7 +214,7 @@ function asAutomation(v: unknown): AutomationLocal | null {
         type: String(c.type ?? "field"),
         field: String(c.field ?? ""),
         op: String(c.op ?? "equals"),
-        value: c.value === undefined ? "" : jsonOrEmpty(c.value),
+        value: conditionValue(c.value),
       };
     }),
     actions: acts.map((raw) => {
@@ -230,6 +254,7 @@ function asAutomation(v: unknown): AutomationLocal | null {
 
 function toAutomationLocal(def: AutomationDef): AutomationLocal {
   return asAutomation(def as unknown) ?? {
+    def,
     id: String((def as unknown as Record<string, unknown>).id ?? ""),
     key: "",
     name: "",
@@ -275,6 +300,11 @@ function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id
   );
 }
 
+/** Why the stored rule cannot run, next to the field it concerns. */
+function Problem(props: { text: string; id?: string }) {
+  return <p id={props.id} className="mt-1 w-full break-words text-xs text-amber-300">{props.text}</p>;
+}
+
 function Field(props: { label: string; children: React.ReactNode; hint?: string }) {
   return (
     <label className="block text-sm">
@@ -295,6 +325,11 @@ export default function AutomationsPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<AutomationLocal | null>(null);
+  const canConfigure = useCanConfigureTenant();
+  const editButton = useRef<HTMLButtonElement>(null);
+  const rulesHeading = useRef<HTMLHeadingElement>(null);
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [alertsFor, setAlertsFor] = useState<string | null>(null);
   const [simulatorFor, setSimulatorFor] = useState<string | null>(null);
@@ -321,97 +356,21 @@ export default function AutomationsPage() {
     void loadList();
   }, [loadList]);
 
-  const buildBody = (a: AutomationLocal) => {
-    const conditions = a.conditions
-      .filter((c) => c.type)
-      .map((c) => {
-        const base: Record<string, unknown> = { type: c.type };
-        if (c.field) base.field = c.field;
-        if (c.op) base.op = c.op;
-        if (c.value.trim() && c.op !== "empty" && c.op !== "not_empty") {
-          try {
-            base.value = JSON.parse(c.value);
-          } catch {
-            base.value = c.value;
-          }
-        }
-        return base;
-      });
-    const actions = a.actions
-      .filter((x) => x.type)
-      .map((x) => {
-        const entry: Record<string, unknown> = { type: x.type };
-        if (x.config.trim()) {
-          try {
-            entry.config = JSON.parse(x.config);
-          } catch {
-            entry.config = x.config;
-          }
-        }
-        return entry;
-      });
-    let triggerConfig: unknown = undefined;
-    if (a.trigger_config.trim()) {
-      try {
-        triggerConfig = JSON.parse(a.trigger_config);
-      } catch {
-        triggerConfig = a.trigger_config;
-      }
-    }
-    const executionPolicy: Record<string, unknown> = {};
-    if (a.max_runs_per_hour) executionPolicy.max_runs_per_hour = a.max_runs_per_hour;
-    if (a.alert_channels.length > 0) executionPolicy.alert_channels = a.alert_channels;
-    if (a.alert_after_failures) executionPolicy.alert_after_failures = a.alert_after_failures;
-    if (a.alert_cooldown.trim()) executionPolicy.alert_cooldown = a.alert_cooldown.trim();
-    if (a.alert_recipients.trim()) {
-      executionPolicy.alert_recipients = a.alert_recipients.split(",").map((id) => id.trim()).filter(Boolean);
-    }
-    if (a.alert_digest) executionPolicy.alert_digest = a.alert_digest;
-    if (a.alert_escalation_after) executionPolicy.alert_escalation_after = a.alert_escalation_after;
-    if (a.alert_escalation_recipients.trim()) {
-      executionPolicy.alert_escalation_recipients = a.alert_escalation_recipients
-        .split(",").map((id) => id.trim()).filter(Boolean);
-    }
-    if (a.alert_escalation_webhook) executionPolicy.alert_escalation_webhook = true;
-    if (a.quiet_start && a.quiet_end) {
-      executionPolicy.quiet_hours = {
-        start: a.quiet_start,
-        end: a.quiet_end,
-        ...(a.quiet_timezone.trim() ? { timezone: a.quiet_timezone.trim() } : {}),
-      };
-    }
-    if (a.alert_routing.trim()) {
-      try {
-        executionPolicy.alert_routing = JSON.parse(a.alert_routing);
-      } catch {
-        executionPolicy.alert_routing = a.alert_routing;
-      }
-    } else {
-      executionPolicy.alert_routing = [];
-    }
-    executionPolicy.alert_fallback_recipients = a.alert_fallback_recipients
-      .split(",").map((id) => id.trim()).filter(Boolean);
-    return {
-      key: a.key,
-      name: a.name,
-      description: a.description,
-      enabled: a.enabled,
-      trigger: { type: a.trigger_type, ...(triggerConfig !== undefined ? { config: triggerConfig } : {}) },
-      conditions,
-      actions,
-      execution_policy: executionPolicy,
-    };
-  };
-
   const toggleEnabled = async (a: AutomationLocal) => {
     setBusy(true);
     setError(null);
     try {
-      await api.put(`/automations/${a.id}`, buildBody({ ...a, enabled: !a.enabled }));
+      await api.put(`/automations/${a.id}`, ruleBody(a.def, { enabled: !a.enabled }));
       setNotice(`Rule "${a.name}" ${a.enabled ? "disabled" : "enabled"}.`);
       await loadList();
     } catch (e) {
-      setError(errText(e));
+      if (isStale(e)) {
+        await loadList();
+        setNotice(null);
+        setError(`Someone else changed "${a.name}", so nothing was saved. The rule below is now up to date: check it and try again.`);
+      } else {
+        setError(errText(e));
+      }
     } finally {
       setBusy(false);
     }
@@ -432,7 +391,7 @@ export default function AutomationsPage() {
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(280px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          <h2 ref={rulesHeading} tabIndex={-1} className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400 focus:outline-none">
             Rules ({formatNumber(automations.length)})
           </h2>
           {loading ? (
@@ -486,6 +445,12 @@ export default function AutomationsPage() {
                 <Badge className="font-mono">{selected.key}</Badge>
                 <Badge>{selected.trigger_type}</Badge>
                 <span className="ml-auto flex flex-wrap justify-end gap-2">
+                  {canConfigure ? (
+                    <>
+                      <Button ref={editButton} size="sm" variant="secondary" onClick={() => setEditingId(selected.id)}>Edit</Button>
+                      <Button size="sm" variant="danger" onClick={() => setDeleting(selected)}>Delete</Button>
+                    </>
+                  ) : null}
                   <Button size="sm" variant={selected.enabled ? "danger" : "secondary"} onClick={() => void toggleEnabled(selected)} disabled={busy}>
                     {selected.enabled ? "Disable" : "Enable"}
                   </Button>
@@ -509,7 +474,13 @@ export default function AutomationsPage() {
                   <ul className="mt-1 list-disc pl-5">
                     {selected.problems.map((problem) => <li key={problem} className="break-words">{problem}</li>)}
                   </ul>
-                  <p className="mt-1">Disable it here, or correct or delete it through the API.</p>
+                  {canConfigure ? (
+                    <Button size="sm" variant="secondary" className="mt-2" onClick={() => setEditingId(selected.id)}>
+                      Fix this rule
+                    </Button>
+                  ) : (
+                    <p className="mt-1">Someone who can configure this tenant has to correct or delete it.</p>
+                  )}
                 </div>
               ) : null}
               {selected.description ? (
@@ -620,7 +591,7 @@ export default function AutomationsPage() {
               name={selected.name}
             />
           ) : null}
-          {routingFor && selected ? (
+          {routingFor && selected && routingFor === selected.id ? (
             <RoutingCard
               key={routingFor}
               automationId={routingFor}
@@ -628,10 +599,18 @@ export default function AutomationsPage() {
               initialRouting={selected.alert_routing}
               initialFallback={selected.alert_fallback_recipients}
               onSave={async (routing, fallback) => {
-                await api.put(
-                  `/automations/${routingFor}`,
-                  buildBody({ ...selected, alert_routing: routing, alert_fallback_recipients: fallback }),
-                );
+                try {
+                  await api.put(`/automations/${routingFor}`, ruleBody(selected.def, {
+                    execution_policy: {
+                      ...selected.def.execution_policy,
+                      alert_routing: JSON.parse(routing),
+                      alert_fallback_recipients: idList(fallback),
+                    },
+                  }));
+                } catch (e) {
+                  if (!isStale(e)) throw e;
+                  throw new Error("Someone else changed this rule, so nothing was saved. Your text is kept: check the routing audit below, then press Reload at the top of the page and save again.");
+                }
                 await loadList();
               }}
             />
@@ -649,7 +628,72 @@ export default function AutomationsPage() {
           }}
         />
       ) : null}
+      {editingId ? (
+        <EditAutomationDialog
+          automationId={editingId}
+          onClose={() => setEditingId(null)}
+          onSaved={async (msg) => {
+            setEditingId(null);
+            setNotice(msg);
+            await loadList();
+            // "Fix this rule" is gone once the rule is fixed.
+            editButton.current?.focus();
+          }}
+        />
+      ) : null}
+      {deleting ? (
+        <DeleteAutomationDialog
+          rule={deleting}
+          onClose={() => setDeleting(null)}
+          onDeleted={async () => {
+            setDeleting(null);
+            setNotice(`Rule "${deleting.name}" deleted.`);
+            await loadList();
+            // The Delete button now belongs to another rule.
+            rulesHeading.current?.focus();
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function DeleteAutomationDialog(props: {
+  rule: AutomationLocal;
+  onClose: () => void;
+  onDeleted: () => void | Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.del(`/automations/${props.rule.id}`);
+    } catch (e) {
+      setError(errText(e));
+      setBusy(false);
+      return;
+    }
+    await props.onDeleted();
+  };
+  return (
+    <Dialog open onClose={props.onClose} title="Delete automation rule">
+      {error ? <Banner kind="error" text={error} /> : null}
+      <p className="break-words text-sm text-slate-300">
+        Delete <strong className="text-slate-100">{props.rule.name}</strong> (<span className="font-mono">{props.rule.key}</span>)?
+        Its run history, alert history and routing audit are deleted with it. This cannot be undone.
+      </p>
+      {props.rule.enabled ? (
+        <p className="mt-2 text-sm text-slate-400">To stop the rule and keep its history, disable it instead.</p>
+      ) : null}
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="secondary" onClick={props.onClose}>Cancel</Button>
+        <Button variant="destructive" disabled={busy} onClick={() => void confirm()}>
+          {busy ? "Deleting…" : "Delete rule"}
+        </Button>
+      </div>
+    </Dialog>
   );
 }
 
@@ -1576,30 +1620,88 @@ export function CreateAutomationDialog(props: {
   onClose: () => void;
   onCreated: (msg: string) => void | Promise<void>;
 }) {
-  const [key, setKey] = useState("");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [triggerType, setTriggerType] = useState<string>("task_assigned");
-  const [triggerConfig, setTriggerConfig] = useState("");
-  const [conditions, setConditions] = useState<ConditionRow[]>([
+  return <RuleDialog onClose={props.onClose} onSaved={props.onCreated} />;
+}
+
+/** Loads the rule as it is now and opens the form filled with it. */
+export function EditAutomationDialog(props: {
+  automationId: string;
+  onClose: () => void;
+  onSaved: (msg: string) => void | Promise<void>;
+}) {
+  const { automationId } = props;
+  const [loaded, setLoaded] = useState<{ rule: AutomationLocal; catalog: AutomationCatalog } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setError(null);
+    Promise.all([getAutomation(automationId), getAutomationCatalog()])
+      .then(([def, catalog]) => { if (active) setLoaded({ rule: toAutomationLocal(def), catalog }); })
+      .catch((e) => { if (active) setError(errText(e)); });
+    return () => { active = false; };
+  }, [automationId, attempt]);
+
+  if (loaded) {
+    return (
+      <RuleDialog
+        key={loaded.rule.def.version}
+        rule={loaded.rule}
+        catalog={loaded.catalog}
+        onClose={props.onClose}
+        onSaved={props.onSaved}
+        onReload={(def) => setLoaded({ ...loaded, rule: toAutomationLocal(def) })}
+      />
+    );
+  }
+  return (
+    <Dialog open onClose={props.onClose} title="Edit automation rule">
+      {error ? (
+        <>
+          <Banner kind="error" text={`Could not load the rule: ${error}`} />
+          <Button variant="secondary" onClick={() => setAttempt(attempt + 1)}>Try again</Button>
+        </>
+      ) : (
+        <div className="flex items-center gap-2 text-sm text-slate-400"><Spinner label="" /> Loading rule…</div>
+      )}
+    </Dialog>
+  );
+}
+
+/** The rule form. Without `rule` it creates one, with it edits that one. */
+function RuleDialog(props: {
+  rule?: AutomationLocal;
+  catalog?: AutomationCatalog;
+  onClose: () => void;
+  onSaved: (msg: string) => void | Promise<void>;
+  onReload?: (latest: AutomationDef) => void;
+}) {
+  const { rule } = props;
+  const [key, setKey] = useState(rule?.key ?? "");
+  const [name, setName] = useState(rule?.name ?? "");
+  const [description, setDescription] = useState(rule?.description ?? "");
+  const [triggerType, setTriggerType] = useState<string>(rule?.trigger_type ?? "task_assigned");
+  const [triggerConfig, setTriggerConfig] = useState(rule?.trigger_config ?? "");
+  const [conditions, setConditions] = useState<ConditionRow[]>(rule?.conditions ?? [
     { type: "field", field: "", op: "equals", value: "" },
   ]);
-  const [actions, setActions] = useState<ActionRow[]>([{ type: "send_notification", config: "" }]);
-  const [maxRuns, setMaxRuns] = useState("");
-  const [alertChannels, setAlertChannels] = useState<string[]>([]);
-  const [alertAfter, setAlertAfter] = useState("");
-  const [alertCooldown, setAlertCooldown] = useState("");
-  const [alertRecipients, setAlertRecipients] = useState("");
-  const [alertDigest, setAlertDigest] = useState("");
-  const [escalationAfter, setEscalationAfter] = useState("");
-  const [escalationRecipients, setEscalationRecipients] = useState("");
-  const [escalationWebhook, setEscalationWebhook] = useState(false);
-  const [quietStart, setQuietStart] = useState("");
-  const [quietEnd, setQuietEnd] = useState("");
-  const [quietTimezone, setQuietTimezone] = useState("");
-  const [alertRouting, setAlertRouting] = useState("");
-  const [alertFallback, setAlertFallback] = useState("");
-  const [catalog, setCatalog] = useState<AutomationCatalog | null>(null);
+  const [actions, setActions] = useState<ActionRow[]>(rule?.actions ?? [{ type: "send_notification", config: "" }]);
+  const [maxRuns, setMaxRuns] = useState(String(rule?.max_runs_per_hour ?? ""));
+  const [alertChannels, setAlertChannels] = useState<string[]>(rule?.alert_channels ?? []);
+  const [alertAfter, setAlertAfter] = useState(String(rule?.alert_after_failures ?? ""));
+  const [alertCooldown, setAlertCooldown] = useState(rule?.alert_cooldown ?? "");
+  const [alertRecipients, setAlertRecipients] = useState(rule?.alert_recipients ?? "");
+  const [alertDigest, setAlertDigest] = useState(rule?.alert_digest ?? "");
+  const [escalationAfter, setEscalationAfter] = useState(String(rule?.alert_escalation_after ?? ""));
+  const [escalationRecipients, setEscalationRecipients] = useState(rule?.alert_escalation_recipients ?? "");
+  const [escalationWebhook, setEscalationWebhook] = useState(rule?.alert_escalation_webhook ?? false);
+  const [quietStart, setQuietStart] = useState(rule?.quiet_start ?? "");
+  const [quietEnd, setQuietEnd] = useState(rule?.quiet_end ?? "");
+  const [quietTimezone, setQuietTimezone] = useState(rule?.quiet_timezone ?? "");
+  const [alertRouting, setAlertRouting] = useState(rule?.alert_routing ?? "");
+  const [alertFallback, setAlertFallback] = useState(rule?.alert_fallback_recipients ?? "");
+  const [catalog, setCatalog] = useState<AutomationCatalog | null>(props.catalog ?? null);
   const [catalogError, setCatalogError] = useState<string | null>(null);
   const [routingSchema, setRoutingSchema] = useState<Record<string, unknown> | null>(null);
   const [importText, setImportText] = useState("");
@@ -1609,6 +1711,21 @@ export function CreateAutomationDialog(props: {
   const [importNotice, setImportNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Someone else's version, found when saving this one was refused.
+  const [latest, setLatest] = useState<AutomationDef | null>(null);
+  // Rows are replaced when edited, so a row that is still in here is unchanged:
+  // it is saved exactly as the server sent it, and its problem still applies.
+  const [stored] = useState(() => {
+    const problems = sortProblems(rule?.problems ?? []);
+    return {
+      problems,
+      rows: new Map<ConditionRow | ActionRow, unknown>([
+        ...(rule?.conditions ?? []).map((row, i) => [row, rule?.def.conditions?.[i]] as const),
+        ...(rule?.actions ?? []).map((row, i) => [row, rule?.def.actions[i]] as const),
+      ]),
+      actionProblems: new Map((rule?.actions ?? []).map((row, i) => [row, problems.actions.get(i)])),
+    };
+  });
   const errorId = useId();
   const keyRef = useRef<HTMLInputElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -1642,11 +1759,10 @@ export function CreateAutomationDialog(props: {
     setRoutingChecked(false);
     setRoutingBusy(true);
     try {
-      const ids = (value: string) => value.split(",").map((id) => id.trim()).filter(Boolean);
       const warnings = await analyzeAutomationRouting({
         alert_routing: parsed,
-        alert_fallback_recipients: ids(alertFallback),
-        alert_recipients: ids(alertRecipients),
+        alert_fallback_recipients: idList(alertFallback),
+        alert_recipients: idList(alertRecipients),
       });
       setRoutingWarnings(warnings);
       setRoutingChecked(true);
@@ -1698,13 +1814,20 @@ export function CreateAutomationDialog(props: {
     }
   };
 
+  const givenCatalog = props.catalog;
   useEffect(() => {
+    if (givenCatalog) return;
     let active = true;
     getAutomationCatalog()
       .then((loaded) => { if (active) setCatalog(loaded); })
       .catch((e) => { if (active) setCatalogError(errText(e)); });
     return () => { active = false; };
-  }, []);
+  }, [givenCatalog]);
+
+  // Save is at the end of a long form, the message at its start.
+  useEffect(() => {
+    if (error) document.getElementById(errorId)?.scrollIntoView?.({ block: "nearest" });
+  }, [error, errorId]);
 
   // Actions on a card are no use after a trigger that is not about one.
   const actionsFor = (trigger: string) => {
@@ -1715,6 +1838,8 @@ export function CreateAutomationDialog(props: {
 
   const changeTrigger = (next: string) => {
     setTriggerType(next);
+    // An existing rule's actions stay, marked as not available, for the user to change.
+    if (rule) return;
     const allowed = actionsFor(next);
     setActions(actions.map((a) =>
       allowed.length === 0 || allowed.some((option) => option.type === a.type)
@@ -1730,7 +1855,18 @@ export function CreateAutomationDialog(props: {
     return () => { active = false; };
   }, []);
 
-  const submit = async () => {
+  const problemOf = (action: ActionRow) => {
+    const problem = stored.actionProblems.get(action);
+    // That one depends on the trigger as well.
+    return triggerType !== rule?.trigger_type && problem?.includes("needs a card, but trigger") ? undefined : problem;
+  };
+  const triggerProblems = triggerType === rule?.trigger_type ? stored.problems.trigger : [];
+  const problemRow = triggerProblems.length > 0 ? -1 : actions.findIndex((a) => stored.actionProblems.get(a));
+
+  const submit = async (over?: AutomationDef) => {
+    // `over` is the version to replace: the one opened, unless the user chose
+    // to replace a newer one.
+    const base = over ?? rule?.def;
     if (!key.trim() || !name.trim() || !triggerType) {
       setError("Key, name and trigger type are required.");
       (!key.trim() ? keyRef.current : !name.trim() ? nameRef.current : null)?.focus();
@@ -1748,30 +1884,30 @@ export function CreateAutomationDialog(props: {
     setBusy(true);
     setError(null);
     try {
-      const body: Record<string, unknown> = {
-        key: key.trim(),
+      const form: Record<string, unknown> = {
         name: name.trim(),
         description: description.trim(),
-        enabled: true,
         trigger: { type: triggerType, ...(tConfig !== undefined ? { config: tConfig } : {}) },
         conditions: conditions
           .filter((c) => c.type)
           .map((c) => {
-            const base: Record<string, unknown> = { type: c.type };
-            if (c.field) base.field = c.field;
-            if (c.op) base.op = c.op;
+            if (stored.rows.has(c)) return stored.rows.get(c);
+            const entry: Record<string, unknown> = { type: c.type };
+            if (c.field) entry.field = c.field;
+            if (c.op) entry.op = c.op;
             if (c.value.trim() && c.op !== "empty" && c.op !== "not_empty") {
               try {
-                base.value = JSON.parse(c.value);
+                entry.value = JSON.parse(c.value);
               } catch {
-                base.value = c.value;
+                entry.value = c.value;
               }
             }
-            return base;
+            return entry;
           }),
         actions: actions
           .filter((a) => a.type)
           .map((a) => {
+            if (stored.rows.has(a)) return stored.rows.get(a);
             const entry: Record<string, unknown> = { type: a.type };
             if (a.config.trim()) {
               try {
@@ -1788,26 +1924,46 @@ export function CreateAutomationDialog(props: {
           ...(alertAfter ? { alert_after_failures: Number(alertAfter) } : {}),
           ...(alertCooldown.trim() ? { alert_cooldown: alertCooldown.trim() } : {}),
           ...(alertRecipients.trim()
-            ? { alert_recipients: alertRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            ? { alert_recipients: idList(alertRecipients) }
             : {}),
           ...(alertDigest ? { alert_digest: alertDigest } : {}),
           ...(escalationAfter ? { alert_escalation_after: Number(escalationAfter) } : {}),
           ...(escalationRecipients.trim()
-            ? { alert_escalation_recipients: escalationRecipients.split(",").map((id) => id.trim()).filter(Boolean) }
+            ? { alert_escalation_recipients: idList(escalationRecipients) }
             : {}),
           ...(escalationWebhook ? { alert_escalation_webhook: true } : {}),
-          ...(quietStart && quietEnd
+          ...(quietStart || quietEnd
             ? { quiet_hours: { start: quietStart, end: quietEnd, ...(quietTimezone.trim() ? { timezone: quietTimezone.trim() } : {}) } }
             : {}),
           ...(alertRouting.trim() ? { alert_routing: (() => { try { return JSON.parse(alertRouting); } catch { return alertRouting; } })() } : {}),
           ...(alertFallback.trim()
-            ? { alert_fallback_recipients: alertFallback.split(",").map((id) => id.trim()).filter(Boolean) }
+            ? { alert_fallback_recipients: idList(alertFallback) }
             : {}),
         },
       };
-      await api.post("/automations", body);
-      await props.onCreated(`Automation "${name.trim()}" created and enabled.`);
+      if (base) {
+        await api.put(`/automations/${base.id}`, ruleBody(base, {
+          ...form, execution_policy: mergePolicy(base, form.execution_policy as Record<string, unknown>),
+        }));
+        await props.onSaved(`Rule "${name.trim()}" saved.`);
+      } else {
+        await api.post("/automations", { key: key.trim(), enabled: true, ...form });
+        await props.onSaved(`Automation "${name.trim()}" created and enabled.`);
+      }
     } catch (e) {
+      if (base && isStale(e)) {
+        try {
+          const current = await getAutomation(base.id);
+          const parts = changedParts(rule?.def ?? base, current);
+          setLatest(current);
+          setError("Someone else changed this rule after you opened it"
+            + (parts.length > 0 ? ` (${parts.join(", ")})` : "")
+            + ". Nothing was saved, and your changes are still in the form.");
+        } catch (loadError) {
+          setError(`Someone else changed this rule after you opened it. Nothing was saved. Their version could not be loaded: ${errText(loadError)}`);
+        }
+        return;
+      }
       setError(errText(e));
       // The server rejected the rule: send the user to the first field that
       // still needs input instead of leaving focus on the submit button.
@@ -1821,20 +1977,31 @@ export function CreateAutomationDialog(props: {
     <Dialog
       open
       onClose={props.onClose}
-      title="New automation rule"
+      title={rule ? "Edit automation rule" : "New automation rule"}
     >
       <div className="space-y-3">
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
+        {latest ? (
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => props.onReload?.(latest)}>
+              Discard my changes and load theirs
+            </Button>
+            <Button size="sm" variant="danger" disabled={busy} onClick={() => void submit(latest)}>
+              Replace theirs with mine
+            </Button>
+          </div>
+        ) : null}
         {catalogError ? (
           <Banner kind="error" text={`Could not load the available triggers and actions: ${catalogError}`} />
         ) : null}
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Key (stable identifier)">
+          <Field label="Key (stable identifier)" hint={rule ? "The key cannot be changed." : undefined}>
             <Input
               ref={keyRef}
               aria-invalid={error && !key.trim() ? true : undefined}
               aria-describedby={error && !key.trim() ? errorId : undefined}
               value={key}
+              readOnly={!!rule}
               onChange={(e) => setKey(e.target.value)}
               placeholder="stale_bug_escalation"
             />
@@ -1842,6 +2009,7 @@ export function CreateAutomationDialog(props: {
           <Field label="Name">
             <Input
               ref={nameRef}
+              data-autofocus={rule && triggerProblems.length === 0 && problemRow < 0 ? true : undefined}
               aria-invalid={error && !name.trim() ? true : undefined}
               aria-describedby={error && !name.trim() ? errorId : undefined}
               value={name}
@@ -1853,13 +2021,26 @@ export function CreateAutomationDialog(props: {
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
         <div className="grid grid-cols-2 gap-3">
+          <div>
           <Field label="Trigger type">
-            <Select value={triggerType} onChange={(e) => changeTrigger(e.target.value)} disabled={!catalog}>
+            <Select
+              value={triggerType}
+              onChange={(e) => changeTrigger(e.target.value)}
+              disabled={!catalog}
+              data-autofocus={triggerProblems.length > 0 ? true : undefined}
+              aria-invalid={triggerProblems.length > 0 ? true : undefined}
+              aria-describedby={triggerProblems.length > 0 ? `${errorId}-trigger` : undefined}
+            >
+              {rule && catalog && !catalog.triggers.some((t) => t.type === triggerType) ? (
+                <option value={triggerType}>{triggerType} (not available)</option>
+              ) : null}
               {(catalog?.triggers ?? []).map((t) => (
                 <option key={t.type} value={t.type}>{t.type}</option>
               ))}
             </Select>
           </Field>
+            {triggerProblems.length > 0 ? <Problem id={`${errorId}-trigger`} text={triggerProblems.join(" ")} /> : null}
+          </div>
           <Field label="Max runs per hour (optional)">
             <Input type="number" min={1} value={maxRuns} onChange={(e) => setMaxRuns(e.target.value)} />
           </Field>
@@ -2072,6 +2253,14 @@ export function CreateAutomationDialog(props: {
           <div className="space-y-2">
             {conditions.map((c, i) => (
               <div key={i} className="flex flex-wrap items-center gap-2">
+                {c.type === "and" || c.type === "or" || c.type === "not" ? (
+                  <div className="min-w-0 flex-1 rounded border border-slate-800 bg-slate-950 p-2 text-xs text-slate-400">
+                    <p>Group &quot;{c.type}&quot;: kept as it is on save. This form cannot change groups.</p>
+                    <pre tabIndex={0} aria-label={`Condition ${i + 1} group`} className="mt-1 max-h-24 overflow-auto">
+                      {JSON.stringify(stored.rows.get(c), null, 2)}
+                    </pre>
+                  </div>
+                ) : (<>
                 <Select
                   className="w-36"
                   value={c.type}
@@ -2118,6 +2307,7 @@ export function CreateAutomationDialog(props: {
                     setConditions(next);
                   }}
                 />
+                </>)}
                 <button
                   type="button"
                   className="inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
@@ -2140,13 +2330,19 @@ export function CreateAutomationDialog(props: {
 
         <div>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Actions</h3>
+          {actions.length === 0 ? stored.problems.other.map((problem) => <Problem key={problem} text={problem} />) : null}
           <div className="space-y-2">
             {actions.map((a, i) => {
               const fields = catalog?.actions.find((option) => option.type === a.type)?.config ?? [];
+              const problem = problemOf(a);
+              const problemId = `${errorId}-action-${i}-problem`;
               return (
               <div key={i} className="flex flex-wrap items-start gap-2">
                 <Select
                   aria-label={`Action ${i + 1} type`}
+                  data-autofocus={i === problemRow ? true : undefined}
+                  aria-invalid={problem ? true : undefined}
+                  aria-describedby={problem ? problemId : undefined}
                   disabled={!catalog}
                   className="w-52"
                   value={a.type}
@@ -2156,6 +2352,9 @@ export function CreateAutomationDialog(props: {
                     setActions(next);
                   }}
                 >
+                  {rule && !actionOptions.some((option) => option.type === a.type) ? (
+                    <option value={a.type}>{a.type} (not available)</option>
+                  ) : null}
                   {actionOptions.map((option) => (
                     <option key={option.type} value={option.type}>{option.type}</option>
                   ))}
@@ -2163,7 +2362,7 @@ export function CreateAutomationDialog(props: {
                 <Textarea
                   rows={2}
                   aria-label={`Action ${i + 1} config`}
-                  aria-describedby={fields.length > 0 ? `${errorId}-action-${i}` : undefined}
+                  aria-describedby={[problem ? problemId : "", fields.length > 0 ? `${errorId}-action-${i}` : ""].join(" ").trim() || undefined}
                   className="w-72 font-mono"
                   placeholder={configExample(fields)}
                   value={a.config}
@@ -2180,6 +2379,7 @@ export function CreateAutomationDialog(props: {
                 >
                   remove
                 </button>
+                {problem ? <Problem id={problemId} text={problem} /> : null}
                 {fields.length > 0 ? (
                   <p id={`${errorId}-action-${i}`} className="w-full text-xs text-slate-400">
                     {fields.map((field) => (
@@ -2207,7 +2407,7 @@ export function CreateAutomationDialog(props: {
       </div>
             <>
           <Button variant="secondary" onClick={props.onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={busy || !catalog}>Create</Button>
+          <Button onClick={() => void submit()} disabled={busy || !catalog}>{rule ? "Save" : "Create"}</Button>
         </>
 </Dialog>
   );

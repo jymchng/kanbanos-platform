@@ -264,8 +264,9 @@ func (s *Service) GetWebhookDelivery(ctx context.Context, tenantID, deliveryID s
 }
 
 // EnqueueWebhookEvent fans one domain event out to every active endpoint of
-// the tenant that subscribed to it. Running inside the outbox consumer
-// transaction makes the delivery rows atomic with event consumption.
+// the tenant that subscribed to it. The worker calls it with the event's
+// transaction in ctx, so that the rows and the event's published mark commit
+// together and each endpoint gets one delivery per event.
 func (s *Service) EnqueueWebhookEvent(ctx context.Context, evt devent.Event) error {
 	endpoints, err := s.repo.ListWebhooks(ctx, evt.TenantID)
 	if err != nil {

@@ -14,9 +14,11 @@ Conventions for all tools:
 - **Errors**: application errors are returned as JSON-RPC errors with code
   `-32603`, the message, and `data`: the `tool`, the application error `code`
   and, when there are any, structured `details` (for example `missing_fields`
-  or `current_version`). Branch on `data.code`, not on the message. An error
-  the application did not classify reads `internal server error` with
-  `data.code = internal_error`. Protocol errors use standard codes (`-32601`
+  or `current_version`). Branch on `data.code`, not on the message. A failure
+  on our side has `data.code = internal_error` and a `data.request_id`; the
+  server log has the full error under that id. Every tool rejects arguments its
+  `inputSchema` does not declare with `validation_failed`, and names them in
+  `details.unknown_arguments`. Protocol errors use standard codes (`-32601`
   unknown method, `-32602` invalid params). Domain-specific semantics:
   `invalid_transition` (guard failure, failing reasons included),
   `concurrency_conflict` (lost optimistic-concurrency or claim race),
@@ -58,14 +60,14 @@ out-of-tenant ids yield `not_found`.
 |------|--------|---------|
 | `list_workflows` | -- | Published workflow definitions (states/transitions vary per tenant). |
 | `get_available_transitions` | `task_id` | Transitions out of a task's current state, including a synthetic `reopen` for cancelled cards. `allowed` is false, with a `denied_reason`, when the caller may not execute one. `required_fields`, `guards`, `require_resolution` and `require_duplicate_of` say what the card must satisfy; they are checked on execution. Call before `transition_task` or `reopen_task`. |
-| `transition_task` | `task_id`, `transition_key` (required); `note`, `resolution`, `duplicate_of_task_id`, `attributes`, `actions` | Execute a guarded transition. `attributes` are merged into the existing ones and saved only if the transition succeeds. Unknown arguments are rejected. |
+| `transition_task` | `task_id`, `transition_key` (required); `note`, `resolution`, `duplicate_of_task_id`, `attributes`, `actions` | Execute a guarded transition. `attributes` are merged into the existing ones and saved only if the transition succeeds. |
 
 Error semantics for `transition_task`:
 - `invalid_transition` -- no such transition from the current state, or a
   guard failed (the message has the first failing guard's reason, e.g.
   `required field pr_url is missing`), or required fields are missing (details
   list `required_fields` and `missing_fields`).
-- `validation_failed` -- an unknown argument, a missing resolution, or a
+- `validation_failed` -- a missing resolution, or a
   changed attribute that does not match the task type's schema.
 - `forbidden` -- caller's roles do not grant the `transition` action, or the
   transition's `required_permissions` or `rules` deny the caller (details
@@ -91,7 +93,7 @@ Error semantics for `transition_task`:
 | `update_task` | `task_id`, `expected_version` (required); `title`, `description`, `priority`, `assignee_ids`, `attributes` | Optimistic-concurrency update. `attributes` replaces the whole object, so include the ones to keep. Stale version -> `concurrency_conflict`; reload and retry. |
 | `claim_task` | `task_id`, `expected_version` | Atomically claim an unassigned task for the authenticated agent + start an execution record. Lost race -> `concurrency_conflict`. Capability/concurrency-limit violations -> `forbidden`. |
 | `release_task` | `task_id`, `expected_version` (required) | Release a claimed task back to the pool. |
-| `complete_task` | `task_id` (required); `note`, `resolution`, `duplicate_of_task_id` | Move the task to a completed state with the same checks as `transition_task`. Never cancels a card: without a transition to a completed state it returns `invalid_transition`; use `cancel_task` to cancel. |
+| `complete_task` | `task_id` (required); `note`, `resolution`, `duplicate_of_task_id` | Move the task to a completed state with the same checks as `transition_task`. Never cancels a card: without a transition to a completed state it returns `invalid_transition`; use `cancel_task` to cancel. A cancelled or archived card is refused with `invalid_transition` and not reopened. |
 | `cancel_task` | `task_id`, `reason` | Cancel with a mandatory 3-2000 char reason. Stores reason/actor/time, writes a system comment + `task.cancelled` event, notifies reporter/assignees. Same service path as `POST /tasks/{id}/cancel`. |
 | `reopen_task` | `task_id`, `note` | Reopen a cancelled card with a mandatory 3-2000 char note. Returns it to the pre-cancellation (or initial) state, keeping the old reason/actor in history, and emits `task.reopened`. Same service path as `POST /tasks/{id}/reopen`. |
 | `add_task_comment` | `task_id`, `body` (required), `internal?`, `parent_comment_id?` | Add a comment or reply; `@username` mentions are resolved to tenant identities and notify them (self-mentions are skipped). |
@@ -218,7 +220,7 @@ underlying task is created by the task engine with the usual guards.
 | Capability/limit violation, role too weak | `forbidden` with reason |
 | Id from another tenant or deleted row | `not_found` |
 | Too many tool calls for one identity/session | JSON-RPC `-32000` with `data.code = rate_limited` and `retry_after_ms` (HTTP also `429` + `Retry-After`) |
-| Missing or invalid tool argument | `validation_failed` |
+| Missing, unknown or invalid tool argument | `validation_failed` |
 | Malformed `tools/call` params or unknown tool | JSON-RPC `-32602` invalid params |
 
 See also: [overview](overview.md), [setup](setup.md),

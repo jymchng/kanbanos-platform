@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
@@ -106,5 +107,53 @@ func TestRunGCPropagatesReferenceErrors(t *testing.T) {
 	_, err := storage.RunGC(context.Background(), &fakeGCStore{}, fakeRefs{err: boom}, storage.GCConfig{})
 	if !errors.Is(err, boom) {
 		t.Fatalf("err = %v, want %v", err, boom)
+	}
+}
+
+// hangingStore hangs on the named keys until the caller gives up.
+type hangingStore struct {
+	fakeGCStore
+	hangs map[string]bool
+	tried int
+}
+
+func (h *hangingStore) Delete(ctx context.Context, key string) error {
+	h.tried++
+	if h.hangs[key] {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return h.fakeGCStore.Delete(ctx, key)
+}
+
+func TestRunGCStopsWhenStorageHangs(t *testing.T) {
+	for _, tc := range []struct {
+		name, hangs    string
+		tried, deleted int
+		took           time.Duration
+	}{
+		{"every removal hangs", "abcdefgh", 3, 0, 30 * time.Second},
+		{"some removals hang", "abde", 8, 4, 40 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				store := &hangingStore{hangs: map[string]bool{}}
+				for _, key := range "abcdefgh" {
+					store.objects = append(store.objects, storage.ObjectInfo{Key: string(key), Modified: time.Now().Add(-time.Hour)})
+				}
+				for _, key := range tc.hangs {
+					store.hangs[string(key)] = true
+				}
+				start := time.Now()
+				res, err := storage.RunGC(t.Context(), store, fakeRefs{}, storage.GCConfig{})
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Errorf("err = %v, want the timeouts", err)
+				}
+				if store.tried != tc.tried || res.Deleted != tc.deleted || time.Since(start) != tc.took {
+					t.Errorf("tried %d, deleted %d in %s; want %d, %d in %s",
+						store.tried, res.Deleted, time.Since(start), tc.tried, tc.deleted, tc.took)
+				}
+			})
+		})
 	}
 }

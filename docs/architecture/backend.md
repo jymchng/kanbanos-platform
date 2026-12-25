@@ -49,6 +49,10 @@ concurrency_conflict | rate_limited | internal_error
 
 - Constructors: `apperrors.NotFound(...)`, `apperrors.InvalidTransition(...)`,
   etc. Details carry structured context (e.g. failing guard reasons).
+- `apperrors.Internal(format, args...)` keeps the text of an error among its
+  args for the log and gives callers a plain message. `err.Error()` is the full
+  text; anything sent to a caller uses `apperrors.PublicMessage(err)`. The
+  request log and the MCP server log the full text with the request id.
 - `apperrors.Is(err, code)` / `CodeOf(err)` for classification.
 - Transports map codes once: HTTP to status + envelope
   (`{"data":{"error":{"code","message","details"}}}`), MCP to JSON-RPC error
@@ -76,9 +80,11 @@ err := s.store.InTx(ctx, func(tx context.Context) error {
 Long-running work never runs in HTTP handlers (PRD 27.8):
 
 - **Outbox consumption**: `worker` waits for a notification (or
-  `WORKER_POLL_INTERVAL`) and calls `ConsumeBatch(ctx, 50, handler)`,
-  which `SELECT ... FOR UPDATE SKIP LOCKED` marks and processes batches of
-  unpublished events; handlers run automations and notification dispatch.
+  `WORKER_POLL_INTERVAL`) and calls `ConsumeNext(ctx, handler)` for up to 50
+  events in a row. Each event is claimed with `SELECT ... FOR UPDATE SKIP
+  LOCKED`, handled (automations, notifications, webhook queueing, agent event
+  subscriptions) and marked published in one transaction, so stopping a worker
+  repeats nothing (see [event-architecture.md](event-architecture.md)).
   Any number of workers can run concurrently.
 - **Scheduled scans**: a 1-minute ticker runs the due-date scan (assignees
   of open tasks that are due within 24h, or became overdue in the last 24h, get

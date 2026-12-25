@@ -131,9 +131,11 @@ type Definition struct {
 	Conditions  []Condition     `json:"conditions,omitempty"`
 	Actions     []Action        `json:"actions"`
 	Policy      ExecutionPolicy `json:"execution_policy,omitempty"`
-	CreatedBy   string          `json:"created_by"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Version starts at 1 and is raised by every update.
+	Version   int       `json:"version"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Run is one execution of an automation (auditable, PRD 22.5).
@@ -149,7 +151,8 @@ type Run struct {
 	Error         string         `json:"error,omitempty"`
 	DryRun        bool           `json:"dry_run"`
 	ActionResults []ActionResult `json:"action_results"`
-	// OriginRunID links a retry/replay to the run it re-executes.
+	// OriginRunID links a retry/replay to the first run, also when it
+	// re-executes another retry/replay.
 	OriginRunID string     `json:"origin_run_id,omitempty"`
 	Kind        string     `json:"kind,omitempty"` // run | retry | replay
 	ActorID     string     `json:"actor_id,omitempty"`
@@ -243,6 +246,24 @@ type StaleTriggerConfig struct {
 	Threshold string   `json:"threshold"`
 	BoardID   string   `json:"board_id,omitempty"`
 	StateKeys []string `json:"state_keys,omitempty"`
+}
+
+// BoardIDs lists the boards that the rule's trigger and alert routes name.
+func (d *Definition) BoardIDs() []string {
+	var trigger struct {
+		BoardID string `json:"board_id"`
+	}
+	_ = json.Unmarshal(d.Trigger.Config, &trigger)
+	ids := []string{}
+	if trigger.BoardID != "" {
+		ids = append(ids, trigger.BoardID)
+	}
+	for _, route := range d.Policy.AlertRouting {
+		if route.BoardID != "" {
+			ids = append(ids, route.BoardID)
+		}
+	}
+	return ids
 }
 
 // StaleConfig reads and checks the trigger config of a task_stale rule. The

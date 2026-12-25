@@ -879,8 +879,14 @@ export interface AutomationDef {
   actions: { type: string; config?: Record<string, unknown> }[];
   execution_policy?: { max_runs_per_hour?: number; debounce?: number; stop_on_action_error?: boolean };
   created_by?: string;
+  /** Raised by every update; send it back as expected_version. */
+  version?: number;
   /** Why the rule cannot run; empty when it can. */
   problems?: string[];
+}
+
+export async function getAutomation(automationId: string): Promise<AutomationDef> {
+  return request<AutomationDef>(`/automations/${automationId}`);
 }
 
 /** The triggers and actions the server can run, from GET /automations/catalog. */
@@ -1175,11 +1181,30 @@ export async function listBoards(workspaceId?: string, signal?: AbortSignal): Pr
   return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId }, signal });
 }
 
-export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): Promise<BoardSnapshot> {
+/** Card filters of the board snapshot; a list matches any of its values. */
+export interface BoardCardFilterParams {
+  q?: string;
+  type?: string[];
+  priority?: string[];
+  assignee?: string[];
+  unassigned?: boolean;
+  tag?: string[];
+  milestone?: string[];
+  component_id?: string[];
+  fix_version_id?: string[];
+  cancelled?: boolean;
+}
+
+/** With `filters`, columns and counts describe the matching cards of the whole board. */
+export async function getBoardSnapshot(
+  boardId: string,
+  signal?: AbortSignal,
+  filters?: BoardCardFilterParams,
+): Promise<BoardSnapshot> {
   // Cancelled cards are kept in the snapshot (even when cancellation archived
   // them) so the board's cancelled filter can select them.
   return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, {
-    query: { include_cancelled: true },
+    query: { ...filters, include_cancelled: true },
     signal,
   });
 }

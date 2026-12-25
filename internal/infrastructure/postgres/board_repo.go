@@ -44,7 +44,23 @@ func scanBoard(row pgxRow) (*dboard.BoardDefinition, error) {
 	return &b, nil
 }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *BoardRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
+// HasCards reports whether any card, archived ones included, is on the board.
+func (r *BoardRepo) HasCards(ctx context.Context, tenantID, boardID string) (bool, error) {
+	var ok bool
+	err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM tasks WHERE tenant_id=$1 AND board_id=$2)`, tenantID, boardID).Scan(&ok)
+	return ok, wrapQuery(err, "check the board's cards")
+}
+
 func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {
+	if err := r.store.requireWorkspace(ctx, b.TenantID, &b.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO board_definitions (id, tenant_id, workspace_id, key, name, description, icon, color, type_key,
@@ -104,19 +120,21 @@ func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID s
 		}
 		out = append(out, *b)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list boards")
 }
 
 func (r *BoardRepo) UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `
 		UPDATE board_definitions SET name=$3, description=$4, icon=$5, color=$6, task_types=$7,
-			columns=$8, swimlanes=$9, filters=$10, wip=$11, card_fields=$12, updated_at=$13
+			columns=$8, swimlanes=$9, filters=$10, wip=$11, card_fields=$12, updated_at=$13,
+			type_key=$14, workflow_key=$15, owner_node_id=$16, default_view=$17, allowed_views=$18
 		WHERE tenant_id=$1 AND id=$2`,
 		b.TenantID, b.ID, b.Name, b.Description, b.Icon, b.Color,
 		jsonArray(mustJSON(b.TaskTypes)), jsonArray(mustJSON(b.Columns)), jsonOrObject(mustJSON(b.Swimlanes)),
-		jsonOrObject(b.Filters), jsonOrObject(mustJSON(b.WIP)), jsonArray(mustJSON(b.CardFields)), b.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+		jsonOrObject(b.Filters), jsonOrObject(mustJSON(b.WIP)), jsonArray(mustJSON(b.CardFields)), b.UpdatedAt,
+		b.TypeKey, b.WorkflowKey, interfaceOrNil(b.OwnerNodeID), b.DefaultView, jsonArray(mustJSON(b.AllowedViews)))
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("board")
 	}
 	return wrapQuery(err, "update board")
@@ -125,13 +143,16 @@ func (r *BoardRepo) UpdateDefinition(ctx context.Context, b *dboard.BoardDefinit
 func (r *BoardRepo) ArchiveDefinition(ctx context.Context, tenantID, boardID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE board_definitions SET archived_at=now(), updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, boardID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("board")
 	}
 	return wrapQuery(err, "archive board")
 }
 
 func (r *BoardRepo) CreateView(ctx context.Context, v *dboard.SavedView) error {
+	if err := r.store.requireReferences(ctx, v.TenantID, reference{aBoard, "board_id", v.BoardID}); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO board_views (id, tenant_id, board_id, owner_id, name, view_type, config, sharing, shared_with, created_at, updated_at)
@@ -149,6 +170,7 @@ func scanView(row pgxRow) (*dboard.SavedView, error) {
 	if err := row.Scan(&v.ID, &v.TenantID, &boardID, &v.OwnerID, &v.Name, &v.ViewType, &config, &v.Sharing, &sharedWith, &v.CreatedAt, &v.UpdatedAt); err != nil {
 		return nil, wrapQuery(err, "saved view")
 	}
+	v.ViewType = v.ViewType.Canonical()
 	v.BoardID = boardID
 	v.Config = json.RawMessage(config)
 	v.SharedWith = scanStrings(sharedWith)
@@ -184,7 +206,7 @@ func (r *BoardRepo) ListViews(ctx context.Context, tenantID, ownerID string, boa
 		}
 		out = append(out, *v)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list views")
 }
 
 func (r *BoardRepo) UpdateView(ctx context.Context, v *dboard.SavedView) error {
@@ -193,7 +215,7 @@ func (r *BoardRepo) UpdateView(ctx context.Context, v *dboard.SavedView) error {
 		UPDATE board_views SET name=$3, view_type=$4, config=$5, sharing=$6, shared_with=$7, updated_at=now()
 		WHERE tenant_id=$1 AND id=$2`,
 		v.TenantID, v.ID, v.Name, v.ViewType, jsonOrObject(v.Config), v.Sharing, jsonArray(mustJSON(v.SharedWith)))
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("saved view")
 	}
 	return wrapQuery(err, "update view")
@@ -202,7 +224,7 @@ func (r *BoardRepo) UpdateView(ctx context.Context, v *dboard.SavedView) error {
 func (r *BoardRepo) DeleteView(ctx context.Context, tenantID, viewID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM board_views WHERE tenant_id=$1 AND id=$2`, tenantID, viewID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("saved view")
 	}
 	return wrapQuery(err, "delete view")

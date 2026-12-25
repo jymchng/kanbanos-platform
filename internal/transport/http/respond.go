@@ -166,19 +166,26 @@ func errorStatus(code apperrors.Code) int {
 		return http.StatusTooManyRequests
 	case apperrors.CodeQuotaExceeded:
 		return http.StatusRequestEntityTooLarge
+	case apperrors.CodeUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}
 }
 
+// writeError answers with the error's code and the text meant for callers. The
+// request log gets the full text of a failure on our side.
 func writeError(w http.ResponseWriter, err error) {
+	if apperrors.CodeOf(err) == apperrors.CodeInternal {
+		noteFailure(w, err)
+	}
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
 		if appErr.Code == apperrors.CodeUnauthorized {
 			// RFC 9110: a 401 must say which challenge the client should use.
 			w.Header().Set("WWW-Authenticate", `Bearer realm="kanbanos"`)
 		}
-		if appErr.Code == apperrors.CodeRateLimited {
+		if appErr.Code == apperrors.CodeRateLimited || appErr.Code == apperrors.CodeUnavailable {
 			if retryAfter := retryAfterHeader(appErr.Details); retryAfter != "" {
 				w.Header().Set("Retry-After", retryAfter)
 			}
@@ -189,7 +196,7 @@ func writeError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeJSON(w, http.StatusInternalServerError, map[string]any{
-		"error": map[string]any{"code": "internal_error", "message": "internal server error"},
+		"error": map[string]any{"code": "internal_error", "message": apperrors.PublicMessage(err)},
 	})
 }
 
