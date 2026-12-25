@@ -29,6 +29,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Documentation refresh after the merge wave: README and COVERAGE counts,
   the testing matrix and migration range now match the current Go/Vitest
   suites, and the OpenAPI conventions describe both offset and cursor pages.
+- OpenAPI: the card lifecycle routes (reopen, revert, classification, worklogs,
+  timeline, reactions, engagement, watch and vote) are documented, and the
+  transition request, transition listing, history entries and task fields match
+  what the server accepts and returns. A Go test now compares the REST route
+  table with the spec, so a new undocumented route fails CI.
 
 - `required_permissions` on a workflow transition is now enforced. It was
   documented and stored, but never checked. Workflows that declare it deny

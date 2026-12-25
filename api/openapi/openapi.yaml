@@ -625,36 +625,63 @@ paths:
 
   /api/v1/tasks/{taskId}/transitions:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [workflows], summary: List available transitions for a task, description: Each entry reports whether the caller may execute it and why not. Guards are evaluated on execution., responses: {'200': {description: "Transition affordances from the current state.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Transition'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [workflows], summary: List available transitions for a task, description: "Every transition the workflow declares out of the task's current state, with its requirements. allowed says whether the caller may execute it (permissions and rules) and denied_reason why not. Guards and required fields are not evaluated here; POST the transition to find out whether they pass. A cancelled card also gets a synthetic reopen transition unless the workflow declares one.", responses: {'200': {description: "Transitions declared from the current state.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AvailableTransition'}}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
     post:
       tags: [tasks]
       summary: Execute a guarded transition
-      requestBody: {content: {application/json: {schema: {type: object, required: [transition_key], properties: {transition_key: {type: string, example: start}, note: {type: string, description: "Optional audit note recorded with the transition."}, actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions run atomically after the transition; the transition's configured automatic_actions run first."}}}}}}
+      description: |
+        Moves the task along a transition declared from its current state.
+        Requires the `transition` permission. On a cancelled card the request
+        is handled as a reopen: `note` is mandatory (3-2000 characters), the
+        `restore` permission applies, and only `note` and `transition_key`
+        are used.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [transition_key]
+              properties:
+                transition_key: {type: string, example: start, description: "Key of a transition declared from the current state."}
+                note: {type: string, description: "Optional note recorded in the workflow history."}
+                resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Why the card closed. Accepted only when the target state is terminal; mandatory when the transition has require_resolution, otherwise it defaults from the target state's category."}
+                duplicate_of_task_id: {type: string, format: uuid, description: "Original task. Accepted only when the target state is terminal; mandatory when resolution is duplicate or the transition has require_duplicate_of. Cannot be the task itself."}
+                attributes: {type: object, additionalProperties: true, description: "Merged key by key into the task's attributes before required fields and guards are checked, and saved only if the transition succeeds."}
+                actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions run atomically after the transition; the transition's configured automatic_actions run first."}
       responses:
         '200': {description: "Task after the transition with updated state and version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
         '400':
-          description: Transition not allowed from the current state or a guard failed.
+          description: The transition is not declared from the current state, a required field is missing or a guard failed (invalid_transition), or the resolution, duplicate link or an action is invalid (validation_failed).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
               examples:
-                invalid_transition:
-                  value: {data: {error: {code: invalid_transition, message: "transition start not available from state done", details: {task_id: 1f0e8c2a-3333-4333-8333-333333333331, current_state: done, allowed: [block, cancel]}}}}
-                validation_failed:
-                  value: {data: {error: {code: validation_failed, message: "guard field_not_empty failed for field review_notes", details: {guard: field_not_empty, field: review_notes}}}}
+                unknown_transition:
+                  value: {data: {error: {code: invalid_transition, message: "no transition \"start\" from state \"done\" in workflow \"software_dev\"", details: null}}}
+                missing_fields:
+                  value: {data: {error: {code: invalid_transition, message: "transition \"submit_review\" is missing required fields", details: {transition_key: submit_review, required_fields: [pr_url, branch], missing_fields: [branch]}}}}
+                guard_failed:
+                  value: {data: {error: {code: invalid_transition, message: "guard failed for transition \"submit_review\": required field pr_url is missing", details: null}}}
+                resolution_required:
+                  value: {data: {error: {code: validation_failed, message: "a resolution is required for transition \"finish\"", details: null}}}
         '403':
           description: The caller lacks a permission, or the transition's rules deny them.
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
               example: {data: {error: {code: forbidden, message: "forbidden: transition \"approve\": denied for assignees of the task", details: {transition_key: approve, reason: "denied for assignees of the task", matched_rules: ["deny:assignee"]}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
         '409':
-          description: Task changed concurrently (version moved under the caller).
+          description: Task changed concurrently (concurrency_conflict), or it is blocked by an unfinished dependency and the target state is active (conflict).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
-              example: {data: {error: {code: concurrency_conflict, message: "task was modified concurrently", details: {expected_version: 6, actual_version: 7}}}}
-        '404': {$ref: '#/components/responses/NotFound'}
+              examples:
+                concurrent_change:
+                  value: {data: {error: {code: concurrency_conflict, message: "task was modified concurrently (expected version 6)", details: null}}}
+                blocked:
+                  value: {data: {error: {code: conflict, message: "task is blocked by an unfinished dependency", details: null}}}
 
   /api/v1/tasks/{taskId}/cancel:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -695,6 +722,221 @@ paths:
                 already_cancelled:
                   value: {data: {error: {code: conflict, message: "task is already cancelled"}}}
 
+  /api/v1/tasks/{taskId}/reopen:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [tasks]
+      summary: Reopen a cancelled card
+      description: "Returns a cancelled card to active work. The note is trimmed and must be 3-2000 characters. The previous cancellation stays in the workflow history and a system comment. Requires the restore permission. A card that is not cancelled returns 409."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [note], properties: {note: {type: string, minLength: 3, maxLength: 2000, description: "Why the card is reopened."}, transition_key: {type: string, description: "Optional configured transition out of the cancelled state. When empty or not usable, the card returns to the state it was cancelled from."}}}
+      responses:
+        '200': {description: "Reopened task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/tasks/{taskId}/revert:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [tasks]
+      summary: Revert a recorded state change
+      description: "Returns the card to the from_state of one history entry. This is a repair path: transition guards are bypassed, but the transition permission is required. Writes workflow history with transition_key revert. Returns 400 invalid_transition when the entry has no previous state or that state left the workflow; 409 concurrency_conflict on a stale expected_version; and 409 conflict when the card is already in that state, or is blocked and that state is active."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [history_id, expected_version, reason], properties: {history_id: {type: string, format: uuid, description: "id of an entry from GET /tasks/{taskId}/history."}, expected_version: {type: integer, minimum: 1, description: "Version the caller last read."}, reason: {type: string, minLength: 3, maxLength: 2000, description: "Why the state change is reverted."}}}
+      responses:
+        '200': {description: "Reverted task with incremented version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/tasks/{taskId}/classification:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    put:
+      tags: [tasks]
+      summary: Replace a card's components and versions
+      description: "Replaces all three lists; an omitted list is cleared. Requires the edit permission. An unknown component or version returns 404. There is no expected_version check."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {component_ids: {type: array, items: {type: string, format: uuid}, description: "Component ids."}, affects_version_ids: {type: array, items: {type: string, format: uuid}, description: "Versions the issue affects."}, fix_version_ids: {type: array, items: {type: string, format: uuid}, description: "Versions that contain the fix."}}}
+      responses:
+        '200': {description: "Task with the new classification.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/worklogs:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      tags: [tasks]
+      summary: List worklogs with time totals
+      description: "All matching entries, newest work date first, without pagination. The summary covers only the entries that match the filters. Requires view on the task."
+      parameters:
+        - {name: from, in: query, schema: {type: string}, description: "Earliest work date, inclusive: YYYY-MM-DD or RFC3339."}
+        - {name: to, in: query, schema: {type: string}, description: "Latest work date, inclusive: YYYY-MM-DD or RFC3339."}
+        - {name: author_id, in: query, schema: {type: string}, description: "Only entries by this identity."}
+      responses:
+        '200': {description: "Entries and totals.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/WorklogPage'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [tasks]
+      summary: Log time on a card
+      description: "The author is always the caller. Requires view on the task."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorklogInput'}
+      responses:
+        '201': {description: "Created entry.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Worklog'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/worklogs/{worklogId}:
+    parameters: [{$ref: '#/components/parameters/taskId'}, {name: worklogId, in: path, required: true, schema: {type: string, format: uuid}, description: "Worklog entry id."}]
+    put:
+      tags: [tasks]
+      summary: Replace a worklog entry
+      description: "Replaces work_date, minutes and note; an omitted note is cleared. Authors edit their own entries; anyone else needs the edit permission on the task."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/WorklogInput'}
+      responses:
+        '200': {description: "Updated entry.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Worklog'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [tasks]
+      summary: Delete a worklog entry
+      description: "Same permission rule as editing the entry."
+      responses:
+        '204': {description: "Entry deleted."}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/worklogs/rollup:
+    get:
+      tags: [tasks]
+      summary: Roll up spent time
+      description: "Totals spent minutes by board and by parent card. Requires view on the tenant."
+      parameters:
+        - {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Only tasks in this workspace."}
+        - {name: board_id, in: query, schema: {type: string, format: uuid}, description: "Only tasks on this board."}
+        - {name: from, in: query, schema: {type: string}, description: "Earliest work date, inclusive: YYYY-MM-DD or RFC3339."}
+        - {name: to, in: query, schema: {type: string}, description: "Latest work date, inclusive: YYYY-MM-DD or RFC3339."}
+      responses:
+        '200': {description: "Aggregated minutes.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/WorklogRollup'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/tasks/{taskId}/timeline:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      tags: [tasks]
+      summary: Unified card timeline
+      description: "Newest-first, offset-paginated merge of state changes, assignee changes, comments, outgoing links, attachments, reviews and automation events. Requires view on the task."
+      parameters:
+        - {name: kind, in: query, explode: true, schema: {type: array, items: {type: string, enum: [state, assignee, comment, link, attachment, review, automation]}}, description: "Only these kinds; repeat the parameter for several."}
+        - {name: since, in: query, schema: {type: string, format: date-time}, description: "Entries at or after this time."}
+        - {name: until, in: query, schema: {type: string, format: date-time}, description: "Entries at or before this time."}
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/offset'}
+      responses:
+        '200': {description: "Timeline page.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/TimelineEntry'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/reactions:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      tags: [tasks]
+      summary: List reactions on a card and its comments
+      description: "Oldest first, without pagination. Requires view on the task."
+      responses:
+        '200': {description: "Every reaction on the card and its comments.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Reaction'}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    post:
+      tags: [tasks]
+      summary: Toggle a reaction
+      description: "Adds the caller's emoji, or removes it when it is already there, and returns every reaction on the card. Requires the comment permission."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [target_type, target_id, emoji], properties: {target_type: {type: string, enum: [task, comment]}, target_id: {type: string, format: uuid, description: "This task's id, or the id of one of its comments."}, emoji: {type: string, minLength: 1, maxLength: 8, description: "1-8 characters on one line."}}}
+      responses:
+        '200': {description: "Every reaction after the change.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Reaction'}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/engagement:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    get:
+      tags: [tasks]
+      summary: Get watch and vote state
+      description: "Requires view on the task."
+      responses:
+        '200': {description: "The caller's watch and vote state, the watchers and the vote count.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Engagement'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/watch:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [tasks]
+      summary: Subscribe the caller to the card's notifications
+      description: "No request body. Idempotent. Requires view on the task."
+      responses:
+        '200': {description: "The caller's updated engagement with the card.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Engagement'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [tasks]
+      summary: Unsubscribe the caller from the card's notifications
+      description: "Idempotent. Requires view on the task."
+      responses:
+        '200': {description: "The caller's updated engagement with the card.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Engagement'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/tasks/{taskId}/vote:
+    parameters: [{$ref: '#/components/parameters/taskId'}]
+    post:
+      tags: [tasks]
+      summary: Add the caller's vote
+      description: "No request body. Idempotent. Requires view on the task."
+      responses:
+        '200': {description: "The caller's updated engagement with the card.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Engagement'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [tasks]
+      summary: Remove the caller's vote
+      description: "Idempotent. Requires view on the task."
+      responses:
+        '200': {description: "The caller's updated engagement with the card.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Engagement'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
   /api/v1/tasks/{taskId}/restore:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     post:
@@ -709,7 +951,7 @@ paths:
 
   /api/v1/tasks/{taskId}/history:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [tasks], summary: Task transition history, description: "Newest-first keyset-paginated transition history. Pass the previous response's meta.next_cursor as cursor; meta.has_more is false on the last page.", parameters: [{$ref: '#/components/parameters/cursorLimit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Chronological transition audit entries.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {seq: {type: integer, format: int64, description: "Global domain event sequence."}, transition_key: {type: string, description: "Executed transition, empty for creation."}, from_state: {type: string, nullable: true}, to_state: {type: string}, actor_id: {type: string, format: uuid}, actor_type: {type: string, enum: [human, agent, service_account, system]}, note: {type: string}, at: {type: string, format: date-time}}}}, meta: {$ref: '#/components/schemas/CursorMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+    get: {tags: [tasks], summary: Task transition history, description: "Newest-first keyset-paginated transition history. Pass the previous response's meta.next_cursor as cursor; meta.has_more is false on the last page.", parameters: [{$ref: '#/components/parameters/cursorLimit'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Chronological transition audit entries.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {type: object, properties: {id: {type: string, format: uuid, description: "History entry id; pass it as history_id to revert."}, tenant_id: {type: string, format: uuid}, task_id: {type: string, format: uuid}, workflow_key: {type: string}, workflow_version: {type: integer}, transition_key: {type: string, description: "Executed transition; omitted when empty."}, from_state: {type: string}, to_state: {type: string}, actor_id: {type: string}, actor_type: {type: string, enum: [human, agent, service_account, system]}, note: {type: string}, at: {type: string, format: date-time}}}}, meta: {$ref: '#/components/schemas/CursorMeta'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
   /api/v1/tasks/{taskId}/versions:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -992,7 +1234,7 @@ paths:
 
   /api/v1/agent/tasks/{taskId}/transitions:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [agents], summary: Transition affordances for agents, responses: {'200': {description: "Available transitions evaluated for the calling agent.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Transition'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [agents], summary: List available transitions as an agent, description: "Same handler and response as GET /tasks/{taskId}/transitions; guards are not evaluated.", responses: {'200': {description: "Transitions declared from the current state.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AvailableTransition'}}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/agent/tasks/{taskId}/delegate:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -1506,7 +1748,7 @@ components:
               properties:
                 code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, internal_error], description: "Stable machine-readable error code."}
                 message: {type: string, description: "Human-readable summary safe to surface in UIs."}
-                details: {type: object, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
+                details: {type: object, nullable: true, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
 
     PageMeta:
       type: object
@@ -1697,7 +1939,7 @@ components:
       type: object
       description: Interpreted guard blocking a transition until satisfied; guards never execute user code.
       required: [type]
-      properties: {type: {type: string, description: "Guard type, e.g. field_exists, field_not_empty, tag_present, approval_count_met, subtasks_in_state, actor_is_assignee, agent_artifact_present."}, field: {type: string, nullable: true, description: "Task field or attribute inspected by the guard."}, config: {type: object, additionalProperties: true, description: "Guard-specific parameters."}}
+      properties: {type: {type: string, description: "Guard type, e.g. field_exists, field_not_empty, tag_present, approval_count_met, subtasks_in_state, actor_is_assignee, agent_artifact_present."}, field: {type: string, nullable: true, description: "Task field or attribute inspected by the guard."}, config: {description: "Guard-specific JSON value: a tag, state or field name, a number of approvals, or the value to compare with."}}
 
     TransitionRule:
       type: object
@@ -1713,9 +1955,35 @@ components:
 
     Transition:
       type: object
-      description: Guarded transition between workflow states; also used for per-task transition listings, where allowed reports whether the caller may execute it.
-      required: [key, from, to]
-      properties: {key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}, from: {type: string, description: "Source state key."}, to: {type: string, description: "Target state key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, required_permissions: {type: array, items: {type: string}, description: "Permissions the actor must hold, all of them."}, rules: {type: array, items: {$ref: '#/components/schemas/TransitionRule'}, description: "Who may execute the transition."}, required_fields: {type: array, items: {type: string}, description: "Task fields that must be present."}, guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated before applying the transition."}, assign_on_enter: {type: string, nullable: true, description: "Assignee policy applied on entry."}, notify_on_enter: {type: boolean, description: "Whether notifications fire on entry."}, automatic_actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions executed automatically after entry."}, audit_note: {type: string, nullable: true, description: "Note added to the audit trail."}, allowed: {type: boolean, description: "Only on transition listings; true when the caller has the permissions and passes the rules. Guards and required fields are evaluated on execution."}, denied_reason: {type: string, description: "Only on transition listings, when allowed is false."}}
+      description: Guarded transition between workflow states, as declared in the workflow document.
+      required: [key, from, to, label]
+      properties:
+        key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}
+        from: {type: string, description: "Source state key."}
+        to: {type: string, description: "Target state key."}
+        label: {type: string, description: "Display label."}
+        description: {type: string, description: "Free-form description."}
+        required_permissions: {type: array, items: {type: string}, description: "Permissions the caller must hold on the task, all of them."}
+        rules: {type: array, items: {$ref: '#/components/schemas/TransitionRule'}, description: "Who may execute the transition."}
+        required_fields: {type: array, items: {type: string}, description: "Task attributes that must be present and not empty."}
+        require_resolution: {type: boolean, description: "A terminal transition that needs an explicit resolution; omitted when false."}
+        require_duplicate_of: {type: boolean, description: "A terminal transition that needs duplicate_of_task_id; omitted when false."}
+        guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated when the transition is executed."}
+        assign_on_enter: {type: object, description: "Identities and teams declared for assignment on entry; empty when none.", properties: {user_ids: {type: array, items: {type: string}}, agent_ids: {type: array, items: {type: string}}, team_keys: {type: array, items: {type: string}}}}
+        notify_on_enter: {type: array, items: {type: string}, description: "Notification targets declared for entry."}
+        automatic_actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions executed automatically after entry."}
+        audit_note: {type: string, description: "Note declared for the audit trail."}
+
+    AvailableTransition:
+      description: Transition declared from a task's current state. It lists requirements and says whether the caller may execute it; guards and required fields are judged on execution.
+      allOf:
+        - $ref: '#/components/schemas/Transition'
+        - type: object
+          required: [to_terminal, allowed]
+          properties:
+            to_terminal: {type: boolean, description: "Whether the target state is terminal, so a resolution can be sent."}
+            allowed: {type: boolean, description: "Whether the caller has the permissions and passes the rules."}
+            denied_reason: {type: string, description: "Why not; only when allowed is false."}
 
     WorkflowDocument:
       type: object
@@ -1738,7 +2006,99 @@ components:
       type: object
       description: Core work item; flows through workflow states with guarded transitions and optimistic concurrency.
       required: [id, tenant_id, workspace_id, number, type_key, title, state_key, version]
-      properties: {id: {type: string, format: uuid, description: "Task identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, number: {type: integer, description: "Per-workspace sequence number."}, type_key: {type: string, description: "Task type key."}, title: {type: string, description: "Task title."}, description: {type: string, nullable: true, description: "Rich description."}, workflow_key: {type: string, description: "Workflow the task follows."}, workflow_version: {type: integer, description: "Workflow version pinned at creation or transition."}, state_key: {type: string, description: "Current workflow state."}, priority: {type: string, nullable: true, description: "Priority value."}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Assigned identities; agents claim by appending their identity."}, reporter_id: {type: string, format: uuid, nullable: true, description: "Reporting identity."}, creator_id: {type: string, format: uuid, nullable: true, description: "Creating identity."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the task sits on."}, node_id: {type: string, format: uuid, nullable: true, description: "Hierarchy node the task belongs to."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent task for subtask trees."}, start_date: {type: string, format: date, nullable: true, description: "Planned start date."}, due_date: {type: string, format: date, nullable: true, description: "Due date; overdue scans feed notifications."}, estimate_minutes: {type: integer, nullable: true, description: "Estimated effort."}, actual_minutes: {type: integer, nullable: true, description: "Recorded effort."}, attributes: {type: object, additionalProperties: true, description: "Typed attributes validated against the task type configuration."}, tags: {type: array, items: {type: string}, description: "Bound tag keys."}, comment_stats: {$ref: '#/components/schemas/CommentStats'}, version: {type: integer, description: "Optimistic concurrency version; used in expected_version."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp."}, cancelled_at: {type: string, format: date-time, nullable: true, description: "Cancellation timestamp; present only on cancelled cards."}, cancelled_by: {type: string, nullable: true, description: "Identity that cancelled the card."}, cancel_reason: {type: string, nullable: true, description: "Mandatory reason recorded when the card was cancelled (3-2000 characters)."}, cancelled_from_state: {type: string, nullable: true, description: "Workflow state the card was in before cancellation; used by restore."}}
+      properties: {id: {type: string, format: uuid, description: "Task identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, number: {type: integer, description: "Per-workspace sequence number."}, type_key: {type: string, description: "Task type key."}, title: {type: string, description: "Task title."}, description: {type: string, nullable: true, description: "Rich description."}, workflow_key: {type: string, description: "Workflow the task follows."}, workflow_version: {type: integer, description: "Workflow version pinned at creation or transition."}, state_key: {type: string, description: "Current workflow state."}, priority: {type: string, nullable: true, description: "Priority value."}, assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Assigned identities; agents claim by appending their identity."}, reporter_id: {type: string, format: uuid, nullable: true, description: "Reporting identity."}, creator_id: {type: string, format: uuid, nullable: true, description: "Creating identity."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the task sits on."}, node_id: {type: string, format: uuid, nullable: true, description: "Hierarchy node the task belongs to."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent task for subtask trees."}, start_date: {type: string, format: date, nullable: true, description: "Planned start date."}, due_date: {type: string, format: date, nullable: true, description: "Due date; overdue scans feed notifications."}, estimate_minutes: {type: integer, nullable: true, description: "Estimated effort."}, actual_minutes: {type: integer, nullable: true, description: "Recorded effort."}, attributes: {type: object, additionalProperties: true, description: "Typed attributes validated against the task type configuration."}, tags: {type: array, items: {type: string}, description: "Bound tag keys."}, comment_stats: {$ref: '#/components/schemas/CommentStats'}, version: {type: integer, description: "Optimistic concurrency version; used in expected_version."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp."}, cancelled_at: {type: string, format: date-time, nullable: true, description: "Cancellation timestamp; present only on cancelled cards."}, cancelled_by: {type: string, nullable: true, description: "Identity that cancelled the card."}, cancel_reason: {type: string, nullable: true, description: "Mandatory reason recorded when the card was cancelled (3-2000 characters)."}, cancelled_from_state: {type: string, nullable: true, description: "Workflow state the card was in before cancellation; used by restore."}, triage_state: {type: string, enum: [pending, accepted, assigned, duplicate, declined], description: "Triage inbox state."}, triaged_at: {type: string, format: date-time, description: "Last triage decision."}, triaged_by: {type: string, description: "Identity that made the triage decision."}, triage_note: {type: string, description: "Note recorded with the triage decision."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task when this card is a duplicate."}, milestone_id: {type: string, format: uuid, description: "Milestone the card is assigned to."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Why the card closed."}, resolved_at: {type: string, format: date-time, description: "When the resolution was recorded."}, blocked: {type: boolean, description: "True when an unfinished blocker points at this card; omitted when false."}, component_ids: {type: array, items: {type: string, format: uuid}, description: "Classification: components."}, affects_version_ids: {type: array, items: {type: string, format: uuid}, description: "Classification: affected versions."}, fix_version_ids: {type: array, items: {type: string, format: uuid}, description: "Classification: versions with the fix."}}
+
+    WorklogInput:
+      type: object
+      description: One time entry write.
+      required: [work_date, minutes]
+      properties:
+        work_date: {type: string, format: date, description: "Day the work was done, YYYY-MM-DD."}
+        minutes: {type: integer, minimum: 1, maximum: 1440}
+        note: {type: string, maxLength: 2000, description: "Optional note; the limit is counted in bytes."}
+
+    Worklog:
+      type: object
+      description: Time one identity spent on a card on one day.
+      required: [id, tenant_id, task_id, author_id, work_date, minutes, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        task_id: {type: string, format: uuid}
+        author_id: {type: string, description: "Identity that logged the time."}
+        work_date: {type: string, format: date}
+        minutes: {type: integer}
+        note: {type: string, description: "Omitted when empty."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    WorklogPage:
+      type: object
+      description: A card's time entries with totals.
+      required: [items, summary]
+      properties:
+        items: {type: array, items: {$ref: '#/components/schemas/Worklog'}}
+        summary:
+          type: object
+          required: [estimate_minutes, spent_minutes, remaining_minutes, by_day]
+          properties:
+            estimate_minutes: {type: integer, description: "The task's estimate; 0 when it has none."}
+            spent_minutes: {type: integer}
+            remaining_minutes: {type: integer, description: "Estimate minus spent; negative when over the estimate."}
+            by_day: {type: array, description: "Oldest day first.", items: {type: object, required: [date, minutes], properties: {date: {type: string, format: date}, minutes: {type: integer}}}}
+
+    WorklogBucket:
+      type: object
+      description: Spent time for one board or parent card.
+      required: [id, label, minutes]
+      properties: {id: {type: string}, label: {type: string}, minutes: {type: integer}}
+
+    WorklogRollup:
+      type: object
+      description: Spent time aggregated over many cards.
+      required: [total_minutes, by_board, by_parent]
+      properties:
+        total_minutes: {type: integer}
+        by_board: {type: array, items: {$ref: '#/components/schemas/WorklogBucket'}}
+        by_parent: {type: array, items: {$ref: '#/components/schemas/WorklogBucket'}}
+
+    TimelineEntry:
+      type: object
+      description: One normalized event from any card subsystem.
+      required: [id, kind, at, title]
+      properties:
+        id: {type: string, format: uuid, description: "Id of the underlying record."}
+        kind: {type: string, enum: [state, assignee, comment, link, attachment, review, automation]}
+        at: {type: string, format: date-time}
+        actor_id: {type: string}
+        actor_type: {type: string}
+        title: {type: string}
+        detail: {type: string, description: "Kind-specific text, e.g. the first 500 characters of a comment."}
+        meta: {type: object, additionalProperties: true, description: "Kind-specific data, e.g. from_state, to_state and transition_key for state."}
+
+    Reaction:
+      type: object
+      description: One identity's emoji on a card or one of its comments.
+      required: [id, tenant_id, task_id, target_type, target_id, emoji, identity_id, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        task_id: {type: string, format: uuid}
+        target_type: {type: string, enum: [task, comment]}
+        target_id: {type: string, format: uuid}
+        emoji: {type: string}
+        identity_id: {type: string}
+        created_at: {type: string, format: date-time}
+
+    Engagement:
+      type: object
+      description: Watchers and votes on a card, from the caller's point of view.
+      required: [watching, voted, watcher_ids, vote_count]
+      properties:
+        watching: {type: boolean, description: "Whether the caller watches the card."}
+        voted: {type: boolean, description: "Whether the caller voted for the card."}
+        watcher_ids: {type: array, items: {type: string}}
+        vote_count: {type: integer}
 
     TaskRelationship:
       type: object
