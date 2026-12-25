@@ -26,6 +26,7 @@ A workflow document:
     {"key": "submit_review", "from": "implementation", "to": "review",
      "label": "Submit for Review",
      "required_permissions": ["transition"],
+     "rules": [{"effect": "allow", "type": "assignee"}],
      "required_fields": [],
      "guards": [{"type": "field_exists", "field": "pr_url"}],
      "assign_on_enter": {"user_ids": ["..."]},
@@ -81,8 +82,7 @@ type GuardContext struct {
 | `agent_artifact_present` | `config` = field (optional) | that attribute set, else >= 1 artifact | `agent artifact field demo_url is required` |
 
 In addition to guards, a transition may declare `required_fields` (must be
-present to transition) and `required_permissions` (checked against the
-policy engine before guard evaluation).
+present to transition) and who may execute it: see the next section.
 
 `approval_count_met` is fed by the review workflow (KOS-IMP-04): the task
 engine fills `ApprovalsDone` with the number of recorded `approve` verdicts
@@ -102,6 +102,66 @@ summary); `GET /tasks/{id}/reviews` and `GET /review-queue` expose the state.
 Unknown guard types fail closed (`unknown guard type ...`), which is also
 how validators catch typos at publish time.
 
+## Who may execute a transition
+
+Guards judge the task; `required_permissions` and `rules` judge the caller.
+Both only narrow access: neither replaces the `transition` permission.
+
+```json
+{"key": "approve", "from": "review", "to": "completed",
+ "required_permissions": ["approve"],
+ "rules": [
+   {"effect": "allow", "type": "role", "values": ["lead", "qa"]},
+   {"effect": "allow", "type": "reporter"},
+   {"effect": "deny",  "type": "assignee"}
+ ]}
+```
+
+| Rule type | `values` | Matches when |
+|-----------|----------|--------------|
+| `role` | role keys, any one | the caller holds the role through a membership that covers the task: its tenant, workspace, board, node or a node above it |
+| `capability` | capability keys, any one | the caller's agent profile has the capability (people have none) |
+| `assignee` | none | the caller is among the task's assignees |
+| `reporter` | none | the caller is the task's reporter |
+
+Evaluation order:
+
+1. The policy engine grants the caller the `transition` permission.
+2. It also grants every entry of `required_permissions`.
+3. Any matching `deny` rule denies, whatever the `allow` rules say.
+4. If there are `allow` rules, at least one must match.
+5. Otherwise the transition is allowed. Required fields and guards follow.
+
+The order of the rules in the list does not matter, and a transition without
+rules behaves as if the feature did not exist. The actor guard
+`actor_is_assignee` still works; it fails with `invalid_transition`, not
+`forbidden`.
+
+Unknown effects or types, missing `values`, and `values` on `assignee` or
+`reporter` are rejected when the configuration is saved, validated or
+published. If such a rule is stored anyway, or the policy data cannot be read,
+the transition is denied. Role and capability keys are not checked for
+existence: a misspelled key in an `allow` rule locks people out, and in a
+`deny` rule it denies nobody.
+
+A denial is a `forbidden` error whose details carry `transition_key`, `reason`
+and `matched_rules` (for example `deny:assignee`). Reasons describe the rule
+and the caller, and never name the assignee or the reporter.
+
+Every operation that changes a task's state applies the rules:
+
+| Operation | What is checked |
+|-----------|-----------------|
+| transition (REST, MCP), agent completion | the transition itself |
+| cancel, reopen, restore | the transitions configured between the two states; one that admits the caller is enough. If none is configured, the operation's own permission (`archive`, `restore`) decides, as before |
+| revert | the same; if none joins the two states, one of the transitions leading into the target state must admit the caller |
+| automation `change_status` | not checked: automations run as the system actor, and creating one needs the tenant-wide `configure` permission |
+
+A caller with the `assign` permission can become an assignee, so an `assignee`
+rule expresses responsibility; use `role` or `required_permissions` for
+separation of duties. The reporter is likewise chosen by whoever creates the
+task.
+
 ## Instances and history
 
 - `workflow_instances`: one row per task -- `workflow_key`,
@@ -117,7 +177,8 @@ how validators catch typos at publish time.
 `task.Service.Transition` is the single state-change entry point (used by
 REST and MCP alike):
 
-1. Load task; policy check (`transition` action on the task resource).
+1. Load task; policy check (`transition` action on the task resource), then
+   the transition's `required_permissions` and `rules`.
 2. Load the pinned workflow version; build `GuardContext`.
 3. `ValidateTransition`: find the transition from the current state by key
    (or label; empty key picks the single available transition), check
@@ -128,8 +189,10 @@ REST and MCP alike):
    `task.completed` when the target is terminal), apply `assign_on_enter`
    and `notify_on_enter`.
 
-`GET /tasks/{id}/transitions` lists currently available transitions (from
-the current state, guards evaluated so clients can pre-check).
+`GET /tasks/{id}/transitions` lists the transitions out of the current state.
+Each entry has `allowed`, and `denied_reason` when the caller may not execute
+it; denied entries stay in the list. Guards and required fields are not
+evaluated there, only when the transition runs.
 
 ## Independence from boards and columns
 

@@ -625,7 +625,7 @@ paths:
 
   /api/v1/tasks/{taskId}/transitions:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    get: {tags: [workflows], summary: List available transitions for a task, description: Guards are evaluated for the caller; each entry reports whether it is currently available., responses: {'200': {description: "Transition affordances from the current state.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Transition'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [workflows], summary: List available transitions for a task, description: Each entry reports whether the caller may execute it and why not. Guards are evaluated on execution., responses: {'200': {description: "Transition affordances from the current state.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Transition'}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
     post:
       tags: [tasks]
       summary: Execute a guarded transition
@@ -642,6 +642,12 @@ paths:
                   value: {data: {error: {code: invalid_transition, message: "transition start not available from state done", details: {task_id: 1f0e8c2a-3333-4333-8333-333333333331, current_state: done, allowed: [block, cancel]}}}}
                 validation_failed:
                   value: {data: {error: {code: validation_failed, message: "guard field_not_empty failed for field review_notes", details: {guard: field_not_empty, field: review_notes}}}}
+        '403':
+          description: The caller lacks a permission, or the transition's rules deny them.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+              example: {data: {error: {code: forbidden, message: "forbidden: transition \"approve\": denied for assignees of the task", details: {transition_key: approve, reason: "denied for assignees of the task", matched_rules: ["deny:assignee"]}}}}
         '409':
           description: Task changed concurrently (version moved under the caller).
           content:
@@ -1693,6 +1699,12 @@ components:
       required: [type]
       properties: {type: {type: string, description: "Guard type, e.g. field_exists, field_not_empty, tag_present, approval_count_met, subtasks_in_state, actor_is_assignee, agent_artifact_present."}, field: {type: string, nullable: true, description: "Task field or attribute inspected by the guard."}, config: {type: object, additionalProperties: true, description: "Guard-specific parameters."}}
 
+    TransitionRule:
+      type: object
+      description: Allows or denies the callers it matches. A matching deny always wins; with allow rules present, at least one must match.
+      required: [effect, type]
+      properties: {effect: {type: string, enum: [allow, deny]}, type: {type: string, enum: [role, capability, assignee, reporter]}, values: {type: array, items: {type: string}, description: "role and capability: keys, any one matches. Not accepted for assignee and reporter."}}
+
     PostTransitionAction:
       type: object
       description: One ordered action run in the transition's transaction; the first failure rolls the whole transition back.
@@ -1701,9 +1713,9 @@ components:
 
     Transition:
       type: object
-      description: Guarded transition between workflow states; also used for per-task transition affordances where available reports guard evaluation for the caller.
+      description: Guarded transition between workflow states; also used for per-task transition listings, where allowed reports whether the caller may execute it.
       required: [key, from, to]
-      properties: {key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}, from: {type: string, description: "Source state key."}, to: {type: string, description: "Target state key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, required_permissions: {type: array, items: {type: string}, description: "Permissions the actor must hold."}, required_fields: {type: array, items: {type: string}, description: "Task fields that must be present."}, guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated before applying the transition."}, assign_on_enter: {type: string, nullable: true, description: "Assignee policy applied on entry."}, notify_on_enter: {type: boolean, description: "Whether notifications fire on entry."}, automatic_actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions executed automatically after entry."}, audit_note: {type: string, nullable: true, description: "Note added to the audit trail."}, available: {type: boolean, description: "Only on transition listings; true when the caller passes all guards."}}
+      properties: {key: {type: string, description: "Transition key used in POST /tasks/{taskId}/transitions."}, from: {type: string, description: "Source state key."}, to: {type: string, description: "Target state key."}, label: {type: string, description: "Display label."}, description: {type: string, nullable: true, description: "Free-form description."}, required_permissions: {type: array, items: {type: string}, description: "Permissions the actor must hold, all of them."}, rules: {type: array, items: {$ref: '#/components/schemas/TransitionRule'}, description: "Who may execute the transition."}, required_fields: {type: array, items: {type: string}, description: "Task fields that must be present."}, guards: {type: array, items: {$ref: '#/components/schemas/Guard'}, description: "Guards evaluated before applying the transition."}, assign_on_enter: {type: string, nullable: true, description: "Assignee policy applied on entry."}, notify_on_enter: {type: boolean, description: "Whether notifications fire on entry."}, automatic_actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions executed automatically after entry."}, audit_note: {type: string, nullable: true, description: "Note added to the audit trail."}, allowed: {type: boolean, description: "Only on transition listings; true when the caller has the permissions and passes the rules. Guards and required fields are evaluated on execution."}, denied_reason: {type: string, description: "Only on transition listings, when allowed is false."}}
 
     WorkflowDocument:
       type: object

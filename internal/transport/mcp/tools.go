@@ -345,7 +345,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "get_available_transitions",
-			Description: "List the workflow transitions currently available on a task. Call this before transition_task.",
+			Description: "List the workflow transitions out of a task's current state. allowed=false means you may not execute it; denied_reason says why. Call this before transition_task.",
 			InputSchema: schema(map[string]any{"task_id": strProp("task id")}, "task_id"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {
 				var a map[string]any
@@ -358,15 +358,11 @@ func BuildTools(d ToolDeps) []Tool {
 				if err != nil {
 					return nil, err
 				}
-				task, err := d.Tasks.Get(ctx, idn.TenantID, taskID)
+				transitions, err := d.Tasks.TransitionsFor(ctx, idn.TenantID, taskID)
 				if err != nil {
 					return nil, err
 				}
-				wf, err := d.Workflows.GetPublished(ctx, idn.TenantID, task.WorkflowKey)
-				if err != nil {
-					return nil, err
-				}
-				return transitionsToMaps(apptask.AvailableTransitions(wf, task)), nil
+				return transitionsToMaps(transitions), nil
 			},
 		},
 		Tool{
