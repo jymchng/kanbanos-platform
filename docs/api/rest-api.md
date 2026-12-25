@@ -611,9 +611,10 @@ states optional; without states, cards in every open state match). The worker
 scans every minute; a rule fires once per card and state entry, on at most 100
 cards per scan, oldest first, and stops at `max_runs_per_hour`, for which dry
 runs do not count. A threshold or board ID that is not valid is refused when the
-rule is saved. `POST /automations/{id}/dry-run` previews the oldest 100 matches
-without executing actions (each listed match is recorded in the run history as a
-dry run); `truncated` says that more cards match. A
+rule is saved. `POST /automations/{id}/dry-run` counts the matches
+(`total`, and `pending` for those not handled yet) and lists at most 100 of them,
+pending ones first, without executing actions. Each listed match is recorded in
+the run history as a dry run; `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
 

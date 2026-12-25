@@ -18,6 +18,7 @@ import { RoutingTransferPanel } from "./RoutingTransferPanel";
 import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
+import { StaleDryRun } from "./StaleDryRun";
 import { Link, useParams } from "react-router-dom";
 import {
   analyzeAutomationRouting,
@@ -573,6 +574,7 @@ export default function AutomationsPage() {
             </Card>
           )}
 
+          {selected?.trigger_type === "task_stale" ? <StaleDryRun key={selected.id} automationId={selected.id} /> : null}
           {runsFor && selected ? <RunsCard key={runsFor} automationId={runsFor} name={selected.name} /> : null}
           {alertsFor && selected ? (
             <AlertsCard
