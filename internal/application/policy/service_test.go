@@ -52,6 +52,9 @@ func (f *fakePolicyRepo) Placement(_ context.Context, _ string, ref apppolicy.Pl
 	}
 	return at, nil
 }
+func (f *fakePolicyRepo) NodesAndBoardsBelow(context.Context, string, []string) (nodes, boards []string, err error) {
+	return nil, nil, nil
+}
 func (f *fakePolicyRepo) ProfileCapabilities(_ context.Context, _ string, identityID string) ([]string, error) {
 	return f.caps[identityID], nil
 }

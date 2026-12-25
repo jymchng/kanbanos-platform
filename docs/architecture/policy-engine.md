@@ -120,6 +120,48 @@ through `ResolveSubject`. Both take the roles from one function (`rolesOn` in
 `GET /policies/rules` lists rules; `GET /roles` lists roles; `GET /activity`
 shows the audit trail (actor, action, resource, before/after).
 
+## Limited reading
+
+By default everybody in a tenant reads all its cards, boards and nodes, and
+roles only decide who may change them. `tenants.limit_reading` is there to limit
+reading to what a role with `view` covers. **It is not available yet:** not every
+read path applies it, so there is no way to turn it on through the API, and a
+process refuses to start when the column is set by hand (see below).
+
+- The rule is `ReadScope` (`internal/application/policy/read_scope.go`): the
+  caller's memberships with a `view` role, compiled into the workspaces, nodes
+  (with everything below them) and boards they cover. It gives the same answer as
+  the [scope rule for changes](../api/authorization.md#membership-scopes);
+  `TestReadScopeAgreesWithCovers` compares the two. A tenant-wide `view` role
+  reads everything.
+- Queries apply it in SQL with `ReadableCards`, `ReadableBoards` and
+  `ReadableNodes`, so that totals, pages and cursors are right.
+- With the setting off, a request makes no extra query. With it on, it loads the
+  caller's memberships and roles if it has not done so already, and makes one more
+  query when a membership is on a node.
+- **Read paths.** `policy.PendingReadPaths` lists the paths that do not apply the
+  rule yet. `TestReadPaths` calls every REST read, MCP tool and MCP resource as a
+  person with one project and fails when a path is not classified, or is listed
+  wrongly. `TestQueriesLimitReading` does the same for the queries themselves.
+- **While the list has entries,** the server, the worker and `mcp-stdio` do not
+  start when a tenant has the setting on, and log an error every minute when it is
+  turned on while they run. To recover, set `limit_reading` to `false`.
+- **How long a change takes.** Every process keeps the setting in memory. A
+  database notification tells the server and the worker about a change at once;
+  all processes also read it every 5 seconds, which is the bound when the
+  notification is lost, and the normal case for `mcp-stdio`. If the database
+  cannot be read, a process keeps the last state it knows until it can. A process
+  that never read the setting does not start.
+
+What the setting will not limit:
+
+- **ABAC rules** that deny `view` are checked where a single record is read and
+  authorized, not in lists. Lists follow roles only.
+- **Entities** and their relationships.
+- **Webhooks.** An endpoint belongs to the tenant and needs a tenant-wide
+  `configure` role.
+- **Text people wrote**, such as a comment that quotes the title of another card.
+
 ## Design notes
 
 - The evaluator is an interpreter over typed conditions -- no embedded
