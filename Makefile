@@ -37,6 +37,7 @@ build:
 	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-migrate ./cmd/migrate
 	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-mcp-stdio ./cmd/mcp-stdio
 	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-bridge ./cmd/bridge
+	$(GO) build -o $(BIN_DIR)/$(APP_NAME)-access-report ./cmd/access-report
 
 run:
 	$(GO) run $(SERVER_PKG)

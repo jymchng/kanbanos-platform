@@ -31,7 +31,7 @@ func (r *rulePolicyRepo) MembershipsForIdentity(_ context.Context, tenant, who s
 func (r *rulePolicyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpolicy.Role, error) {
 	worker := []string{"transition", "archive", "restore"}
 	perms := map[string][]string{"member": worker, "lead": worker, "contractor": worker,
-		"approver": {"transition", "approve"}, "viewer": {"view"}}
+		"approver": {"transition", "approve"}, "editor": {"transition", "edit"}, "viewer": {"view"}}
 	var out []dpolicy.Role
 	for _, k := range keys {
 		if p, ok := perms[k]; ok {
@@ -41,11 +41,12 @@ func (r *rulePolicyRepo) RolesByKeys(_ context.Context, _ string, keys []string)
 	return out, nil
 }
 func (r *rulePolicyRepo) ListRules(context.Context, string) ([]dpolicy.Rule, error) { return nil, nil }
-func (r *rulePolicyRepo) AncestorIDs(context.Context, string, string) ([]string, error) {
-	return nil, nil
-}
-func (r *rulePolicyRepo) SubtreeIDs(_ context.Context, _, root string, _ int) ([]string, error) {
-	return []string{root}, nil
+func (r *rulePolicyRepo) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+	at := apppolicy.Placement{BoardID: ref.BoardID}
+	if ref.BoardID == "b1" {
+		at.BoardNodePath = []string{"division", "team"}
+	}
+	return at, nil
 }
 func (r *rulePolicyRepo) ProfileCapabilities(_ context.Context, tenant, who string) ([]string, error) {
 	return r.caps[tenant+"/"+who], r.capsErr
@@ -67,12 +68,16 @@ func newRuleFixture(state string, transitions ...dworkflow.Transition) *ruleFixt
 	boardRole := func(board string) []apppolicy.MembershipRow {
 		return append(tenantRole("member"), apppolicy.MembershipRow{ResourceType: "board", ResourceID: board, RoleKeys: []string{"lead"}})
 	}
+	nodeRole := func(node string) []apppolicy.MembershipRow {
+		return append(tenantRole("member"), apppolicy.MembershipRow{ResourceType: "hierarchy_node", ResourceID: node, RoleKeys: []string{"lead"}})
+	}
 	pol := &rulePolicyRepo{
 		members: map[string][]apppolicy.MembershipRow{
 			"t1/member": tenantRole("member"), "t1/assignee": tenantRole("member"), "t1/reporter": tenantRole("member"),
-			"t1/lead": tenantRole("lead"), "t1/contractor": tenantRole("contractor"), "t1/approver": tenantRole("approver"),
+			"t1/lead": tenantRole("lead"), "t1/contractor": tenantRole("contractor"), "t1/approver": tenantRole("approver"), "t1/editor": tenantRole("editor"),
 			"t1/agent": tenantRole("member"), "t1/viewer": tenantRole("viewer"),
 			"t1/lead-here": boardRole("b1"), "t1/lead-elsewhere": boardRole("b2"),
+			"t1/lead-of-team": nodeRole("division"), "t1/lead-of-other-team": nodeRole("other"),
 			// Known in t1 as a member; lead and capable only in t2.
 			"t1/visitor": tenantRole("member"), "t2/visitor": tenantRole("lead"),
 		},
@@ -146,6 +151,9 @@ func TestTransitionRulesPerKind(t *testing.T) {
 		{"allow role not held", "member", finish(allow(dworkflow.RuleRole, "lead")), "allowed only for role lead"},
 		{"allow role held on this board", "lead-here", finish(allow(dworkflow.RuleRole, "lead")), ""},
 		{"allow role held on another board", "lead-elsewhere", finish(allow(dworkflow.RuleRole, "lead")), "allowed only for role lead"},
+		{"allow role held on the node above the board's owner", "lead-of-team", finish(allow(dworkflow.RuleRole, "lead")), ""},
+		{"deny role held on the node above the board's owner", "lead-of-team", finish(deny(dworkflow.RuleRole, "lead")), "denied for role lead"},
+		{"allow role held on another node", "lead-of-other-team", finish(allow(dworkflow.RuleRole, "lead")), "allowed only for role lead"},
 		{"allow role held in another tenant", "visitor", finish(allow(dworkflow.RuleRole, "lead")), "allowed only for role lead"},
 		{"deny role held", "contractor", finish(deny(dworkflow.RuleRole, "contractor")), "denied for role contractor"},
 		{"deny role not held", "member", finish(deny(dworkflow.RuleRole, "contractor")), ""},
@@ -247,9 +255,9 @@ func TestTransitionRulesTenantScoping(t *testing.T) {
 
 func TestCompleteTaskObeysTransitionRules(t *testing.T) {
 	f := newRuleFixture("backlog", finish(allow(dworkflow.RuleRole, "lead")))
-	_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", "")
+	_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", apptask.CompleteInput{})
 	f.wantDenied(t, err, "backlog", "allowed only for role lead")
-	if _, err := f.svc.CompleteTask(as("lead"), "t1", "task-1", ""); err != nil {
+	if _, err := f.svc.CompleteTask(as("lead"), "t1", "task-1", apptask.CompleteInput{}); err != nil {
 		t.Fatal(err)
 	}
 }

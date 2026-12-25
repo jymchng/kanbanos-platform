@@ -1,44 +1,44 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 1087993,
-      "gzip": 338721
+      "raw": 1090517,
+      "gzip": 339401
     },
     "_BoardPage.js": {
-      "raw": 128058,
-      "gzip": 37317
+      "raw": 128014,
+      "gzip": 37294
     },
     "_TaskDrawer.js": {
-      "raw": 60035,
-      "gzip": 16507
+      "raw": 61300,
+      "gzip": 16959
     },
     "index.html": {
-      "raw": 312540,
-      "gzip": 97272
+      "raw": 312558,
+      "gzip": 97271
     },
     "src/features/admin/AgentsAdminPage.tsx": {
       "raw": 15164,
-      "gzip": 4845
+      "gzip": 4846
     },
     "src/features/admin/AutomationsPage.tsx": {
-      "raw": 111862,
-      "gzip": 26989
+      "raw": 113343,
+      "gzip": 27496
     },
     "src/features/admin/BoardDesignerPage.tsx": {
       "raw": 51311,
-      "gzip": 16005
+      "gzip": 16010
     },
     "src/features/admin/EntityDesignerPage.tsx": {
       "raw": 17383,
-      "gzip": 5256
+      "gzip": 5254
     },
     "src/features/admin/FeatureFlagsPage.tsx": {
       "raw": 3985,
-      "gzip": 1512
+      "gzip": 1510
     },
     "src/features/admin/HierarchyDesignerPage.tsx": {
       "raw": 17047,
-      "gzip": 4878
+      "gzip": 4876
     },
     "src/features/admin/SettingsPage.tsx": {
       "raw": 17011,
@@ -46,7 +46,7 @@
     },
     "src/features/admin/WorkflowDesignerPage.tsx": {
       "raw": 20435,
-      "gzip": 5770
+      "gzip": 5771
     },
     "src/features/agent/AgentConsolePage.tsx": {
       "raw": 15437,
@@ -54,19 +54,19 @@
     },
     "src/features/agent/AgentEventsPage.tsx": {
       "raw": 11352,
-      "gzip": 4123
+      "gzip": 4125
     },
     "src/features/agents/AgentDashboardPage.tsx": {
-      "raw": 33543,
-      "gzip": 10340
+      "raw": 33541,
+      "gzip": 10344
     },
     "src/features/agents/PresenceActivityPage.tsx": {
-      "raw": 16225,
+      "raw": 16223,
       "gzip": 5206
     },
     "src/features/auth/LoginPage.tsx": {
       "raw": 5310,
-      "gzip": 1877
+      "gzip": 1876
     },
     "src/features/board/BoardListView.tsx": {
       "raw": 3478,
@@ -74,51 +74,51 @@
     },
     "src/features/board/CreateBoardDialog.tsx": {
       "raw": 7443,
-      "gzip": 2990
+      "gzip": 2988
     },
     "src/features/board/CreateTaskDialog.tsx": {
       "raw": 6921,
       "gzip": 2349
     },
     "src/features/board/DashboardPage.tsx": {
-      "raw": 13041,
+      "raw": 13046,
       "gzip": 3410
     },
     "src/features/board/DependencyGraphView.tsx": {
-      "raw": 41756,
-      "gzip": 13275
+      "raw": 41717,
+      "gzip": 13251
     },
     "src/features/board/SwimlaneBoard.tsx": {
-      "raw": 4268,
-      "gzip": 1755
+      "raw": 4229,
+      "gzip": 1729
     },
     "src/features/board/TaskListPage.tsx": {
-      "raw": 14853,
-      "gzip": 4953
+      "raw": 14851,
+      "gzip": 4950
     },
     "src/features/board/WorkloadView.tsx": {
       "raw": 4354,
-      "gzip": 1819
+      "gzip": 1818
     },
     "src/features/calendar/CalendarView.tsx": {
       "raw": 14245,
-      "gzip": 5019
+      "gzip": 5021
     },
     "src/features/hierarchy/HierarchyPage.tsx": {
       "raw": 17002,
-      "gzip": 5501
+      "gzip": 5500
     },
     "src/features/messaging/MessagingPage.tsx": {
       "raw": 32781,
-      "gzip": 9489
+      "gzip": 9485
     },
     "src/features/milestones/MilestoneDetailPage.tsx": {
       "raw": 2702,
-      "gzip": 1104
+      "gzip": 1100
     },
     "src/features/milestones/MilestonesPage.tsx": {
       "raw": 4594,
-      "gzip": 1867
+      "gzip": 1862
     },
     "src/features/notifications/NotificationSettingsPage.tsx": {
       "raw": 4830,
@@ -126,11 +126,11 @@
     },
     "src/features/notifications/NotificationsPage.tsx": {
       "raw": 7650,
-      "gzip": 2843
+      "gzip": 2842
     },
     "src/features/shell/CommandPalette.tsx": {
       "raw": 4373,
-      "gzip": 1961
+      "gzip": 1959
     },
     "src/features/shell/PrefetchSettingsDialog.tsx": {
       "raw": 2108,
@@ -138,31 +138,31 @@
     },
     "src/features/shell/ShortcutCheatSheet.tsx": {
       "raw": 2577,
-      "gzip": 1081
+      "gzip": 1079
     },
     "src/features/shell/TourOverlay.tsx": {
       "raw": 4487,
-      "gzip": 1975
+      "gzip": 1972
     },
     "src/features/task/HandoffTimeline.tsx": {
-      "raw": 8455,
-      "gzip": 2962
+      "raw": 8453,
+      "gzip": 2960
     },
     "src/features/task/TaskActivity.tsx": {
-      "raw": 3396,
-      "gzip": 1577
+      "raw": 3394,
+      "gzip": 1576
     },
     "src/features/task/TaskThread.tsx": {
-      "raw": 7926,
-      "gzip": 3165
+      "raw": 7924,
+      "gzip": 3166
     },
     "src/features/task/TaskTimeline.tsx": {
-      "raw": 3550,
-      "gzip": 1579
+      "raw": 3576,
+      "gzip": 1592
     },
     "src/features/triage/TriagePage.tsx": {
-      "raw": 7084,
-      "gzip": 2739
+      "raw": 7040,
+      "gzip": 2717
     }
   },
   "render": {

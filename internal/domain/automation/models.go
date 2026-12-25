@@ -10,7 +10,8 @@ import (
 	"time"
 )
 
-// TriggerType enumerates supported event/schedule triggers (PRD 22.2).
+// TriggerType enumerates the event/schedule triggers of PRD 22.2. Not all of
+// them are implemented: SupportedTypes lists those that fire.
 type TriggerType string
 
 const (
@@ -29,18 +30,6 @@ const (
 	TriggerWebhookReceived    TriggerType = "webhook_received"
 	TriggerTaskStale          TriggerType = "task_stale"
 )
-
-func (t TriggerType) Valid() bool {
-	switch t {
-	case TriggerEntityCreated, TriggerEntityUpdated, TriggerEntityArchived,
-		TriggerTaskAssigned, TriggerWorkflowTransition, TriggerDueDateApproaching,
-		TriggerDueDateExceeded, TriggerWIPLimitExceeded, TriggerAgentExecStarted,
-		TriggerAgentExecCompleted, TriggerAgentExecFailed, TriggerScheduled,
-		TriggerWebhookReceived, TriggerTaskStale:
-		return true
-	}
-	return false
-}
 
 // TriggerSpec selects when an automation fires.
 type TriggerSpec struct {
@@ -71,7 +60,8 @@ type Condition struct {
 	Children []Condition     `json:"children,omitempty"`
 }
 
-// ActionType enumerates declarative actions (PRD 22.4).
+// ActionType enumerates the declarative actions of PRD 22.4. Not all of them
+// are implemented: SupportedTypes lists those that run.
 type ActionType string
 
 const (
@@ -89,17 +79,6 @@ const (
 	ActionRequestApproval  ActionType = "request_approval"
 	ActionMoveEntity       ActionType = "move_entity"
 )
-
-func (a ActionType) Valid() bool {
-	switch a {
-	case ActionUpdateEntity, ActionChangeState, ActionAssignUser, ActionAssignAgent,
-		ActionAddTag, ActionRemoveTag, ActionCreateTask, ActionCreateComment,
-		ActionSendNotification, ActionTriggerWebhook, ActionStartAgentExec,
-		ActionRequestApproval, ActionMoveEntity:
-		return true
-	}
-	return false
-}
 
 // Action is one declarative side effect.
 type Action struct {

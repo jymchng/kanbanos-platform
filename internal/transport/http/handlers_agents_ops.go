@@ -239,11 +239,9 @@ func (s *Server) handleAgentCompleteTask(w http.ResponseWriter, r *http.Request)
 		writeError(w, errUnauthorized())
 		return
 	}
-	var in struct {
-		Note string `json:"note"`
-	}
+	var in apptask.CompleteInput
 	_ = decodeJSON(r, &in)
-	task, err := s.tasks.CompleteTask(r.Context(), idn.TenantID, pathValue(r, "id"), in.Note)
+	task, err := s.tasks.CompleteTask(r.Context(), idn.TenantID, pathValue(r, "id"), in)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -409,6 +407,11 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeCreated(w, def)
+}
+
+// handleAutomationCatalog lists the triggers and actions rules can use.
+func (s *Server) handleAutomationCatalog(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.automations.Catalog())
 }
 
 // handleAutomationRoutingSchema publishes the routing JSON schema used by the

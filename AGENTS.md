@@ -36,6 +36,7 @@ cmd/
   server/           composition root: builds repos -> services -> transports (no DI framework, PRD 27.4)
   worker/           background loop: outbox batches + due-date scan
   migrate/          migration runner; plain `up` applies every migration incl. the demo seed
+  access-report/    read-only report of access that ends with scoped role resolution
   mcp-stdio/        stdio MCP process (same service composition as server)
 internal/
   domain/<engine>/  pure models + invariants. Examples:

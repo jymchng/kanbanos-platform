@@ -523,7 +523,8 @@ func (r *AutomationRepo) GetAlertState(ctx context.Context, tenantID, automation
 		FROM automation_alert_state WHERE tenant_id=$1 AND automation_id=$2`, tenantID, automationID))
 }
 
-// SetAlertMute upserts the snooze. A nil until clears it.
+// SetAlertMute upserts the snooze of one of the tenant's automations; any
+// other id is not found. A nil until clears it.
 func (r *AutomationRepo) SetAlertMute(
 	ctx context.Context,
 	tenantID, automationID string,
@@ -531,9 +532,10 @@ func (r *AutomationRepo) SetAlertMute(
 	reason string,
 	now time.Time,
 ) (*dautomation.AlertState, error) {
-	return scanAlertState(r.store.db(ctx).QueryRow(ctx, `
+	state, err := scanAlertState(r.store.db(ctx).QueryRow(ctx, `
 		INSERT INTO automation_alert_state (id, tenant_id, automation_id, status, muted_until, mute_reason, updated_at)
-		VALUES (gen_random_uuid(), $1, $2, 'resolved', $3, $4, $5)
+		SELECT gen_random_uuid(), d.tenant_id, d.id, 'resolved', $3::timestamptz, $4, $5
+		FROM automation_definitions d WHERE d.tenant_id=$1 AND d.id=$2
 		ON CONFLICT (automation_id) DO UPDATE SET
 			muted_until = EXCLUDED.muted_until,
 			mute_reason = EXCLUDED.mute_reason,
@@ -541,6 +543,10 @@ func (r *AutomationRepo) SetAlertMute(
 		RETURNING automation_id, tenant_id, status, consecutive_failures, last_run_id,
 		          opened_at, last_notified_at, resolved_at, muted_until, mute_reason, pending_alerts, last_digest_at, escalated_at, updated_at`,
 		tenantID, automationID, until, reason, now))
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, errNotFound("automation definition")
+	}
+	return state, err
 }
 
 func (r *AutomationRepo) AddAlertHistory(ctx context.Context, entry *dautomation.AlertHistory) error {

@@ -250,3 +250,8 @@ func (r *EntityRepo) DeleteRelationship(ctx context.Context, tenantID, relID str
 	}
 	return wrapQuery(err, "delete entity relationship")
 }
+
+// NodeWorkspace returns the workspace a hierarchy node is in.
+func (r *EntityRepo) NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error) {
+	return nodeWorkspace(ctx, r.store.db(ctx), tenantID, nodeID)
+}
