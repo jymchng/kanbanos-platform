@@ -25,7 +25,7 @@ const catalog = {
     { type: "agent_execution_failed", description: "", about_card: false },
   ],
   actions: [
-    { type: "assign_user", description: "", needs_card: true, config: [{ key: "identity_id", description: "ID of the person", required: true }] },
+    { type: "add_tag", description: "", needs_card: true, config: [{ key: "tag_key", description: "key of the tag", required: true }] },
     { type: "send_notification", description: "", needs_card: false, config: [] },
   ],
 };
@@ -50,10 +50,10 @@ describe("automation types", () => {
     expect(options(trigger)).toEqual(["task_assigned", "agent_execution_failed"]);
 
     const action = screen.getByLabelText("Action 1 type") as HTMLSelectElement;
-    expect(options(action)).toEqual(["assign_user", "send_notification"]);
-    fireEvent.change(action, { target: { value: "assign_user" } });
-    expect(screen.getByText(/ID of the person/).textContent).toContain("identity_id (required)");
-    expect(screen.getByLabelText("Action 1 config").getAttribute("placeholder")).toBe('{"identity_id":"..."}');
+    expect(options(action)).toEqual(["add_tag", "send_notification"]);
+    fireEvent.change(action, { target: { value: "add_tag" } });
+    expect(screen.getByText(/key of the tag/).textContent).toContain("tag_key (required)");
+    expect(screen.getByLabelText("Action 1 config").getAttribute("placeholder")).toBe('{"tag_key":"..."}');
 
     fireEvent.change(trigger, { target: { value: "agent_execution_failed" } });
     expect(options(action)).toEqual(["send_notification"]);

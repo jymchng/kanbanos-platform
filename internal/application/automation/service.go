@@ -64,6 +64,12 @@ type Repository interface {
 	// has not run for, in a fixed order.
 	ListDueTasks(ctx context.Context, def *dautomation.Definition, eventType string, from, until time.Time) ([]dautomation.DueTask, error)
 
+	// Columns that a wip_limit_exceeded rule has seen over their limit.
+	MarkWIPOver(ctx context.Context, tenantID, automationID string, column dautomation.WIPColumn) (bool, error)
+	ClearWIPOver(ctx context.Context, tenantID, automationID, boardID string, except []string) error
+	ListWIPOver(ctx context.Context, tenantID, automationID string) ([]dautomation.WIPColumn, error)
+	ReplaceWIPOver(ctx context.Context, tenantID, automationID string, over []dautomation.WIPColumn, save func(ctx context.Context) error) error
+
 	// Failure alerting state (one row per automation, transitioned atomically
 	// so several workers cannot notify twice).
 	RecordAlertFailure(ctx context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error)
@@ -105,6 +111,7 @@ type Service struct {
 	enforcer apppolicy.Enforcer
 	executor ActionExecutor
 	alerts   AlertDispatcher
+	loads    BoardLoads
 }
 
 func NewService(repo Repository, enforcer apppolicy.Enforcer, executor ActionExecutor) *Service {
@@ -187,7 +194,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 	if err := s.checkActions(ctx, a); err != nil {
 		return nil, err
 	}
-	if err := s.repo.CreateDefinition(ctx, a); err != nil {
+	if err := s.saveRule(ctx, a, nil, func(ctx context.Context) error { return s.repo.CreateDefinition(ctx, a) }); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -250,38 +257,45 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 	if err != nil {
 		return err
 	}
-	payload := map[string]any{}
-	_ = json.Unmarshal(evt.Payload, &payload)
-	cause := evt.AutomationCause()
-
-	for _, def := range defs {
-		if !triggerMatches(string(def.Trigger.Type), evt.Type) {
-			continue
-		}
-		// Rate limit (PRD 22.5).
-		if def.Policy.MaxRunsPerHour > 0 {
-			n, err := s.repo.CountRunsSince(ctx, def.ID, time.Now().Add(-time.Hour))
-			if err != nil {
+	for i := range defs {
+		def := &defs[i]
+		events := []devent.Event{evt}
+		if def.Trigger.Type == dautomation.TriggerWIPLimitExceeded {
+			if events, err = s.exceeded(ctx, def, evt); err != nil {
 				return err
 			}
-			if n >= def.Policy.MaxRunsPerHour {
-				continue
-			}
-		}
-		if !conditionsMatch(def.Conditions, payload, evt) {
+		} else if !triggerMatches(string(def.Trigger.Type), evt.Type) {
 			continue
 		}
-		if reason := loopReason(def.Key, cause); reason != "" {
-			if err := s.recordStopped(ctx, &def, evt, reason); err != nil {
+		for _, evt := range events {
+			if err := s.react(ctx, def, evt); err != nil {
 				return err
 			}
-			continue
-		}
-		if _, err := s.executeActions(ctx, &def, evt, evt.Type, false); err != nil {
-			return err
 		}
 	}
 	return nil
+}
+
+// react runs the rule for an event that matches its trigger, unless its rate
+// limit, conditions or loop protection prevent it.
+func (s *Service) react(ctx context.Context, def *dautomation.Definition, evt devent.Event) error {
+	// Rate limit (PRD 22.5).
+	if def.Policy.MaxRunsPerHour > 0 {
+		n, err := s.repo.CountRunsSince(ctx, def.ID, time.Now().Add(-time.Hour))
+		if err != nil || n >= def.Policy.MaxRunsPerHour {
+			return err
+		}
+	}
+	payload := map[string]any{}
+	_ = json.Unmarshal(evt.Payload, &payload)
+	if !conditionsMatch(def.Conditions, payload, evt) {
+		return nil
+	}
+	if reason := loopReason(def.Key, evt.AutomationCause()); reason != "" {
+		return s.recordStopped(ctx, def, evt, reason)
+	}
+	_, err := s.executeActions(ctx, def, evt, evt.Type, false)
+	return err
 }
 
 // MaxChainDepth is how many rule runs may follow from one event that no
@@ -1376,13 +1390,22 @@ func fmtEq(got, want any) bool {
 // Administrative listing.
 
 func (s *Service) Get(ctx context.Context, tenantID, automationID string) (*dautomation.Definition, error) {
-	return s.repo.GetDefinition(ctx, tenantID, automationID)
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	return def, s.findUnmet(ctx, def)
 }
 
 func (s *Service) List(ctx context.Context, tenantID string, page pagination.PageRequest) (pagination.Page[dautomation.Definition], error) {
 	items, total, err := s.repo.ListDefinitions(ctx, tenantID, page.Normalize())
 	if err != nil {
 		return pagination.Page[dautomation.Definition]{}, err
+	}
+	for i := range items {
+		if err := s.findUnmet(ctx, &items[i]); err != nil {
+			return pagination.Page[dautomation.Definition]{}, err
+		}
 	}
 	return pagination.NewPage(items, total, page), nil
 }
@@ -1405,6 +1428,7 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	if err := validateConditions(in.Conditions, 0); err != nil && (in.Enabled || validateConditions(a.Conditions, 0) == nil) {
 		return nil, err
 	}
+	stored := *a
 	a.Name = in.Name
 	a.Description = in.Description
 	a.Enabled = in.Enabled
@@ -1432,14 +1456,15 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 			Before: before, After: after, ChangedAt: a.UpdatedAt,
 		}
 	}
-	switch {
-	case in.ExpectedVersion != 0:
-		err = s.repo.UpdateDefinitionIfUnchanged(ctx, a, in.ExpectedVersion, entry)
-	case entry != nil:
-		err = s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry)
-	default:
-		err = s.repo.UpdateDefinition(ctx, a)
-	}
+	err = s.saveRule(ctx, a, &stored, func(ctx context.Context) error {
+		switch {
+		case in.ExpectedVersion != 0:
+			return s.repo.UpdateDefinitionIfUnchanged(ctx, a, in.ExpectedVersion, entry)
+		case entry != nil:
+			return s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry)
+		}
+		return s.repo.UpdateDefinition(ctx, a)
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -140,8 +140,11 @@ type Definition struct {
 	// ScheduledFrom is when the rule was enabled or its trigger last changed. A
 	// scheduled rule does not run for due times up to then.
 	ScheduledFrom time.Time `json:"-"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	// Unmet lists problems that only the tenant's data shows, such as a deleted
+	// person or an archived board. The service fills it in when a rule is read.
+	Unmet     []string  `json:"-"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
 }
 
 // Run is one execution of an automation (auditable, PRD 22.5).

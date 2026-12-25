@@ -20,6 +20,8 @@ func TestCatalogMatchesTheCode(t *testing.T) {
 	scanned := map[dautomation.TriggerType]bool{
 		dautomation.TriggerTaskStale: true, dautomation.TriggerDueDateApproaching: true, dautomation.TriggerDueDateExceeded: true,
 		dautomation.TriggerScheduled: true,
+		// It needs boards; TestWIPLimitRules covers it.
+		dautomation.TriggerWIPLimitExceeded: true,
 	}
 	events := []string{
 		devent.TypeTaskCreated, devent.TypeTaskUpdated, devent.TypeTaskAssigned, devent.TypeTaskTransitioned, devent.TypeTaskArchived,
@@ -42,7 +44,7 @@ func TestCatalogMatchesTheCode(t *testing.T) {
 			t.Errorf("trigger %s is in the catalog, but no event fires it", trigger.Type)
 		}
 	}
-	for _, trigger := range []dautomation.TriggerType{dautomation.TriggerWIPLimitExceeded, dautomation.TriggerWebhookReceived} {
+	for _, trigger := range []dautomation.TriggerType{dautomation.TriggerWebhookReceived} {
 		if fires(trigger) {
 			t.Errorf("trigger %s fires, but is not in the catalog", trigger)
 		}
@@ -58,7 +60,7 @@ func TestCatalogMatchesTheCode(t *testing.T) {
 		}
 		raw, _ := json.Marshal(config)
 		engines := &recordingEngines{}
-		err := appautomation.NewExecutor(engines, engines, engines, engines).Execute(context.Background(), &dautomation.Definition{},
+		err := appautomation.NewExecutor(engines, engines, engines, engines, engines, engines).Execute(context.Background(), &dautomation.Definition{},
 			dautomation.Action{Type: action.Type, Config: raw}, devent.Event{TenantID: "t1", AggregateType: "task", AggregateID: execCard})
 		if err != nil || len(engines.calls) != 1 {
 			t.Errorf("action %s: err = %v, calls = %v, want it performed", action.Type, err, engines.calls)
@@ -89,6 +91,7 @@ func TestRulesThatCannotRunAreRefused(t *testing.T) {
 		{"trigger that never fires", rule(dautomation.TriggerWebhookReceived, dautomation.ActionAddTag, `{"tag_key":"bug"}`), []string{`"webhook_received"`, "workflow_transition", "task_stale"}},
 		{"action without code", rule(onMove, dautomation.ActionAssignAgent, `{}`), []string{"actions[0]", `"assign_agent"`, "change_status", "assign_user"}},
 		{"missing config", rule(onMove, dautomation.ActionChangeState, `{}`), []string{"change_status", "transition_key"}},
+		{"reporter is no recipient", rule(onMove, dautomation.ActionSendNotification, `{"identity_id":"reporter"}`), []string{"identity_id", "reporter"}},
 		{"identity is not an ID", rule(onMove, dautomation.ActionSendNotification, `{"identity_id":"bob"}`), []string{"identity_id", "bob"}},
 		{"card action without a card", rule(dautomation.TriggerAgentExecFailed, dautomation.ActionAddTag, `{"tag_key":"bug"}`), []string{"needs a card", "agent_execution_failed"}},
 	}
@@ -142,6 +145,20 @@ func TestRulesThatCannotRunAreRefused(t *testing.T) {
 			in   appautomation.CreateInput
 			want []string
 		}{"stale config " + config, stale(config), want})
+	}
+	for config, want := range map[string][]string{
+		``: nil, `{}`: nil,
+		`{"board_id":"` + execCard + `","column_key":"doing"}`: nil,
+		`{"board_id":"main"}`:    {"trigger wip_limit_exceeded", "main"},
+		`{"column_key":"doing"}`: {"column_key", "board_id"},
+	} {
+		in := rule(dautomation.TriggerWIPLimitExceeded, dautomation.ActionAssignUser, `{"identity_id":"reporter"}`)
+		in.Trigger.Config = json.RawMessage(config)
+		cases = append(cases, struct {
+			name string
+			in   appautomation.CreateInput
+			want []string
+		}{"WIP config " + config, in, want})
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

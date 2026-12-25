@@ -279,6 +279,10 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
    `failed` run whose `error` starts with `loop protection:` and names the
    stopped rule, the rule that triggered it and the rule that started the
    chain. It counts as a failure for the rule's alerts.
+   A `wip_limit_exceeded` rule reacts to any card event that can fill or empty
+   a column. The worker then counts the card's board, notes columns over their
+   limit in `automation_wip_over` and runs for a new note only; the run keeps
+   the cause of the card event. Without such a rule nothing is counted.
 5. A `Run` record is created (`automation_runs`), actions execute
    (`add_tag`, `remove_tag`, `create_comment`, `send_notification`,
    `change_status`, `assign_user`), and the run is finalized.
