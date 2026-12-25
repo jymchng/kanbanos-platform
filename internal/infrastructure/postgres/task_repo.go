@@ -1475,6 +1475,9 @@ func (r *TaskRepo) ListReactions(ctx context.Context, tenantID, taskID string) (
 }
 
 // Timeline unions the card's subsystems into one normalized event stream.
+// domain_events.aggregate_id is text while every other branch compares $2 as a
+// uuid, so the event branches cast the parameter; the column stays bare to keep
+// domain_events_aggregate_idx usable.
 func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtask.TimelineFilter,
 	page pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
 	page = page.Normalize()
@@ -1522,12 +1525,12 @@ func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtas
 			SELECT 'automation', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
 			       'Automation event', ev.type, ev.payload
 			FROM domain_events ev
-			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.type LIKE 'automation.%'
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2::text AND ev.type LIKE 'automation.%'
 			UNION ALL
 			SELECT 'assignee', ev.id::text, ev.occurred_at, ev.actor_id, ev.actor_type,
 			       'Assignee changed', '', ev.payload
 			FROM domain_events ev
-			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2 AND ev.aggregate_type='task'
+			WHERE ev.tenant_id=$1 AND ev.aggregate_id=$2::text AND ev.aggregate_type='task'
 			  AND (ev.type='task.assigned'
 			       OR (ev.type='task.updated' AND ev.payload->'changed_fields' ? 'assignee_ids'))
 		)

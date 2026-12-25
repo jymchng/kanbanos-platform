@@ -5,6 +5,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- The card timeline (`GET /tasks/{id}/timeline` and the drawer's Timeline tab)
+  failed on every request against PostgreSQL because it compared a text column
+  with a uuid parameter. It now loads, and an integration test covers every
+  timeline source, filter and page.
+
 ### Changed
 
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
