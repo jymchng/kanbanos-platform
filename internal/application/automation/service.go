@@ -6,6 +6,7 @@ package automation
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"slices"
@@ -33,6 +34,10 @@ type Repository interface {
 	// UpdateDefinitionWithRoutingAudit saves the definition and the routing
 	// audit entry in one transaction.
 	UpdateDefinitionWithRoutingAudit(ctx context.Context, a *dautomation.Definition, entry *dautomation.RoutingAudit) error
+	// UpdateDefinitionIfUnchanged saves like the two methods above (entry may
+	// be nil), or returns a concurrency conflict when the stored rule is no
+	// longer at the expected version.
+	UpdateDefinitionIfUnchanged(ctx context.Context, a *dautomation.Definition, expectedVersion int, entry *dautomation.RoutingAudit) error
 	ListRoutingAudit(ctx context.Context, tenantID, automationID string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error)
 	DeleteDefinition(ctx context.Context, tenantID, automationID string) error
 	ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error)
@@ -40,6 +45,9 @@ type Repository interface {
 
 	CreateRun(ctx context.Context, r *dautomation.Run) error
 	FinishRun(ctx context.Context, r *dautomation.Run) error
+	// FailAbandonedRuns ends the retries and replays of a run that are still
+	// running although they started before the given time.
+	FailAbandonedRuns(ctx context.Context, tenantID, originRunID string, startedBefore time.Time) error
 	GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error)
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
 	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
@@ -119,6 +127,10 @@ type CreateInput struct {
 	Conditions  []dautomation.Condition      `json:"conditions"`
 	Actions     []dautomation.Action         `json:"actions"`
 	Policy      *dautomation.ExecutionPolicy `json:"execution_policy"`
+	// ExpectedVersion is the version the caller last read. An update with it
+	// fails when the rule changed since; without it the last write wins.
+	// Creation ignores it.
+	ExpectedVersion int `json:"expected_version"`
 }
 
 // Create validates and persists an automation definition (PRD 22.1).
@@ -158,6 +170,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		Conditions:  in.Conditions,
 		Actions:     in.Actions,
 		Policy:      orPolicy(in.Policy),
+		Version:     1,
 		CreatedBy:   idn.ID,
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -363,11 +376,24 @@ func (s *Service) executePlan(
 	if origin == "" {
 		origin = run.ID
 	}
-	if err := s.repo.CreateRun(ctx, run); err != nil {
+	// Without a caller nothing may start: a recorded run counts as done.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	createCtx, cancelCreate := recordContext(ctx)
+	defer cancelCreate()
+	if originRunID != "" {
+		if err := s.repo.FailAbandonedRuns(createCtx, run.TenantID, originRunID, run.StartedAt.Add(-abandonedAfter)); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.repo.CreateRun(createCtx, run); err != nil {
 		return nil, err
 	}
 	// Whatever the actions publish carries this run's place in the chain.
-	actionCtx := devent.WithAutomationCause(ctx, evt.AutomationCause().Next(def.Key))
+	actionCtx, cancelActions := context.WithTimeout(ctx, maxRunTime)
+	defer cancelActions()
+	actionCtx = devent.WithAutomationCause(actionCtx, evt.AutomationCause().Next(def.Key))
 	failed := ""
 	for _, plan := range plans {
 		actionEvt := evt
@@ -387,8 +413,11 @@ func (s *Service) executePlan(
 		result.FinishedAt = &finished
 		if err != nil {
 			result.Status = "failed"
-			result.Error = err.Error()
-			failed = err.Error()
+			result.Error = apperrors.PublicMessage(err)
+			failed = result.Error
+			if apperrors.CodeOf(err) == apperrors.CodeInternal {
+				slog.Error("automation action failed", "tenant_id", def.TenantID, "automation", def.Key, "run_id", run.ID, "error", err)
+			}
 			run.ActionResults = append(run.ActionResults, result)
 			if def.Policy.StopOnActionError {
 				break
@@ -410,10 +439,16 @@ func (s *Service) executePlan(
 		run.Status = "completed"
 	}
 	run.FinishedAt = &now
-	if err := s.repo.FinishRun(ctx, run); err != nil {
+	finishCtx, cancelFinish := recordContext(ctx)
+	defer cancelFinish()
+	if err := s.repo.FinishRun(finishCtx, run); err != nil {
 		return run, err
 	}
-	s.noteOutcome(ctx, def, run)
+	// A caller that left or a worker that stopped says nothing about the rule:
+	// such a run neither raises nor resolves its alert.
+	if ctx.Err() == nil {
+		s.noteOutcome(ctx, def, run)
+	}
 	return run, nil
 }
 
@@ -879,7 +914,7 @@ func resumeEvent(run *dautomation.Run) devent.Event {
 }
 
 // RetryRun re-executes only the actions that failed in a finished run. The new
-// run is linked to the original and inherits its idempotency keys.
+// run is linked to the first run and inherits its idempotency keys.
 func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return nil, err
@@ -898,16 +933,15 @@ func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID st
 	if err != nil {
 		return nil, err
 	}
-	plans := []plannedAction{}
-	for _, result := range original.ActionResults {
-		if result.Status == "failed" && result.Index >= 0 && result.Index < len(def.Actions) {
-			plans = append(plans, plannedAction{action: def.Actions[result.Index], index: result.Index})
-		}
+	plans, err := failedActions(def, original)
+	if err != nil {
+		return nil, err
 	}
-	if len(plans) == 0 {
-		return nil, apperrors.Validation("run %q has no failed actions to retry", runID)
+	first, err := s.firstRunID(ctx, original)
+	if err != nil {
+		return nil, err
 	}
-	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, false, "retry", original.ID, plans)
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, false, "retry", first, plans)
 }
 
 // ReplayRun re-executes every action of a finished run. dryRun previews the
@@ -931,8 +965,17 @@ func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID s
 	for i, action := range def.Actions {
 		plans[i] = plannedAction{action: action, index: i}
 	}
-	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", original.ID, plans)
+	first, err := s.firstRunID(ctx, original)
+	if err != nil {
+		return nil, err
+	}
+	return s.executePlan(ctx, def, resumeEvent(original), original.TriggerEvent, dryRun, "replay", first, plans)
 }
+
+// maxStaleRunsPerScan bounds how many cards one rule acts on per scan, so a
+// rule that suddenly matches a large backlog works through it gradually. It
+// also bounds a dry run, which records every card it lists.
+const maxStaleRunsPerScan = 100
 
 // StaleMatch is one card a stale rule would act on (or did act on).
 type StaleMatch struct {
@@ -945,38 +988,42 @@ type StaleMatch struct {
 	Actions      []dautomation.ActionType `json:"actions"`
 }
 
-// StalePreview is the dry-run result for one rule: no run is recorded and no
-// action is executed.
+// StalePreview is the dry-run result for one rule: no action is executed, and
+// each listed match is recorded as a dry run.
 type StalePreview struct {
 	AutomationID string       `json:"automation_id"`
 	Matches      []StaleMatch `json:"matches"`
+	// Truncated says that more cards match than are listed.
+	Truncated bool `json:"truncated"`
 }
 
 // ScanStale fires every enabled task_stale rule once per card/state entry.
 // The run key includes the state entry time, so a card that re-enters a state
-// starts a new aging period, while repeated scans of the same period skip.
+// starts a new aging period, while repeated scans of the same period skip. A
+// rule that fails does not stop the others, nor does a card whose run cannot be
+// recorded; the error names them. It returns how many cards were acted on.
 func (s *Service) ScanStale(ctx context.Context, now time.Time) (int, error) {
 	defs, err := s.repo.ListEnabledByTrigger(ctx, string(dautomation.TriggerTaskStale))
 	if err != nil {
 		return 0, err
 	}
 	fired := 0
+	var errs []error
 	for i := range defs {
-		matches, err := s.scanStaleDefinition(ctx, &defs[i], now, false)
+		preview, err := s.scanStaleDefinition(ctx, &defs[i], now, false)
+		fired += len(preview.Matches)
 		if err != nil {
-			return fired, err
-		}
-		for _, m := range matches {
-			if !m.AlreadyFired {
-				fired++
+			errs = append(errs, fmt.Errorf("automation %q (%s): %w", defs[i].Key, defs[i].ID, err))
+			if ctx.Err() != nil {
+				break
 			}
 		}
 	}
-	return fired, nil
+	return fired, errors.Join(errs...)
 }
 
-// DryRunStale reports what a stale rule would do right now without recording
-// runs or executing actions.
+// DryRunStale reports what a stale rule would do right now, for at most
+// maxStaleRunsPerScan cards, without executing actions.
 func (s *Service) DryRunStale(ctx context.Context, tenantID, automationID string, now time.Time) (*StalePreview, error) {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return nil, err
@@ -988,11 +1035,11 @@ func (s *Service) DryRunStale(ctx context.Context, tenantID, automationID string
 	if def.Trigger.Type != dautomation.TriggerTaskStale {
 		return nil, apperrors.Validation("automation %q is not a task_stale rule", def.Key)
 	}
-	matches, err := s.scanStaleDefinition(ctx, def, now, true)
+	preview, err := s.scanStaleDefinition(ctx, def, now, true)
 	if err != nil {
 		return nil, err
 	}
-	return &StalePreview{AutomationID: def.ID, Matches: matches}, nil
+	return &preview, nil
 }
 
 func (s *Service) scanStaleDefinition(
@@ -1000,22 +1047,17 @@ func (s *Service) scanStaleDefinition(
 	def *dautomation.Definition,
 	now time.Time,
 	dryRun bool,
-) ([]StaleMatch, error) {
-	cfg := dautomation.StaleTriggerConfig{}
-	if len(def.Trigger.Config) > 0 {
-		if err := json.Unmarshal(def.Trigger.Config, &cfg); err != nil {
-			return nil, apperrors.ConfigurationInvalid("task_stale trigger config: %v", err)
-		}
-	}
-	threshold, err := cfg.Duration()
+) (StalePreview, error) {
+	preview := StalePreview{AutomationID: def.ID, Matches: []StaleMatch{}}
+	cfg, threshold, err := def.Trigger.StaleConfig()
 	if err != nil {
-		return nil, apperrors.ConfigurationInvalid("task_stale threshold: %v", err)
+		return preview, apperrors.ConfigurationInvalid("%v", err)
 	}
 	tasks, err := s.repo.ListStaleTasks(ctx, def.TenantID, now.Add(-threshold), cfg.BoardID, cfg.StateKeys)
 	if err != nil {
-		return nil, err
+		return preview, err
 	}
-	matches := []StaleMatch{}
+	var failed []error // cards of a scan whose run could not be recorded
 	for _, task := range tasks {
 		payload := stalePayload(task, threshold)
 		evt := devent.Event{
@@ -1035,10 +1077,24 @@ func (s *Service) scanStaleDefinition(
 		triggerEvent := fmt.Sprintf("task.stale:%s:%d", task.ID, task.EnteredAt.UnixNano())
 		already, err := s.repo.HasRunForTrigger(ctx, def.ID, triggerEvent)
 		if err != nil {
-			return nil, err
+			return preview, errors.Join(append(failed, err)...)
 		}
 		if already && !dryRun {
 			continue
+		}
+		if len(preview.Matches)+len(failed) >= maxStaleRunsPerScan {
+			preview.Truncated = true // the oldest cards went first; the next scan continues
+			break
+		}
+		// Counted again before each run, because other workers run the same rule.
+		if limit := def.Policy.MaxRunsPerHour; limit > 0 && !dryRun {
+			n, err := s.repo.CountRunsSince(ctx, def.ID, now.Add(-time.Hour))
+			if err != nil {
+				return preview, errors.Join(append(failed, err)...)
+			}
+			if n >= limit {
+				break
+			}
 		}
 		actions, err := s.executeActions(ctx, def, evt, triggerEvent, dryRun)
 		if err != nil {
@@ -1046,15 +1102,19 @@ func (s *Service) scanStaleDefinition(
 			if apperrors.Is(err, apperrors.CodeConflict) {
 				continue
 			}
-			return nil, err
+			if dryRun || ctx.Err() != nil {
+				return preview, errors.Join(append(failed, err)...)
+			}
+			failed = append(failed, fmt.Errorf("card %s: %w", task.ID, err))
+			continue
 		}
-		matches = append(matches, StaleMatch{
+		preview.Matches = append(preview.Matches, StaleMatch{
 			TaskID: task.ID, Title: task.Title, StateKey: task.StateKey,
 			EnteredAt: task.EnteredAt, StaleFor: threshold.String(),
 			AlreadyFired: already, Actions: actions,
 		})
 	}
-	return matches, nil
+	return preview, errors.Join(failed...)
 }
 
 // staleActor makes notifications about a stale card address an assignee.
@@ -1292,6 +1352,10 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Actions: in.Actions}, a); err != nil {
 		return nil, err
 	}
+	// Like checkRunnable: a rule stored with bad conditions can still be disabled.
+	if err := validateConditions(in.Conditions, 0); err != nil && (in.Enabled || validateConditions(a.Conditions, 0) == nil) {
+		return nil, err
+	}
 	a.Name = in.Name
 	a.Description = in.Description
 	a.Enabled = in.Enabled
@@ -1307,18 +1371,23 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	}
 	after := dautomation.RoutingSnapshotOf(a.Policy)
 	a.UpdatedAt = time.Now().UTC()
-	if before.Equal(after) {
-		if err := s.repo.UpdateDefinition(ctx, a); err != nil {
-			return nil, err
+	var entry *dautomation.RoutingAudit
+	if !before.Equal(after) {
+		entry = &dautomation.RoutingAudit{
+			ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
+			ActorID: appctx.ActorID(ctx), ActorType: string(appctx.ActorTypeFrom(ctx)),
+			Before: before, After: after, ChangedAt: a.UpdatedAt,
 		}
-		return a, nil
 	}
-	entry := &dautomation.RoutingAudit{
-		ID: appid.NewID(), TenantID: tenantID, AutomationID: automationID,
-		ActorID: appctx.ActorID(ctx), ActorType: string(appctx.ActorTypeFrom(ctx)),
-		Before: before, After: after, ChangedAt: a.UpdatedAt,
+	switch {
+	case in.ExpectedVersion != 0:
+		err = s.repo.UpdateDefinitionIfUnchanged(ctx, a, in.ExpectedVersion, entry)
+	case entry != nil:
+		err = s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry)
+	default:
+		err = s.repo.UpdateDefinition(ctx, a)
 	}
-	if err := s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry); err != nil {
+	if err != nil {
 		return nil, err
 	}
 	return a, nil

@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	apptask "github.com/kanbanos/platform/internal/application/task"
@@ -378,5 +380,33 @@ func TestTransitionsForIsAdditive(t *testing.T) {
 		if _, ok := got[absent]; ok {
 			t.Errorf("%s must be omitted: %s", absent, raw)
 		}
+	}
+}
+
+func TestCompleteTaskRefusesClosedCards(t *testing.T) {
+	now := time.Now()
+	for name, tc := range map[string]struct {
+		close  func(*dtask.Task)
+		reason string
+	}{
+		"cancelled": {func(t *dtask.Task) { t.CancelledAt = &now }, "the task is cancelled"},
+		"archived":  {func(t *dtask.Task) { t.ArchivedAt = &now }, "the task is archived"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRuleFixture("backlog", finish())
+			tc.close(f.repo.task)
+			before := *f.repo.task
+			// A note this long is what reopening asks for.
+			_, err := f.svc.CompleteTask(as("member"), "t1", "task-1", apptask.CompleteInput{Note: "all done here"})
+			if !apperrors.Is(err, apperrors.CodeInvalidTransition) || !strings.Contains(err.Error(), tc.reason) {
+				t.Errorf("err = %v, want invalid_transition with %q", err, tc.reason)
+			}
+			if !reflect.DeepEqual(*f.repo.task, before) || len(f.wf.recorded) != 0 {
+				t.Errorf("a refused completion changed the card: %+v", f.repo.task)
+			}
+			if _, err := f.svc.CompleteTask(as("viewer"), "t1", "task-1", apptask.CompleteInput{}); !apperrors.Is(err, apperrors.CodeForbidden) {
+				t.Errorf("a viewer gets %v, want forbidden", err)
+			}
+		})
 	}
 }

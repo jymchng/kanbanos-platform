@@ -8,6 +8,7 @@ import (
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // Notification preferences, mutes and grouped/live inbox (KOS-NEXT-6).
@@ -99,7 +100,8 @@ func (s *Server) handleInboxStream(w http.ResponseWriter, r *http.Request) {
 			items, err := s.notifications.Since(r.Context(), idn.TenantID, idn.ID, since, 100)
 			if err != nil {
 				// Surface the failure as an event and let the client retry.
-				fmt.Fprintf(w, "event: error\ndata: %q\n\n", err.Error())
+				noteFailure(w, err)
+				fmt.Fprintf(w, "event: error\ndata: %q\n\n", apperrors.PublicMessage(err))
 				if err := rc.Flush(); err != nil {
 					return
 				}

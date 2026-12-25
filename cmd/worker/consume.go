@@ -8,6 +8,7 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
@@ -56,7 +57,13 @@ func (c *consumer) setAside(now time.Time) []int64 {
 	return seqs
 }
 
+// failed counts a failure of the event itself. That all database connections
+// were in use says nothing about the event, so it is tried again without being
+// set aside.
 func (c *consumer) failed(evt *devent.Event, now time.Time, err error) {
+	if apperrors.Is(err, apperrors.CodeUnavailable) {
+		return
+	}
 	if c.failures == nil {
 		c.failures = map[int64]eventFailures{}
 	}

@@ -3,7 +3,6 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"strings"
 	"time"
 
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
@@ -79,7 +78,7 @@ func (r *HierarchyRepo) ListNodeTypes(ctx context.Context, tenantID, schemaID st
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list node types")
 }
 
 func (r *HierarchyRepo) GetNodeType(ctx context.Context, tenantID, schemaID, key string) (*dhierarchy.NodeType, error) {
@@ -109,7 +108,7 @@ func (r *HierarchyRepo) ListRelationshipRules(ctx context.Context, tenantID, sch
 		rule.Metadata = scanMap(meta)
 		out = append(out, rule)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "relationship rule row")
 }
 
 const nodeCols = `id, tenant_id, workspace_id, schema_id, node_type_key, parent_id, name, description, metadata, path, depth, position, created_by, created_at, updated_at, archived_at`
@@ -130,6 +129,12 @@ func scanNode(row pgxRow) (*dhierarchy.Node, error) {
 }
 
 func (r *HierarchyRepo) CreateNode(ctx context.Context, n *dhierarchy.Node) error {
+	// The service has compared the workspace with the parent's.
+	if n.ParentID == nil {
+		if err := r.store.requireWorkspace(ctx, n.TenantID, &n.WorkspaceID); err != nil {
+			return err
+		}
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, parent_id, name, description, metadata, path, depth, position, created_by, created_at, updated_at)
@@ -261,7 +266,7 @@ func (r *HierarchyRepo) ListChildren(ctx context.Context, tenantID, parentID str
 		}
 		out = append(out, *n)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list children")
 }
 
 // DescendantsByPath returns the active nodes below path, without the node that
@@ -283,7 +288,7 @@ func (r *HierarchyRepo) DescendantsByPath(ctx context.Context, tenantID, path st
 		}
 		out = append(out, *n)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "descendants")
 }
 
 func (r *HierarchyRepo) NodesByIDs(ctx context.Context, tenantID string, ids []string) ([]dhierarchy.Node, error) {
@@ -304,11 +309,8 @@ func (r *HierarchyRepo) NodesByIDs(ctx context.Context, tenantID string, ids []s
 		}
 		out = append(out, *n)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "nodes by ids")
 }
-
-// likeEscaper makes a search text match literally in LIKE and ILIKE.
-var likeEscaper = strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 
 func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
 	db := r.store.db(ctx)
@@ -345,7 +347,7 @@ func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, 
 		}
 		out = append(out, *n)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "search nodes")
 }
 
 func (r *HierarchyRepo) CountChildren(ctx context.Context, tenantID, parentID string) (map[string]int, error) {
@@ -366,7 +368,7 @@ func (r *HierarchyRepo) CountChildren(ctx context.Context, tenantID, parentID st
 		}
 		out[key] = n
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "count children row")
 }
 
 func (r *HierarchyRepo) AddNodeRelationship(ctx context.Context, rel dhierarchy.NodeRelationship) error {
@@ -396,7 +398,7 @@ func (r *HierarchyRepo) ListNodeRelationships(ctx context.Context, tenantID, nod
 		rel.Metadata = rawOrNull(meta)
 		out = append(out, rel)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "node relationship row")
 }
 
 func (r *HierarchyRepo) DeleteNodeRelationship(ctx context.Context, tenantID, relID string) error {

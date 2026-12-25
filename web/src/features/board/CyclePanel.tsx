@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
@@ -20,19 +20,23 @@ import {
 import { errText } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
 import { BurndownChart, VelocityChart } from "./CycleCharts";
+import { TaskLink, useReturnFocusToTaskLink } from "./TaskLink";
 
 export interface CyclePanelProps {
   boardId: string;
   cards: Card[];
   /** Called after an assignment or roll-forward so the board can refresh. */
   onChanged?: () => void;
+  /** The card in the board's drawer, whichever part of the board opened it. */
+  openTaskId: string | null;
+  onOpenCard: (taskId: string) => void;
 }
 
 /**
  * Cycle (sprint) planning strip above a board: pick a cycle, roll incomplete
  * cards forward, assign cards and read the burndown/velocity charts.
  */
-export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
+export function CyclePanel({ boardId, cards, onChanged, openTaskId, onOpenCard }: CyclePanelProps) {
   const [open, setOpen] = useState(false);
   const [cycles, setCycles] = useState<Cycle[]>([]);
   const [cycleId, setCycleId] = useState("");
@@ -46,6 +50,19 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  // Only a card opened from this list gives focus back to it. The drawer may
+  // have changed that card, so the cycle is read again when it closes.
+  const [openedId, setOpenedId] = useState<string | null>(null);
+  const [revision, setRevision] = useState(0);
+  const cycleTaskIds = useMemo(() => cycleTasks.map((task) => task.id), [cycleTasks]);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useReturnFocusToTaskLink(openedId === openTaskId ? openedId : null, cycleTaskIds, headingRef);
+  useEffect(() => {
+    if (openTaskId || !openedId) return;
+    setOpenedId(null);
+    setRevision((value) => value + 1);
+  }, [openTaskId, openedId]);
 
   const sortedCards = useMemo(() => [...cards].sort((a, b) => a.number - b.number), [cards]);
 
@@ -103,7 +120,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
     return () => {
       alive = false;
     };
-  }, [open, cycleId]);
+  }, [open, cycleId, revision]);
 
   const run = async (action: () => Promise<void>) => {
     setBusy(true);
@@ -253,7 +270,13 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
           </div>
 
           <div className="space-y-2">
-            <h3 className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">Cards in cycle</h3>
+            <h3
+              ref={headingRef}
+              tabIndex={-1}
+              className="text-[10px] font-semibold uppercase tracking-wide text-slate-500"
+            >
+              Cards in cycle
+            </h3>
             <Select aria-label="Card to assign" value={cardId} onChange={(event) => setCardId(event.target.value)}>
               <option value="">Pick a card…</option>
               {sortedCards.map((card) => (
@@ -271,9 +294,16 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
               <ul aria-label="Cards in cycle" className="space-y-1">
                 {cycleTasks.map((task) => (
                   <li key={task.id} className="flex items-center gap-2 text-[11px]">
-                    <span className="min-w-0 flex-1 truncate text-slate-300">
+                    <TaskLink
+                      taskId={task.id}
+                      onOpen={() => {
+                        setOpenedId(task.id);
+                        onOpenCard(task.id);
+                      }}
+                      className="min-w-0 flex-1 text-slate-300 hover:underline"
+                    >
                       #{task.number} {task.title}
-                    </span>
+                    </TaskLink>
                     <button
                       type="button"
                       aria-label={`Remove ${task.title} from cycle`}

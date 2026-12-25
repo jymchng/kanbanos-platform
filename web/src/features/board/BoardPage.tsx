@@ -897,7 +897,7 @@ export default function BoardPage() {
   });
   useHistoryShortcuts({ onUndo: undoLast, onRedo: redoLast });
 
-  const archiveNotGranted = useRolesLack("archive");
+  const archiveNotGranted = useRolesLack("archive", workspaceId, boardId);
   const bulkMutation = useMutation({
     mutationFn: (action: BulkAction) => {
       const cards = allFilteredCards.filter((card) => selectedCardIds.has(card.id));
@@ -1183,6 +1183,8 @@ export default function BoardPage() {
         onChanged={() => {
           void snapshotQuery.refetch();
         }}
+        openTaskId={drawerTaskId}
+        onOpenCard={openDrawer}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">

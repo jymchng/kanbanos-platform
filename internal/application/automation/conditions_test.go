@@ -26,6 +26,7 @@ type fakeAutoRepo struct {
 	runs               map[string]*dautomation.Run
 	runOrder           []string
 	runsSince          int
+	createRunErr       func(*dautomation.Run) error
 	lastFilter         dautomation.RunFilter
 	lastPage           pagination.PageRequest
 	alertState         *dautomation.AlertState
@@ -75,6 +76,9 @@ func (f *fakeAutoRepo) UpdateDefinition(context.Context, *dautomation.Definition
 }
 func (f *fakeAutoRepo) UpdateDefinitionWithRoutingAudit(_ context.Context, _ *dautomation.Definition, entry *dautomation.RoutingAudit) error {
 	f.routingAudits = append(f.routingAudits, *entry)
+	return nil
+}
+func (f *fakeAutoRepo) UpdateDefinitionIfUnchanged(context.Context, *dautomation.Definition, int, *dautomation.RoutingAudit) error {
 	return nil
 }
 func (f *fakeAutoRepo) ListRoutingAudit(_ context.Context, _, _ string, filter dautomation.RoutingAuditFilter, page pagination.PageRequest) ([]dautomation.RoutingAudit, int64, error) {
@@ -142,7 +146,16 @@ func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, st
 	return f.dueTasks, nil
 }
 
+func (f *fakeAutoRepo) FailAbandonedRuns(context.Context, string, string, time.Time) error {
+	return nil
+}
+
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
+	if f.createRunErr != nil {
+		if err := f.createRunErr(r); err != nil {
+			return err
+		}
+	}
 	cp := *r
 	if f.runs == nil {
 		f.runs = map[string]*dautomation.Run{}

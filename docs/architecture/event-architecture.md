@@ -71,6 +71,10 @@ for 30 poll intervals (1 minute by default), so that other cards' events go
 ahead, and then tried again, without end. Later events of the same card wait for
 it. Each worker counts for itself.
 
+An event that gets no database connection within `DB_ACQUIRE_TIMEOUT` is also
+undone as a whole and tried again after one poll interval, but it does not count
+as failed and is never set aside: the event is fine, the pool was exhausted.
+
 **Rule for consumers:** use the context you are given. A write outside it, or a
 call to another system, can be repeated.
 

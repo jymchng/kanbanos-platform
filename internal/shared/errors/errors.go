@@ -23,6 +23,7 @@ const (
 	CodeConcurrencyConflict  Code = "concurrency_conflict"
 	CodeRateLimited          Code = "rate_limited"
 	CodeQuotaExceeded        Code = "quota_exceeded"
+	CodeUnavailable          Code = "unavailable"
 	CodeInternal             Code = "internal_error"
 )
 
@@ -31,14 +32,24 @@ type AppError struct {
 	Code    Code           `json:"code"`
 	Message string         `json:"message"`
 	Details map[string]any `json:"details,omitempty"`
+
+	cause    error  // set by Internal
+	internal string // text for the log, when it must not reach the caller
 }
 
+// Error returns the full text, for logs. Use PublicMessage for callers.
 func (e *AppError) Error() string {
+	if e.internal != "" {
+		return fmt.Sprintf("%s (%s)", e.internal, e.Code)
+	}
 	if len(e.Details) > 0 {
 		return fmt.Sprintf("%s (%s): %v", e.Message, e.Code, e.Details)
 	}
 	return fmt.Sprintf("%s (%s)", e.Message, e.Code)
 }
+
+// Unwrap returns the error that an internal error was made from.
+func (e *AppError) Unwrap() error { return e.cause }
 
 // WithDetail attaches a diagnostic detail to the error and returns it.
 func (e *AppError) WithDetail(key string, value any) *AppError {
@@ -119,8 +130,45 @@ func QuotaExceeded(format string, args ...any) *AppError {
 	return New(CodeQuotaExceeded, format, args...)
 }
 
+// Unavailable reports a temporary shortage; the same request can succeed later.
+func Unavailable(format string, args ...any) *AppError {
+	return New(CodeUnavailable, format, args...)
+}
+
+// internalMessage is all a caller learns about a failure on our side.
+const internalMessage = "internal server error"
+
+// Internal reports a failure on our side. When args holds the error behind it,
+// such as one from the database, its text is kept for the log and Message stays
+// plain. An error already meant for the caller, such as a validation error,
+// stays readable.
 func Internal(format string, args ...any) *AppError {
-	return New(CodeInternal, format, args...)
+	e := New(CodeInternal, format, args...)
+	for _, arg := range args {
+		cause, ok := arg.(error)
+		if !ok {
+			continue
+		}
+		e.cause = cause
+		if CodeOf(cause) == CodeInternal {
+			e.internal, e.Message = e.Message, internalMessage
+		}
+		break
+	}
+	return e
+}
+
+// PublicMessage is the text of err that a caller may see. It leaves out the
+// causes of internal errors and everything about unclassified ones.
+func PublicMessage(err error) string {
+	var appErr *AppError
+	if !errors.As(err, &appErr) {
+		return internalMessage
+	}
+	if appErr.Code == CodeInternal {
+		return appErr.Message
+	}
+	return err.Error()
 }
 
 // Is reports whether err is an *AppError carrying the given code.

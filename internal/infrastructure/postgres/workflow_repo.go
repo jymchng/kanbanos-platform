@@ -19,11 +19,15 @@ func NewWorkflowRepo(store *Store) *WorkflowRepo { return &WorkflowRepo{store: s
 
 func (r *WorkflowRepo) SavePublishedDefinition(ctx context.Context, w *dworkflow.Definition) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
 		INSERT INTO workflow_definitions (id, tenant_id, key, version, document, published_by, published_at, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,now(),now())
-		ON CONFLICT (id, version) DO UPDATE SET document = EXCLUDED.document`,
+		ON CONFLICT (id, version) DO UPDATE SET document = EXCLUDED.document
+		WHERE workflow_definitions.tenant_id = EXCLUDED.tenant_id`,
 		w.ID, w.TenantID, w.Key, w.Version, jsonOrObject(mustJSON(w.Document)), "system")
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("workflow definition")
+	}
 	return wrapQuery(err, "save published workflow")
 }
 
@@ -69,7 +73,7 @@ func (r *WorkflowRepo) ListPublished(ctx context.Context, tenantID string) ([]dw
 		}
 		out = append(out, *w)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list published workflows")
 }
 
 func (r *WorkflowRepo) CreateInstance(ctx context.Context, wi *dworkflow.Instance) error {
@@ -98,7 +102,7 @@ func (r *WorkflowRepo) UpdateInstanceState(ctx context.Context, tenantID, instan
 	ct, err := db.Exec(ctx, `
 		UPDATE workflow_instances SET current_state=$3, entered_at=now()
 		WHERE tenant_id=$1 AND id=$2`, tenantID, instanceID, toState)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("workflow instance")
 	}
 	return wrapQuery(err, "update instance state")
@@ -131,7 +135,7 @@ func (r *WorkflowRepo) ListHistory(ctx context.Context, tenantID, taskID string)
 		}
 		out = append(out, h)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "transition history row")
 }
 
 // ListHistoryPage returns one keyset page of the transition history, newest

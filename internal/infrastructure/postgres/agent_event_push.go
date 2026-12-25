@@ -115,10 +115,10 @@ func (r *AgentEventRepo) PushAllowed(ctx context.Context, t appagentevents.PushT
                 SELECT EXISTS (
                         SELECT 1 FROM agent_event_subscriptions s
                         JOIN identities i ON i.id=s.identity_id AND i.tenant_id=s.tenant_id
-                        WHERE s.id=$1 AND s.delivery_generation=$2
+                        WHERE s.id=$1 AND s.tenant_id=$4 AND s.delivery_generation=$2
                           AND s.delivery_lease_owner=$3 AND s.delivery_lease_until > now()
                           AND `+pushable+`)`,
-		t.SubscriptionID, t.Generation, owner).Scan(&ok)
+		t.SubscriptionID, t.Generation, owner, t.TenantID).Scan(&ok)
 	return ok, wrapQuery(err, "check socket subscription")
 }
 
@@ -126,7 +126,7 @@ func (r *AgentEventRepo) PushAllowed(ctx context.Context, t appagentevents.PushT
 func (r *AgentEventRepo) RenewPushLease(ctx context.Context, t appagentevents.PushTarget, owner string, ttl time.Duration) error {
 	_, err := r.store.db(ctx).Exec(ctx, `
                 UPDATE agent_event_subscriptions SET delivery_lease_until=now()+$3::float8*interval '1 second'
-                WHERE id=$1 AND delivery_lease_owner=$2`, t.SubscriptionID, owner, ttl.Seconds())
+                WHERE id=$1 AND delivery_lease_owner=$2 AND tenant_id=$4`, t.SubscriptionID, owner, ttl.Seconds(), t.TenantID)
 	return wrapQuery(err, "renew socket lease")
 }
 
@@ -135,8 +135,8 @@ func (r *AgentEventRepo) MarkPushConnected(ctx context.Context, t appagentevents
 	_, err := r.store.db(ctx).Exec(ctx, `
                 UPDATE agent_event_subscriptions
                 SET delivery_state='connected', delivery_connected_at=now(), delivery_error=''
-                WHERE id=$1 AND delivery_lease_owner=$2 AND delivery_generation=$3`,
-		t.SubscriptionID, owner, t.Generation)
+                WHERE id=$1 AND delivery_lease_owner=$2 AND delivery_generation=$3 AND tenant_id=$4`,
+		t.SubscriptionID, owner, t.Generation, t.TenantID)
 	return wrapQuery(err, "mark socket connected")
 }
 
@@ -148,13 +148,13 @@ func (r *AgentEventRepo) ReleasePushLease(ctx context.Context, t appagentevents.
                 UPDATE agent_event_subscriptions
                 SET delivery_state=$4, delivery_error=$5, delivery_failures=$6,
                     delivery_next_attempt_at=CASE WHEN $7::float8 > 0 THEN now()+$7::float8*interval '1 second' END
-                WHERE id=$1 AND delivery_lease_owner=$2 AND delivery_generation=$3`,
-		t.SubscriptionID, owner, t.Generation, end.State, end.LastError, end.Failures, end.RetryAfter.Seconds()); err != nil {
+                WHERE id=$1 AND delivery_lease_owner=$2 AND delivery_generation=$3 AND tenant_id=$8`,
+		t.SubscriptionID, owner, t.Generation, end.State, end.LastError, end.Failures, end.RetryAfter.Seconds(), t.TenantID); err != nil {
 		return wrapQuery(err, "record socket state")
 	}
 	_, err := db.Exec(ctx, `
                 UPDATE agent_event_subscriptions SET delivery_lease_owner=NULL, delivery_lease_until=NULL
-                WHERE id=$1 AND delivery_lease_owner=$2`, t.SubscriptionID, owner)
+                WHERE id=$1 AND delivery_lease_owner=$2 AND tenant_id=$3`, t.SubscriptionID, owner, t.TenantID)
 	return wrapQuery(err, "release socket lease")
 }
 
@@ -187,12 +187,12 @@ func (r *AgentEventRepo) PendingPushes(ctx context.Context, t appagentevents.Pus
                              ELSE COALESCE(d.payload->>'board_id', '') END AS board_id) ref
                 LEFT JOIN tasks t ON t.tenant_id=d.tenant_id AND t.id=`+uuidOrNull("ref.task_id")+`
                 LEFT JOIN board_definitions b ON b.tenant_id=d.tenant_id AND b.id=`+uuidOrNull("ref.board_id")+`
-                WHERE s.id=$1 AND d.acked_at IS NULL
+                WHERE s.id=$1 AND s.tenant_id=$4 AND d.acked_at IS NULL
                   AND (d.event_seq > s.cursor OR d.delivered_at >= s.delivery_since)
                   AND d.id <> ALL(COALESCE($2::text[], '{}')::uuid[])
                   AND d.event_seq < COALESCE((SELECT min(seq) FROM domain_events
                         WHERE published_at IS NULL AND tenant_id=s.tenant_id), 9223372036854775807)
-                ORDER BY d.event_seq LIMIT $3`, t.SubscriptionID, exclude, limit)
+                ORDER BY d.event_seq LIMIT $3`, t.SubscriptionID, exclude, limit, t.TenantID)
 	if err != nil {
 		return nil, wrapQuery(err, "pending socket deliveries")
 	}

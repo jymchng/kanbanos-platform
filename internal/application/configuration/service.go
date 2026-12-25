@@ -162,6 +162,7 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 	ver := &dconfig.Version{
 		ID:            id.NewID(),
 		DefinitionID:  def.ID,
+		TenantID:      tenantID,
 		Version:       1,
 		Status:        dconfig.VersionDraft,
 		Document:      in.Document,
@@ -214,6 +215,7 @@ func (s *Service) UpdateDraft(ctx context.Context, tenantID, actor, definitionID
 	ver := &dconfig.Version{
 		ID:            id.NewID(),
 		DefinitionID:  definitionID,
+		TenantID:      tenantID,
 		Version:       latest.Version + 1,
 		Status:        dconfig.VersionDraft,
 		Document:      document,

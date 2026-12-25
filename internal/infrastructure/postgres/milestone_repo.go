@@ -53,7 +53,7 @@ func milestoneNameTaken() error {
 }
 
 func (r *TaskRepo) CreateMilestone(ctx context.Context, m *dtask.Milestone) error {
-	if err := r.store.requireWorkspace(ctx, m.TenantID, m.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, m.TenantID, &m.WorkspaceID); err != nil {
 		return err
 	}
 	_, err := r.store.db(ctx).Exec(ctx, `
@@ -167,7 +167,7 @@ func (r *TaskRepo) MilestoneTasks(ctx context.Context, tenantID, milestoneID str
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "milestone tasks")
 }
 
 func (r *TaskRepo) MilestoneClosedTaskIDs(ctx context.Context, tenantID, milestoneID string) ([]string, error) {
@@ -187,5 +187,5 @@ func (r *TaskRepo) MilestoneClosedTaskIDs(ctx context.Context, tenantID, milesto
 		}
 		out = append(out, taskID)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "milestone closed task")
 }

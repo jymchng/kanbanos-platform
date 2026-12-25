@@ -3,11 +3,13 @@ package automation_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 func retryDef() dautomation.Definition {
@@ -113,5 +115,33 @@ func TestReplayDryRunFirstThenAllActions(t *testing.T) {
 	}
 	if len(actual.ActionResults) != 2 || len(exec.calls) != before+2 {
 		t.Errorf("replay actions = %d, executor calls = %d, want 2 and %d", len(actual.ActionResults), len(exec.calls), before+2)
+	}
+}
+
+func TestRetryRefusesWhenTheRuleHasAnotherActionThere(t *testing.T) {
+	for name, tc := range map[string]struct {
+		actions []dautomation.Action
+		want    string
+	}{
+		"other type": {[]dautomation.Action{{Type: dautomation.ActionRemoveTag}, {Type: dautomation.ActionCreateComment}}, "action 1 was add_tag and is now remove_tag"},
+		"removed":    {nil, "action 1 (add_tag) no longer exists"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo := &fakeAutoRepo{enabled: []dautomation.Definition{retryDef()}}
+			exec := &fakeExecutor{failOn: map[dautomation.ActionType]string{dautomation.ActionAddTag: "tag service down"}}
+			svc := appautomation.NewService(repo, policytest.AllowAll{}, exec)
+			if err := svc.HandleEvent(context.Background(), transitionEvent(`{"to_state":"done"}`)); err != nil {
+				t.Fatal(err)
+			}
+			repo.enabled[0].Actions = tc.actions
+			before := len(exec.calls)
+			_, err := svc.RetryRun(context.Background(), "t1", "auto-retry", repo.runOrder[0])
+			if !apperrors.Is(err, apperrors.CodeValidation) || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want a validation error saying %q", err, tc.want)
+			}
+			if len(exec.calls) != before || len(repo.runOrder) != 1 {
+				t.Errorf("a refused retry ran %d actions and recorded %d runs", len(exec.calls)-before, len(repo.runOrder)-1)
+			}
+		})
 	}
 }

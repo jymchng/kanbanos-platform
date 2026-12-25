@@ -861,8 +861,14 @@ export interface AutomationDef {
   actions: { type: string; config?: Record<string, unknown> }[];
   execution_policy?: { max_runs_per_hour?: number; debounce?: number; stop_on_action_error?: boolean };
   created_by?: string;
+  /** Raised by every update; send it back as expected_version. */
+  version?: number;
   /** Why the rule cannot run; empty when it can. */
   problems?: string[];
+}
+
+export async function getAutomation(automationId: string): Promise<AutomationDef> {
+  return request<AutomationDef>(`/automations/${automationId}`);
 }
 
 /** The triggers and actions the server can run, from GET /automations/catalog. */
