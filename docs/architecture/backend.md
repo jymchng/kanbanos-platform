@@ -82,8 +82,10 @@ Long-running work never runs in HTTP handlers (PRD 27.8):
   subscriptions) and marked published in one transaction, so stopping a worker
   repeats nothing (see [event-architecture.md](event-architecture.md)).
   Any number of workers can run concurrently.
-- **Scheduled scans**: a 1-minute ticker runs the due-date scan (tasks due
-  within 24h produce notifications).
+- **Scheduled scans**: a 1-minute ticker runs the due-date scan (assignees
+  of open tasks that are due within 24h, or became overdue in the last 24h, get
+  one notification per due date; `due_date_approaching` and `due_date_exceeded`
+  rules run once per card and due date in the same windows).
 - **WebSocket push** happens in-process in the API server when events are
   published; replay is served from the outbox (`ReplaySince`).
 - Webhook delivery is a named placeholder (see

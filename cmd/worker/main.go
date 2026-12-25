@@ -7,7 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -22,7 +22,6 @@ import (
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
-	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -30,14 +29,9 @@ import (
 	"github.com/kanbanos/platform/internal/infrastructure/storage"
 	"github.com/kanbanos/platform/internal/shared/agentsocket"
 	"github.com/kanbanos/platform/internal/shared/clock"
-	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
-	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
-
-// outboxBatchSize is the most events handled before periodic jobs get a turn.
-const outboxBatchSize = 50
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
@@ -160,12 +154,7 @@ func main() {
 		appidentity.NewService(identityRepo, policySvc),
 	)
 
-	// Automation engine consumes task/tag/notification actions; the task
-	// comment action is handled with a direct store write in this worker.
-	executor := &workerActionExecutor{
-		store: store, tags: apptag.NewService(tagRepo, policySvc),
-		notifications: notificationSvc, tasks: automationTasks,
-	}
+	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())
@@ -201,8 +190,7 @@ func main() {
 		if err := notificationSvc.EnqueueWebhookEvent(ctx, evt); err != nil {
 			failed("webhook enqueue", err)
 		}
-		// Agent event subscriptions (KOS-IMP-28): fan out to matching
-		// subscriptions and bound delivery retention.
+		// Agent event subscriptions (KOS-IMP-28).
 		if err := agentEventDispatcher.Emit(ctx, evt); err != nil {
 			failed("agent event fan-out", err)
 		}
@@ -217,7 +205,10 @@ func main() {
 		gc:           gcRun,
 		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
-			runDueDateScan(scanCtx, store, notificationSvc, logger)
+			if err := errors.Join(notificationSvc.SendDueReminders(scanCtx, clock.Now(), store.InTx), automationSvc.ScanDueDates(scanCtx, clock.Now())); err != nil && ctx.Err() == nil {
+				logger.Error("due date scan failed", "error", err)
+				scanSpan.RecordError(err)
+			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
 			if fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC()); err != nil {
@@ -236,79 +227,18 @@ func main() {
 			metrics.IncDueScan()
 			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
 			pruneRoutingAudit(ctx, automationRepo, routingRetention, logger)
+			agentEventDispatcher.Prune(ctx)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
 		},
-		consume: func(ctx context.Context) (int, error) {
-			return consumeBatch(ctx, store, metrics, tracer, logger, agentEventRepo.NotifyPushes, handleEvent)
-		},
+		consume: (&consumer{
+			store: store, metrics: metrics, tracer: tracer, logger: logger,
+			handle: handleEvent, notifyPushes: agentEventRepo.NotifyPushes,
+			setAsideFor: 30 * pollInterval,
+		}).consumeBatch,
 	}).run(ctx)
 	logger.Info("worker stopping")
-}
-
-// consumeBatch handles up to outboxBatchSize events, each in its own
-// transaction, and returns how many were completed.
-func consumeBatch(ctx context.Context, store *postgres.Store, metrics *observability.Metrics, tracer *observability.Tracer, logger *slog.Logger,
-	notifyPushes func(ctx context.Context, fromSeq int64) error,
-	handle func(ctx context.Context, evt devent.Event, failed func(consumer string, err error)),
-) (int, error) {
-	start := time.Now()
-	consumed, firstSeq := 0, int64(0)
-	batchCtx := ctx
-	var batchSpan *observability.Span
-	var err error
-	for consumed < outboxBatchSize {
-		var seq int64
-		var ok bool
-		seq, ok, err = store.ConsumeNext(batchCtx, func(ctx context.Context, evt devent.Event) {
-			if batchSpan == nil { // idle polls leave no trace
-				batchCtx, batchSpan = tracer.Start(batchCtx, "outbox.consume_batch", observability.SpanKindConsumer)
-			}
-			if parent, ok := observability.SpanContextFromContext(batchCtx); ok {
-				ctx = observability.ContextWithSpanContext(ctx, parent)
-			}
-			ctx, evtSpan := tracer.Start(ctx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
-				observability.String("event.id", evt.ID),
-				observability.String("event.type", evt.Type),
-				observability.String("event.aggregate_type", evt.AggregateType),
-				observability.String("event.aggregate_id", evt.AggregateID),
-				observability.String("tenant.id", evt.TenantID))
-			defer evtSpan.End()
-			if evt.WorkspaceID != nil {
-				evtSpan.SetAttribute("workspace.id", *evt.WorkspaceID)
-			}
-			handle(ctx, evt, func(consumer string, err error) {
-				if ctx.Err() == nil {
-					logger.Error(consumer+" failed", "event", evt.Type, "error", err)
-				}
-				evtSpan.RecordError(err)
-			})
-		})
-		if err != nil || !ok {
-			break
-		}
-		if consumed == 0 {
-			firstSeq = seq
-		}
-		consumed++
-	}
-	if batchSpan != nil {
-		batchSpan.SetAttribute("outbox.batch_size", int64(consumed))
-		batchSpan.End()
-	}
-	if consumed > 0 {
-		metrics.ObserveOutboxBatch("ok", consumed, time.Since(start))
-		// Only a hint: the pushers also poll.
-		if err := notifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
-			logger.Error("waking socket pushes failed", "error", err)
-		}
-	}
-	if err != nil && ctx.Err() == nil {
-		metrics.ObserveOutboxBatch("error", 0, time.Since(start))
-		logger.Error("consuming an event failed", "error", err)
-	}
-	return consumed, err
 }
 
 // durationFromEnv reads a positive Go duration, or returns def.
@@ -428,36 +358,6 @@ func envDuration(logger *slog.Logger, key string, def time.Duration) time.Durati
 	return d
 }
 
-// runDueDateScan emits due-date-approaching notifications for tasks due
-// within 24 hours (scheduled trigger, PRD 22.2).
-func runDueDateScan(ctx context.Context, store *postgres.Store, notifications *appnotification.Service, logger *slog.Logger) {
-	rows, err := store.Query(ctx, `
-		SELECT id, tenant_id, assignee_ids, title, due_date FROM tasks
-		WHERE archived_at IS NULL AND due_date IS NOT NULL
-		  AND due_date BETWEEN now() AND now() + interval '24 hours'`)
-	if err != nil {
-		logger.Debug("due date scan skipped", "error", err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var taskID, tenantID, title string
-		var assignees []byte
-		var due time.Time
-		if err := rows.Scan(&taskID, &tenantID, &assignees, &title, &due); err != nil {
-			continue
-		}
-		var ids []string
-		_ = json.Unmarshal(assignees, &ids)
-		for _, assignee := range ids {
-			var payload = map[string]any{"assignee_ids": []any{assignee}, "title": title}
-			if err := notifications.DispatchEvent(ctx, payload, tenantID, "task.due_date_approaching", "task", taskID); err != nil {
-				logger.Debug("due notification failed", "error", err)
-			}
-		}
-	}
-}
-
 // automationEnforcer authorizes the worker's trusted automation actions.
 // Nothing here is reachable from an HTTP request; the real permission check
 // happens when the rule is configured.
@@ -465,114 +365,6 @@ type automationEnforcer struct{}
 
 func (automationEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
 	return dpolicy.Decision{Allowed: true, Reason: "trusted automation worker"}
-}
-
-// workerActionExecutor executes declarative automation actions inside the
-// worker process (PRD 22.4).
-type workerActionExecutor struct {
-	store         *postgres.Store
-	tags          *apptag.Service
-	notifications *appnotification.Service
-	tasks         *apptask.Service
-}
-
-func (e *workerActionExecutor) Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error {
-	switch action.Type {
-	case "add_tag":
-		tagKey, _ := jsonStr(action.Config, "tag_key")
-		if tagKey != "" {
-			// Replays/retries must not fail (or duplicate) when the tag is
-			// already on the card.
-			if existing, err := e.tags.TagsForTarget(ctx, evt.TenantID, "task", evt.AggregateID); err == nil {
-				for _, key := range existing {
-					if key == tagKey {
-						return nil
-					}
-				}
-			}
-			return e.tags.TagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
-		}
-	case "remove_tag":
-		tagKey, _ := jsonStr(action.Config, "tag_key")
-		if tagKey != "" {
-			return e.tags.UntagTarget(ctx, evt.TenantID, tagKey, "task", evt.AggregateID)
-		}
-	case "create_comment":
-		body, _ := jsonStr(action.Config, "body")
-		if body != "" {
-			// The marker is derived from the original run and action index, so
-			// a retry/replay of the same action recognizes its earlier comment.
-			origin, index := automationMeta(evt)
-			marker := fmt.Sprintf("[automation:%s:%s:%d]", def.Key, origin, index)
-			var exists bool
-			rows, err := e.store.Query(ctx,
-				`SELECT EXISTS(SELECT 1 FROM task_comments WHERE tenant_id=$1 AND task_id=$2 AND strpos(body, $3) = 1)`,
-				evt.TenantID, evt.AggregateID, marker)
-			if err != nil {
-				return err
-			}
-			if rows.Next() {
-				if err := rows.Scan(&exists); err != nil {
-					rows.Close()
-					return err
-				}
-			}
-			rows.Close()
-			if exists {
-				return nil
-			}
-			_, err = e.store.Exec(ctx, `
-				INSERT INTO task_comments (id, tenant_id, task_id, author_id, author_type, body, internal, mentions, created_at, updated_at)
-				VALUES ($1,$2,$3,'system','system',$4,false,'[]'::jsonb,now(),now())`,
-				id.NewID(), evt.TenantID, evt.AggregateID, marker+" "+body)
-			return err
-		}
-	case "send_notification":
-		// Stale events set ActorID to an assignee; an explicit identity_id in
-		// the action config wins when the rule targets someone specific.
-		recipient := evt.ActorID
-		if who, _ := jsonStr(action.Config, "identity_id"); who != "" {
-			recipient = who
-		}
-		return e.notifications.DispatchEvent(ctx, map[string]any{
-			"automation": def.Key, "title": def.Name, "assignee_ids": []any{recipient},
-		}, evt.TenantID, "task.assigned", evt.AggregateType, evt.AggregateID)
-	case dautomation.ActionChangeState:
-		transitionKey, _ := jsonStr(action.Config, "transition_key")
-		if transitionKey == "" {
-			return apperrors.Validation("change_status action requires transition_key")
-		}
-		note, _ := jsonStr(action.Config, "note")
-		actor := appctx.IdentityContext{ID: "automation", TenantID: evt.TenantID, Type: appctx.ActorSystem}
-		_, err := e.tasks.Transition(appctx.WithIdentity(ctx, actor), evt.TenantID, evt.AggregateID,
-			apptask.TransitionInput{TransitionKey: transitionKey, Note: note})
-		return err
-	}
-	return nil
-}
-
-func jsonStr(raw json.RawMessage, key string) (string, error) {
-	var m map[string]any
-	if err := json.Unmarshal(raw, &m); err != nil {
-		return "", err
-	}
-	v, _ := m[key].(string)
-	return v, nil
-}
-
-// automationMeta reads the idempotency identity the automation service adds to
-// every action event: the original run and the action's definition index.
-func automationMeta(evt devent.Event) (origin string, index int) {
-	var payload map[string]any
-	_ = json.Unmarshal(evt.Payload, &payload)
-	origin, _ = payload["_automation_origin"].(string)
-	if origin == "" {
-		origin = "unknown"
-	}
-	if v, ok := payload["_automation_action"].(float64); ok {
-		index = int(v)
-	}
-	return origin, index
 }
 
 func envOr(key, def string) string {

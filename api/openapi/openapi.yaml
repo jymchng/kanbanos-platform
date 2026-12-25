@@ -54,6 +54,7 @@ tags:
   - {name: workflows, description: "Declarative workflow documents and transition affordances."}
   - {name: task-types, description: "Task type catalog."}
   - {name: tasks, description: "Work items, guarded transitions, comments, relationships and attachments."}
+  - {name: milestones, description: "Release milestones, their cards and release notes."}
   - {name: reviews, description: "Review requests, approve / request-changes verdicts and the reviewer queue."}
   - {name: tags, description: "Tag categories, tags and bindings to arbitrary targets."}
   - {name: entities, description: "Entity types, entity instances and entity relationships."}
@@ -63,6 +64,8 @@ tags:
   - {name: webhooks, description: "Outgoing webhook endpoints and their delivery records."}
   - {name: audit, description: "Activity stream, RBAC roles and ABAC policy rules."}
   - {name: search, description: "Cross-resource search."}
+  - {name: feature-flags, description: "Tenant feature flag overrides."}
+  - {name: analytics, description: "Lead time, cycle time and cumulative flow."}
 
 paths:
 
@@ -304,12 +307,42 @@ paths:
     put: {tags: [boards], summary: Update board definition, requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, workflow_key: {type: string}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}}, swimlanes: {type: object, additionalProperties: true}, filters: {type: object, additionalProperties: true}, wip: {type: object, additionalProperties: true}, default_view: {type: string}, allowed_views: {type: array, items: {type: string}}, card_fields: {type: array, items: {type: string}}}}}}, responses: {'200': {description: "Updated board definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}}
     delete: {tags: [boards], summary: Archive board, description: "Requires the archive permission on the board.", responses: {'204': {description: "Board archived."}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
+  /api/v1/boards/{boardId}/export:
+    parameters: [{$ref: '#/components/parameters/boardId'}]
+    get:
+      tags: [boards]
+      summary: Export a board
+      description: "A portable document with the board definition and the caller's own saved views on it. Record ids, ownership and timestamps are left out, and credential-looking keys are removed from filters and view configs. Requires the view permission on the board."
+      responses:
+        '200': {description: "The transfer document.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/BoardTransferDocument'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/boards/import:
+    post:
+      tags: [boards]
+      summary: Import a board
+      description: "Validates an exported document and creates or updates the board and the caller's saved views. dry_run returns the planned actions without writing. Older format versions are upgraded; a newer one is reported by a dry run (version.compatible false, no actions) and rejected by an import. Requires the configure permission on boards in the workspace, and on the existing board when the key is taken."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/BoardImportInput'}
+      responses:
+        '200': {description: "What was done, or would be done for a dry run.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/BoardTransferResult'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
   /api/v1/boards/{boardId}/snapshot:
     parameters: [{$ref: '#/components/parameters/boardId'}]
     get:
       tags: [boards]
       summary: Get board snapshot
-      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals.
+      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals. A board with more cards than the limit returns its newest ones with truncated set; totals, card counts and WIP usage still cover every card.
+      parameters:
+        - {name: limit, in: query, schema: {type: integer, default: 1000, maximum: 2000}, description: "Most cards to return. Larger values are lowered to 2000."}
+        - {name: include_cancelled, in: query, schema: {type: boolean, default: false}, description: "Also return cancelled cards that were archived."}
       responses:
         '200':
           description: Board snapshot with definition, columns, cards and WIP usage.
@@ -540,6 +573,19 @@ paths:
 
   /api/v1/views/{viewId}:
     parameters: [{$ref: '#/components/parameters/viewId'}]
+    put:
+      tags: [boards]
+      summary: Update a saved view
+      description: "Omitted or empty fields keep their value. Only the owner can update a view; for anyone else it is not found, even when it is shared with them."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/SavedViewUpdate'}
+      responses:
+        '200': {description: "Updated view.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/SavedView'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '404': {$ref: '#/components/responses/NotFound'}
     delete: {tags: [boards], summary: Delete saved view, responses: {'204': {description: "View deleted."}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   # --------------------------------------------------------------- workflows --
@@ -982,15 +1028,292 @@ paths:
   /api/v1/tasks/{taskId}/attachments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
     get: {tags: [tasks], summary: List task attachments, description: "Returns every attachment on the task, oldest first. Requires the view policy action; the per-task cap bounds the list.", responses: {'200': {description: "Attachment metadata records.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Attachment'}}}}}}}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
-    post: {tags: [tasks], summary: Upload an attachment, description: "Accepts multipart/form-data with a `file` part (preferred) or JSON with `data_base64`. PNG/JPEG/WebP/GIF only, max 10 MiB, magic-byte validated. Tenant byte quotas and the per-task attachment cap are enforced before bytes are stored.", requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary, description: "Image file."}}}}, application/json: {schema: {type: object, properties: {file_name: {type: string}, content_type: {type: string}, data_base64: {type: string, description: "Base64 bytes or a data URL."}, size_bytes: {type: integer, format: int64}, storage_key: {type: string, description: "Legacy metadata-only registration for externally stored bytes."}, checksum: {type: string}}}}}}, responses: {'201': {description: "Attachment stored.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '413': {$ref: '#/components/responses/PayloadTooLarge'}}}
+    post: {tags: [tasks], summary: Upload an attachment, description: "Accepts multipart/form-data with a `file` part (preferred) or JSON with `data_base64`. PNG/JPEG/WebP/GIF only, max 10 MiB, magic-byte validated. Tenant byte quotas and the per-task attachment cap are enforced before bytes are stored.", requestBody: {required: true, content: {multipart/form-data: {schema: {type: object, required: [file], properties: {file: {type: string, format: binary, description: "Image file."}}}}, application/json: {schema: {type: object, required: [data_base64], properties: {file_name: {type: string}, content_type: {type: string}, data_base64: {type: string, description: "Base64 bytes or a data URL."}}}}}}, responses: {'201': {description: "Attachment stored.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Attachment'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {$ref: '#/components/responses/Conflict'}, '413': {$ref: '#/components/responses/PayloadTooLarge'}}}
 
   /api/v1/attachments/{attachmentId}/content:
     parameters: [{name: attachmentId, in: path, required: true, schema: {type: string, format: uuid}}]
-    get: {tags: [tasks], summary: Download attachment content, description: "Streams the stored bytes with the validated content type; tenant-scoped and policy-checked (view). Immutable, so privately cacheable.", responses: {'200': {description: "Attachment bytes.", content: {image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}, image/gif: {schema: {type: string, format: binary}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    get: {tags: [tasks], summary: Download attachment content, description: "Streams the stored bytes: the allowed image types inline, any other recorded type as an application/octet-stream download, always with nosniff; tenant-scoped and policy-checked (view). Immutable, so privately cacheable.", responses: {'200': {description: "Attachment bytes.", content: {image/png: {schema: {type: string, format: binary}}, image/jpeg: {schema: {type: string, format: binary}}, image/webp: {schema: {type: string, format: binary}}, image/gif: {schema: {type: string, format: binary}}, application/octet-stream: {schema: {type: string, format: binary}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/attachments/{attachmentId}:
     parameters: [{name: attachmentId, in: path, required: true, schema: {type: string, format: uuid}}]
     delete: {tags: [tasks], summary: Delete attachment, description: "Deletes the metadata row and the stored bytes once no other attachment references the content-addressed key.", responses: {'200': {description: "Deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+
+  # ----------------------------------------------- milestones and catalogue --
+  /api/v1/milestones:
+    get:
+      tags: [milestones]
+      summary: List milestones
+      description: "All milestones of one workspace with their progress, earliest due date first and undated ones last, without pagination. Requires the view permission on milestones in the tenant."
+      parameters:
+        - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
+      responses:
+        '200': {description: "Milestones.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Milestone'}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [milestones]
+      summary: Create a milestone
+      description: "workspace_id and name are required; the name must be unique in the workspace. closed true creates it already closed. Requires the configure permission on milestones in the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {allOf: [{$ref: '#/components/schemas/MilestoneInput'}, {type: object, required: [workspace_id, name]}]}
+      responses:
+        '201': {description: "Created milestone.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Milestone'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/milestones/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [milestones]
+      summary: Get a milestone
+      description: "Requires the view permission on milestones in the tenant."
+      responses:
+        '200': {description: "The milestone with its progress.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Milestone'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [milestones]
+      summary: Replace a milestone
+      description: "An omitted version, description or due_date is cleared. An empty name keeps the current one, an omitted closed leaves the milestone open or closed as it was, and workspace_id is ignored. Requires the configure permission on milestones in the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/MilestoneInput'}
+      responses:
+        '200': {description: "Updated milestone.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Milestone'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [milestones]
+      summary: Delete a milestone
+      description: "Its cards are kept and lose their milestone. Requires the configure permission on milestones in the tenant."
+      responses:
+        '204': {description: "Deleted."}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/milestones/{id}/tasks/{taskId}:
+    parameters: [{$ref: '#/components/parameters/id'}, {$ref: '#/components/parameters/taskId'}]
+    put:
+      tags: [milestones]
+      summary: Assign a card to a milestone
+      description: "A card has at most one milestone, so this replaces any other. The card and the milestone must be in the same workspace. Requires the assign permission on milestones in the tenant."
+      responses:
+        '200': {description: "The card with its new milestone.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [milestones]
+      summary: Remove a card from its milestone
+      description: "Clears the card's milestone whichever it is; the milestone id in the path is not checked. Requires the assign permission on milestones in the tenant."
+      responses:
+        '200': {description: "The card without a milestone.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/milestones/{id}/release-notes:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [milestones]
+      summary: Get release notes for a milestone
+      description: "The milestone's cards split into closed (in a terminal workflow state) and open. Archived cards are left out. Requires the view permission on milestones in the tenant."
+      responses:
+        '200': {description: "The milestone and its cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/ReleaseNotes'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/components:
+    get:
+      tags: [tasks]
+      summary: List components
+      description: "All components of one workspace by name, without pagination. Requires the view permission on the tenant."
+      parameters:
+        - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
+      responses:
+        '200': {description: "Components.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Component'}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [tasks]
+      summary: Create a component
+      description: "The key must be unique in the workspace and cannot be changed later. Requires the configure permission on the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [workspace_id, key, name], properties: {workspace_id: {type: string, format: uuid}, key: {type: string, pattern: '^[a-z][a-z0-9_]{1,63}$'}, name: {type: string, maxLength: 120}, owner_id: {type: string, format: uuid, description: "Identity that owns the component."}}}
+      responses:
+        '201': {description: "Created component.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Component'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/components/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    put:
+      tags: [tasks]
+      summary: Replace a component
+      description: "Replaces the name and the owner; an omitted owner_id is cleared. The key and the workspace cannot be changed. Requires the configure permission on the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 120}, owner_id: {type: string, format: uuid}}}
+      responses:
+        '200': {description: "Updated component.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Component'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [tasks]
+      summary: Delete a component
+      description: "Also removes it from every card. Requires the configure permission on the tenant."
+      responses:
+        '204': {description: "Deleted."}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/versions:
+    get:
+      tags: [tasks]
+      summary: List release versions
+      description: "All versions of one workspace by name, without pagination. Cards refer to them as affects and fix versions. Requires the view permission on the tenant."
+      parameters:
+        - {name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to list."}
+      responses:
+        '200': {description: "Versions.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/Version'}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [tasks]
+      summary: Create a release version
+      description: "The name must be unique in the workspace. Requires the configure permission on the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [workspace_id, name], properties: {workspace_id: {type: string, format: uuid}, name: {type: string, maxLength: 80}, released: {type: boolean, default: false}, release_date: {type: string, format: date-time, description: "RFC3339 timestamp; only the date is stored."}}}
+      responses:
+        '201': {description: "Created version.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Version'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/versions/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    put:
+      tags: [tasks]
+      summary: Replace a release version
+      description: "Replaces name, released and release_date; an omitted released becomes false and an omitted release_date is cleared. The workspace cannot be changed. Requires the configure permission on the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], properties: {name: {type: string, maxLength: 80}, released: {type: boolean, default: false}, release_date: {type: string, format: date-time}}}
+      responses:
+        '200': {description: "Updated version.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/Version'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [tasks]
+      summary: Delete a release version
+      description: "Also removes it from every card. Requires the configure permission on the tenant."
+      responses:
+        '204': {description: "Deleted."}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/card-templates:
+    get:
+      tags: [tasks]
+      summary: List card templates
+      description: "Active templates first, then by name, without pagination. Without workspace_id, templates of every workspace in the tenant. Requires the view permission on tasks in the workspace."
+      parameters:
+        - {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Only templates of this workspace."}
+      responses:
+        '200': {description: "Card templates.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/CardTemplate'}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    post:
+      tags: [tasks]
+      summary: Create a card template
+      description: "workspace_id, name and type_key are required. The task type must exist and be active, required_fields must name attributes of its schema, and attributes must match that schema. Requires the configure permission on tasks in the workspace."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {allOf: [{$ref: '#/components/schemas/CardTemplateInput'}, {type: object, required: [workspace_id]}]}
+      responses:
+        '201': {description: "Created template.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CardTemplate'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/card-templates/{id}:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [tasks]
+      summary: Get a card template
+      description: "Requires the view permission on tasks in the workspace."
+      responses:
+        '200': {description: "The template.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CardTemplate'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    put:
+      tags: [tasks]
+      summary: Replace a card template
+      description: "Validated like a new template. Omitted fields are cleared, except that an omitted active keeps its value. The workspace cannot be changed. Returns 404 for an unknown template or task type. Requires the configure permission on tasks in the workspace."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CardTemplateInput'}
+      responses:
+        '200': {description: "Updated template.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/CardTemplate'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+    delete:
+      tags: [tasks]
+      summary: Delete a card template
+      description: "Cards created from it are not changed. Requires the configure permission on tasks in the workspace."
+      responses:
+        '200': {description: "Deleted.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, required: [deleted], properties: {deleted: {type: boolean, enum: [true]}}}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/triage:
+    get:
+      tags: [tasks]
+      summary: List cards awaiting triage
+      description: "Cards with triage_state pending, highest number first. Any identity in the tenant can read the inbox."
+      parameters:
+        - {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Only this workspace."}
+        - {name: board_id, in: query, schema: {type: string, format: uuid}, description: "Only this board."}
+        - {name: q, in: query, schema: {type: string}, description: "Text search or card query, as on GET /api/v1/tasks."}
+        - {name: type, in: query, schema: {type: array, items: {type: string}}, description: "Task type key; repeat for several."}
+        - {name: priority, in: query, schema: {type: array, items: {type: string, enum: [critical, high, medium, low]}}, description: "Priority; repeat for several."}
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/offset'}
+      responses:
+        '200': {description: "Pending cards.", content: {application/json: {schema: {type: object, required: [data, meta], properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+
+  /api/v1/triage/actions:
+    post:
+      tags: [tasks]
+      summary: Decide on cards awaiting triage
+      description: "Applies one decision to up to 200 cards. Each card is changed on its own, so the response is 200 even when some or all cards fail; every result carries either the updated card or an error code and message. Requires the assign permission on each card for assign and the edit permission for the other actions; duplicate also requires view on the original."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/TriageInput'}
+      responses:
+        '200': {description: "The outcome for each card.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/TriageBatch'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
 
   # ------------------------------------------------- reviews and handoffs --
   /api/v1/tasks/{taskId}/review-requests:
@@ -1578,6 +1901,192 @@ paths:
     parameters: [{$ref: '#/components/parameters/id'}]
     get: {tags: [automations], summary: List automation runs, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated run history, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationRun'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
+  /api/v1/automations/{id}/runs/{runId}:
+    parameters: [{$ref: '#/components/parameters/id'}, {name: runId, in: path, required: true, schema: {type: string, format: uuid}, description: "Automation run id."}]
+    get:
+      tags: [automations]
+      summary: Get an automation run
+      description: "A run of another automation is not found. Any identity in the tenant can read it."
+      responses:
+        '200': {description: "The run.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationRun'}}}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/automations/{id}/runs/{runId}/retry:
+    parameters: [{$ref: '#/components/parameters/id'}, {name: runId, in: path, required: true, schema: {type: string, format: uuid}, description: "Automation run id."}]
+    post:
+      tags: [automations]
+      summary: Retry the failed actions of a run
+      description: "Executes only the actions that failed, as a new run linked by origin_run_id, and returns it when it has finished; check its status, because a retry that fails again is still a 200. Returns 400 for a dry run, for a run without failed actions and for a run of another automation, and 409 while another retry or replay of the run is in progress. Requires the configure permission on automations in the tenant."
+      responses:
+        '200': {description: "The new run.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationRun'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/automations/{id}/runs/{runId}/replay:
+    parameters: [{$ref: '#/components/parameters/id'}, {name: runId, in: path, required: true, schema: {type: string, format: uuid}, description: "Automation run id."}]
+    post:
+      tags: [automations]
+      summary: Replay a run
+      description: "Runs every action the automation has now, as a new run linked by origin_run_id. It is a dry run, which records the run with every action skipped, unless dry_run=false is given. Returns 400 for a run of another automation and 409 while another retry or replay of the run is in progress. Requires the configure permission on automations in the tenant."
+      parameters:
+        - {name: dry_run, in: query, schema: {type: boolean, default: true}, description: "Only the exact value false executes the actions."}
+      responses:
+        '200': {description: "The new run.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationRun'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+
+  /api/v1/automations/{id}/dry-run:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      tags: [automations]
+      summary: Preview a stale-card automation
+      description: "Lists the cards a task_stale automation matches now, without executing its actions. Each match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
+      responses:
+        '200': {description: "The matching cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationStalePreview'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/automations/routing-schema:
+    get:
+      tags: [automations]
+      summary: Get the alert routing JSON Schema
+      description: "The JSON Schema (draft 2020-12) of execution_policy.alert_routing. Any authenticated identity can read it."
+      responses:
+        '200': {description: "The JSON Schema document.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, additionalProperties: true}}}}}}
+
+  /api/v1/automations/routing-warnings:
+    post:
+      tags: [automations]
+      summary: Analyse alert routing rules
+      description: "Reports unreachable, duplicate, overlapping and misplaced rules in an execution policy that need not be saved. Only alert_routing is read, and only its first 100 rules. Warnings never block saving. Requires the configure permission on automations in the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AutomationExecutionPolicy'}
+      responses:
+        '200': {description: "The warnings; empty when there are none.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, required: [warnings], properties: {warnings: {type: array, items: {$ref: '#/components/schemas/AutomationRoutingWarning'}}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/automations/{id}/simulate-routing:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      tags: [automations]
+      summary: Simulate alert routing
+      description: "Shows who would be alerted about a hypothetical card under the saved policy. The card does not have to exist. Requires the configure permission on automations in the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AutomationAlertTask'}
+      responses:
+        '200': {description: "The matched rule and the recipients.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationRoutingSimulation'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/automations/{id}/routing-audit:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [automations]
+      summary: List alert routing changes
+      description: "Changes to the routing rules and fallback recipients, newest first. Requires the configure permission on automations in the tenant."
+      parameters:
+        - {name: actor, in: query, schema: {type: string}, description: "Only changes by this identity."}
+        - {name: from, in: query, schema: {type: string}, description: "Earliest change, inclusive: YYYY-MM-DD or RFC3339."}
+        - {name: to, in: query, schema: {type: string}, description: "Latest change, inclusive: YYYY-MM-DD (the whole UTC day) or RFC3339."}
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/offset'}
+      responses:
+        '200': {description: "Routing changes.", content: {application/json: {schema: {type: object, required: [data, meta], properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationRoutingAudit'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/automations/{id}/routing-audit/export:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [automations]
+      summary: Export alert routing changes
+      description: "Downloads the matching changes, newest first, up to 10000. Requires the configure permission on automations in the tenant."
+      parameters:
+        - {name: format, in: query, schema: {type: string, enum: [csv, json], default: csv}, description: "File format."}
+        - {name: actor, in: query, schema: {type: string}, description: "Only changes by this identity."}
+        - {name: from, in: query, schema: {type: string}, description: "Earliest change, inclusive: YYYY-MM-DD or RFC3339."}
+        - {name: to, in: query, schema: {type: string}, description: "Latest change, inclusive: YYYY-MM-DD (the whole UTC day) or RFC3339."}
+      responses:
+        '200':
+          description: "The entries as an attachment named routing-audit-{id}.csv or .json. The JSON file is a plain array without the data envelope."
+          headers:
+            Content-Disposition: {schema: {type: string}}
+          content:
+            text/csv: {schema: {type: string, description: "Header row id, tenant_id, automation_id, actor_id, actor_type, changed_at, before, after; before and after are JSON."}}
+            application/json: {schema: {type: array, items: {$ref: '#/components/schemas/AutomationRoutingAudit'}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/automations/{id}/alert-state:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [automations]
+      summary: Get the alert state of an automation
+      description: "Returns 404 until the automation has failed or been muted for the first time. Any identity in the tenant can read it."
+      responses:
+        '200': {description: "The alert state.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
+        '404': {$ref: '#/components/responses/NotFound'}
+
+  /api/v1/automations/{id}/alerts:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    get:
+      tags: [automations]
+      summary: List alerts of an automation
+      description: "Alerts that were sent or suppressed, newest first. Any identity in the tenant can read it."
+      parameters:
+        - {$ref: '#/components/parameters/limit'}
+        - {$ref: '#/components/parameters/offset'}
+      responses:
+        '200': {description: "Alert history.", content: {application/json: {schema: {type: object, required: [data, meta], properties: {data: {type: array, items: {$ref: '#/components/schemas/AutomationAlert'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}
+
+  /api/v1/automations/{id}/alert-mute:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      tags: [automations]
+      summary: Mute the alerts of an automation
+      description: "Suppresses alerts until the given time; failures are still counted and recorded. One of minutes and until is required, and minutes wins when both are given. Requires the configure permission on automations in the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, properties: {minutes: {type: integer, minimum: 1, description: "Mute for this long from now."}, until: {type: string, format: date-time, description: "End of the mute; must be in the future."}, reason: {type: string}}}
+      responses:
+        '200': {description: "The alert state with the mute.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      tags: [automations]
+      summary: Unmute the alerts of an automation
+      description: "Clears the mute and its reason. Requires the configure permission on automations in the tenant."
+      responses:
+        '200': {description: "The alert state without a mute.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  /api/v1/automations/{id}/test-alert:
+    parameters: [{$ref: '#/components/parameters/id'}]
+    post:
+      tags: [automations]
+      summary: Send a test alert
+      description: "Sends a labelled test alert on the configured channels and records it; while alerts are muted it is only recorded, with suppressed true. Takes no body. Returns 400 when no alert channel is configured. Requires the configure permission on automations in the tenant."
+      responses:
+        '200': {description: "The recorded alert.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlert'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
+
   # ------------------------------------------------------------ notifications --
   /api/v1/notifications:
     get: {tags: [notifications], summary: List notifications for the caller, parameters: [{name: unread, in: query, schema: {type: boolean}, description: "Only unread notifications when true."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated notifications, newest first.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Notification'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
@@ -1673,6 +2182,58 @@ paths:
   # ----------------------------------------------------------------- search --
   /api/v1/search:
     get: {tags: [search], summary: Cross-resource search, parameters: [{name: q, in: query, required: true, schema: {type: string}, description: "Search phrase."}, {name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Restrict to a workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Matched tasks, entities, nodes, boards and more.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/SearchResult'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
+
+  # ---------------------------------------------------------- feature flags --
+  /api/v1/feature-flags:
+    get:
+      tags: [feature-flags]
+      summary: List feature flags
+      description: "The platform's known flags merged with the tenant's overrides, followed by overrides of other keys, without pagination. Any identity in the tenant can read it."
+      responses:
+        '200': {description: "Feature flags.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: array, items: {$ref: '#/components/schemas/FeatureFlag'}}}}}}}
+
+  /api/v1/feature-flags/{key}:
+    parameters: [{name: key, in: path, required: true, schema: {type: string}, description: "Flag key. Setting one requires lowercase snake_case of 2 to 64 characters."}]
+    get:
+      tags: [feature-flags]
+      summary: Resolve a feature flag
+      description: "Whether the flag is on for the tenant. An unknown key is off rather than 404. Any identity in the tenant can read it."
+      responses:
+        '200': {description: "The resolved flag.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, required: [key, enabled], properties: {key: {type: string}, enabled: {type: boolean}}}}}}}}
+    put:
+      tags: [feature-flags]
+      summary: Set a feature flag
+      description: "Creates or replaces the tenant's override. The key does not have to be a known flag. Requires the configure permission on feature flags in the tenant."
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/FeatureFlagInput'}
+      responses:
+        '200': {description: "The flag with its new value.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/FeatureFlag'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+    delete:
+      tags: [feature-flags]
+      summary: Remove a feature flag override
+      description: "The flag returns to its default. Succeeds when there is no override. Requires the configure permission on feature flags in the tenant."
+      responses:
+        '204': {description: "Deleted."}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
+  # -------------------------------------------------------------- analytics --
+  /api/v1/analytics:
+    get:
+      tags: [analytics]
+      summary: Get flow analytics
+      description: "Lead and cycle time of the cards completed in the range, and the number of cards in each state at the end of each day. The range is widened to whole UTC days, covers the last 30 days by default and is limited to 366 days. Results may be up to 30 seconds old. Requires the view permission on the tenant."
+      parameters:
+        - {name: from, in: query, schema: {type: string}, description: "First day, inclusive: YYYY-MM-DD or RFC3339. Defaults to 29 days before to."}
+        - {name: to, in: query, schema: {type: string}, description: "Last day, inclusive: YYYY-MM-DD or RFC3339. Defaults to today."}
+      responses:
+        '200': {description: "The report.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AnalyticsReport'}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 
 components:
   securitySchemes:
@@ -1868,8 +2429,124 @@ components:
 
     SavedView:
       type: object
-      description: Persisted filtered view over a board or workspace for quick recall.
-      properties: {id: {type: string, format: uuid, description: "View identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, board_id: {type: string, format: uuid, nullable: true, description: "Board the view belongs to."}, name: {type: string, description: "Display name."}, view_type: {type: string, enum: [board, table, calendar, timeline], description: "View presentation."}, filters: {type: object, additionalProperties: true, description: "Filter set applied by the view (free-form JSONB)."}, owner_identity_id: {type: string, format: uuid, nullable: true, description: "Creator."}, is_default: {type: boolean, description: "Whether this is the default view."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      description: "Named view of a board or of the tenant, owned by one identity."
+      required: [id, tenant_id, owner_id, name, view_type, config, sharing, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        board_id: {type: string, format: uuid, description: "Omitted when the view is not tied to a board."}
+        owner_id: {type: string}
+        name: {type: string}
+        view_type: {type: string, enum: [kanban, table, list, calendar]}
+        config: {type: object, additionalProperties: true, description: "Filters and presentation chosen by the client."}
+        sharing: {type: string, enum: [private, users, team, workspace, tenant]}
+        shared_with: {type: array, items: {type: string}, description: "Omitted when empty."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    SavedViewUpdate:
+      type: object
+      description: "Saved view fields to change."
+      properties:
+        name: {type: string, maxLength: 120}
+        view_type: {type: string, enum: [kanban, table, list, calendar]}
+        config: {type: object, additionalProperties: true, description: "Replaces the whole config."}
+        sharing: {type: string, enum: [private, users, team, workspace, tenant]}
+        shared_with: {type: array, items: {type: string}, description: "Replaces the list; an empty array clears it."}
+
+    BoardExport:
+      type: object
+      description: "Board definition inside a transfer document. An export always has swimlanes, wip, default_view and allowed_views; an import fills in defaults for them."
+      required: [key, name, workflow_key, columns]
+      properties:
+        key: {type: string, description: "Decides whether an import conflicts with an existing board. An import requires lowercase snake_case of 2 to 64 characters."}
+        name: {type: string, maxLength: 120}
+        description: {type: string}
+        icon: {type: string}
+        color: {type: string}
+        type_key: {type: string, description: "Defaults to kanban on import."}
+        workflow_key: {type: string, description: "Must be a published workflow in the importing tenant."}
+        task_types: {type: array, items: {type: string}}
+        owner_node_id: {type: string, format: uuid, description: "Hierarchy node of the exporting tenant; omit it to import elsewhere."}
+        columns: {type: array, items: {$ref: '#/components/schemas/Column'}}
+        swimlanes: {type: object, properties: {mode: {type: string, description: "none, assignee, agent, task_type, tag, parent, custom_field or state."}, field_key: {type: string}, sort_order: {type: string}}}
+        filters: {type: object, additionalProperties: true}
+        wip: {type: object, properties: {board_level: {type: integer}, behavior: {type: string, enum: [warn, block, require_justification]}, notify: {type: boolean}}}
+        default_view: {type: string, enum: [kanban, table, list, calendar]}
+        allowed_views: {type: array, items: {type: string, enum: [kanban, table, list, calendar]}}
+        card_fields: {type: array, items: {type: string}}
+
+    SavedViewExport:
+      type: object
+      description: "Saved view inside a transfer document; the importing identity becomes its owner."
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 120}
+        view_type: {type: string, enum: [kanban, table, list, calendar], description: "Defaults to kanban on import."}
+        config: {type: object, additionalProperties: true}
+        sharing: {type: string, enum: [private, users, team, workspace, tenant], description: "Defaults to private on import."}
+        shared_with: {type: array, items: {type: string}}
+
+    BoardTransferDocument:
+      type: object
+      description: "Portable board configuration."
+      required: [format, board]
+      properties:
+        format: {type: string, enum: [kanbanos.board, kanbanos.board/v1], description: "Exports use kanbanos.board."}
+        format_version: {type: integer, description: "2 in current exports; a document without it is read as version 1."}
+        exported_at: {type: string, format: date-time, description: "Always present in an export; ignored by an import."}
+        board: {$ref: '#/components/schemas/BoardExport'}
+        saved_views: {type: array, items: {$ref: '#/components/schemas/SavedViewExport'}}
+
+    BoardImportInput:
+      type: object
+      description: "Board import request."
+      required: [workspace_id, document]
+      properties:
+        workspace_id: {type: string, format: uuid, description: "Workspace to import into."}
+        conflict: {type: string, enum: [rename, replace, skip], default: rename, description: "What to do when the board key, or the name of one of the caller's views on a replaced board, is taken."}
+        dry_run: {type: boolean, default: false}
+        document: {$ref: '#/components/schemas/BoardTransferDocument'}
+
+    BoardTransferVersion:
+      type: object
+      description: "Compatibility of a transfer document with this server."
+      required: [format, format_version, version, current_version, status, compatible]
+      properties:
+        format: {type: string}
+        format_version: {type: integer, description: "Version in the document; 0 when it has none."}
+        version: {type: integer, description: "Version the document is read as."}
+        current_version: {type: integer, description: "Newest version the server supports."}
+        status: {type: string, enum: [current, older, newer, incompatible]}
+        compatible: {type: boolean}
+        upgraded: {type: boolean, description: "Present and true for an older document."}
+        warnings: {type: array, items: {type: string}, description: "Omitted when empty."}
+
+    BoardTransferAction:
+      type: object
+      description: "One planned or applied change."
+      required: [item, name, target, action, conflict]
+      properties:
+        item: {type: string, enum: [board, saved_view]}
+        name: {type: string, description: "Board key or view name in the document."}
+        target: {type: string, description: "Resulting key or name; empty when skipped."}
+        action: {type: string, enum: [create, replace, rename, skip]}
+        conflict: {type: boolean, description: "The key or name was taken."}
+        reason: {type: string, description: "Why the item is skipped; omitted otherwise."}
+
+    BoardTransferResult:
+      type: object
+      description: "Result of an import or its dry run. The counts cover the board and the saved views."
+      required: [dry_run, version, actions, created, replaced, renamed, skipped]
+      properties:
+        dry_run: {type: boolean}
+        board_id: {type: string, format: uuid, description: "Board that was created or replaced; omitted for a dry run or a skipped board."}
+        version: {$ref: '#/components/schemas/BoardTransferVersion'}
+        actions: {type: array, items: {$ref: '#/components/schemas/BoardTransferAction'}, description: "The board first, then the saved views."}
+        created: {type: integer}
+        replaced: {type: integer}
+        renamed: {type: integer}
+        skipped: {type: integer}
 
     Card:
       type: object
@@ -1880,13 +2557,13 @@ components:
     BoardSnapshotColumn:
       type: object
       description: Snapshot entry for one board column with its cards and WIP usage.
-      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards ordered by position."}, wip_usage: {type: integer, description: "Number of cards currently in the column."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
+      properties: {column: {$ref: '#/components/schemas/Column'}, cards: {type: array, items: {$ref: '#/components/schemas/Card'}, description: "Cards of this column, newest first within each state."}, card_count: {type: integer, description: "All cards in the column, including any a truncated snapshot left out."}, wip_usage: {type: integer, description: "Cards in the column that are not cancelled, returned or not."}, wip_limit: {type: integer, nullable: true, description: "Configured WIP limit."}, over_limit: {type: boolean, description: "Whether wip_usage exceeds wip_limit."}}
 
     BoardSnapshot:
       type: object
       description: Full board state combining the definition, per-column card projections and totals.
       required: [definition, columns, total]
-      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board."}, hidden_pending_triage: {type: integer, format: int64, description: "Cards of this board that await a triage decision and are in no column. Absent when there are none."}, dependencies: {type: array, items: {type: object, properties: {from_task_id: {type: string, format: uuid}, to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [blocks, depends_on]}}}, description: "blocks/depends_on edges whose endpoints are both on this board; feeds the dependency graph view."}}
+      properties: {definition: {$ref: '#/components/schemas/BoardDefinition'}, columns: {type: array, items: {$ref: '#/components/schemas/BoardSnapshotColumn'}, description: "One entry per board column."}, total: {type: integer, description: "Total cards on the board, returned or not."}, limit: {type: integer, description: "Most cards this snapshot could hold."}, truncated: {type: boolean, description: "The board has more cards than limit; only the newest are in columns."}, hidden_pending_triage: {type: integer, format: int64, description: "Cards of this board that await a triage decision and are in no column. Absent when there are none. They are not part of total or of a truncated count."}, dependencies: {type: array, items: {type: object, properties: {from_task_id: {type: string, format: uuid}, to_task_id: {type: string, format: uuid}, type_key: {type: string, enum: [blocks, depends_on]}}}, description: "blocks/depends_on edges whose endpoints are both on this board; feeds the dependency graph view."}}
 
     Cycle:
       type: object
@@ -2061,6 +2738,147 @@ components:
         total_minutes: {type: integer}
         by_board: {type: array, items: {$ref: '#/components/schemas/WorklogBucket'}}
         by_parent: {type: array, items: {$ref: '#/components/schemas/WorklogBucket'}}
+
+    MilestoneInput:
+      type: object
+      description: "Milestone fields a client can write."
+      properties:
+        workspace_id: {type: string, format: uuid, description: "Used on create only."}
+        name: {type: string}
+        version: {type: string, description: "Free-form release version, e.g. 2.4.0."}
+        description: {type: string}
+        due_date: {type: string, format: date-time}
+        closed: {type: boolean, description: "true closes the milestone, false reopens it, omitted changes nothing."}
+
+    Milestone:
+      type: object
+      description: "A release or target date that groups cards. total, open, closed and overdue are computed when it is read and leave out archived cards."
+      required: [id, tenant_id, workspace_id, name, created_by, created_at, updated_at, total, open, closed, overdue]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        name: {type: string}
+        version: {type: string, description: "Omitted when empty."}
+        description: {type: string, description: "Omitted when empty."}
+        due_date: {type: string, format: date-time, description: "Omitted when there is none."}
+        closed_at: {type: string, format: date-time, description: "Omitted while the milestone is open."}
+        created_by: {type: string, description: "Creating identity; empty when it was not recorded."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+        total: {type: integer, description: "Cards in the milestone."}
+        open: {type: integer, description: "Cards not in a terminal state."}
+        closed: {type: integer, description: "Cards in a terminal state."}
+        overdue: {type: boolean, description: "The due date has passed while the milestone and some of its cards are open."}
+
+    ReleaseNotes:
+      type: object
+      description: "A milestone with its cards split by outcome."
+      required: [milestone, closed, open]
+      properties:
+        milestone: {$ref: '#/components/schemas/Milestone'}
+        closed: {type: array, items: {$ref: '#/components/schemas/Task'}}
+        open: {type: array, items: {$ref: '#/components/schemas/Task'}}
+
+    Component:
+      type: object
+      description: "A module of a workspace that cards can be filed under."
+      required: [id, tenant_id, workspace_id, key, name, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        key: {type: string}
+        name: {type: string}
+        owner_id: {type: string, format: uuid, description: "Omitted when there is no owner."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    Version:
+      type: object
+      description: "A release version used as an affects or fix version of cards."
+      required: [id, tenant_id, workspace_id, name, released, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        name: {type: string}
+        released: {type: boolean}
+        release_date: {type: string, format: date-time, description: "Omitted when there is none."}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    CardTemplateInput:
+      type: object
+      description: "Card template write."
+      required: [name, type_key]
+      properties:
+        workspace_id: {type: string, format: uuid, description: "Used on create; an update keeps the workspace."}
+        board_id: {type: string, format: uuid, description: "Default board; must be in the same workspace."}
+        name: {type: string, minLength: 2, maxLength: 120}
+        description: {type: string, description: "Used when the new card has no description."}
+        type_key: {type: string, description: "An active task type."}
+        priority: {type: string, enum: [critical, high, medium, low]}
+        required_fields: {type: array, items: {type: string}, description: "Attribute keys the new card must have."}
+        checklist: {type: array, maxItems: 50, items: {type: string, minLength: 1, maxLength: 200}, description: "Added to the description of the new card."}
+        default_labels: {type: array, maxItems: 50, items: {type: string}}
+        default_assignee_ids: {type: array, maxItems: 50, items: {type: string, format: uuid}}
+        attributes: {type: object, additionalProperties: true, description: "Default attributes; must match the task type's schema."}
+        active: {type: boolean, description: "Defaults to true on create. Inactive templates cannot be used."}
+
+    CardTemplate:
+      type: object
+      description: "Defaults and required fields for new cards of one task type."
+      required: [id, tenant_id, workspace_id, name, type_key, active, created_by, created_at, updated_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        workspace_id: {type: string, format: uuid}
+        board_id: {type: string, format: uuid, description: "Omitted when there is none."}
+        name: {type: string}
+        description: {type: string, description: "Omitted when empty."}
+        type_key: {type: string}
+        priority: {type: string, enum: [critical, high, medium, low], description: "Omitted when empty."}
+        required_fields: {type: array, items: {type: string}, description: "Omitted when empty."}
+        checklist: {type: array, items: {type: string}, description: "Omitted when empty."}
+        default_labels: {type: array, items: {type: string}, description: "Omitted when empty."}
+        default_assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Omitted when empty."}
+        attributes: {type: object, additionalProperties: true}
+        active: {type: boolean}
+        created_by: {type: string}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    TriageInput:
+      type: object
+      description: "One triage decision for one or more cards."
+      required: [action, task_ids]
+      properties:
+        action: {type: string, enum: [accept, assign, duplicate, decline]}
+        task_ids: {type: array, minItems: 1, maxItems: 200, items: {type: string, format: uuid}}
+        assignee_ids: {type: array, items: {type: string, format: uuid}, description: "Required for assign; replaces the assignees."}
+        duplicate_of_task_id: {type: string, format: uuid, description: "Required for duplicate."}
+        note: {type: string, maxLength: 2000, description: "Required for decline, at least 3 characters."}
+        expected_version: {type: integer, description: "When positive, a card at another version fails with concurrency_conflict."}
+
+    TriageItemResult:
+      type: object
+      description: "Outcome for one card: task on success, code and error on failure."
+      required: [task_id]
+      properties:
+        task_id: {type: string, format: uuid}
+        task: {$ref: '#/components/schemas/Task'}
+        code: {type: string, description: "Error code, e.g. conflict when the card is no longer awaiting triage."}
+        error: {type: string, description: "Error message."}
+
+    TriageBatch:
+      type: object
+      description: "Outcomes of a triage request in the order of task_ids, without duplicates."
+      required: [results, succeeded, failed]
+      properties:
+        results: {type: array, items: {$ref: '#/components/schemas/TriageItemResult'}}
+        succeeded: {type: integer}
+        failed: {type: integer}
 
     TimelineEntry:
       type: object
@@ -2270,9 +3088,166 @@ components:
 
     AutomationRun:
       type: object
-      description: One execution of an automation by the worker.
-      required: [id, tenant_id, automation_id, status]
-      properties: {id: {type: string, format: uuid, description: "Run identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, automation_id: {type: string, format: uuid, description: "Automation that ran."}, trigger_event: {type: string, nullable: true, description: "Domain event that fired the run."}, status: {type: string, enum: [success, failed, skipped], description: "Run outcome."}, error: {type: string, nullable: true, description: "Failure description."}, started_at: {type: string, format: date-time, description: "Run start."}, finished_at: {type: string, format: date-time, nullable: true, description: "Run end."}}
+      description: "One execution of an automation, or its dry run."
+      required: [id, tenant_id, automation_id, trigger_event, status, actions_run, dry_run, action_results, started_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        automation_id: {type: string, format: uuid}
+        trigger_event: {type: string, description: "Event that started the run."}
+        trigger_type: {type: string, description: "Omitted when empty."}
+        task_id: {type: string, format: uuid, description: "Card the run acted on; omitted when there is none."}
+        status: {type: string, enum: [running, completed, failed, skipped, dry_run]}
+        actions_run: {type: integer, description: "Actions that completed."}
+        error: {type: string, description: "Last action error; omitted when there is none."}
+        dry_run: {type: boolean}
+        action_results: {type: array, nullable: true, description: "Outcome of each action; null when no action was recorded.", items: {type: object, required: [index, action_type, status, started_at], properties: {index: {type: integer, description: "Position in the automation's actions."}, action_type: {type: string}, status: {type: string, enum: [completed, failed, skipped]}, error: {type: string, description: "Omitted when empty."}, started_at: {type: string, format: date-time}, finished_at: {type: string, format: date-time}}}}
+        origin_run_id: {type: string, format: uuid, description: "Run that a retry or replay repeats; omitted otherwise."}
+        kind: {type: string, enum: [run, retry, replay]}
+        actor_id: {type: string, description: "Omitted when empty."}
+        started_at: {type: string, format: date-time}
+        finished_at: {type: string, format: date-time, description: "Omitted while running."}
+
+    AutomationAlertRoute:
+      type: object
+      description: "Alert routing rule. Values within a field are alternatives and all given fields must match; a rule without any matches every card. The first enabled match wins."
+      required: [recipients]
+      properties:
+        enabled: {type: boolean, description: "Omitted means enabled."}
+        priorities: {type: array, items: {type: string}}
+        type_keys: {type: array, items: {type: string}}
+        assignee_ids: {type: array, items: {type: string, format: uuid}}
+        board_id: {type: string, format: uuid}
+        recipients: {type: array, items: {type: string, format: uuid}}
+
+    AutomationExecutionPolicy:
+      type: object
+      description: "Limits and alerting of an automation. Durations use Go syntax such as 30m or 2h."
+      properties:
+        max_runs_per_hour: {type: integer}
+        debounce: {type: string, description: "Duration."}
+        stop_on_action_error: {type: boolean, description: "Skip the remaining actions after a failure."}
+        alert_channels: {type: array, items: {type: string, enum: [in_app, email, webhook]}}
+        alert_after_failures: {type: integer, description: "Consecutive failures before the first alert; 0 means 1."}
+        alert_cooldown: {type: string, description: "Duration between failure alerts."}
+        alert_recipients: {type: array, items: {type: string, format: uuid}, description: "Used when neither a rule nor alert_fallback_recipients applies."}
+        alert_digest: {type: string, enum: ["", hourly, daily], description: "Batches failure alerts."}
+        alert_escalation_after: {type: integer, description: "Consecutive failures before one escalation; 0 disables it."}
+        alert_escalation_recipients: {type: array, items: {type: string, format: uuid}}
+        alert_escalation_webhook: {type: boolean}
+        quiet_hours: {type: object, required: [start, end], properties: {start: {type: string, example: "22:00"}, end: {type: string, example: "07:00"}, timezone: {type: string, example: Europe/Berlin}}}
+        alert_routing: {type: array, maxItems: 100, items: {$ref: '#/components/schemas/AutomationAlertRoute'}}
+        alert_fallback_recipients: {type: array, items: {type: string, format: uuid}, description: "Used when no rule matches."}
+
+    AutomationRoutingWarning:
+      type: object
+      description: "Advisory finding about alert routing rules."
+      required: [code, rule_index, related_index, message]
+      properties:
+        code: {type: string, enum: [unreachable_rule, duplicate_rule, overlapping_rules, missing_catch_all, misplaced_catch_all, too_many_rules]}
+        rule_index: {type: integer, description: "Zero-based rule; -1 when the warning is about the whole list."}
+        related_index: {type: integer, description: "The other rule involved; -1 when there is none."}
+        message: {type: string, description: "Explanation; it counts rules from 1."}
+
+    AutomationAlertTask:
+      type: object
+      description: "Card facts that alert routing looks at."
+      properties:
+        task_id: {type: string, description: "Echoed back, not looked up."}
+        board_id: {type: string, format: uuid}
+        priority: {type: string}
+        type_key: {type: string}
+        assignee_ids: {type: array, items: {type: string, format: uuid}}
+
+    AutomationRoutingSimulation:
+      type: object
+      description: "How an alert about a card would be routed."
+      required: [task, matched_rule, recipients, channels, fallback_chain]
+      properties:
+        task: {$ref: '#/components/schemas/AutomationAlertTask'}
+        matched_rule: {type: integer, description: "Zero-based rule; -1 when none matched."}
+        recipients: {type: array, items: {type: string, format: uuid}, nullable: true}
+        channels: {type: array, items: {type: string, enum: [in_app, email, webhook]}, nullable: true, description: "null when no channel is configured."}
+        fallback_chain: {type: array, description: "Every rule and fallback in the order they are tried.", items: {type: object, required: [source, recipients, used, reason], properties: {source: {type: string, example: rule 1}, recipients: {type: array, nullable: true, items: {type: string, format: uuid}}, used: {type: boolean}, reason: {type: string, example: first match}}}}
+
+    AutomationRoutingSnapshot:
+      type: object
+      description: "Alert routing configuration at one moment."
+      required: [alert_routing, alert_fallback_recipients]
+      properties:
+        alert_routing: {type: array, items: {$ref: '#/components/schemas/AutomationAlertRoute'}}
+        alert_fallback_recipients: {type: array, items: {type: string, format: uuid}}
+
+    AutomationRoutingAudit:
+      type: object
+      description: "One change to the alert routing of an automation."
+      required: [id, tenant_id, automation_id, actor_id, before, after, changed_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        automation_id: {type: string, format: uuid}
+        actor_id: {type: string}
+        actor_type: {type: string, description: "Omitted when empty."}
+        before: {$ref: '#/components/schemas/AutomationRoutingSnapshot'}
+        after: {$ref: '#/components/schemas/AutomationRoutingSnapshot'}
+        changed_at: {type: string, format: date-time}
+
+    AutomationAlertState:
+      type: object
+      description: "Failure and mute state of an automation. Timestamps are omitted when they do not apply."
+      required: [automation_id, tenant_id, status, consecutive_failures, pending_alerts, updated_at]
+      properties:
+        automation_id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        status: {type: string, enum: [open, resolved], description: "open while the latest runs are failing."}
+        consecutive_failures: {type: integer}
+        last_run_id: {type: string, format: uuid}
+        opened_at: {type: string, format: date-time}
+        last_notified_at: {type: string, format: date-time}
+        resolved_at: {type: string, format: date-time}
+        muted_until: {type: string, format: date-time, description: "May be in the past; the mute has then ended."}
+        mute_reason: {type: string, description: "Omitted when empty."}
+        pending_alerts: {type: integer, description: "Alerts waiting for the next digest."}
+        last_digest_at: {type: string, format: date-time}
+        escalated_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+
+    AutomationAlert:
+      type: object
+      description: "One alert that was sent or suppressed."
+      required: [id, tenant_id, automation_id, kind, channels, recipients, suppressed, created_at]
+      properties:
+        id: {type: string, format: uuid}
+        tenant_id: {type: string, format: uuid}
+        automation_id: {type: string, format: uuid}
+        run_id: {type: string, format: uuid, description: "Omitted for a test alert."}
+        kind: {type: string, enum: [failed, resolved, digest, escalated, test]}
+        channels: {type: array, items: {type: string, enum: [in_app, email, webhook]}}
+        recipients: {type: array, items: {type: string, format: uuid}}
+        suppressed: {type: boolean, description: "Recorded but not sent, because of a mute or quiet hours."}
+        detail: {type: string, description: "Omitted when empty."}
+        created_at: {type: string, format: date-time}
+
+    AutomationStalePreview:
+      type: object
+      description: "Cards a task_stale automation matches now."
+      required: [automation_id, matches]
+      properties:
+        automation_id: {type: string, format: uuid}
+        matches: {type: array, items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+
+    AutomationStaleMatch:
+      type: object
+      description: "One stale card."
+      required: [task_id, title, state_key, entered_at, stale_for, already_fired, actions]
+      properties:
+        task_id: {type: string, format: uuid}
+        title: {type: string}
+        state_key: {type: string}
+        entered_at: {type: string, format: date-time, description: "When the card entered its current state."}
+        stale_for: {type: string, description: "The configured threshold as a Go duration, e.g. 72h0m0s; not the time since entered_at."}
+        already_fired: {type: boolean, description: "The automation has already run for this stay in the state and will not run again."}
+        actions: {type: array, items: {type: string}, description: "Action types that would run."}
 
     Notification:
       type: object
@@ -2323,6 +3298,55 @@ components:
       description: Queued or attempted notification email, kept as an audit record. The rendered subject and bodies are stored with it so a delivery is reproducible from the record alone.
       required: [id, tenant_id, recipient_id, to_address, event_type, subject, status]
       properties: {id: {type: string, format: uuid, description: "Delivery identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, recipient_id: {type: string, format: uuid, description: "Identity the email was routed to."}, to_address: {type: string, format: email, description: "Recipient address resolved from the identity."}, event_type: {type: string, description: "Notification type that triggered the email."}, subject: {type: string, description: "Rendered subject."}, text_body: {type: string, nullable: true, description: "Rendered plain-text body."}, html_body: {type: string, nullable: true, description: "Rendered HTML body."}, status: {type: string, enum: [pending, delivering, delivered, retrying, dead_letter, cancelled], description: "Delivery lifecycle; dead_letter means the retry budget is exhausted or the failure was permanent."}, attempts: {type: integer, description: "Attempts made so far."}, max_attempts: {type: integer, description: "Retry budget for this delivery."}, next_attempt_at: {type: string, format: date-time, description: "Earliest next attempt (exponential backoff)."}, last_attempt_at: {type: string, format: date-time, nullable: true, description: "Last attempt timestamp."}, last_error: {type: string, nullable: true, description: "SMTP or transport failure of the last attempt."}, delivered_at: {type: string, format: date-time, nullable: true, description: "Successful delivery timestamp."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    FeatureFlagInput:
+      type: object
+      description: "Feature flag override."
+      required: [mode]
+      properties:
+        mode: {type: string, enum: [default, off, on, rollout]}
+        percentage: {type: integer, minimum: 0, maximum: 100, default: 0, description: "Share of tenants the flag is on for in rollout mode; stored as 0 in every other mode."}
+        description: {type: string}
+
+    FeatureFlag:
+      type: object
+      description: "A feature flag with the tenant's override and resolved value."
+      required: [key, description, mode, percentage, enabled, default, configured]
+      properties:
+        key: {type: string}
+        description: {type: string}
+        mode: {type: string, enum: [default, off, on, rollout], description: "default without an override."}
+        percentage: {type: integer}
+        enabled: {type: boolean, description: "Resolved value for the tenant."}
+        default: {type: boolean, description: "Value in default mode."}
+        configured: {type: boolean, description: "Whether the tenant has an override."}
+        updated_at: {type: string, format: date-time, description: "Last change of the override; omitted without one."}
+
+    CardTiming:
+      type: object
+      description: "Lead and cycle time of one completed card."
+      required: [task_id, number, title, created_at]
+      properties:
+        task_id: {type: string, format: uuid}
+        number: {type: integer}
+        title: {type: string}
+        created_at: {type: string, format: date-time}
+        started_at: {type: string, format: date-time, description: "First transition or claim; omitted when there was none."}
+        completed_at: {type: string, format: date-time}
+        lead_seconds: {type: integer, description: "From creation to completion."}
+        cycle_seconds: {type: integer, description: "From start to completion; omitted without a start."}
+
+    AnalyticsReport:
+      type: object
+      description: "Lead time, cycle time and cumulative flow over a date range."
+      required: [from, to, states, summary, cards, flow]
+      properties:
+        from: {type: string, format: date-time, description: "Start of the first day (UTC)."}
+        to: {type: string, format: date-time, description: "End of the last day (UTC)."}
+        states: {type: array, items: {type: string}, description: "State keys that occur in flow, in alphabetical order."}
+        summary: {type: object, description: "Averages and medians are 0 when no card has that time.", required: [completed, average_lead_seconds, average_cycle_seconds, median_lead_seconds, median_cycle_seconds], properties: {completed: {type: integer}, average_lead_seconds: {type: integer}, average_cycle_seconds: {type: integer}, median_lead_seconds: {type: integer}, median_cycle_seconds: {type: integer}}}
+        cards: {type: array, items: {$ref: '#/components/schemas/CardTiming'}, description: "Cards completed in the range, latest first."}
+        flow: {type: array, description: "One point per day, oldest first.", items: {type: object, required: [date, counts, total], properties: {date: {type: string, format: date}, counts: {type: object, additionalProperties: {type: integer}, description: "Cards per state key; states without cards are left out."}, total: {type: integer}}}}
 
     AuditEvent:
       type: object

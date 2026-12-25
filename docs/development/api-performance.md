@@ -60,16 +60,21 @@ client, the server and usually PostgreSQL share the machine, so throughput is
 a figure for that machine, not the server's capacity. No worker runs, so the
 events written by `transition` stay unpublished.
 
-The snapshot currently returns 200 cards, although the board has 1,000 and the
-board service asks for up to 1,000: the task page limit clamps it. A change to
-that behaviour changes the work `board_snapshot` does.
+The snapshot returns up to 1,000 cards, so at the default size it holds the
+whole measured board. A larger dataset measures a truncated snapshot, which
+also counts the board's cards per state.
 
 ## Baseline
 
 Recorded 2026-12-25 on a **noisy, shared machine**: a cloud VM with 4 AMD EPYC
 cores and 8 GB of memory running other builds and tests at the same time (load
 average 5-11), PostgreSQL 16.16 in a container limited to 512 MB, Go 1.27.5.
-These are two consecutive runs of the command above on the same code:
+These are two consecutive runs of the command above on the same code.
+
+**The `board_snapshot` rows predate card #250.** The snapshot then returned only
+200 of the board's 1,000 cards; it now returns all of them, so expect slower
+numbers. In alternating runs on the same busy machine (load average 17-20) its
+p50 was 60-102 ms before that change and 118-216 ms after it.
 
 ```
 cards: 10000

@@ -684,6 +684,7 @@ func (r *NotificationRepo) CreateNotification(ctx context.Context, n *dnotificat
 		WITH inserted AS (
 			INSERT INTO notifications (id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, created_at)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+			ON CONFLICT (id) DO NOTHING
 			RETURNING id)
 		SELECT pg_notify('`+NotificationsChannel+`', '') FROM inserted`,
 		n.ID, n.TenantID, n.RecipientID, n.Channel, n.Type, n.Title, n.Body, n.ResourceType, n.ResourceID, n.Read, n.CreatedAt)

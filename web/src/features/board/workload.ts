@@ -4,6 +4,7 @@
 // "who is on the hook for this work".
 
 import type { Card } from "@/lib/api";
+import { formatNumber } from "@/lib/format";
 
 export const UNASSIGNED_WORKLOAD = "__unassigned__";
 export const DEFAULT_ASSIGNEE_CAPACITY = 8;
@@ -89,5 +90,5 @@ export function buildWorkload(cards: Card[], options: WorkloadOptions = {}): Wor
 
 /** Trims a floating point total for display: 3, 3.5, not 3.50. */
 export function formatPoints(points: number): string {
-  return Number.isInteger(points) ? String(points) : points.toFixed(1).replace(/\.0$/, "");
+  return formatNumber(points, "", { maximumFractionDigits: 1 });
 }

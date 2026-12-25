@@ -1,6 +1,7 @@
 import { DragEvent, ReactNode, useEffect, useRef } from "react";
 import { ColumnWithCards } from "@/lib/api";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import { DEFAULT_WIP_THRESHOLDS, WipThresholds, wipLabel, wipState } from "./wipWarnings";
 
 /** Shared with the loading skeleton so the board never changes width when data arrives. */
@@ -21,6 +22,8 @@ export interface BoardColumnProps {
   onDrop: (column: ColumnWithCards) => void;
   children: ReactNode;
   wipThresholds?: WipThresholds;
+  /** The snapshot left cards out, so the header also shows the full count. */
+  truncated?: boolean;
 }
 
 function SelectAllCheckbox({ selection }: { selection: ColumnSelection }) {
@@ -53,11 +56,12 @@ export function BoardColumn({
   onDrop,
   children,
   wipThresholds = DEFAULT_WIP_THRESHOLDS,
+  truncated = false,
 }: BoardColumnProps) {
   const wip = wipState(column.wip_usage, column.wip_limit, wipThresholds);
   return (
     <section
-      aria-label={`${column.column.label} column, ${column.cards.length} cards${
+      aria-label={`${column.column.label} column, ${formatNumber(column.cards.length)} cards${
         wip === "breach" ? ", WIP limit breached" : wip === "warning" ? ", near WIP limit" : ""
       }`}
       onDragOver={(event) => onDragOver(event, column)}
@@ -87,7 +91,12 @@ export function BoardColumn({
         <span className="truncate font-mono text-[10px] font-bold uppercase tracking-label text-slate-400">
           {column.column.label}
         </span>
-        <span className="font-mono text-[10px] tabular-nums text-slate-500">{column.cards.length}</span>
+        <span
+          title={truncated ? "Cards shown / cards in this column" : undefined}
+          className="whitespace-nowrap font-mono text-[10px] tabular-nums text-slate-500"
+        >
+          {truncated ? `${formatNumber(column.cards.length)}/${formatNumber(column.card_count)}` : formatNumber(column.cards.length)}
+        </span>
         {selection ? <SelectAllCheckbox selection={selection} /> : null}
         {wip !== "none" ? (
           <span

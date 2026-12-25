@@ -34,8 +34,9 @@ func buildWorker(ctx context.Context, tb testing.TB) string {
 	return bin
 }
 
-// runWorker starts the binary; stop signals it and waits until it has ended.
-func runWorker(ctx context.Context, tb testing.TB, bin string) (stop func(syscall.Signal)) {
+// runWorker starts the binary; stop signals it, waits until it has ended and
+// returns its log.
+func runWorker(ctx context.Context, tb testing.TB, bin string) (stop func(syscall.Signal) string) {
 	tb.Helper()
 	var log strings.Builder
 	cmd := exec.CommandContext(ctx, bin)
@@ -46,12 +47,13 @@ func runWorker(ctx context.Context, tb testing.TB, bin string) (stop func(syscal
 		tb.Fatalf("start worker: %v", err)
 	}
 	ended := false
-	stop = func(sig syscall.Signal) {
+	stop = func(sig syscall.Signal) string {
 		if !ended {
 			ended = true
 			_ = cmd.Process.Signal(sig)
 			_ = cmd.Wait()
 		}
+		return log.String()
 	}
 	tb.Cleanup(func() {
 		stop(syscall.SIGTERM)
@@ -224,8 +226,48 @@ func TestFailingEventNeitherRepeatsNorBlocksOthers(t *testing.T) {
 	}
 }
 
-// Two workers share the queue, and one card's events are handled in order.
-func TestTwoWorkersHandleEachEventOnce(t *testing.T) {
+// An event whose handling always loses its database connection is set aside
+// after a few attempts, stays visible and is handled once the cause is gone.
+func TestEventThatLosesItsConnectionDoesNotBlockOthers(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	_, tasks := fixtureBoard(t, ctx, store, 2)
+	remove := func() {
+		_, _ = store.Exec(context.Background(), `DROP TRIGGER IF EXISTS outbox_once_kill ON notifications`)
+		_, _ = store.Exec(context.Background(), `DROP FUNCTION IF EXISTS outbox_once_kill()`)
+	}
+	t.Cleanup(remove)
+	mustExec(ctx, t, store, `CREATE OR REPLACE FUNCTION outbox_once_kill() RETURNS trigger LANGUAGE plpgsql AS
+		$$ BEGIN PERFORM pg_terminate_backend(pg_backend_pid()); RETURN NEW; END $$`)
+	mustExec(ctx, t, store, fmt.Sprintf(`CREATE TRIGGER outbox_once_kill BEFORE INSERT ON notifications
+		FOR EACH ROW WHEN (NEW.resource_id = '%s') EXECUTE FUNCTION outbox_once_kill()`, tasks[0]))
+
+	bad := assignment(ctx, t, store, tasks[0], "bad", seedHumanID)
+	later := assignment(ctx, t, store, tasks[0], "later", seedHumanID)
+	other := assignment(ctx, t, store, tasks[1], "other", seedHumanID)
+	stop := runWorker(ctx, t, buildWorker(ctx, t))
+	waitConsumed(ctx, t, store, other)
+	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM domain_events WHERE aggregate_id=$1 AND published_at IS NULL`, tasks[0]); n != 2 {
+		t.Errorf("unpublished events of the failing card = %d, want both", n)
+	}
+
+	remove()
+	waitConsumed(ctx, t, store, bad, later)
+	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM notifications WHERE resource_id=$1`, tasks[0]); n != 2 {
+		t.Errorf("notifications of the failing card = %d, want one per event", n)
+	}
+	log := stop(syscall.SIGTERM)
+	for _, want := range []string{`"handling an event failed"`, bad.ID, `"failures":3,"set_aside":true`} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the log does not contain %s", want)
+		}
+	}
+	if t.Failed() {
+		t.Log(log)
+	}
+}
+
+// Three workers share the queue, and one card's events are handled in order.
+func TestThreeWorkersHandleEachEventOnce(t *testing.T) {
 	ctx, store := requireDatabase(t)
 	_, tasks := fixtureBoard(t, ctx, store, 4)
 	assignmentWebhook(ctx, t, store)
@@ -237,8 +279,9 @@ func TestTwoWorkersHandleEachEventOnce(t *testing.T) {
 		}
 	}
 	bin := buildWorker(ctx, t)
-	runWorker(ctx, t, bin)
-	runWorker(ctx, t, bin)
+	for range 3 {
+		runWorker(ctx, t, bin)
+	}
 	waitConsumed(ctx, t, store, events...)
 	for _, task := range tasks {
 		if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM notifications WHERE resource_id=$1`, task); n != perTask {

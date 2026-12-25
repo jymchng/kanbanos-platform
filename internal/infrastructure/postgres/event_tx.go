@@ -10,72 +10,67 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 )
 
-// ConsumeNext claims the oldest unpublished event that no other worker holds,
-// runs handler and marks the event published, all in one transaction. What the
-// handler writes through its context therefore exists if and only if the event
-// is published: a worker that stops halfway leaves nothing behind, and the
-// next one starts the event afresh. It reports false when no event is waiting.
+// ConsumeNext claims an unpublished event, runs handler and marks the event
+// published, all in one transaction. What the handler writes through its context
+// therefore exists if and only if the event is published: a worker that stops
+// halfway leaves nothing behind, and the next one starts the event afresh.
+//
+// It returns nil when no event can be claimed. An error with an event means that
+// this event was not handled and stays unpublished; skip names events to leave
+// alone for now.
 //
 // Within the handler, statements fail on their own as they would outside a
 // transaction: one that fails is undone and the handler may go on. Nested InTx
-// calls stay atomic.
+// calls stay atomic. A deadlock is different, because running the event again is
+// likely to succeed: it fails the whole event.
 //
-// Events of one aggregate are handled in sequence order: a worker that claims
-// a later one waits for the worker that has the earlier one.
-func (s *Store) ConsumeNext(ctx context.Context, handler func(context.Context, devent.Event)) (seq int64, ok bool, err error) {
-	for {
-		seq, ok, retry, err := s.consumeNext(ctx, handler)
-		if err != nil || !retry {
-			return seq, ok, err
-		}
-	}
-}
-
-func (s *Store) consumeNext(ctx context.Context, handler func(context.Context, devent.Event)) (seq int64, ok, retry bool, err error) {
+// Only the oldest unpublished event of an aggregate can be claimed, so a card's
+// events are handled in order. No worker waits for another: while that event is
+// locked or skipped, the card's later ones are passed over.
+func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(context.Context, devent.Event)) (*devent.Event, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
-		return 0, false, false, wrapQuery(err, "begin event")
+		return nil, wrapQuery(err, "begin event")
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	if skip == nil {
+		skip = []int64{} // NULL would match nothing
+	}
 	var evt devent.Event
 	err = tx.QueryRow(ctx, `
 		SELECT seq, id, tenant_id, workspace_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at
-		FROM domain_events WHERE published_at IS NULL
-		ORDER BY seq ASC LIMIT 1
-		FOR UPDATE SKIP LOCKED`).Scan(&evt.Seq, &evt.ID, &evt.TenantID, &evt.WorkspaceID, &evt.Type,
+		FROM domain_events e
+		WHERE published_at IS NULL AND seq <> ALL($1)
+		  AND NOT EXISTS (
+			SELECT 1 FROM domain_events p
+			WHERE p.published_at IS NULL AND p.seq < e.seq
+			  AND p.tenant_id = e.tenant_id AND p.aggregate_type = e.aggregate_type AND p.aggregate_id = e.aggregate_id)
+		ORDER BY seq LIMIT 1
+		FOR UPDATE OF e SKIP LOCKED`, skip).Scan(&evt.Seq, &evt.ID, &evt.TenantID, &evt.WorkspaceID, &evt.Type,
 		&evt.AggregateType, &evt.AggregateID, &evt.ActorType, &evt.ActorID, &evt.Payload, &evt.OccurredAt)
 	if err == pgx.ErrNoRows {
-		return 0, false, false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return 0, false, false, wrapQuery(err, "claim event")
-	}
-	// This waits only for workers holding a lower number, so it cannot
-	// deadlock. A row is left when such a worker stopped: start over with it.
-	tag, err := tx.Exec(ctx, `
-		SELECT seq FROM domain_events
-		WHERE published_at IS NULL AND seq < $1 AND tenant_id = $2 AND aggregate_type = $3 AND aggregate_id = $4
-		ORDER BY seq FOR UPDATE`, evt.Seq, evt.TenantID, evt.AggregateType, evt.AggregateID)
-	if err != nil {
-		return 0, false, false, wrapQuery(err, "wait for earlier events")
-	}
-	if tag.RowsAffected() > 0 {
-		return 0, false, true, nil
+		return nil, wrapQuery(err, "claim event")
 	}
 
-	etx := &eventTx{tx: tx}
 	if _, err := tx.Exec(ctx, "SAVEPOINT "+eventSavepoint); err != nil {
-		return 0, false, false, wrapQuery(err, "begin event handling")
+		return &evt, wrapQuery(err, "begin event handling")
 	}
-	handler(context.WithValue(ctx, txKey{}, etx), evt)
+	var deadlock error
+	handler(context.WithValue(ctx, txKey{}, &eventTx{tx: tx, deadlock: &deadlock}), evt)
+	if deadlock != nil {
+		return &evt, wrapQuery(deadlock, "handle event")
+	}
 	if _, err := tx.Exec(ctx, `UPDATE domain_events SET published_at=now() WHERE seq=$1`, evt.Seq); err != nil {
-		return 0, false, false, wrapQuery(err, "mark event published")
+		return &evt, wrapQuery(err, "mark event published")
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, false, false, wrapQuery(err, "commit event")
+		return &evt, wrapQuery(err, "commit event")
 	}
-	return evt.Seq, true, false, nil
+	return &evt, nil
 }
 
 const eventSavepoint = "event_statement"
@@ -85,20 +80,35 @@ const eventSavepoint = "event_statement"
 // or record them (a failed automation run) and go on. So a savepoint always
 // covers the next statement: it is moved forward after each write and rolled
 // back to after each failure. Reads leave nothing to protect and cost nothing.
-type eventTx struct{ tx pgx.Tx }
+type eventTx struct {
+	tx pgx.Tx
+	// nested is set inside InTx, which succeeds or fails as a whole and so
+	// needs no savepoint for each statement.
+	nested bool
+	// deadlock is the event's first deadlock. No statement runs after it.
+	deadlock *error
+}
 
 func (t *eventTx) settle(ctx context.Context, sql string, err error) error {
 	if err != nil {
-		// If this fails too the connection is lost, and so is the event's
-		// transaction: committing it reports the error.
-		_, _ = t.tx.Exec(ctx, "ROLLBACK TO SAVEPOINT "+eventSavepoint)
+		var pgErr *pgconn.PgError
+		if asPgError(err, &pgErr) && pgErr.Code == deadlockDetected && *t.deadlock == nil {
+			*t.deadlock = err
+		}
+		if !t.nested {
+			// If this fails too the connection is lost, and so is the event's
+			// transaction: marking it published reports the error.
+			_, _ = t.tx.Exec(ctx, "ROLLBACK TO SAVEPOINT "+eventSavepoint)
+		}
 		return err
 	}
-	if isPlainSelect(sql) {
+	if t.nested || isPlainSelect(sql) {
 		return nil
 	}
 	return t.keep(ctx)
 }
+
+const deadlockDetected = "40P01"
 
 // keep makes everything done so far survive a later failure.
 func (t *eventTx) keep(ctx context.Context) error {
@@ -106,18 +116,27 @@ func (t *eventTx) keep(ctx context.Context) error {
 	return err
 }
 
-// isPlainSelect is false for WITH, which may write.
+// isPlainSelect is false for WITH, which may write. A SELECT that has an effect
+// (FOR UPDATE, pg_advisory_xact_lock, pg_notify) counts as plain, and a later
+// failing statement undoes that effect. Handlers must put one inside InTx, where
+// it holds until the end of that step, as it would without an event.
 func isPlainSelect(sql string) bool {
 	sql = strings.TrimSpace(sql)
 	return len(sql) > 6 && strings.EqualFold(sql[:6], "select")
 }
 
 func (t *eventTx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if *t.deadlock != nil {
+		return pgconn.CommandTag{}, *t.deadlock
+	}
 	tag, err := t.tx.Exec(ctx, sql, args...)
 	return tag, t.settle(ctx, sql, err)
 }
 
 func (t *eventTx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if *t.deadlock != nil {
+		return nil, *t.deadlock
+	}
 	rows, err := t.tx.Query(ctx, sql, args...)
 	if err != nil {
 		return rows, t.settle(ctx, sql, err)
@@ -132,15 +151,21 @@ func (t *eventTx) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 
 // inTx runs fn as one atomic step of the event.
 func (t *eventTx) inTx(ctx context.Context, fn func(ctx context.Context) error) error {
-	nested, err := t.tx.Begin(ctx)
+	if t.nested {
+		return fn(ctx)
+	}
+	if *t.deadlock != nil {
+		return *t.deadlock
+	}
+	step, err := t.tx.Begin(ctx)
 	if err != nil {
 		return wrapQuery(err, "begin nested transaction")
 	}
-	defer func() { _ = nested.Rollback(ctx) }()
-	if err := fn(context.WithValue(ctx, txKey{}, nested)); err != nil {
+	defer func() { _ = step.Rollback(ctx) }()
+	if err := fn(context.WithValue(ctx, txKey{}, &eventTx{tx: step, nested: true, deadlock: t.deadlock})); err != nil {
 		return err
 	}
-	if err := nested.Commit(ctx); err != nil {
+	if err := step.Commit(ctx); err != nil {
 		return wrapQuery(err, "commit nested transaction")
 	}
 	return wrapQuery(t.keep(ctx), "commit nested transaction")

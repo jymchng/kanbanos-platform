@@ -63,7 +63,9 @@ Representative indexes from `000001_init.up.sql`:
   remains for board-wide archived lookups.
 - **GIN on jsonb** (`jsonb_path_ops`): `tasks_assignee_gin` +
   `tasks_tags_gin` (assignee/tag filters), `entities_attributes_gin`
-  (attribute queries).
+  (attribute queries). This operator class serves containment (`@>`) but not
+  `?`/`?|`, so the task filters are written as
+  `assignee_ids @> ANY($n::jsonb[])` with one-element arrays.
 - **Trigram fuzzy text**: extension `pg_trgm` created at migration time;
   `tasks_title_trgm USING GIN (title gin_trgm_ops)` powers `q=` task search
   (000001 for fresh databases, re-asserted by 000017 so already-migrated ones
@@ -71,6 +73,16 @@ Representative indexes from `000001_init.up.sql`:
   composites. On a 100k-task table a selective 3-char search drops from a
   ~38 ms sequential scan to a ~0.3 ms bitmap index scan, and a common term
   matching 10k rows from ~36 ms to ~13 ms.
+  The search also matches the description, and an `OR` can use indexes only
+  when every arm has one, so 000045 adds `tasks_description_trgm`. Terms
+  shorter than three characters cannot use a trigram index.
+- **Building `tasks_description_trgm` blocks writes to `tasks`** (reads
+  continue) until migration 000045 commits: about 3 s for 50k cards with
+  ~440-character descriptions on a 4-core VM (39 MB table, 18 MB index).
+  Expect longer with more text. To avoid the pause on a large table, run
+  `CREATE INDEX CONCURRENTLY tasks_description_trgm ON tasks USING GIN
+  (description gin_trgm_ops);` before migrating and check that it is valid
+  (`pg_index.indisvalid`); the migration then skips the build.
 - **Materialized path**: `hierarchy_nodes(tenant_id, path
   text_pattern_ops)` makes `path LIKE '/prefix/%'` subtree queries
   index-range scans (see [hierarchy engine](../architecture/hierarchy-engine.md)).

@@ -1,6 +1,6 @@
 import { Badge, Button, EmptyState, ErrorState, SkeletonList } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { formatRelative, initialsOf } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import { previewOf, shortLabel, type Conversation } from "./messagingHelpers";
 
 export interface ConversationListProps {
@@ -97,7 +97,7 @@ export function ConversationList({
                   </span>
                   <time
                     dateTime={latest.createdAt}
-                    title={new Date(latest.createdAt).toLocaleString()}
+                    title={formatDateTime(latest.createdAt)}
                     className="shrink-0 font-mono text-[10px] text-slate-500"
                   >
                     {formatRelative(latest.createdAt)}
@@ -109,7 +109,7 @@ export function ConversationList({
                 </span>
                 <span className="mt-1 flex flex-wrap items-center gap-1.5">
                   {conversation.unread > 0 ? (
-                    <Badge variant="indigo">{conversation.unread} unread</Badge>
+                    <Badge variant="indigo">{formatNumber(conversation.unread)} unread</Badge>
                   ) : (
                     <span className="font-mono text-[10px] uppercase tracking-label text-slate-500">handled</span>
                   )}

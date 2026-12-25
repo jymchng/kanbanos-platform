@@ -12,6 +12,7 @@ import {
 } from "@/lib/api";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
+import { formatNumber, formatPercent } from "@/lib/format";
 
 export const MAX_SCREENSHOT_BYTES = 10 * 1024 * 1024;
 const ACCEPTED_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
@@ -28,9 +29,11 @@ export interface UploadItem {
 let uploadSeq = 0;
 
 function humanSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const scaled = (value: number) =>
+    formatNumber(value, "", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  if (bytes < 1024) return `${formatNumber(bytes)} B`;
+  if (bytes < 1024 * 1024) return `${scaled(bytes / 1024)} KB`;
+  return `${scaled(bytes / (1024 * 1024))} MB`;
 }
 
 function markdownFor(attachment: TaskAttachment): string {
@@ -313,7 +316,7 @@ export function AttachmentPanel({ taskId, uploads }: AttachmentPanelProps) {
                   {item.fileName}
                 </span>
                 <span className={item.error ? "text-red-300" : "text-slate-500"}>
-                  {item.error ? "Failed" : item.done ? "Uploaded" : `${item.progress}%`}
+                  {item.error ? "Failed" : item.done ? "Uploaded" : formatPercent(item.progress)}
                 </span>
                 <button
                   type="button"

@@ -397,32 +397,19 @@ func TestDeleteOwnSubscription(t *testing.T) {
 	}
 }
 
-func TestDispatcherFansOutAndPrunesAtMostOncePerMinute(t *testing.T) {
+func TestDispatcherFansOutAndPrunesSeparately(t *testing.T) {
 	repo := newFakeRepo()
 	repo.fanOutCount = 2
 	d := NewDispatcher(repo, slog.Default(), DispatcherOptions{Retention: time.Hour, MaxPerSubscription: 10})
-	now := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
-	d.now = func() time.Time { return now }
-
-	evt := devent.Event{ID: "e1", TenantID: "t1", Type: "task.created", Seq: 5}
-	if err := d.Emit(context.Background(), evt); err != nil {
+	if err := d.Emit(context.Background(), devent.Event{ID: "e1", TenantID: "t1", Type: "task.created", Seq: 5}); err != nil {
 		t.Fatalf("Emit: %v", err)
 	}
-	if len(repo.fanOutEvents) != 1 || repo.pruneCalls != 2 {
-		t.Fatalf("fan-out=%d prune=%d", len(repo.fanOutEvents), repo.pruneCalls)
+	if len(repo.fanOutEvents) != 1 || repo.pruneCalls != 0 {
+		t.Fatalf("after Emit: fan-out=%d prune=%d, want 1 and 0", len(repo.fanOutEvents), repo.pruneCalls)
 	}
-	if err := d.Emit(context.Background(), evt); err != nil {
-		t.Fatalf("Emit: %v", err)
-	}
+	d.Prune(context.Background())
 	if repo.pruneCalls != 2 {
-		t.Fatalf("prune ran twice within a minute: %d", repo.pruneCalls)
-	}
-	now = now.Add(2 * time.Minute)
-	if err := d.Emit(context.Background(), evt); err != nil {
-		t.Fatalf("Emit: %v", err)
-	}
-	if repo.pruneCalls != 4 {
-		t.Fatalf("prune did not run after the interval: %d", repo.pruneCalls)
+		t.Fatalf("prune calls = %d, want 2", repo.pruneCalls)
 	}
 }
 

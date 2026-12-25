@@ -22,18 +22,20 @@ Code: `internal/infrastructure/postgres/store.go` (outbox), `domain/event`
 ## SKIP LOCKED consumption
 
 ```sql
-SELECT ... FROM domain_events
+SELECT ... FROM domain_events e
 WHERE published_at IS NULL
+  AND NOT EXISTS (/* an earlier unpublished event of the same aggregate */)
 ORDER BY seq
 LIMIT 1
 FOR UPDATE SKIP LOCKED
 ```
 
-`Store.ConsumeNext(ctx, handler)` handles one event in one transaction:
+`Store.ConsumeNext(ctx, skip, handler)` handles one event in one transaction:
 
 1. Claim and lock the oldest free event with `SKIP LOCKED` (safe for N
-   concurrent workers). If another worker still has an earlier event of the same
-   aggregate, wait for it, so that one card's events are handled in order.
+   concurrent workers). Only the oldest unpublished event of an aggregate can be
+   claimed, so one card's events are handled in order, and no worker waits for
+   another: a busy card is passed over.
 2. Run the handler: automations, notifications, webhook queueing and agent
    event subscriptions. They write through the handler's context, which carries
    the transaction.
@@ -59,9 +61,15 @@ published: it is not retried, and its error neither stops the other consumers
 nor affects other events. Inside the handler each statement fails on its own (a
 savepoint, see `event_tx.go`), so what was written before the error stays, and a
 failed automation action is recorded on its run. A nested `InTx`, such as a
-workflow transition, is undone as a whole. Only when the database itself fails
-is the event handled again, after one poll interval. This is a deliberate
-simplicity trade-off -- events drive automations/notifications, not billing.
+workflow transition, is undone as a whole. This is a deliberate simplicity trade-off -- events drive
+automations/notifications, not billing.
+
+An event fails as a whole when its database connection is lost or PostgreSQL
+reports a deadlock. Nothing of it is kept; the worker logs its seq, id and type
+and tries it again after one poll interval. After three failures it is set aside
+for 30 poll intervals (1 minute by default), so that other cards' events go
+ahead, and then tried again, without end. Later events of the same card wait for
+it. Each worker counts for itself.
 
 **Rule for consumers:** use the context you are given. A write outside it, or a
 call to another system, can be repeated.
@@ -243,16 +251,33 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
 
 1. Trigger match (`task.created`, `task.transitioned`, ... -- see
    [automation in COVERAGE 22](../COVERAGE.md)).
-2. **Loop protection**: if the event payload carries `_automation` equal to
-   this automation's key (set when an automation action caused the event),
-   skip -- automations cannot trigger themselves.
-3. **Rate limit**: if `execution_policy.max_runs_per_hour` is set and the
+2. **Rate limit**: if `execution_policy.max_runs_per_hour` is set and the
    run count in the last hour reached it, skip (`debounce` and
    `stop_on_action_error` are part of the policy model).
-4. Conditions (field/tag/assignee/state + and/or/not tree) must match.
+3. Conditions (field/tag/assignee/state + and/or/not tree) must match.
+4. **Loop protection**: a rule does not react to an event caused by its own
+   action, and no rule runs once 5 rule runs (`automation.MaxChainDepth`) have
+   followed from one event that no automation caused. Shorter chains, such as
+   rule A triggering rule B, are not affected. A stop is recorded as a
+   `failed` run whose `error` starts with `loop protection:` and names the
+   stopped rule, the rule that triggered it and the rule that started the
+   chain. It counts as a failure for the rule's alerts.
 5. A `Run` record is created (`automation_runs`), actions execute
-   (`add_tag`, `remove_tag`, `create_comment`, `send_notification`), and the
-   run is finalized with `automation.executed` event.
+   (`add_tag`, `remove_tag`, `create_comment`, `send_notification`,
+   `change_status`), and the run is finalized with `automation.executed` event.
+   The worker and the API's retry and replay share one executor
+   (`internal/application/automation/executor.go`). It acts as the identity in
+   the context: the caller for a retry or replay, the system in the worker. An
+   action that is unsupported or incomplete fails the run.
+
+The chain travels in the event payload: `_automation` (key of the rule that
+caused the event), `_automation_root` (rule that started the chain) and
+`_automation_depth` (rule runs so far). The outbox publisher writes these from
+the server-side context and drops every top-level payload key starting with
+`_automation` that a caller supplied, so clients can neither forge nor suppress
+them. The chain covers what an action publishes directly. An agent or webhook
+receiver that reacts to an event through the API starts a new chain, and so does
+retrying or replaying a run; use `max_runs_per_hour` to bound such cycles.
 
 Notifications dispatch (`notification.Service.DispatchEvent`) resolves
 recipients per event type (assignees on `task.assigned`, mentioned users on
