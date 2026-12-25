@@ -5,6 +5,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+Everything merged since the 1.0.0 snapshot.
+
 ### Upgrade notes
 
 - **Scoped roles now stay in their scope; some people may lose access.** A role
@@ -31,6 +35,27 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   - Nobody, whatever the role, can put a card on a board of another workspace, own
     a board with a node of another workspace, or move or create a node under a
     parent in another workspace. Existing data that does so is left as it is.
+
+- **Run the migrations before starting the new server and worker**, and stop old
+  workers first. Migration `000045` blocks card writes for about 3 s per 50,000
+  cards while it builds an index.
+
+- **Requests now have time limits.** Ordinary requests end after 2 minutes and
+  attachments after 15; event streams have no limit. A server without a free
+  database connection answers `503` with `Retry-After`. The variables are in
+  `.env.example` (`HTTP_*_TIMEOUT`, `HTTP_TRANSFER_TIMEOUT`,
+  `DB_ACQUIRE_TIMEOUT`).
+
+- **MCP clients must send only the arguments a tool knows.** Unknown ones were
+  ignored and now fail with `validation_failed`.
+
+- **Ids of another tenant or of nothing are refused** in requests that store
+  them. `scripts/foreign-references.sql` and `scripts/misplaced-nodes.sql` list
+  existing rows of that kind; they change nothing.
+
+- **Automation rules for stale cards without `state_keys` start to act**, on at
+  most 100 cards per rule and scan. Review them, or preview them with the dry
+  run on the automations page.
 
 ### Fixed
 
