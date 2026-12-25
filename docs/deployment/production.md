@@ -46,9 +46,10 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
   events are persisted to the outbox -- a client connected to server A sees
   events published by server B because the hub reads from the database
   (subscriptions + replay), and same-process publishes are pushed directly.
-- **Workers**: run any number concurrently. Batch consumption uses
-  `SELECT ... FOR UPDATE SKIP LOCKED`, so batches are distributed, never
-  double-processed. Due-date scans run per worker; the scan is idempotent
+- **Workers**: run any number concurrently. Each event is claimed
+  with `SELECT ... FOR UPDATE SKIP LOCKED` and handled in one transaction, so
+  events are distributed and what they write exists once, also when a worker is
+  stopped or killed. Sending webhooks and email stays at-least-once. Due-date scans run per worker; the scan is idempotent
   (notifications are per-recipient rows) -- if that duplication matters at
   your scale, partition the scan or run a single scanner replica.
 - **Migrations**: run once per release by a job/pipeline step

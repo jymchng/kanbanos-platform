@@ -102,6 +102,12 @@ func SpanContextFromContext(ctx context.Context) (SpanContext, bool) {
 	return sc, ok
 }
 
+// ContextWithSpanContext returns ctx with sc as the parent of the spans started
+// from it.
+func ContextWithSpanContext(ctx context.Context, sc SpanContext) context.Context {
+	return context.WithValue(ctx, spanContextKey{}, sc)
+}
+
 // Config configures a Tracer.
 type Config struct {
 	ServiceName    string

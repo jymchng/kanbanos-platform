@@ -36,7 +36,7 @@ import (
 	"github.com/kanbanos/platform/internal/shared/observability"
 )
 
-// outboxBatchSize is the most events handled in one outbox transaction.
+// outboxBatchSize is the most events handled before periodic jobs get a turn.
 const outboxBatchSize = 50
 
 func main() {
@@ -183,6 +183,31 @@ func main() {
 	defer startDelivery(ctx, "email", pollInterval, notificationSvc.DeliverDueEmails, logger)()
 	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
+	// handleEvent writes only through ctx, the event's transaction. A consumer
+	// that fails is logged and neither stops the others nor is retried.
+	handleEvent := func(ctx context.Context, evt devent.Event, failed func(consumer string, err error)) {
+		// Automation engine (PRD 22).
+		if err := automationSvc.HandleEvent(ctx, evt); err != nil {
+			failed("automation handling", err)
+		}
+		// Notification routing (PRD 23).
+		var payload map[string]any
+		_ = json.Unmarshal(evt.Payload, &payload)
+		if err := notificationSvc.DispatchEvent(ctx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
+			failed("notification dispatch", err)
+		}
+		// Webhook fan-out (KOS-IMP-19): only queues deliveries, startDelivery
+		// sends them.
+		if err := notificationSvc.EnqueueWebhookEvent(ctx, evt); err != nil {
+			failed("webhook enqueue", err)
+		}
+		// Agent event subscriptions (KOS-IMP-28): fan out to matching
+		// subscriptions and bound delivery retention.
+		if err := agentEventDispatcher.Emit(ctx, evt); err != nil {
+			failed("agent event fan-out", err)
+		}
+	}
+
 	(&loop{
 		batchSize:    outboxBatchSize,
 		pollInterval: pollInterval,
@@ -216,67 +241,74 @@ func main() {
 			}
 		},
 		consume: func(ctx context.Context) (int, error) {
-			consumed, firstSeq := 0, int64(0)
-			consumeStart := time.Now()
-			err := store.ConsumeBatch(ctx, outboxBatchSize, func(events []devent.Event) error {
-				consumed, firstSeq = len(events), events[0].Seq
-				batchStart := time.Now()
-				batchCtx, batchSpan := tracer.Start(ctx, "outbox.consume_batch", observability.SpanKindConsumer,
-					observability.Int("outbox.batch_size", int64(len(events))))
-				defer batchSpan.End()
-				for _, evt := range events {
-					evtCtx, evtSpan := tracer.Start(batchCtx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
-						observability.String("event.id", evt.ID),
-						observability.String("event.type", evt.Type),
-						observability.String("event.aggregate_type", evt.AggregateType),
-						observability.String("event.aggregate_id", evt.AggregateID),
-						observability.String("tenant.id", evt.TenantID))
-					if evt.WorkspaceID != nil {
-						evtSpan.SetAttribute("workspace.id", *evt.WorkspaceID)
-					}
-					// Automation engine (PRD 22).
-					if err := automationSvc.HandleEvent(evtCtx, evt); err != nil {
-						logger.Error("automation handling failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					// Notification routing (PRD 23).
-					var payload map[string]any
-					_ = json.Unmarshal(evt.Payload, &payload)
-					if err := notificationSvc.DispatchEvent(evtCtx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
-						logger.Error("notification dispatch failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					// Webhook fan-out (KOS-IMP-19): enqueue delivery records
-					// in the same outbox transaction, drain them outside it.
-					if err := notificationSvc.EnqueueWebhookEvent(evtCtx, evt); err != nil {
-						logger.Error("webhook enqueue failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					// Agent event subscriptions (KOS-IMP-28): fan out to
-					// matching subscriptions and bound delivery retention.
-					if err := agentEventDispatcher.Emit(evtCtx, evt); err != nil {
-						logger.Error("agent event fan-out failed", "event", evt.Type, "error", err)
-						evtSpan.RecordError(err)
-					}
-					evtSpan.End()
-				}
-				metrics.ObserveOutboxBatch("ok", len(events), time.Since(batchStart))
-				return nil
-			})
-			if err != nil && ctx.Err() == nil {
-				metrics.ObserveOutboxBatch("error", 0, time.Since(consumeStart))
-				logger.Error("consume batch failed", "error", err)
-			}
-			if err == nil && consumed > 0 {
-				// Only a hint: the pushers also poll.
-				if err := agentEventRepo.NotifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
-					logger.Error("waking socket pushes failed", "error", err)
-				}
-			}
-			return consumed, err
+			return consumeBatch(ctx, store, metrics, tracer, logger, agentEventRepo.NotifyPushes, handleEvent)
 		},
 	}).run(ctx)
 	logger.Info("worker stopping")
+}
+
+// consumeBatch handles up to outboxBatchSize events, each in its own
+// transaction, and returns how many were completed.
+func consumeBatch(ctx context.Context, store *postgres.Store, metrics *observability.Metrics, tracer *observability.Tracer, logger *slog.Logger,
+	notifyPushes func(ctx context.Context, fromSeq int64) error,
+	handle func(ctx context.Context, evt devent.Event, failed func(consumer string, err error)),
+) (int, error) {
+	start := time.Now()
+	consumed, firstSeq := 0, int64(0)
+	batchCtx := ctx
+	var batchSpan *observability.Span
+	var err error
+	for consumed < outboxBatchSize {
+		var seq int64
+		var ok bool
+		seq, ok, err = store.ConsumeNext(batchCtx, func(ctx context.Context, evt devent.Event) {
+			if batchSpan == nil { // idle polls leave no trace
+				batchCtx, batchSpan = tracer.Start(batchCtx, "outbox.consume_batch", observability.SpanKindConsumer)
+			}
+			if parent, ok := observability.SpanContextFromContext(batchCtx); ok {
+				ctx = observability.ContextWithSpanContext(ctx, parent)
+			}
+			ctx, evtSpan := tracer.Start(ctx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
+				observability.String("event.id", evt.ID),
+				observability.String("event.type", evt.Type),
+				observability.String("event.aggregate_type", evt.AggregateType),
+				observability.String("event.aggregate_id", evt.AggregateID),
+				observability.String("tenant.id", evt.TenantID))
+			defer evtSpan.End()
+			if evt.WorkspaceID != nil {
+				evtSpan.SetAttribute("workspace.id", *evt.WorkspaceID)
+			}
+			handle(ctx, evt, func(consumer string, err error) {
+				if ctx.Err() == nil {
+					logger.Error(consumer+" failed", "event", evt.Type, "error", err)
+				}
+				evtSpan.RecordError(err)
+			})
+		})
+		if err != nil || !ok {
+			break
+		}
+		if consumed == 0 {
+			firstSeq = seq
+		}
+		consumed++
+	}
+	if batchSpan != nil {
+		batchSpan.SetAttribute("outbox.batch_size", int64(consumed))
+		batchSpan.End()
+	}
+	if consumed > 0 {
+		metrics.ObserveOutboxBatch("ok", consumed, time.Since(start))
+		// Only a hint: the pushers also poll.
+		if err := notifyPushes(ctx, firstSeq); err != nil && ctx.Err() == nil {
+			logger.Error("waking socket pushes failed", "error", err)
+		}
+	}
+	if err != nil && ctx.Err() == nil {
+		metrics.ObserveOutboxBatch("error", 0, time.Since(start))
+		logger.Error("consuming an event failed", "error", err)
+	}
+	return consumed, err
 }
 
 // durationFromEnv reads a positive Go duration, or returns def.

@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Worker: stopping it in the middle of a batch no longer repeats events. What an
+  event causes (automation actions, notifications, queued webhooks and email,
+  agent event deliveries) now commits together with the mark that it is
+  published, one event at a time; before, up to 50 events could be handled
+  again, with new webhook delivery ids. Sending webhooks and email stays
+  at-least-once, with an unchanged delivery id.
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
   that hangs no longer delays events, notifications, automations and due scans.
   Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before

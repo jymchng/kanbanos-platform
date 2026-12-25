@@ -76,9 +76,11 @@ err := s.store.InTx(ctx, func(tx context.Context) error {
 Long-running work never runs in HTTP handlers (PRD 27.8):
 
 - **Outbox consumption**: `worker` waits for a notification (or
-  `WORKER_POLL_INTERVAL`) and calls `ConsumeBatch(ctx, 50, handler)`,
-  which `SELECT ... FOR UPDATE SKIP LOCKED` marks and processes batches of
-  unpublished events; handlers run automations and notification dispatch.
+  `WORKER_POLL_INTERVAL`) and calls `ConsumeNext(ctx, handler)` for up to 50
+  events in a row. Each event is claimed with `SELECT ... FOR UPDATE SKIP
+  LOCKED`, handled (automations, notifications, webhook queueing, agent event
+  subscriptions) and marked published in one transaction, so stopping a worker
+  repeats nothing (see [event-architecture.md](event-architecture.md)).
   Any number of workers can run concurrently.
 - **Scheduled scans**: a 1-minute ticker runs the due-date scan (tasks due
   within 24h produce notifications).
