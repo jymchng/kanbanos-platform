@@ -1259,19 +1259,15 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 		t.StateKey = tr.ToKey
 		t.Version++
 		t.UpdatedAt = clock.Now()
+		t.ClearResolution()
+		if terminal {
+			t.Resolve(dtask.Resolution(resolution), duplicateOf, t.UpdatedAt)
+		}
 		if err := s.repo.Update(tx, t, t.Version-1); err != nil {
 			return err
 		}
 		if err := s.workflows.RecordTransition(tx, tenantID, taskID, wf, tr.FromKey, tr.ToKey, tr.Key, string(idn.Type), idn.ID, in.Note); err != nil {
 			return err
-		}
-		if terminal {
-			t.Resolution = resolution
-			resolvedAt := t.UpdatedAt
-			t.ResolvedAt = &resolvedAt
-			if duplicateOf != "" {
-				t.DuplicateOfTaskID = &duplicateOf
-			}
 		}
 		payload := map[string]any{"from_state": tr.FromKey, "to_state": tr.ToKey, "transition_key": tr.Key}
 		if terminal {
@@ -1505,6 +1501,12 @@ func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in R
 		t.UpdatedAt = clock.Now()
 		if t.IsCancelled() {
 			t.CancelledAt, t.CancelledBy, t.CancelReason, t.CancelledFromState = nil, "", "", ""
+		}
+		// History does not record the earlier resolution, so a card put back
+		// into a closed state gets that state's default.
+		t.ClearResolution()
+		if st := findWorkflowState(wf, target); st.IsTerminal {
+			t.Resolve(dtask.DefaultResolutionFor(string(st.Category)), "", t.UpdatedAt)
 		}
 		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
 			return err
@@ -1959,6 +1961,7 @@ func (s *Service) Cancel(ctx context.Context, tenantID, taskID string, in Cancel
 	t.CancelledBy = idn.ID
 	t.CancelReason = reason
 	t.CancelledFromState = fromState
+	t.Resolve(dtask.ResolutionCancelled, "", now)
 	t.Version++
 	t.UpdatedAt = now
 
@@ -2049,6 +2052,10 @@ func (s *Service) Restore(ctx context.Context, tenantID, taskID string) (*dtask.
 		}
 	}
 	now := clock.Now()
+	// Unarchiving a card that was closed normally keeps its resolution.
+	if t.IsCancelled() {
+		t.ClearResolution()
+	}
 	t.CancelledAt = nil
 	t.CancelledBy = ""
 	t.CancelReason = ""
@@ -2143,6 +2150,7 @@ func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in Reopen
 	cancelReason, cancelledBy, cancelledAt := t.CancelReason, t.CancelledBy, t.CancelledAt
 	now := clock.Now()
 	t.StateKey = target
+	t.ClearResolution()
 	t.CancelledAt = nil
 	t.CancelledBy = ""
 	t.CancelReason = ""
