@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -50,9 +51,9 @@ func (s *Server) handleRegisterAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	result, err := s.agents.RegisterAgent(r.Context(), tenantID, in, func(identityID string) (string, error) {
+	result, err := s.agents.RegisterAgent(r.Context(), tenantID, in, func(ctx context.Context, identityID string) (string, error) {
 		// Issue a long-lived agent token credential; plaintext returned once.
-		cred, err := s.identities.CreateCredential(r.Context(), tenantID, identityID, didentityTypeAgent, "agent token", nil)
+		cred, err := s.identities.CreateCredential(ctx, tenantID, identityID, didentityTypeAgent, "agent token", nil)
 		if err != nil {
 			return "", err
 		}

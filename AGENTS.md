@@ -56,7 +56,8 @@ internal/
                      registry.go, resources.go (resources + prompts)
   shared/            errors, authx, hash, ctx, id, clock, pagination, validate
 migrations/          000001_init.up.sql (schema), 000002_seed_demo.up.sql, 000003-000005 feature migrations
-scripts/             mktoken (dev JWTs), genhash (PBKDF2 strings), foreign-references.sql and misplaced-nodes.sql (read-only reports)
+scripts/             mktoken (dev JWTs), genhash (PBKDF2 strings), foreign-references.sql, misplaced-nodes.sql
+                     and incomplete-writes.sql (read-only reports)
 tests/               integration/ (MCP protocol + stdio e2e); performance/ (opt-in API latency
                      harness); testdb/ (deployed-database guard); e2e/ planned
 web/                 React + TypeScript SPA (Vite, strict TS) -- do not "fix" the backend to serve UI

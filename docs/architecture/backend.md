@@ -72,8 +72,16 @@ err := s.store.InTx(ctx, func(tx context.Context) error {
 - `InTx` begins a tx, puts it in the context, runs `fn`, commits or rolls
   back on error.
 - Nested `InTx` calls join the outer transaction (the inner is a no-op join).
-- Every mutating service method that spans aggregates (task + workflow
-  instance + history + event) uses one `InTx` block.
+- Every service method that writes more than once, an event included, does so in
+  one `InTx` block. A service without a `TxRunner` uses `InTx` of its repository.
+  Return every error from the block: after a failed statement PostgreSQL refuses
+  the rest of the transaction. Do slow work, such as hashing a password, before
+  it.
+- Deliberate exceptions: automation runs, whose actions are recorded one by one,
+  and are not undone when a later one fails; notifications to several people,
+  where one that fails must not take back the others; the bytes of an attachment,
+  which are not in the database; and audit records, which are written after the
+  operation.
 
 ## Background execution
 

@@ -22,6 +22,11 @@ import (
 
 // Repository abstracts configuration persistence.
 type Repository interface {
+	// InTx runs fn in one transaction that the repository joins through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+
+	// CreateDefinition may replace a definition without versions and then sets
+	// def.ID to its id. A key with versions is a conflict.
 	CreateDefinition(ctx context.Context, def *dconfig.Definition) error
 	GetDefinition(ctx context.Context, tenantID, definitionID string) (*dconfig.Definition, error)
 	GetDefinitionByKey(ctx context.Context, tenantID string, domain dconfig.Domain, key string) (*dconfig.Definition, error)
@@ -45,8 +50,9 @@ type Repository interface {
 // actionable issues with property paths (PRD 8.5).
 type Validator func(document json.RawMessage) []dconfig.Issue
 
-// PublicationHook is invoked after a version is published, allowing engine
-// materialization (e.g. workflow runtime tables, hierarchy node types).
+// PublicationHook materializes a published version for an engine (e.g. workflow
+// runtime tables, hierarchy node types). It runs in the transaction that
+// publishes the version, so an error undoes the publication.
 type PublicationHook func(ctx context.Context, def *dconfig.Definition, version int, document json.RawMessage) error
 
 // Service implements configuration use cases.
@@ -116,7 +122,11 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 		return nil, apperrors.Validation("document is required")
 	}
 	if existing, err := s.repo.GetDefinitionByKey(ctx, tenantID, in.Domain, in.Key); err == nil && existing != nil {
-		return nil, apperrors.Conflict("configuration %s/%s already exists", in.Domain, in.Key)
+		if _, err := s.repo.LatestVersion(ctx, tenantID, existing.ID); err == nil {
+			return nil, apperrors.Conflict("configuration %s/%s already exists", in.Domain, in.Key)
+		} else if !apperrors.Is(err, apperrors.CodeNotFound) {
+			return nil, err
+		}
 	}
 	if in.ScopeType == "" {
 		in.ScopeType = dconfig.ScopeTenant
@@ -129,7 +139,7 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 	var parentID *string
 	if in.ParentKey != "" {
 		parent, err := s.repo.GetDefinitionByKey(ctx, tenantID, in.Domain, in.ParentKey)
-		if err != nil {
+		if err != nil || in.ParentKey == in.Key {
 			return nil, apperrors.Validation("parent configuration %s/%s not found", in.Domain, in.ParentKey)
 		}
 		parentID = &parent.ID
@@ -161,7 +171,6 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 	}
 	ver := &dconfig.Version{
 		ID:            id.NewID(),
-		DefinitionID:  def.ID,
 		TenantID:      tenantID,
 		Version:       1,
 		Status:        dconfig.VersionDraft,
@@ -170,14 +179,19 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 		CreatedBy:     actor,
 		CreatedAt:     now,
 	}
-	if err := s.repo.CreateDefinition(ctx, def); err != nil {
-		return nil, err
-	}
-	if err := s.repo.CreateVersion(ctx, ver); err != nil {
+	err := s.repo.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateDefinition(ctx, def); err != nil {
+			return err
+		}
+		ver.DefinitionID = def.ID
+		err := s.repo.CreateVersion(ctx, ver)
 		if apperrors.Is(err, apperrors.CodeConflict) {
 			// Not a taken key, which an import skips.
-			return nil, apperrors.ConcurrencyConflict("configuration %s/%s was changed while it was created; try again", in.Domain, in.Key)
+			return apperrors.ConcurrencyConflict("configuration %s/%s was changed while it was created; try again", in.Domain, in.Key)
 		}
+		return err
+	})
+	if err != nil {
 		return nil, err
 	}
 	return def, nil
@@ -223,12 +237,15 @@ func (s *Service) UpdateDraft(ctx context.Context, tenantID, actor, definitionID
 		CreatedBy:     actor,
 		CreatedAt:     clock.Now(),
 	}
-	if err := s.repo.CreateVersion(ctx, ver); err != nil {
-		return nil, err
-	}
 	def.LatestVersion = ver.Version
 	def.UpdatedAt = clock.Now()
-	if err := s.repo.UpdateDefinition(ctx, def); err != nil {
+	err = s.repo.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateVersion(ctx, ver); err != nil {
+			return err
+		}
+		return s.repo.UpdateDefinition(ctx, def)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return ver, nil
@@ -268,33 +285,37 @@ func (s *Service) Publish(ctx context.Context, tenantID, actor, definitionID str
 	if len(issues) > 0 {
 		return nil, apperrors.ConfigurationInvalid("cannot publish: document failed validation").WithDetail("issues", issues)
 	}
-	ok, err := s.repo.PublishVersionCAS(ctx, tenantID, draft.ID, actor)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, apperrors.Conflict("version %d is not in draft status", draft.Version)
-	}
+	now := clock.Now()
 	draft.Status = dconfig.VersionPublished
 	draft.PublishedBy = actor
-	now := clock.Now()
 	draft.PublishedAt = &now
 	if changeSummary != "" {
 		draft.ChangeSummary = changeSummary
 	}
-
 	def.Status = dconfig.DefinitionPublished
 	def.UpdatedAt = now
-	if err := s.repo.UpdateDefinition(ctx, def); err != nil {
-		return nil, err
-	}
-
-	// Materialization hooks run after publication; a hook failure does not
-	// un-publish the version (the document is immutable), but surfaces the error.
-	for _, h := range s.hooks[def.Domain] {
-		if err := h(ctx, def, draft.Version, draft.Document); err != nil {
-			return nil, apperrors.Internal("publication materialization failed: %v", err)
+	err = s.repo.InTx(ctx, func(ctx context.Context) error {
+		ok, err := s.repo.PublishVersionCAS(ctx, tenantID, draft.ID, actor)
+		if err != nil {
+			return err
 		}
+		if !ok {
+			return apperrors.Conflict("version %d is not in draft status", draft.Version)
+		}
+		if err := s.repo.UpdateDefinition(ctx, def); err != nil {
+			return err
+		}
+		// A version whose hooks fail stays a draft. Were it published, the engine
+		// tables would lack it and it could not be published again.
+		for _, h := range s.hooks[def.Domain] {
+			if err := h(ctx, def, draft.Version, draft.Document); err != nil {
+				return apperrors.Internal("publication materialization failed: %v", err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return draft, nil
 }
@@ -462,7 +483,8 @@ func (s *Service) Export(ctx context.Context, tenantID string, domains []dconfig
 }
 
 // Import applies a portable configuration document, creating definitions and
-// versions. Existing definitions with the same key are skipped unless empty.
+// versions. Existing definitions with the same key are skipped. An import that
+// fails changes nothing.
 func (s *Service) Import(ctx context.Context, tenantID, actor string, doc *dconfig.ImportDocument) (created int, skipped int, err error) {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return 0, 0, err
@@ -470,6 +492,17 @@ func (s *Service) Import(ctx context.Context, tenantID, actor string, doc *dconf
 	if doc.Format != "kanbanos.config/v1" {
 		return 0, 0, apperrors.Validation("unsupported import format %q", doc.Format)
 	}
+	err = s.repo.InTx(ctx, func(ctx context.Context) (err error) {
+		created, skipped, err = s.importDefinitions(ctx, tenantID, actor, doc)
+		return err
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	return created, skipped, nil
+}
+
+func (s *Service) importDefinitions(ctx context.Context, tenantID, actor string, doc *dconfig.ImportDocument) (created int, skipped int, err error) {
 	// Import parents first: topologically order definitions by their
 	// parent chain so a document listing a child before its parent still
 	// imports correctly.

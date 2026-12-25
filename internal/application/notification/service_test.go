@@ -53,6 +53,8 @@ type fakeCompletion struct {
 	Result appnotification.WebhookAttemptResult
 }
 
+func (*fakeRepo) InTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
 func (r *fakeRepo) CreateNotification(_ context.Context, n *dnotification.Notification) error {
 	r.created = append(r.created, *n)
 	return nil

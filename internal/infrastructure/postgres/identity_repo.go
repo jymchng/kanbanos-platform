@@ -17,6 +17,11 @@ type IdentityRepo struct {
 
 func NewIdentityRepo(store *Store) *IdentityRepo { return &IdentityRepo{store: store} }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *IdentityRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
 func (r *IdentityRepo) CreateIdentity(ctx context.Context, i *didentity.Identity) error {
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `

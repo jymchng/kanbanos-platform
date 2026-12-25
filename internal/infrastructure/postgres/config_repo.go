@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -33,6 +35,14 @@ func scanDefinition(row pgxRow) (*dconfig.Definition, error) {
 	return &d, nil
 }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *ConfigRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
+// CreateDefinition stores a definition, or takes over one with the same key that
+// has no version: earlier versions could leave that behind, and it is of no use
+// to anyone. def then gets the id of the stored row.
 func (r *ConfigRepo) CreateDefinition(ctx context.Context, def *dconfig.Definition) error {
 	refs := []reference{{aWorkspace, "workspace_id", def.WorkspaceID}}
 	switch def.ScopeType {
@@ -50,15 +60,21 @@ func (r *ConfigRepo) CreateDefinition(ctx context.Context, def *dconfig.Definiti
 	if err := r.store.requireReferences(ctx, def.TenantID, refs...); err != nil {
 		return err
 	}
-	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	err := r.store.db(ctx).QueryRow(ctx, `
 		INSERT INTO configuration_definitions
 		(id, tenant_id, workspace_id, domain, key, name, description, parent_id, parent_version, scope_type, scope_id, latest_version, status, created_by, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+		ON CONFLICT (tenant_id, domain, key) DO UPDATE SET
+			workspace_id=EXCLUDED.workspace_id, name=EXCLUDED.name, description=EXCLUDED.description,
+			parent_id=EXCLUDED.parent_id, parent_version=EXCLUDED.parent_version,
+			scope_type=EXCLUDED.scope_type, scope_id=EXCLUDED.scope_id, latest_version=EXCLUDED.latest_version,
+			status=EXCLUDED.status, created_by=EXCLUDED.created_by, created_at=EXCLUDED.created_at, updated_at=EXCLUDED.updated_at
+		WHERE NOT EXISTS (SELECT 1 FROM configuration_versions v WHERE v.definition_id = configuration_definitions.id)
+		RETURNING id`,
 		def.ID, def.TenantID, interfaceOrNil(def.WorkspaceID), def.Domain, def.Key, def.Name, def.Description,
 		interfaceOrNil(def.ParentID), intPtrAny(def.ParentVersion), def.ScopeType, interfaceOrNil(def.ScopeID),
-		def.LatestVersion, def.Status, def.CreatedBy, def.CreatedAt, def.UpdatedAt)
-	if uniqueViolation(err) {
+		def.LatestVersion, def.Status, def.CreatedBy, def.CreatedAt, def.UpdatedAt).Scan(&def.ID)
+	if err == pgx.ErrNoRows {
 		return apperrors.Conflict("configuration key already exists in this tenant")
 	}
 	return wrapQuery(err, "create configuration definition")

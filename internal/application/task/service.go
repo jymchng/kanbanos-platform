@@ -2898,34 +2898,38 @@ func (s *Service) RequestReview(ctx context.Context, tenantID, taskID string, in
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
 		return nil, err
 	}
-	now := clock.Now()
 	seen := map[string]bool{}
 	normalized := []string{}
 	for _, reviewerID := range in.ReviewerIDs {
 		reviewerID = strings.TrimSpace(reviewerID)
-		if reviewerID == "" || seen[reviewerID] {
-			continue
-		}
-		seen[reviewerID] = true
-		normalized = append(normalized, reviewerID)
-		if err := s.repo.SaveReview(ctx, &dtask.ReviewRequest{
-			ID:          id.NewID(),
-			TenantID:    tenantID,
-			TaskID:      taskID,
-			RequestedBy: idn.ID,
-			ReviewerID:  reviewerID,
-			Status:      dtask.ReviewPending,
-			Note:        in.Note,
-			RequestedAt: now,
-		}); err != nil {
-			return nil, err
+		if reviewerID != "" && !seen[reviewerID] {
+			seen[reviewerID] = true
+			normalized = append(normalized, reviewerID)
 		}
 	}
-	if len(seen) == 0 {
+	if len(normalized) == 0 {
 		return nil, apperrors.Validation("reviewer_ids must contain at least one identity id")
 	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewRequested, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"reviewer_ids": normalized}))); err != nil {
+	now := clock.Now()
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		for _, reviewerID := range normalized {
+			if err := s.repo.SaveReview(tx, &dtask.ReviewRequest{
+				ID:          id.NewID(),
+				TenantID:    tenantID,
+				TaskID:      taskID,
+				RequestedBy: idn.ID,
+				ReviewerID:  reviewerID,
+				Status:      dtask.ReviewPending,
+				Note:        in.Note,
+				RequestedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeReviewRequested, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"reviewer_ids": normalized})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.repo.ListReviews(ctx, tenantID, taskID)
@@ -2987,13 +2991,16 @@ func (s *Service) RecordReviewVerdict(ctx context.Context, tenantID, taskID stri
 	} else {
 		rr.Status = dtask.ReviewChangesRequested
 	}
-	if err := s.repo.SaveReview(ctx, rr); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewVerdict, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{
-			"review_id": rr.ID, "reviewer_id": rr.ReviewerID, "verdict": rr.Verdict,
-		}))); err != nil {
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.SaveReview(tx, rr); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeReviewVerdict, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"review_id": rr.ID, "reviewer_id": rr.ReviewerID, "verdict": rr.Verdict,
+			})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return rr, nil
