@@ -26,6 +26,7 @@ type fakeAutoRepo struct {
 	runs               map[string]*dautomation.Run
 	runOrder           []string
 	runsSince          int
+	createRunErr       func(*dautomation.Run) error
 	lastFilter         dautomation.RunFilter
 	lastPage           pagination.PageRequest
 	alertState         *dautomation.AlertState
@@ -143,6 +144,11 @@ func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, st
 }
 
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
+	if f.createRunErr != nil {
+		if err := f.createRunErr(r); err != nil {
+			return err
+		}
+	}
 	cp := *r
 	if f.runs == nil {
 		f.runs = map[string]*dautomation.Run{}

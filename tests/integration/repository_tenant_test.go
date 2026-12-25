@@ -19,7 +19,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	dtag "github.com/kanbanos/platform/internal/domain/tag"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
@@ -45,7 +47,7 @@ var withoutTenant = map[string]string{
 	"AutomationRepo.IncrementPendingAlert":     "engine: id of a loaded automation",
 	"AutomationRepo.ClaimDigest":               "engine: id of a loaded automation",
 	"AutomationRepo.ClaimEscalation":           "engine: id of a loaded automation",
-	"NotificationRepo.ListDueReminders":        "worker: deliveries of all tenants",
+	"NotificationRepo.ListDueReminders":        "worker: due cards of all tenants",
 	"NotificationRepo.ClaimEmailDeliveries":    "worker: deliveries of all tenants",
 	"NotificationRepo.CompleteEmailDelivery":   "worker: deliveries of all tenants",
 	"NotificationRepo.ClaimWebhookDeliveries":  "worker: deliveries of all tenants",
@@ -95,6 +97,16 @@ var sweepFields = map[string]string{
 	"Worklog.WorkDate":    "2026-01-01",
 }
 
+// absentAgent is the owner's agent that has no presence.
+var absentAgent = id.NewID()
+
+// sweepNewKeys holds values for the fields that, besides the id, keep a new
+// record from conflicting with the stored one.
+var sweepNewKeys = map[string]string{
+	"Presence.AgentID":         absentAgent,
+	"ReviewRequest.ReviewerID": id.NewID(),
+}
+
 // connTracer remembers the connection of the last statement, to look at an
 // open transaction from outside the store.
 type connTracer struct{ conn *pgx.Conn }
@@ -122,6 +134,7 @@ var storesReference = map[string]string{
 	"AgentRepo.CreateFiledCard":                "agent_filed_cards.agent_id, agent_filed_cards.board_id, agent_filed_cards.origin_task_id, agent_filed_cards.task_id",
 	"AgentRepo.CreateHandoff":                  "task_handoffs.task_id",
 	"AgentRepo.InsertPresenceEvent":            "agent_presence_events.agent_id",
+	"AgentRepo.UpsertPresence":                 "agent_presence.agent_id",
 	"AutomationRepo.AddAlertHistory":           "automation_alert_history.automation_id",
 	"AutomationRepo.CreateDefinition":          "automation_definitions.workspace_id",
 	"AutomationRepo.CreateRun":                 "automation_runs.automation_id",
@@ -145,6 +158,7 @@ var storesReference = map[string]string{
 	"TaskRepo.CreateReleaseVersion":            "versions.workspace_id",
 	"TaskRepo.CreateTemplate":                  "card_templates.board_id, card_templates.workspace_id",
 	"TaskRepo.CreateWorklog":                   "task_worklogs.task_id",
+	"TaskRepo.SaveReview":                      "task_reviews.task_id",
 	"TaskRepo.Vote":                            "task_votes.task_id",
 	"TaskRepo.Watch":                           "task_watchers.task_id",
 	"TaskTypeRepo.Upsert":                      "task_type_definitions.workspace_id",
@@ -162,8 +176,8 @@ type sweepResult struct {
 // takes a tenant against a tenant that has one row in each table: as the
 // owner, which must find or change something, as another tenant with the
 // owner's ids, which must change none of the owner's rows, and as that other
-// tenant with unknown ids, which must give the same answer. Methods that take
-// a record run once with the id of the stored record and once with a new id.
+// tenant with unknown ids, which must give the same answer as before the
+// owner had any row. Methods that take a record run once with the id of the stored record and once with a new id.
 func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 	tracer := &connTracer{}
 	ctx, store := requireDatabase(t, postgres.WithQueryTracer(tracer))
@@ -194,7 +208,6 @@ func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 			}
 		}
 	})
-	mustExec(ctx, t, store, strings.ReplaceAll(tenantSweepSQL, ":owner", owner))
 	mustExec(ctx, t, store, `INSERT INTO tenants (id, name, slug) VALUES ($1::uuid, $2, $2)`, other, other)
 
 	rowsOf := func(tenantID string) string {
@@ -266,72 +279,106 @@ func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 		}
 		return result
 	}
+	firstParameter := repositoryParameters(t)
+	// each calls visit for every repository method that takes a context.
+	each := func(visit func(name string, call reflect.Value, byArgument, record bool)) {
+		for _, repo := range repositories(store) {
+			value := reflect.ValueOf(repo)
+			for i := range value.NumMethod() {
+				name := value.Type().Elem().Name() + "." + value.Type().Method(i).Name
+				call := value.Method(i)
+				if call.Type().NumIn() > 0 && call.Type().In(0) == reflect.TypeFor[context.Context]() {
+					visit(name, call, firstParameter[name] == "tenantID", call.Type().NumIn() > 1 && hasTenantField(call.Type().In(1)))
+				}
+			}
+		}
+	}
+	// The other tenant's answers before the owner has any row. An answer that
+	// depends on the owner's rows without naming them, like a total, differs.
+	alone := map[string]string{}
+	each(func(name string, call reflect.Value, byArgument, record bool) {
+		if byArgument || record {
+			alone[name] = run(t, name, call, byArgument, false, other, unknown).returned
+		}
+	})
+	mustExec(ctx, t, store, strings.NewReplacer(":owner", owner, ":absent", absentAgent).Replace(tenantSweepSQL))
+
 	before := scalar[string](ctx, t, store, rowsSQL)
 	otherBefore := scalar[string](ctx, t, store, otherRowsSQL)
 	unchanged := func(rows string) bool { return rows == before || rows == "aborted" }
 
-	firstParameter := repositoryParameters(t)
 	seen := map[string]bool{}
-	for _, repo := range repositories(store) {
-		value := reflect.ValueOf(repo)
-		for i := range value.NumMethod() {
-			name := value.Type().Elem().Name() + "." + value.Type().Method(i).Name
-			call := value.Method(i)
-			if call.Type().NumIn() == 0 || call.Type().In(0) != reflect.TypeFor[context.Context]() {
-				continue
+	each(func(name string, call reflect.Value, byArgument, record bool) {
+		t.Run(name, func(t *testing.T) {
+			seen[name] = true
+			reason, listed := withoutTenant[name]
+			if listed != (!byArgument && !record) {
+				t.Fatalf("takes a tenant = %v, listed as taking none = %v", byArgument || record, listed)
 			}
-			t.Run(name, func(t *testing.T) {
-				seen[name] = true
-				byArgument := firstParameter[name] == "tenantID"
-				record := call.Type().NumIn() > 1 && hasTenantField(call.Type().In(1))
-				reason, listed := withoutTenant[name]
-				if listed != (!byArgument && !record) {
-					t.Fatalf("takes a tenant = %v, listed as taking none = %v", byArgument || record, listed)
+			if listed {
+				t.Skip("takes no tenant: " + reason)
+			}
+			reached, references, ownErr := false, "", error(nil)
+			for _, newID := range []bool{false, true} {
+				if newID && !record {
+					continue
 				}
-				if listed {
-					t.Skip("takes no tenant: " + reason)
+				own := run(t, name, call, byArgument, newID, owner, owner)
+				foreign := run(t, name, call, byArgument, newID, other, owner)
+				missing := run(t, name, call, byArgument, newID, other, unknown)
+				if !unchanged(foreign.rows) {
+					t.Errorf("another tenant changed the owner's rows:\n%s", changedLines(before, foreign.rows))
 				}
-				reached, references, ownErr := false, "", error(nil)
-				for _, newID := range []bool{false, true} {
-					if newID && !record {
-						continue
-					}
-					own := run(t, name, call, byArgument, newID, owner, owner)
-					foreign := run(t, name, call, byArgument, newID, other, owner)
-					missing := run(t, name, call, byArgument, newID, other, unknown)
-					if !unchanged(foreign.rows) {
-						t.Errorf("another tenant changed the owner's rows:\n%s", changedLines(before, foreign.rows))
-					}
-					// With an error nothing is returned; with a stored reference the
-					// method is on the list below.
-					if foreign.returned != missing.returned && foreign.err == nil && foreign.references == "" {
-						t.Errorf("another tenant got something else than for an unknown id:\n%s\n%s", foreign.returned, missing.returned)
-					}
-					// A new record counts when the other tenant could store it.
-					stored := foreign.err == nil && foreign.otherRows != otherBefore
-					reached = reached || stored || !unchanged(own.rows) || own.returned != missing.returned
-					if foreign.references != "" {
-						references = foreign.references
-					}
-					ownErr = errors.Join(ownErr, own.err)
+				// With an error nothing is returned; with a stored reference the
+				// method is on the list below.
+				if foreign.returned != missing.returned && foreign.err == nil && foreign.references == "" {
+					t.Errorf("another tenant got something else than for an unknown id:\n%s\n%s", foreign.returned, missing.returned)
 				}
-				if _, listed := notReached[name]; listed == reached {
-					t.Errorf("the owner's call reached a row = %v, listed as not reached = %v; error: %v", reached, listed, ownErr)
+				if !newID && missing.returned != alone[name] {
+					t.Errorf("the answer to another tenant depends on the owner's rows:\n%s\n%s", alone[name], missing.returned)
 				}
-				for _, column := range strings.Split(references, ", ") {
-					if !strings.Contains(storesReference[name], column) {
-						t.Errorf("stored a reference to another tenant in %s, not listed", column)
-					}
+				// A new record counts when the other tenant could store it.
+				stored := foreign.err == nil && foreign.otherRows != otherBefore
+				reached = reached || stored || !unchanged(own.rows) || own.returned != missing.returned
+				if foreign.references != "" {
+					references = foreign.references
 				}
-			})
-		}
-	}
+				ownErr = errors.Join(ownErr, own.err)
+			}
+			if _, listed := notReached[name]; listed == reached {
+				t.Errorf("the owner's call reached a row = %v, listed as not reached = %v; error: %v", reached, listed, ownErr)
+			}
+			for _, column := range strings.Split(references, ", ") {
+				if !strings.Contains(storesReference[name], column) {
+					t.Errorf("stored a reference to another tenant in %s, not listed", column)
+				}
+			}
+		})
+	})
 	for _, list := range []map[string]string{withoutTenant, notReached, storesReference} {
 		for name := range list {
 			if !seen[name] {
 				t.Errorf("%s is listed but does not exist", name)
 			}
 		}
+	}
+}
+
+// TestTagBindingOfAnotherTenant covers a target that already has the tag in
+// another tenant: the binding is refused instead of dropped without a word.
+func TestTagBindingOfAnotherTenant(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	repo, target := postgres.NewTagRepo(store), id.NewID()
+	t.Cleanup(func() { mustExec(ctx, t, store, `DELETE FROM tag_bindings WHERE target_id=$1`, target) })
+	bind := func(tenantID string) error {
+		return repo.Bind(ctx, &dtag.Binding{ID: id.NewID(), TenantID: tenantID, TagKey: "bug", TargetType: dtag.TargetTask,
+			TargetID: target, CreatedBy: "test", CreatedAt: time.Now()})
+	}
+	if first, again := bind(seedTenantID), bind(seedTenantID); first != nil || again != nil {
+		t.Errorf("bind twice = %v, %v, want no error", first, again)
+	}
+	if err := bind(id.NewID()); !apperrors.Is(err, apperrors.CodeNotFound) {
+		t.Errorf("bind for another tenant = %v, want not found", err)
 	}
 }
 
@@ -415,6 +462,8 @@ func sweepArgument(typ reflect.Type, tenantID, value string, newID bool, depth i
 				out.Field(i).SetString(tenantID)
 			case slices.Contains([]string{"ID", "Name", "TagKey", "TypeKey", "Prefix"}, field.Name) && newID:
 				out.Field(i).SetString(id.NewID())
+			case newID && sweepNewKeys[typ.Name()+"."+field.Name] != "":
+				out.Field(i).SetString(sweepNewKeys[typ.Name()+"."+field.Name])
 			case field.Name == "Version" && newID && field.Type.Kind() == reflect.Int:
 				out.Field(i).SetInt(7) // the fixture has versions 1 and 2
 			case field.Name == "EndsAt":

@@ -94,6 +94,8 @@ BEGIN
     VALUES (gen_random_uuid(), owner::uuid, owner::uuid, owner::uuid, owner, owner::uuid, 'child', owner || '/child', owner);
     INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id, parent_id, due_date)
     VALUES (gen_random_uuid(), owner::uuid, owner::uuid, 2, owner, 'child', owner, 1, 'open', owner, owner::uuid, now());
+    -- An agent without presence.
+    INSERT INTO agent_profiles (id, tenant_id) VALUES (':absent', owner::uuid);
     INSERT INTO configuration_versions (id, definition_id, tenant_id, version, status, document, created_by)
     VALUES (gen_random_uuid(), owner::uuid, owner::uuid, 2, 'published', '{}', owner);
 END $$;

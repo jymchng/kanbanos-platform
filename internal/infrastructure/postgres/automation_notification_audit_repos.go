@@ -343,10 +343,12 @@ func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) er
 	return wrapQuery(err, "finish automation run")
 }
 
+// CountRunsSince counts for max_runs_per_hour; a dry run does nothing and does
+// not use up the limit.
 func (r *AutomationRepo) CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error) {
 	var n int
 	err := r.store.db(ctx).QueryRow(ctx,
-		`SELECT count(*) FROM automation_runs WHERE automation_id=$1 AND started_at >= $2`, automationID, since).Scan(&n)
+		`SELECT count(*) FROM automation_runs WHERE automation_id=$1 AND started_at >= $2 AND NOT dry_run`, automationID, since).Scan(&n)
 	return n, wrapQuery(err, "count automation runs")
 }
 

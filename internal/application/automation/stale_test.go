@@ -3,7 +3,9 @@ package automation_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,5 +171,72 @@ func TestStaleScanIsBoundedPerRule(t *testing.T) {
 	}
 	if len(repo.runOrder) != 250 {
 		t.Errorf("runs = %d, want 250", len(repo.runOrder))
+	}
+}
+
+// A preview records and lists at most 100 cards and says that it was cut off.
+func TestStaleDryRunIsBounded(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	for cards, truncated := range map[int]bool{100: false, 101: true} {
+		var tasks []dautomation.StaleTask
+		for i := range cards {
+			tasks = append(tasks, staleTask(fmt.Sprintf("task-%03d", i), "ready", now.Add(-48*time.Hour)))
+		}
+		svc, repo, _ := newStaleService([]dautomation.Definition{staleDef("stale", true, "24h")}, tasks)
+		preview, err := svc.DryRunStale(context.Background(), "t1", "auto-stale", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(preview.Matches) != 100 || len(repo.runOrder) != 100 || preview.Truncated != truncated {
+			t.Errorf("%d cards: %d matches, %d runs, truncated = %v; want 100, 100, %v",
+				cards, len(preview.Matches), len(repo.runOrder), preview.Truncated, truncated)
+		}
+	}
+}
+
+// A rule that cannot run, and a card whose run cannot be recorded, do not stop
+// the others; the error names them.
+func TestStaleScanGoesOnAfterAnError(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	badBoard := staleDef("bad-board", true, "24h")
+	badBoard.Trigger.Config = json.RawMessage(`{"board_id":"main"}`)
+	svc, repo, _ := newStaleService(
+		[]dautomation.Definition{staleDef("bad-threshold", true, "3 days"), badBoard, staleDef("good", true, "24h")},
+		[]dautomation.StaleTask{
+			staleTask("task-1", "ready", now.Add(-50*time.Hour)),
+			staleTask("task-2", "ready", now.Add(-49*time.Hour)),
+			staleTask("task-3", "ready", now.Add(-48*time.Hour)),
+		},
+	)
+	repo.createRunErr = func(run *dautomation.Run) error {
+		if run.TaskID == "task-2" {
+			return errors.New("not recorded")
+		}
+		return nil
+	}
+	fired, err := svc.ScanStale(context.Background(), now)
+	if fired != 2 || len(repo.runOrder) != 2 {
+		t.Errorf("fired = %d, runs = %d, want 2 and 2", fired, len(repo.runOrder))
+	}
+	for _, want := range []string{"auto-bad-threshold", "auto-bad-board", "auto-good", "task-2"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error %v does not name %s", err, want)
+		}
+	}
+}
+
+// Like event and due-date rules, a stale rule stops at max_runs_per_hour.
+func TestStaleScanKeepsTheHourlyLimit(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	def := staleDef("stale", true, "24h")
+	def.Policy.MaxRunsPerHour = 3
+	svc, repo, _ := newStaleService([]dautomation.Definition{def},
+		[]dautomation.StaleTask{staleTask("task-1", "ready", now.Add(-48*time.Hour))})
+	for _, tc := range []struct{ earlier, fired int }{{3, 0}, {2, 1}} {
+		repo.runsSince = tc.earlier
+		fired, err := svc.ScanStale(context.Background(), now)
+		if err != nil || fired != tc.fired {
+			t.Errorf("after %d runs: fired = %d, %v, want %d", tc.earlier, fired, err, tc.fired)
+		}
 	}
 }

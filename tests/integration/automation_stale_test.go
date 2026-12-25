@@ -74,6 +74,19 @@ func TestStaleRuleStatesOnRealDatabase(t *testing.T) {
 	}
 }
 
+// TestDryRunsDoNotUseUpTheHourlyLimit counts a rule's runs for
+// max_runs_per_hour.
+func TestDryRunsDoNotUseUpTheHourlyLimit(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	automationID := fixtureAutomation(ctx, t, store, seedTenantID)
+	mustExec(ctx, t, store, `INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status, dry_run, started_at)
+		SELECT gen_random_uuid(), $2, $1::uuid, 'fixture:' || n, 'completed', n > 1, now() FROM generate_series(1, 3) n`, automationID, seedTenantID)
+	n, err := postgres.NewAutomationRepo(store).CountRunsSince(ctx, automationID, time.Now().Add(-time.Hour))
+	if err != nil || n != 1 {
+		t.Errorf("runs = %d, %v, want 1", n, err)
+	}
+}
+
 // TestMoveSubtreeRewritesTheDescendants moves a node with a child under
 // another node: the paths and depths of both follow.
 func TestMoveSubtreeRewritesTheDescendants(t *testing.T) {

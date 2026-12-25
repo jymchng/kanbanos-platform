@@ -136,11 +136,15 @@ func (r *TagRepo) SearchTags(ctx context.Context, tenantID, query string, page p
 
 func (r *TagRepo) Bind(ctx context.Context, b *dtag.Binding) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
 		INSERT INTO tag_bindings (id, tenant_id, tag_key, target_type, target_id, created_by, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT (tag_key, target_type, target_id) DO NOTHING`,
+		ON CONFLICT (tag_key, target_type, target_id) DO UPDATE SET tag_key=EXCLUDED.tag_key
+		WHERE tag_bindings.tenant_id=EXCLUDED.tenant_id`,
 		b.ID, b.TenantID, b.TagKey, b.TargetType, b.TargetID, b.CreatedBy, b.CreatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("tag target")
+	}
 	return wrapQuery(err, "bind tag")
 }
 

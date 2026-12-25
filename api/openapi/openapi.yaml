@@ -1947,7 +1947,7 @@ paths:
     post:
       tags: [automations]
       summary: Preview a stale-card automation
-      description: "Lists the cards a task_stale automation matches now, without executing its actions. Each match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
+      description: "Lists the cards a task_stale automation matches now, at most 100, without executing its actions. Each listed match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
       responses:
         '200': {description: "The matching cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationStalePreview'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -3242,10 +3242,11 @@ components:
     AutomationStalePreview:
       type: object
       description: "Cards a task_stale automation matches now."
-      required: [automation_id, matches]
+      required: [automation_id, matches, truncated]
       properties:
         automation_id: {type: string, format: uuid}
-        matches: {type: array, items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+        matches: {type: array, maxItems: 100, description: "Oldest first.", items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+        truncated: {type: boolean, description: "More cards match than are listed."}
 
     AutomationStaleMatch:
       type: object

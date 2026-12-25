@@ -542,7 +542,7 @@ GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
-POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+POST     /automations/{id}/dry-run   # stale rules: preview matches, no actions
 POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
@@ -576,8 +576,11 @@ A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
 states optional; without states, cards in every open state match). The worker
 scans every minute; a rule fires once per card and state entry, on at most 100
-cards per scan, oldest first, and `POST /automations/{id}/dry-run` previews matches without
-executing actions (each match is recorded in the run history as a dry run). A
+cards per scan, oldest first, and stops at `max_runs_per_hour`, for which dry
+runs do not count. A threshold or board ID that is not valid is refused when the
+rule is saved. `POST /automations/{id}/dry-run` previews the oldest 100 matches
+without executing actions (each listed match is recorded in the run history as a
+dry run); `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
 

@@ -120,6 +120,11 @@ func (d *Definition) Problems() []string {
 		problems = append(problems, fmt.Sprintf("trigger type %q is not supported; use one of %s",
 			string(d.Trigger.Type), strings.Join(names, ", ")))
 	}
+	if d.Trigger.Type == TriggerTaskStale {
+		if _, _, err := d.Trigger.StaleConfig(); err != nil {
+			problems = append(problems, err.Error())
+		}
+	}
 	if len(d.Actions) == 0 {
 		problems = append(problems, "at least one action is required")
 	}
