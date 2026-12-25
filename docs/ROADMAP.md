@@ -47,7 +47,9 @@ The initial implementation covers:
 - **Documentation** -- README, AGENTS.md, architecture/API/MCP/development/
   deployment docs, COVERAGE, changelog and OpenAPI.
 
-## Merged since 1.0.0 (unreleased on main)
+## Delivered in 1.1.0 (2026-12-25)
+
+The main additions; the [changelog](../CHANGELOG.md) has all of them.
 
 - **Agent communication** (PR #1): `@username` mentions resolved to tenant
   identities with in-app delivery, and the recipient-scoped inbox API
