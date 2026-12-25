@@ -19,6 +19,7 @@ import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
 import { useToast } from "@/components/feedback/Toast";
 import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
+import { useLocale } from "@/lib/locale";
 import { recordCommentRender } from "@/lib/renderStats";
 import { useScreenshotUploads } from "./AttachmentUploader";
 import {
@@ -347,6 +348,7 @@ function CommentRowInner({
   onToggleResolve,
   onReply,
 }: CommentRowProps) {
+  useLocale();
   const { comment, depth, hiddenReplies } = row;
   if (import.meta.env.DEV) recordCommentRender(comment.id);
   const isResolved = !!comment.resolved_at;

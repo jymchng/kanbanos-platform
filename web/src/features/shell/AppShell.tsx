@@ -148,7 +148,7 @@ export default function AppShell() {
   const routeAnnouncement = useRouteAnnouncement(location.pathname);
   const queryClient = useQueryClient();
   const terms = useTerminology();
-  const localeEpoch = useTenantLocaleSync();
+  useTenantLocaleSync();
   const workspaceId = params.workspaceId ?? null;
 
   const identity = getSessionIdentity();
@@ -709,7 +709,7 @@ export default function AppShell() {
 
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none" onClick={closeMenus}>
           <ErrorBoundary>
-            <Outlet key={localeEpoch} />
+            <Outlet />
           </ErrorBoundary>
         </main>
       </div>

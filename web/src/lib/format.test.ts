@@ -74,14 +74,36 @@ describe("tenant locale", () => {
     expect(plain(formatPercent(45))).toBe("45 %");
   });
 
-  it("formats relative times in the locale's own words", () => {
+  // Offsets from now, in seconds: past and future seconds, minutes, hours, days.
+  const offsets = [-10, 10, -300, 300, -10800, 10800, -259200, 259200];
+  const relatives = (locale: string) => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-22T12:00:00Z"));
-    setLocale("en-US");
-    expect(formatRelative("2026-12-22T11:59:50Z")).toBe("just now");
-    expect(formatRelative("2026-12-22T09:00:00Z")).toBe("3h ago");
-    setLocale("fr-FR");
-    expect(formatRelative("2026-12-22T11:59:50Z")).toBe("maintenant");
-    expect(plain(formatRelative("2026-12-20T12:00:00Z"))).toMatch(/2 j/);
+    setLocale(locale);
+    return offsets.map((offset) => plain(formatRelative(new Date(Date.now() + offset * 1000).toISOString())));
+  };
+
+  it.each([
+    ["en", ["just now", "in a moment", "5m ago", "in 5m", "3h ago", "in 3h", "3d ago", "in 3d"]],
+    ["en-GB", ["just now", "in a moment", "5m ago", "in 5m", "3h ago", "in 3h", "3d ago", "in 3d"]],
+    [
+      "fr-FR",
+      ["maintenant", "dans 10 s", "il y a 5 min", "dans 5 min", "il y a 3 h", "dans 3 h", "il y a 3 j", "dans 3 j"],
+    ],
+    [
+      "de-DE",
+      ["jetzt", "in 10 Sek.", "vor 5 Min.", "in 5 Min.", "vor 3 Std.", "in 3 Std.", "vor 3 Tagen", "in 3 Tagen"],
+    ],
+    ["ja-JP", ["今", "10 秒後", "5 分前", "5 分後", "3 時間前", "3 時間後", "3 日前", "3 日後"]],
+  ])("writes relative times in %s", (locale, expected) => {
+    expect(relatives(locale)).toEqual(expected);
+  });
+
+  it("shows the date when a locale only has signed relative numbers", () => {
+    // Intl's own answer in Kinyarwanda is "-3 min": it has no wording for it.
+    for (const text of relatives("rw").slice(2)) {
+      expect(text).toContain("2026");
+      expect(text).not.toMatch(/^[+\-\u2212]/);
+    }
   });
 
   it.each(["en_US", "not a locale", "xx", "", undefined, 42])("falls back to the browser locale for %j", (bad) => {

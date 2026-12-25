@@ -1,5 +1,3 @@
-import { formatNumber } from "@/lib/format";
-
 /**
  * Export/import for named routing-rule versions (rules, labels, pins, notes).
  *
@@ -320,7 +318,7 @@ export function planRoutingImport(data: RoutingVersionExport, options: RoutingIm
         name = `${original} (imported)`;
         while (used.has(name)) {
           counter += 1;
-          name = `${original} (imported ${formatNumber(counter)})`;
+          name = `${original} (imported ${counter})`;
         }
         renamed.push({ from: original, to: name });
       }

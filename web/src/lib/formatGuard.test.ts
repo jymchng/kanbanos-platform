@@ -31,4 +31,17 @@ describe("formatting guard", () => {
     );
     expect(offenders, "use the helpers in src/lib/format.ts so the tenant locale applies").toEqual([]);
   });
+
+  it("makes memoized components that format values follow the locale", () => {
+    const offenders = sources(ROOT)
+      .map((path) => [relative(ROOT, path), readFileSync(path, "utf8")] as const)
+      .filter(([, code]) => /\bmemo\(/.test(code) && code.includes('@/lib/format"') && !code.includes("useLocale("))
+      .map(([file]) => file);
+    expect(offenders, "memo() stops the page's re-render: call useLocale() inside the component").toEqual([]);
+  });
+
+  it("loads every page of the shell through localizedPage", () => {
+    const app = readFileSync(join(ROOT, "App.tsx"), "utf8");
+    expect(app.match(/= lazy\(.*/g)).toEqual([expect.stringContaining("LoginPage")]);
+  });
 });

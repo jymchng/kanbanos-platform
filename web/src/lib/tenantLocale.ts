@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { getSessionIdentity, getTenant, getToken } from "./api";
 import { getLocaleWrites, setLocale, useLocale } from "./locale";
 
@@ -15,24 +15,16 @@ export async function loadTenantLocale(tenantId: string): Promise<boolean> {
 
 /**
  * Refreshes the tenant locale once per shell load and re-renders the shell when
- * the locale changes. The returned number changes only when that refresh found
- * another locale than the cached one: used as the page's `key`, it remounts
- * content (including memoized cards) already painted with the old one. Saving
- * in settings does not change it, so the settings form keeps its state.
+ * the locale changes. Pages re-render through `localizedPage`; nothing is
+ * remounted, so text typed before the response arrives is kept.
  */
-export function useTenantLocaleSync(): number {
+export function useTenantLocaleSync(): void {
   useLocale();
-  const [epoch, setEpoch] = useState(0);
   useEffect(() => {
     const tenantId = getSessionIdentity()?.tenant_id;
     if (!tenantId || !getToken()) return;
-    loadTenantLocale(tenantId)
-      .then((changed) => {
-        if (changed) setEpoch((value) => value + 1);
-      })
-      .catch(() => {
-        // best effort: keep the cached locale
-      });
+    loadTenantLocale(tenantId).catch(() => {
+      // best effort: keep the cached locale
+    });
   }, []);
-  return epoch;
 }

@@ -64,8 +64,14 @@ browser's locale.
 
 - Saving a locale in settings applies in that tab without a reload. Other open
   tabs and other people pick it up on their next page load.
+- A locale change re-renders pages in place, so typed text and open dialogs
+  survive. Add pages to `App.tsx` with `localizedPage`; a `memo` component that
+  formats values calls `useLocale()` itself. `formatGuard.test.ts` checks both.
+- Relative times are compact in English ("3d ago") and use the locale's short
+  wording elsewhere ("il y a 3 j"). A locale for which `Intl` only has signed
+  numbers ("-3 min") shows the date instead.
 - Leave machine-readable values alone: `dateTime` attributes, inputs, API
-  payloads. Card numbers, versions, sequence numbers and row ordinals are
+  payloads, stored names. Card numbers, versions, sequence numbers and row ordinals are
   identifiers and stay unformatted too.
 - Use `formatDay` for calendar days (`YYYY-MM-DD`) so they do not shift with the
   time zone. Everything else is shown in the browser's time zone; the tenant

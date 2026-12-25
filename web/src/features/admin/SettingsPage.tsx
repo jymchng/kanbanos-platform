@@ -91,6 +91,11 @@ function unwrap<T>(res: unknown): T {
   return res as T;
 }
 
+/** The labels in `draft` that differ from the ones this page loaded. */
+function editedTerms(draft: Record<string, string>, loaded: Record<string, string> = {}): Record<string, string> {
+  return Object.fromEntries(Object.entries(draft).filter(([term, label]) => label !== (loaded[term] ?? "")));
+}
+
 function errText(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
@@ -169,21 +174,27 @@ export default function SettingsPage() {
     void loadTenantAndMembers();
   }, [loadTenantAndMembers]);
 
-  const saveConfig = async (change: Partial<TenantConfig>, message: string) => {
+  const saveConfig = async (change: (saved: TenantConfig) => TenantConfig, message: string) => {
     if (!tenant) return;
-    const config = { ...(tenant.config ?? {}), ...change };
     setBusy(true);
     setError(null);
     try {
+      // The PUT replaces the whole config, so apply only this edit to what is
+      // stored now: someone else may have saved since this page was opened.
+      const latest = unwrap<TenantLocal>(await api.get(`/tenants/${tenant.id}`));
+      const config = { ...latest.config, ...change(latest.config ?? {}) };
       await api.put(`/tenants/${tenant.id}`, {
-        name: tenant.name,
-        slug: tenant.slug,
-        description: tenant.description ?? "",
+        name: latest.name,
+        slug: latest.slug,
+        description: latest.description ?? "",
         config,
       });
-      // The PUT replaces the whole config: the next save must start from this one.
-      setTenant({ ...tenant, config });
-      if ("locale" in change) setLocale(config.locale);
+      // Show what is stored now, but keep edits that are not saved yet.
+      const before = tenant.config ?? {};
+      setTenant({ ...latest, config });
+      setTerminology((draft) => ({ ...config.terminology, ...editedTerms(draft, before.terminology) }));
+      setLocaleDraft((draft) => (draft === (before.locale ?? "") ? (config.locale ?? "") : draft));
+      setLocale(config.locale);
       setNotice(message);
     } catch (e) {
       setError(errText(e));
@@ -193,11 +204,14 @@ export default function SettingsPage() {
   };
 
   const saveTerminology = () =>
-    saveConfig({ terminology }, "Terminology saved. Display labels update across the app.");
+    saveConfig(
+      (saved) => ({ terminology: { ...saved.terminology, ...editedTerms(terminology, tenant?.config?.terminology) } }),
+      "Terminology saved. Display labels update across the app.",
+    );
 
   const saveLocale = () =>
     saveConfig(
-      { locale: normalizeLocale(localeDraft) ?? "" },
+      () => ({ locale: normalizeLocale(localeDraft) ?? "" }),
       "Formatting locale saved. Dates and numbers update across the app.",
     );
 

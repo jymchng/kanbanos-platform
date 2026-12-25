@@ -12,17 +12,22 @@ vi.mock("@/lib/api", () => ({
   revokeMembership: vi.fn(),
 }));
 
+// What the server stores: GET returns it, PUT replaces its config.
+let stored: { id: string; name: string; slug: string; config: Record<string, unknown> };
+
 beforeEach(() => {
   setLocale("en-US");
-  vi.mocked(api.get).mockResolvedValue({
-    data: {
-      id: "t1",
-      name: "Acme",
-      slug: "acme",
-      config: { terminology: { task: "Task" }, locale: "en-US", timezone: "UTC" },
-    },
-  } as never);
-  vi.mocked(api.put).mockReset().mockResolvedValue({} as never);
+  stored = {
+    id: "t1",
+    name: "Acme",
+    slug: "acme",
+    config: { terminology: { task: "Task" }, locale: "en-US", timezone: "UTC", features: { beta: true } },
+  };
+  vi.mocked(api.get).mockImplementation(async () => ({ data: structuredClone(stored) }));
+  vi.mocked(api.put).mockReset().mockImplementation(async (_path, body) => {
+    stored = { ...stored, ...(body as typeof stored) };
+    return {};
+  });
 });
 afterEach(() => setLocale(null));
 
@@ -41,10 +46,38 @@ it("applies a saved locale without a reload and keeps the rest of the config", a
   // The next save must not put the old locale back.
   fireEvent.click(screen.getByRole("button", { name: "Save terminology" }));
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
-  expect(vi.mocked(api.put).mock.calls[1]).toEqual([
-    "/tenants/t1",
-    expect.objectContaining({ config: { terminology: { task: "Task" }, locale: "de-DE", timezone: "UTC" } }),
-  ]);
+  expect(stored.config).toEqual({
+    terminology: { task: "Task" }, locale: "de-DE", timezone: "UTC", features: { beta: true },
+  });
+});
+
+it("saves only the edited keys over what someone else saved meanwhile", async () => {
+  render(<SettingsPage />);
+  const locale = (await screen.findByLabelText("Locale")) as HTMLInputElement;
+  const board = screen.getByLabelText("board") as HTMLInputElement;
+
+  // Another admin changes other settings after this page was opened.
+  stored.name = "Acme Corp";
+  stored.config = { ...stored.config, terminology: { task: "Ticket" }, timezone: "Europe/Berlin", locale: "fr-FR" };
+
+  fireEvent.change(board, { target: { value: "Pipeline" } });
+  fireEvent.change(locale, { target: { value: "de-DE" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save terminology" }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+  expect(stored.name).toBe("Acme Corp");
+  expect(stored.config).toEqual({
+    terminology: { task: "Ticket", board: "Pipeline" },
+    timezone: "Europe/Berlin",
+    locale: "fr-FR",
+    features: { beta: true },
+  });
+
+  // The page now shows the other admin's label and keeps the unsaved locale.
+  await waitFor(() => expect((screen.getByLabelText("task") as HTMLInputElement).value).toBe("Ticket"));
+  expect(locale.value).toBe("de-DE");
+  fireEvent.click(screen.getByRole("button", { name: "Save locale" }));
+  await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+  expect(stored.config).toMatchObject({ terminology: { task: "Ticket", board: "Pipeline" }, locale: "de-DE" });
 });
 
 it("refuses an invalid locale and leaves the display alone when saving fails", async () => {

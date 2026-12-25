@@ -92,14 +92,25 @@ export function formatUnit(value: number, unit: "second" | "minute" | "hour" | "
   return numberFormatter({ style: "unit", unit, unitDisplay: "narrow" }).format(value);
 }
 
-function relative(value: number, unit: Intl.RelativeTimeFormatUnit): string {
-  const options: Intl.RelativeTimeFormatOptions = { style: "narrow", numeric: value === 0 ? "auto" : "always" };
-  return cached("relative", options, (locale) => new Intl.RelativeTimeFormat(locale, options)).format(value, unit);
+/** A signed count ("-3 min"): what Intl returns for a locale it has no wording for. */
+const SIGNED = /^[\s\u200e\u200f\u061c]*[+\-\u2212]/;
+
+/** Relative wording, or "" when the locale only offers a signed number. */
+function relative(value: number, unit: "second" | "minute" | "hour" | "day"): string {
+  if (value !== 0 && isEnglish()) {
+    const amount = `${formatNumber(Math.abs(value))}${unit.charAt(0)}`;
+    return value < 0 ? `${amount} ago` : `in ${amount}`;
+  }
+  // Not "narrow": French would read "-3 j" for three days ago.
+  const options: Intl.RelativeTimeFormatOptions = { style: "short", numeric: value === 0 ? "auto" : "always" };
+  const text = cached("relative", options, (locale) => new Intl.RelativeTimeFormat(locale, options)).format(value, unit);
+  return SIGNED.test(text) ? "" : text;
 }
 
-/** English keeps its established wording for "now"; other locales use Intl's. */
+/** English keeps its established compact wording; other locales use Intl's. */
 function isEnglish(): boolean {
-  return dateFormatter(DATE).resolvedOptions().locale.split("-")[0] === "en";
+  const tag = getLocale() ?? dateFormatter(DATE).resolvedOptions().locale;
+  return tag.split("-")[0] === "en";
 }
 
 export function formatRelative(iso?: string | null): string {
@@ -111,11 +122,11 @@ export function formatRelative(iso?: string | null): string {
   const sign = diffSeconds < 0 ? 1 : -1;
   if (distance < 60) {
     if (isEnglish()) return diffSeconds < 0 ? "in a moment" : "just now";
-    return relative(diffSeconds < 0 ? distance : 0, "second");
+    return relative(diffSeconds < 0 ? distance : 0, "second") || formatDateTime(iso);
   }
-  if (distance < 3600) return relative(sign * Math.floor(distance / 60), "minute");
-  if (distance < 86400) return relative(sign * Math.floor(distance / 3600), "hour");
-  if (distance < 86400 * 30) return relative(sign * Math.floor(distance / 86400), "day");
+  if (distance < 3600) return relative(sign * Math.floor(distance / 60), "minute") || formatDateTime(iso);
+  if (distance < 86400) return relative(sign * Math.floor(distance / 3600), "hour") || formatDateTime(iso);
+  if (distance < 86400 * 30) return relative(sign * Math.floor(distance / 86400), "day") || formatDate(iso);
   return formatDate(iso);
 }
 
