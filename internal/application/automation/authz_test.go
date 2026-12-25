@@ -2,6 +2,7 @@ package automation_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
@@ -32,7 +33,7 @@ func TestAutomationWritesNeedConfigure(t *testing.T) {
 	in := appautomation.CreateInput{
 		Key: "auto", Name: "Auto",
 		Trigger: dautomation.TriggerSpec{Type: dautomation.TriggerWorkflowTransition},
-		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag}},
+		Actions: []dautomation.Action{{Type: dautomation.ActionAddTag, Config: json.RawMessage(`{"tag_key":"bug"}`)}},
 	}
 	for name, write := range map[string]func(*appautomation.Service, context.Context) error{
 		"Create": func(s *appautomation.Service, ctx context.Context) error { _, err := s.Create(ctx, in); return err },

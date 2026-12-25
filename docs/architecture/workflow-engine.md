@@ -82,7 +82,12 @@ type GuardContext struct {
 | `agent_artifact_present` | `config` = field (optional) | that attribute set, else >= 1 artifact | `agent artifact field demo_url is required` |
 
 In addition to guards, a transition may declare `required_fields` (must be
-present to transition) and who may execute it: see the next section.
+present to transition) and who may execute it: see the next section. Anyone who
+may execute a transition may fill in what it asks for while doing so: its
+`required_fields` and the fields of its `field_exists` and `field_not_empty`
+guards. Other attributes sent with it need the `edit` permission. So does the
+field of a `field_equals` or `field_not_equals` guard, unless `required_fields`
+lists it, because otherwise the caller could set the value the guard checks.
 
 `approval_count_met` is fed by the review workflow (KOS-IMP-04): the task
 engine fills `ApprovalsDone` with the number of recorded `approve` verdicts
@@ -119,7 +124,7 @@ Both only narrow access: neither replaces the `transition` permission.
 
 | Rule type | `values` | Matches when |
 |-----------|----------|--------------|
-| `role` | role keys, any one | the caller holds the role through a membership that covers the task: its tenant, workspace, board, node or a node above it |
+| `role` | role keys, any one | the caller holds the role where it counts for the task, by the same [table](../api/authorization.md#membership-scopes) as permissions, including the node that owns its board |
 | `capability` | capability keys, any one | the caller's agent profile has the capability (people have none) |
 | `assignee` | none | the caller is among the task's assignees |
 | `reporter` | none | the caller is the task's reporter |
@@ -155,7 +160,7 @@ Every operation that changes a task's state applies the rules:
 | transition (REST, MCP), agent completion | the transition itself |
 | cancel, reopen, restore | the transitions configured between the two states; one that admits the caller is enough. If none is configured, the operation's own permission (`archive`, `restore`) decides, as before |
 | revert | the same; if none joins the two states, one of the transitions leading into the target state must admit the caller |
-| automation `change_status` | not checked: automations run as the system actor, and creating one needs the tenant-wide `configure` permission |
+| automation `change_status` | not checked in the worker: automations run as the system actor, and creating one needs the tenant-wide `configure` permission. Checked for the caller when a run is retried or replayed through the API |
 
 A caller with the `assign` permission can become an assignee, so an `assignee`
 rule expresses responsibility; use `role` or `required_permissions` for

@@ -50,9 +50,9 @@ Behavior guaranteed by the backend:
   wins and the other receives:
 
 ```json
-<-- {"jsonrpc":"2.0","id":4,"error":{"code":-32600,
-      "message":"task was claimed by another actor",
-      "data":{"tool":"claim_task","error":"concurrency_conflict"}}}
+<-- {"jsonrpc":"2.0","id":4,"error":{"code":-32603,
+      "message":"task is already claimed or version changed (concurrency_conflict)",
+      "data":{"tool":"claim_task","code":"concurrency_conflict"}}}
 ```
 
 - Capability mismatch or concurrency-limit saturation returns
@@ -63,15 +63,19 @@ Behavior guaranteed by the backend:
 ## 2. Execute with guards (the pr_url guard)
 
 The seeded `software_dev` workflow guards `submit_review` with
-`field_exists pr_url`. The agent works, records the artifact, then
-transitions.
+`field_exists pr_url`. The agent works, then records the artifact with the
+transition itself. The transition asks for `pr_url`, so setting it needs only
+the `transition` permission. Any other attribute would need `edit`, which the
+seeded agent roles do not have.
 
 ```json
 --> {"jsonrpc":"2.0","id":5,"method":"tools/call",
      "params":{"name":"get_available_transitions",
        "arguments":{"task_id":"d1000000-0000-4000-8000-000000000004"}}}
-<-- {"jsonrpc":"2.0","id":5,"result":{"structuredContent":{"transitions":[
-       {"key":"start_impl","label":"Start Implementation","to":"implementation"}]}}}
+<-- {"jsonrpc":"2.0","id":5,"result":{"structuredContent":[
+       {"key":"start_impl","label":"Start Implementation","from":"ready","to":"implementation",
+        "to_terminal":false,"allowed":true,"required_fields":[],"guards":[],
+        "require_resolution":false,"require_duplicate_of":false}]}}
 
 --> {"jsonrpc":"2.0","id":6,"method":"tools/call",
      "params":{"name":"transition_task",
@@ -83,30 +87,30 @@ transitions.
        "arguments":{"execution_id":"e9000000-...","log":"implemented rate limiter, opening PR"}}}
 
 --> {"jsonrpc":"2.0","id":8,"method":"tools/call",
-     "params":{"name":"update_task",
-       "arguments":{"task_id":"d1000000-...","expected_version":4,
-                    "attributes":{"pr_url":"https://git.acme.example/pr/128"}}}}
-<-- {"jsonrpc":"2.0","id":8,"result":{"structuredContent":{"version":5}}}
-
---> {"jsonrpc":"2.0","id":9,"method":"tools/call",
      "params":{"name":"get_available_transitions",
        "arguments":{"task_id":"d1000000-..."}}}
-<-- {"jsonrpc":"2.0","id":9,"result":{"structuredContent":{"transitions":[
-       {"key":"submit_review","label":"Submit for Review","to":"review"}]}}}
+<-- {"jsonrpc":"2.0","id":8,"result":{"structuredContent":[
+       {"key":"submit_review","label":"Submit for Review","from":"implementation","to":"review",
+        "to_terminal":false,"allowed":true,"required_fields":[],
+        "guards":[{"type":"field_exists","field":"pr_url"}],
+        "require_resolution":false,"require_duplicate_of":false}, ...]}}
 
---> {"jsonrpc":"2.0","id":10,"method":"tools/call",
+--> {"jsonrpc":"2.0","id":9,"method":"tools/call",
      "params":{"name":"transition_task",
-       "arguments":{"task_id":"d1000000-...","transition_key":"submit_review"}}}
+       "arguments":{"task_id":"d1000000-...","transition_key":"submit_review",
+                    "attributes":{"pr_url":"https://git.acme.example/pr/128"}}}}
+<-- {"jsonrpc":"2.0","id":9,"result":{"structuredContent":{"state_key":"review","version":5}}}
 ```
 
-**Guard failure path** (if the agent had skipped step id 8):
+`attributes` are merged into the card's existing ones. `update_task` replaces
+them all, so a call that sends only `pr_url` there would erase the others.
+
+**Guard failure path** (if the agent had left out `attributes`):
 
 ```json
-<-- {"jsonrpc":"2.0","id":10,"error":{"code":-32600,
-      "message":"guard failed on transition submit_review",
-      "data":{"tool":"transition_task",
-              "error":"invalid_transition",
-              "failures":["required field pr_url is missing"]}}}
+<-- {"jsonrpc":"2.0","id":9,"error":{"code":-32603,
+      "message":"guard failed for transition \"submit_review\": required field pr_url is missing (invalid_transition)",
+      "data":{"tool":"transition_task","code":"invalid_transition"}}}
 ```
 
 The error names the failing guard so the agent can fix the cause (set
@@ -116,7 +120,7 @@ transition, the task sits in `review` with an immutable history row
 execution record:
 
 ```json
---> {"jsonrpc":"2.0","id":11,"method":"tools/call",
+--> {"jsonrpc":"2.0","id":10,"method":"tools/call",
      "params":{"name":"complete_agent_execution",
        "arguments":{"execution_id":"e9000000-...",
                     "output_refs":["https://git.acme.example/pr/128"]}}}

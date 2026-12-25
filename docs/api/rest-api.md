@@ -179,6 +179,10 @@ the policy reason in `details`.
 `name`, a published `workflow_key`, columns that project known workflow
 states, and `default_view`/`allowed_views`. A duplicate key in the workspace
 returns `409 conflict`.
+An `owner_node_id` must be a node of the same workspace on which the caller has
+`configure`. An import follows the same rule, but leaves out an owner node that
+the target workspace does not have and says so in the action's `reason`; a
+replaced board then keeps its owner.
 
 Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
 view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
@@ -376,12 +380,19 @@ curl -s -X POST .../api/v1/tasks/d1000000-.../transitions \
 
 ```json
 {"data": {"error": {"code": "invalid_transition",
-  "message": "guard failed on transition submit_review",
-  "details": {"failures": ["required field pr_url is missing"]}}}}
+  "message": "guard failed for transition \"submit_review\": required field pr_url is missing",
+  "details": null}}}
 ```
 
-Set `attributes.pr_url` and the same call succeeds, returning the updated
-task (state `review`) and appending history.
+Send `"attributes": {"pr_url": "..."}` with the call and it succeeds, returning
+the updated task (state `review`) and appending history. `attributes` are merged
+into the card's existing ones. Each one that changes a stored value must match
+the task type's schema (`400 validation_failed`) and, unless the transition
+asks for it, needs the `edit` permission (`403 forbidden`). A transition asks
+for its `required_fields` and for the fields of its `field_exists` and
+`field_not_empty` guards. The field of a `field_equals` or `field_not_equals`
+guard on the same transition always needs `edit`, unless it is also in
+`required_fields`: the guard is there to check that value.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
 duplicates, clones, caused_by, implements, tests, references`. Lineage and
@@ -480,7 +491,7 @@ POST /agent/tasks   {title, description, type_key, priority, board_id,
 GET  /agent/tasks/filed?limit=&offset=
 POST /agent/tasks/{id}/claim    {expected_version}   -> {task, execution}
 POST /agent/tasks/{id}/release  {expected_version}
-POST /agent/tasks/{id}/complete {note}
+POST /agent/tasks/{id}/complete {note, resolution, duplicate_of_task_id}
 POST /agent/tasks/{id}/comments {body}
 GET  /agent/tasks/{id}/transitions
 POST /agent/tasks/{id}/delegate {delegate_agent_id, note}
@@ -536,6 +547,7 @@ POST     /agent/tickets          POST /agent/tickets/verify
 
 ```
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
+GET      /automations/catalog          # supported triggers and actions with their config
 GET      /automations/routing-schema   # published JSON schema for routing rules
 GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
@@ -601,20 +613,38 @@ and `kind`, and action side effects reuse the original run's idempotency keys.
 Retries and replays perform actions exactly as the worker does, but as the
 caller: besides `configure` on the tenant, the caller needs the permission for
 each action on the card (`transition`, including the workflow's transition
-rules, `comment`, or `edit` for tags). An action they may not perform fails.
+rules, `assign`, `comment`, or `edit` for tags). An action they may not
+perform fails.
 
-Supported actions and their config (every other action type is accepted in a
-rule but fails when it runs):
+`GET /automations/catalog` lists every supported trigger and action. It is the
+list that saving a rule is checked against and that the web form offers.
+
+| Trigger | Fires when |
+|---|---|
+| `workflow_transition` | a card changes state |
+| `task_assigned` | a card's assignees are set by an edit, triage, a transition action or `assign_user` (not on creation or an agent's claim) |
+| `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
+| `task_stale` | a card stays in one state longer than the threshold |
+| `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
+| `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` can follow, because the event is not about a card |
 
 | Action | Config | Effect |
 |---|---|---|
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
+| `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
 | `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on
 is recorded as `failed` with the reason, and so is the run.
+
+Creating or updating a rule that can never run is refused with `400`: an
+unsupported trigger or action, missing required config, an `identity_id` that is
+not an ID, or a card action after a trigger that is not about a card. Every rule
+carries `problems[]`, which says why it cannot run and is empty when it can.
+Rules saved before this check stay readable and deletable, and can be saved with
+`enabled: false`.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
@@ -652,7 +682,8 @@ test, channels, recipients, suppressed flag, run link, timestamp; paginated).
 `GET /automations/{id}/alert-state` returns the open/resolved state and any
 snooze. `POST /automations/{id}/alert-mute` takes `{minutes, reason}` (or
 `until`) to snooze sends, `DELETE` clears it, and `POST /automations/{id}/
-test-alert` sends a labelled test. Muting suppresses delivery but failures and
+test-alert` sends a labelled test. An id that is not one of the tenant's
+automations returns `404`. Muting suppresses delivery but failures and
 recoveries still update state and appear in history as suppressed entries.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of

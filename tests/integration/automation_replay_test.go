@@ -121,15 +121,13 @@ func TestAutomationRetryAndReplayActLikeTheWorker(t *testing.T) {
 	// failedRun stores a finished run whose first n actions all failed.
 	failedRun := func(t *testing.T, ruleID, taskID string, n int) string {
 		t.Helper()
-		results := []map[string]any{}
-		for i := range n {
-			results = append(results, map[string]any{"index": i, "action_type": "x", "status": "failed", "started_at": time.Now()})
-		}
-		raw, _ := json.Marshal(results)
 		runID := id.NewID()
 		mustExec(ctx, t, store, `INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, trigger_type, status, task_id, action_results, actor_id, finished_at)
-			VALUES ($1,$2,$3,'task.transitioned','workflow_transition','failed',$4,$5::jsonb,$6,now())`,
-			runID, seedTenantID, ruleID, taskID, string(raw), seedHumanID)
+			SELECT $1,$2,id,'task.transitioned','workflow_transition','failed',$4,
+				(SELECT jsonb_agg(jsonb_build_object('index', a.n - 1, 'action_type', a.action->>'type', 'status', 'failed', 'started_at', now()))
+				 FROM jsonb_array_elements(actions) WITH ORDINALITY AS a(action, n) WHERE a.n <= $5), $6, now()
+			FROM automation_definitions WHERE id=$3`,
+			runID, seedTenantID, ruleID, taskID, n, seedHumanID)
 		return runID
 	}
 	call := func(t *testing.T, who, ruleID, runID, operation string) (int, childRun) {
@@ -216,6 +214,36 @@ func TestAutomationRetryAndReplayActLikeTheWorker(t *testing.T) {
 			if run.Actions[i].Status != "failed" || !strings.Contains(run.Actions[i].Error, reason) {
 				t.Errorf("action %d = %+v, want a failure naming %q", i, run.Actions[i], reason)
 			}
+		}
+	})
+
+	t.Run("add_tag on a card that has the tag", func(t *testing.T) {
+		tag := "replay-" + id.NewID()[:8]
+		mustExec(ctx, t, store, `INSERT INTO tags (id, tenant_id, key, name) VALUES ($1,$2,$3,$3)`, id.NewID(), seedTenantID, tag)
+		t.Cleanup(func() {
+			_, _ = store.Exec(context.Background(), `DELETE FROM tag_bindings WHERE tag_key=$1`, tag)
+			_, _ = store.Exec(context.Background(), `DELETE FROM tags WHERE key=$1`, tag)
+		})
+		tagger, card := newRule(t, `[{"type":"add_tag","config":{"tag_key":"`+tag+`"}}]`), newCard(t)
+		mustExec(ctx, t, store, `INSERT INTO tag_bindings (id, tenant_id, tag_key, target_type, target_id, created_by) VALUES ($1,$2,$3,'task',$4,$5)`,
+			id.NewID(), seedTenantID, tag, card, seedHumanID)
+		runID := failedRun(t, tagger, card, 1)
+		for _, operation := range []string{"retry", "replay?dry_run=false"} {
+			if _, run := call(t, seedHumanID, tagger, runID, operation); run.Status != "completed" {
+				t.Errorf("%s = %+v, want completed", operation, run)
+			}
+		}
+		// And in the worker.
+		evt := devent.New(seedTenantID, devent.TypeTaskTransitioned, "task", card, "human", seedHumanID, json.RawMessage(`{"to_state":"ready"}`))
+		if err := postgres.NewOutboxPublisher(store).Publish(ctx, evt); err != nil {
+			t.Fatal(err)
+		}
+		settle(ctx, t, store, card)
+		if got := countRuns(ctx, t, store, "completed", tagger); got != 3 {
+			t.Errorf("completed runs = %d, want 3", got)
+		}
+		if got := scalar[int](ctx, t, store, `SELECT count(*)::int FROM tag_bindings WHERE target_id=$1`, card); got != 1 {
+			t.Errorf("tag bindings = %d, want 1", got)
 		}
 	})
 

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	apptask "github.com/kanbanos/platform/internal/application/task"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -65,7 +66,7 @@ func (f *fakeTaskClaimer) ClaimForAgent(context.Context, string, string, string,
 func (f *fakeTaskClaimer) ReleaseForAgent(context.Context, string, string, string, int) (*dtask.Task, error) {
 	return f.task, nil
 }
-func (f *fakeTaskClaimer) CompleteTask(context.Context, string, string, string) (*dtask.Task, error) {
+func (f *fakeTaskClaimer) CompleteTask(context.Context, string, string, apptask.CompleteInput) (*dtask.Task, error) {
 	return f.task, nil
 }
 func (f *fakeTaskClaimer) List(context.Context, string, dtask.Filter, pagination.PageRequest) (pagination.Page[dtask.Task], error) {
