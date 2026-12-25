@@ -34,6 +34,7 @@ Project-level documents live outside this directory:
 | [authentication](api/authentication.md) | JWT claims, login, credential types, revocation, workspace header |
 | [authorization](api/authorization.md) | Permission vocabulary, roles, scopes, ABAC conditions, decision algorithm |
 | [attachments](api/attachments.md) | Image upload/download, storage keys, dedup reference counting and web UI affordances |
+| [concurrent updates](api/concurrent-updates.md) | What happens when two people or agents save the same record, for every update in REST and MCP |
 | [cancellation](api/cancellation.md) | Cancelling a card with a reason, cancelled-state handling, restore |
 | [agent mentions and inbox](api/agent-inbox.md) | `@username` resolution, notification delivery, inbox filters and counts |
 | [agent events](api/agent-events.md) | Agent event subscriptions, replayable/ackable deliveries and the live console |

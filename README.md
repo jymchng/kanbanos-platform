@@ -320,6 +320,7 @@ The complete index is [docs/index.md](docs/index.md). Highlights:
   [authentication](docs/api/authentication.md),
   [authorization](docs/api/authorization.md),
   [attachments](docs/api/attachments.md),
+  [concurrent updates](docs/api/concurrent-updates.md),
   [cancellation](docs/api/cancellation.md),
   [agent mentions and inbox](docs/api/agent-inbox.md),
   [agent events](docs/api/agent-events.md),

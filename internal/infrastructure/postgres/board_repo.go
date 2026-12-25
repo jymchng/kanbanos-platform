@@ -17,7 +17,7 @@ type BoardRepo struct {
 
 func NewBoardRepo(store *Store) *BoardRepo { return &BoardRepo{store: store} }
 
-const boardCols = `id, tenant_id, workspace_id, key, name, description, icon, color, type_key, workflow_key, task_types, owner_node_id, owner_identity_id, columns, swimlanes, filters, wip, default_view, allowed_views, card_fields, created_by, created_at, updated_at, archived_at`
+const boardCols = `id, tenant_id, workspace_id, key, name, description, icon, color, type_key, workflow_key, task_types, owner_node_id, owner_identity_id, columns, swimlanes, filters, wip, default_view, allowed_views, card_fields, created_by, created_at, updated_at, archived_at, version`
 
 func scanBoard(row pgxRow) (*dboard.BoardDefinition, error) {
 	var b dboard.BoardDefinition
@@ -28,7 +28,7 @@ func scanBoard(row pgxRow) (*dboard.BoardDefinition, error) {
 	var archivedAt *time.Time
 	if err := row.Scan(&b.ID, &b.TenantID, &b.WorkspaceID, &b.Key, &b.Name, &b.Description, &b.Icon, &b.Color,
 		&b.TypeKey, &b.WorkflowKey, &taskTypes, &ownerNode, &ownerIdentity, &columns, &swimlanes, &filters, &wip,
-		&b.DefaultView, &allowedViews, &cardFields, &b.CreatedBy, &b.CreatedAt, &b.UpdatedAt, &archivedAt); err != nil {
+		&b.DefaultView, &allowedViews, &cardFields, &b.CreatedBy, &b.CreatedAt, &b.UpdatedAt, &archivedAt, &b.Version); err != nil {
 		return nil, wrapQuery(err, "board definition")
 	}
 	b.TaskTypes = scanStrings(taskTypes)
@@ -124,25 +124,27 @@ func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID s
 }
 
 func (r *BoardRepo) UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {
-	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `
+	return r.UpdateDefinitionIfVersion(ctx, b, 0)
+}
+
+func (r *BoardRepo) UpdateDefinitionIfVersion(ctx context.Context, b *dboard.BoardDefinition, expectedVersion int) error {
+	err := r.store.db(ctx).QueryRow(ctx, `
 		UPDATE board_definitions SET name=$3, description=$4, icon=$5, color=$6, task_types=$7,
 			columns=$8, swimlanes=$9, filters=$10, wip=$11, card_fields=$12, updated_at=$13,
-			type_key=$14, workflow_key=$15, owner_node_id=$16, default_view=$17, allowed_views=$18
-		WHERE tenant_id=$1 AND id=$2`,
+			type_key=$14, workflow_key=$15, owner_node_id=$16, default_view=$17, allowed_views=$18,
+			version=version+1
+		WHERE tenant_id=$1 AND id=$2 AND ($19::int=0 OR version=$19) RETURNING version`,
 		b.TenantID, b.ID, b.Name, b.Description, b.Icon, b.Color,
 		jsonArray(mustJSON(b.TaskTypes)), jsonArray(mustJSON(b.Columns)), jsonOrObject(mustJSON(b.Swimlanes)),
 		jsonOrObject(b.Filters), jsonOrObject(mustJSON(b.WIP)), jsonArray(mustJSON(b.CardFields)), b.UpdatedAt,
-		b.TypeKey, b.WorkflowKey, interfaceOrNil(b.OwnerNodeID), b.DefaultView, jsonArray(mustJSON(b.AllowedViews)))
-	if err == nil && ct.RowsAffected() == 0 {
-		return errNotFound("board")
-	}
-	return wrapQuery(err, "update board")
+		b.TypeKey, b.WorkflowKey, interfaceOrNil(b.OwnerNodeID), b.DefaultView, jsonArray(mustJSON(b.AllowedViews)),
+		expectedVersion).Scan(&b.Version)
+	return wrapVersioned(err, expectedVersion, "board")
 }
 
 func (r *BoardRepo) ArchiveDefinition(ctx context.Context, tenantID, boardID string) error {
 	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `UPDATE board_definitions SET archived_at=now(), updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, boardID)
+	ct, err := db.Exec(ctx, `UPDATE board_definitions SET archived_at=now(), updated_at=now(), version=version+1 WHERE tenant_id=$1 AND id=$2`, tenantID, boardID)
 	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("board")
 	}
