@@ -17,7 +17,8 @@ const openTaskDue = `t.due_date >= $1 AND t.due_date < $2
 // ListDueReminders serves the worker's scan, which covers every tenant.
 // Assignees are matched to identities of the card's own tenant. The id is an
 // md5 of the kind, card, assignee and due date in UUIDv4 form; a reminder whose
-// id is already in the inbox is left out.
+// id is already in the inbox is left out. That check is a scalar subquery so
+// that it looks up each id: as NOT EXISTS, PostgreSQL read the whole table.
 func (r *NotificationRepo) ListDueReminders(ctx context.Context, kind string, from, until time.Time) ([]dnotification.DueReminder, error) {
 	idPrefix := kind
 	if kind == dnotification.EventDueApproaching {
@@ -39,7 +40,7 @@ func (r *NotificationRepo) ListDueReminders(ctx context.Context, kind string, fr
 			JOIN identities i ON i.tenant_id = t.tenant_id AND i.id::text = assignee.id
 			WHERE `+openTaskDue+`
 		) due
-		WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.id = due.id)
+		WHERE (SELECT n.id FROM notifications n WHERE n.id = due.id) IS NULL
 		ORDER BY due.due_date, due.id`, from, until, idPrefix)
 	if err != nil {
 		return nil, wrapQuery(err, "list due reminders")
