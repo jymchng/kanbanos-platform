@@ -31,11 +31,13 @@ Code: `internal/application/policy`, `internal/domain/policy`.
 
 1. Load active memberships for the identity (tenant, workspace, node, board
    scopes).
-2. Collect role keys per scope; permissions are the union of role
-   permissions valid within each scope.
-3. Node-scoped memberships expand to subtree scope using materialized paths
-   (a membership on node N covers every node whose path starts with N's
-   path).
+2. Locate the resource: its node path, its board and the path of the node
+   that owns the board, and its workspace. This is at most one query, skipped
+   when the caller has only tenant-wide memberships and shared by all checks
+   of a request.
+3. Keep the roles of memberships that cover that place (a membership on node N
+   covers every node whose path contains N); permissions are their union. See
+   [authorization](../api/authorization.md#membership-scopes) for the table.
 4. Inheritance modes (`inherit | extend | restrict | override`) are modeled
    on `InheritanceMode` for how child scopes combine inherited rights.
 
@@ -123,6 +125,6 @@ shows the audit trail (actor, action, resource, before/after).
   expression language, no arbitrary code (anti-pattern 34.8).
 - Scopes are data (membership rows), not code paths: adding a scope type is
   a schema-level change, not an engine rewrite.
-- Because hierarchy scope resolution uses the materialized path, subtree
-  grants are index-range queries, consistent with
+- Because hierarchy scope resolution uses the materialized path, a subtree
+  grant is checked by reading the path of one node, consistent with
   [hierarchy engine](hierarchy-engine.md).

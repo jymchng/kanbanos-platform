@@ -111,8 +111,10 @@ Current reality (honest):
 1. CI: `gofmt`, `go vet`, `go test` and the web build
    (see [testing](../development/testing.md)).
 2. Build and push images (multi-stage Dockerfile, static binaries).
-3. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
-4. Rolling-restart servers, then workers (both tolerate old/new mix; the
+3. When the changelog has an upgrade note for it, run
+   `kanbanos-access-report -database "$DSN"` and settle the access it lists.
+4. Run migrations as a separate step: `kanbanos-migrate -database "$DSN"`.
+5. Rolling-restart servers, then workers (both tolerate old/new mix; the
    outbox decouples them).
-5. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
+6. Post-checks: `GET /api/v1/health`, login probe, outbox-lag query, one
    MCP `initialize` round-trip.

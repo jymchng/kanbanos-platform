@@ -37,9 +37,9 @@ func (feedPolicies) MembershipsForIdentity(_ context.Context, _, identityID stri
 	return map[string][]apppolicy.MembershipRow{
 		"tenant-viewer":  {{ResourceType: "tenant", RoleKeys: viewer}},
 		"tenant-no-role": {{ResourceType: "tenant"}},
-		"board-1-viewer": {{ResourceType: "board", ResourceID: "board-1", RoleKeys: viewer}},
-		"board-2-viewer": {{ResourceType: "board", ResourceID: "board-2", RoleKeys: viewer}},
-		"node-1-viewer":  {{ResourceType: "hierarchy_node", ResourceID: "node-of-board-1", RoleKeys: viewer}},
+		"board-1-viewer": {{ResourceType: "board", ResourceID: "board-1", WorkspaceID: "w1", RoleKeys: viewer}},
+		"board-2-viewer": {{ResourceType: "board", ResourceID: "board-2", WorkspaceID: "w1", RoleKeys: viewer}},
+		"node-1-viewer":  {{ResourceType: "hierarchy_node", ResourceID: "node-of-board-1", WorkspaceID: "w1", RoleKeys: viewer}},
 	}[identityID], nil
 }
 
@@ -52,8 +52,9 @@ func (feedPolicies) RolesByKeys(_ context.Context, _ string, keys []string) ([]d
 	return []dpolicy.Role{{Key: "viewer", Permissions: []string{dpolicy.ActionView}}}, nil
 }
 
-func (feedPolicies) SubtreeIDs(_ context.Context, _, rootID string, _ int) ([]string, error) {
-	return []string{rootID}, nil
+func (feedPolicies) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+	node := "node-of-" + ref.BoardID
+	return apppolicy.Placement{NodePath: []string{ref.NodeID}, BoardID: ref.BoardID, BoardNodePath: []string{node}, WorkspaceID: "w1"}, nil
 }
 
 func (feedPolicies) AncestorIDs(context.Context, string, string) ([]string, error) { return nil, nil }

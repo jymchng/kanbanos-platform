@@ -5,6 +5,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Scoped roles now stay in their scope; some people may lose access.** A role
+  held on a workspace, node or board used to count on other nodes and boards
+  the same identity could reach. Before upgrading, run the read-only access
+  report from the new release against your current database and re-grant what
+  is still needed on the right scope:
+  `kanbanos-access-report -database "$DATABASE_URL"` (in the image:
+  `/app/kanbanos-access-report`). It lists, per identity, the resources and
+  actions that end. No role or membership data changes, and no access is added.
+  See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
+
 ### Fixed
 
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
@@ -33,6 +45,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Authorization counts only roles from memberships that cover the resource:
+  tenant-wide, its workspace, its node or a node above it, its board, or the
+  node that owns its board. A task or board named only by id is located first.
+  A failed scope or capability lookup denies the request.
 - Archiving a card (`DELETE /tasks/{id}`) now requires the `archive` permission
   on the card, like cancelling. The seeded `member`, `viewer` and agent roles do
   not have it and get `403`; `tenant_admin` and `workspace_admin` do. Grant
