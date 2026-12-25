@@ -23,7 +23,7 @@ package test covers is tabulated in [tests/README.md](../../tests/README.md).
 | HTTP | `internal/transport/http` | routing, envelope/error mapping, middleware auth + revocation | implemented |
 | Web (Vitest) | `web/src/**/*.test.{ts,tsx}` | board, admin, shell, graph, accessibility and render-performance suites | implemented; runs in the CI Web build job |
 | E2E scenarios | `tests/e2e` | the PRD acceptance scenarios A-H (below) against a seeded stack | not created; planned |
-| Performance | `tests/performance` | benchmarks: claim races, outbox throughput, subtree moves | not created; planned |
+| Performance | `tests/performance` | hot API paths over HTTP: board snapshot, lists, search, transition ([harness](api-performance.md)); claim races, outbox throughput and subtree moves are planned | implemented (opt-in, not in CI) |
 
 Principles:
 
@@ -46,7 +46,8 @@ make lint          # golangci-lint (config in .golangci.yml)
 
 Benchmarks are opt-in and need the integration database too; see
 [benchmarks](benchmarks.md) for the task-list pagination benchmark and its
-recorded output.
+recorded output, and the [API performance harness](api-performance.md) for
+latency percentiles of the hot API paths.
 
 The integration test under `tests/integration/` is opt-in: set
 `KANBANOS_INTEGRATION=1` and point it at a seeded PostgreSQL (CI applies
@@ -100,4 +101,4 @@ are the remaining work; the design above is the contract for them.
    job). `npm test` (Vitest) exists but is not wired into CI yet.
 6. golangci-lint runs advisory (`continue-on-error` in `.github/workflows/ci.yml`).
 
-E2E scenarios A-H and performance benchmarks are still to be added.
+E2E scenarios A-H are still to be added.
