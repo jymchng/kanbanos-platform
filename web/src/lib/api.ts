@@ -1162,11 +1162,30 @@ export async function listBoards(workspaceId?: string, signal?: AbortSignal): Pr
   return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId }, signal });
 }
 
-export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): Promise<BoardSnapshot> {
+/** Card filters of the board snapshot; a list matches any of its values. */
+export interface BoardCardFilterParams {
+  q?: string;
+  type?: string[];
+  priority?: string[];
+  assignee?: string[];
+  unassigned?: boolean;
+  tag?: string[];
+  milestone?: string[];
+  component_id?: string[];
+  fix_version_id?: string[];
+  cancelled?: boolean;
+}
+
+/** With `filters`, columns and counts describe the matching cards of the whole board. */
+export async function getBoardSnapshot(
+  boardId: string,
+  signal?: AbortSignal,
+  filters?: BoardCardFilterParams,
+): Promise<BoardSnapshot> {
   // Cancelled cards are kept in the snapshot (even when cancellation archived
   // them) so the board's cancelled filter can select them.
   return request<BoardSnapshot>(`/boards/${boardId}/snapshot`, {
-    query: { include_cancelled: true },
+    query: { ...filters, include_cancelled: true },
     signal,
   });
 }

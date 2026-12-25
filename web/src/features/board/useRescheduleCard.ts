@@ -1,8 +1,29 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { ApiError, BoardSnapshot, Card, updateTask } from "@/lib/api";
 import { formatDate } from "@/lib/format";
 
 export const snapshotKey = (boardId: string) => ["board-snapshot", boardId];
+
+/** Finds a card in the board's snapshot or in an answer to its filters. */
+export function cachedCard(client: QueryClient, boardId: string, cardId: string): Card | undefined {
+  for (const [, snapshot] of client.getQueriesData<BoardSnapshot>({ queryKey: snapshotKey(boardId) })) {
+    const card = snapshot?.columns.flatMap((column) => column.cards).find((item) => item.id === cardId);
+    if (card) return card;
+  }
+  return undefined;
+}
+
+/** Applies `update` to the board's snapshot and to every answer to its filters. */
+export function updateSnapshots(
+  client: QueryClient,
+  boardId: string,
+  update: (snapshot: BoardSnapshot) => BoardSnapshot,
+): void {
+  client.setQueriesData<BoardSnapshot>(
+    { queryKey: snapshotKey(boardId) },
+    (snapshot) => snapshot && update(snapshot),
+  );
+}
 
 /** Returns a snapshot copy with `patch` applied to one card. */
 export function patchCardInSnapshot(snapshot: BoardSnapshot, cardId: string, patch: Partial<Card>): BoardSnapshot {
@@ -37,18 +58,12 @@ export function useRescheduleCard({ boardId, onMoved, onFailed }: RescheduleOpti
   const queryClient = useQueryClient();
   const key = snapshotKey(boardId);
   const patchCard = (cardId: string, patch: Partial<Card>) =>
-    queryClient.setQueryData<BoardSnapshot>(
-      key,
-      (snapshot) => snapshot && patchCardInSnapshot(snapshot, cardId, patch),
-    );
+    updateSnapshots(queryClient, boardId, (snapshot) => patchCardInSnapshot(snapshot, cardId, patch));
 
   return useMutation({
     scope: { id: `reschedule-${boardId}` },
     mutationFn: ({ card, dueDate }: RescheduleInput) => {
-      const current = queryClient
-        .getQueryData<BoardSnapshot>(key)
-        ?.columns.flatMap((column) => column.cards)
-        .find((item) => item.id === card.id);
+      const current = cachedCard(queryClient, boardId, card.id);
       return updateTask(
         card.id,
         dueDate ? { due_date: dueDate } : { clear_due_date: true },

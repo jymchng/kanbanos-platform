@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Board filters and search find cards beyond the 1,000 that a large board
+  loads. The board snapshot takes the board's filters as query parameters and
+  answers with the matching cards and counts of the whole board; boards that
+  are fully loaded are still filtered in the browser without a request. The
+  milestone, component and fix version filters, which had no effect or matched
+  nothing on any board, work (card #338).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive

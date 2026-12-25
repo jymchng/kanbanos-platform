@@ -211,6 +211,17 @@ apply. When the board has more cards, `truncated` is `true` and only the newest
 `wip_usage` leaves out cancelled cards. Cards that await triage are not board
 cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
 
+The snapshot accepts card filters, which search every card of the board and not
+only its newest: `type`, `priority`, `assignee`, `tag`, `milestone`,
+`component_id` and `fix_version_id` (repeat one for alternatives),
+`unassigned=true` (with `assignee`, cards that match either), `cancelled` and
+`q`. Unlike on `GET /tasks`, `q` is plain text matched against what a card
+shows: title, number, type, priority, state, tags and assignee names, not the
+description. In a filtered snapshot `columns`, `card_count`, `total` and
+`truncated` describe the matching cards, `wip_usage` and `over_limit` still
+cover the whole board, and `dependencies`, `links` and `hidden_pending_triage`
+are left out.
+
 ## Workflows and task types
 
 ```

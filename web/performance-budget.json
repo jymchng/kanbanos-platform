@@ -1,20 +1,20 @@
 {
   "bundle": {
     "__total__": {
-      "raw": 1087993,
-      "gzip": 338721
+      "raw": 1090291,
+      "gzip": 339538
     },
     "_BoardPage.js": {
-      "raw": 128058,
-      "gzip": 37317
+      "raw": 130201,
+      "gzip": 38124
     },
     "_TaskDrawer.js": {
       "raw": 60035,
       "gzip": 16507
     },
     "index.html": {
-      "raw": 312540,
-      "gzip": 97272
+      "raw": 312695,
+      "gzip": 97318
     },
     "src/features/admin/AgentsAdminPage.tsx": {
       "raw": 15164,
