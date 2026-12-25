@@ -130,7 +130,7 @@ func TestBoardActivityQueryBudget(t *testing.T) {
 			{"policy rules", "FROM policy_rules", 1},
 			{"policy roles", "FROM roles", 1},
 			{"activity COUNT", "COALESCE(sum(e.n + c.n + h.n)", wantCount},
-			{"activity page", "WITH feed AS", 1},
+			{"activity page", "feed AS (", 1},
 		} {
 			if got := countStatements(statements, want.marker); got != want.count {
 				t.Errorf("%s statements = %d, want %d", want.name, got, want.count)

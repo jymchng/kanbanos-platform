@@ -201,6 +201,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   without a reload. Timestamps in the designers, automations, hierarchy and agent
   console, which were raw UTC text, now show in the browser's time zone like the
   rest of the app. UI text is not translated.
+- The board activity feed reads only rows that can be on the requested page,
+  instead of the newest rows of every card, and the snapshot's dependency query
+  looks up the board's own cards instead of scanning every relationship of the
+  tenant. Same rows in the same order (card #286).
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
   active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the
