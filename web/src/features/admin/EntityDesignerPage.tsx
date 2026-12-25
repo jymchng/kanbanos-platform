@@ -31,6 +31,7 @@ import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
 import { formatNumber } from "@/lib/format";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
 
@@ -59,7 +60,12 @@ export interface AttributeDef {
   filterable: boolean;
 }
 
-/** Exported for the focused accessibility tests. */
+/**
+ * An entity type as this page edits it. A save replaces the whole type, so the
+ * settings that the page does not show stay on the type, its attributes and
+ * their options, and are sent back.
+ * Exported for the focused accessibility tests.
+ */
 export interface EntityTypeLocal {
   id: string;
   key: string;
@@ -101,10 +107,11 @@ function normAttrs(v: unknown): AttributeDef[] {
       ? a.options.map((o) => {
           if (typeof o === "string") return { value: o, label: o };
           const obj = (o ?? {}) as Record<string, unknown>;
-          return { value: String(obj.value ?? ""), label: String(obj.label ?? obj.value ?? "") };
+          return { ...obj, value: String(obj.value ?? ""), label: String(obj.label ?? obj.value ?? "") };
         })
       : undefined;
     return {
+      ...a,
       key: String(a.key ?? ""),
       label: String(a.label ?? a.key ?? ""),
       type: String(a.type ?? "text") as AttributeType,
@@ -120,6 +127,7 @@ function normTypes(list: EntityTypeDefinition[]): EntityTypeLocal[] {
   return list.map((t) => {
     const o = t as unknown as Record<string, unknown>;
     return {
+      ...o,
       id: String(o.id ?? ""),
       key: String(o.key ?? ""),
       name: String(o.name ?? ""),
@@ -169,6 +177,7 @@ export default function EntityDesignerPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const mayEdit = useMayAdminister("configure", "entity_type");
   const [showCreate, setShowCreate] = useState(false);
 
   const selected = types.find((t) => t.key === selectedKey) ?? null;
@@ -197,11 +206,8 @@ export default function EntityDesignerPage() {
     setError(null);
     try {
       await rawCall("POST", "/entity-types", {
-        key: t.key,
-        name: t.name,
+        ...t,
         description: t.description ?? "",
-        is_hierarchy_bound: !!t.is_hierarchy_bound,
-        attributes: t.attributes,
       });
       setNotice(`Entity type "${t.key}" saved (upsert).`);
       await loadList();
@@ -217,11 +223,14 @@ export default function EntityDesignerPage() {
       <div className="flex flex-wrap items-center gap-3 border-b border-slate-800 pb-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Entity Types</h1>
         <div className="ml-auto flex gap-2">
-          <Button variant="outline" onClick={() => setShowCreate(true)}>New entity type</Button>
+          {mayEdit ? (
+            <Button variant="outline" onClick={() => setShowCreate(true)}>New entity type</Button>
+          ) : null}
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
         </div>
       </div>
 
+      {mayEdit ? null : <NeedsPermission action="Changing entity types" permission="configure" />}
       {error ? <Banner kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
@@ -267,7 +276,9 @@ export default function EntityDesignerPage() {
           {!selected ? (
             <EmptyState title="Select an entity type" description="Pick a type on the left to edit its attributes." />
           ) : (
-            <TypeEditor type={selected} busy={busy} onSave={saveType} />
+            <fieldset disabled={!mayEdit} className="min-w-0">
+              <TypeEditor type={selected} busy={busy} onSave={saveType} canSave={mayEdit} />
+            </fieldset>
           )}
         </Card>
       </div>
@@ -295,6 +306,7 @@ export default function EntityDesignerPage() {
 
 function TypeEditor(props: {
   type: EntityTypeLocal;
+  canSave: boolean;
   busy: boolean;
   onSave: (t: EntityTypeLocal) => void | Promise<void>;
 }) {
@@ -341,9 +353,11 @@ function TypeEditor(props: {
         <Badge className="font-mono normal-case">{draft.key}</Badge>
         {dirty ? <Badge variant="amber">unsaved changes</Badge> : null}
         <span className="ml-auto">
-          <Button size="sm" onClick={() => void onSave(draft)} disabled={props.busy}>
-            Save (upsert)
-          </Button>
+          {props.canSave ? (
+            <Button size="sm" onClick={() => void onSave(draft)} disabled={props.busy}>
+              Save (upsert)
+            </Button>
+          ) : null}
         </span>
       </div>
 
@@ -414,7 +428,7 @@ function TypeEditor(props: {
                             .split(",")
                             .map((s) => s.trim())
                             .filter(Boolean)
-                            .map((v) => ({ value: v, label: v })),
+                            .map((v) => a.options?.find((o) => o.value === v) ?? { value: v, label: v }),
                         })
                       }
                     />
@@ -442,7 +456,9 @@ function TypeEditor(props: {
           </tbody>
         </table>
       </ScrollRegion>
-      <Button size="sm" variant="outline" onClick={addAttr}>+ Add attribute</Button>
+      {props.canSave ? (
+        <Button size="sm" variant="outline" onClick={addAttr}>+ Add attribute</Button>
+      ) : null}
     </div>
   );
 }
