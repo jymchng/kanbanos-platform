@@ -51,7 +51,7 @@ export function CreateTaskFields(props: {
   const failed = [boards, types, templates].find((query) => query.isError);
 
   return (
-    <fieldset aria-describedby={props.describedBy} className="min-w-0 flex-1 rounded border border-slate-800 p-3">
+    <fieldset aria-describedby={props.describedBy} className="w-full min-w-0 rounded border border-slate-800 p-3">
       <legend className="px-1 text-xs text-slate-400">{props.label}</legend>
       {failed ? (
         <p role="alert" className="mb-2 text-xs text-red-300">Could not load the choices: {failed.error?.message}</p>
@@ -129,7 +129,7 @@ export function CreateTaskFields(props: {
   );
 }
 
-function Labelled(props: { label: string; wide?: boolean; children: React.ReactNode }) {
+export function Labelled(props: { label: string; wide?: boolean; children: React.ReactNode }) {
   return (
     <label className={"block text-sm" + (props.wide ? " sm:col-span-2" : "")}>
       <span className="mb-1 block text-slate-300">{props.label}</span>
@@ -139,7 +139,7 @@ function Labelled(props: { label: string; wide?: boolean; children: React.ReactN
 }
 
 /** A select that keeps showing a stored value which is no longer offered. */
-function Choice(props: {
+export function Choice(props: {
   value?: string;
   options: [string, string][];
   empty: string;
