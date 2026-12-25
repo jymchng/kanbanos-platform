@@ -116,3 +116,10 @@ it("follows a node that someone else moves in this workspace", async () => {
   expect(row("Node inner")!.closest("li")!.contains(row("Node moving")!)).toBe(true);
   vi.restoreAllMocks();
 });
+
+it("opens on the node that a link names, with the nodes above it expanded", async () => {
+  render(<MemoryRouter initialEntries={["/?node=child"]}><HierarchyPage /></MemoryRouter>);
+  await waitFor(() => expect(row("Node child")).toBeTruthy(), { timeout: 5000 });
+  expect(screen.getByRole("heading", { name: "Node child" })).toBeTruthy();
+  expect(row("Node inner")).toBeUndefined();
+});

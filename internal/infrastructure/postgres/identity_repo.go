@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	didentity "github.com/kanbanos/platform/internal/domain/identity"
@@ -277,11 +278,13 @@ func (r *IdentityRepo) CreateMembership(ctx context.Context, m *didentity.Member
 	return wrapQuery(err, "create membership")
 }
 
-func scanMembership(row pgxRow) (*didentity.Membership, error) {
+// scanMembership reads membershipCols, and whatever follows them into extra.
+func scanMembership(row pgxRow, extra ...any) (*didentity.Membership, error) {
 	var m didentity.Membership
 	var workspaceID, resourceID *string
 	var roleKeys []byte
-	if err := row.Scan(&m.ID, &m.TenantID, &workspaceID, &m.IdentityID, &m.ResourceType, &resourceID, &roleKeys, &m.CreatedAt); err != nil {
+	dest := append([]any{&m.ID, &m.TenantID, &workspaceID, &m.IdentityID, &m.ResourceType, &resourceID, &roleKeys, &m.CreatedAt}, extra...)
+	if err := row.Scan(dest...); err != nil {
 		return nil, wrapQuery(err, "membership")
 	}
 	m.WorkspaceID = workspaceID
@@ -300,6 +303,22 @@ const membershipWorkspace = `CASE memberships.resource_type
 	ELSE memberships.workspace_id END`
 
 const membershipCols = `id, tenant_id, ` + membershipWorkspace + ` AS workspace_id, identity_id, resource_type, resource_id, role_keys, created_at`
+
+// membershipResource names what a membership is on, as MembershipResource. It
+// is NULL for the tenant and for a resource that no longer exists.
+const membershipResource = `CASE memberships.resource_type
+	WHEN 'hierarchy_node' THEN (SELECT jsonb_build_object('name', n.name, 'archived', n.archived_at IS NOT NULL,
+			'path', jsonb_build_array(w.name) || COALESCE((SELECT jsonb_agg(a.name ORDER BY a.depth) FROM hierarchy_nodes a
+				WHERE a.tenant_id=n.tenant_id AND a.workspace_id=n.workspace_id AND a.id<>n.id
+				AND a.id = ANY(string_to_array(trim(both '/' from n.path), '/')::uuid[])), '[]'::jsonb))
+		FROM hierarchy_nodes n JOIN workspaces w ON w.id=n.workspace_id
+		WHERE n.tenant_id=memberships.tenant_id AND n.id=memberships.resource_id)
+	WHEN 'board' THEN (SELECT jsonb_build_object('name', b.name, 'archived', b.archived_at IS NOT NULL, 'path', jsonb_build_array(w.name))
+		FROM board_definitions b JOIN workspaces w ON w.id=b.workspace_id
+		WHERE b.tenant_id=memberships.tenant_id AND b.id=memberships.resource_id)
+	WHEN 'workspace' THEN (SELECT jsonb_build_object('name', w.name, 'archived', w.status='archived', 'path', '[]'::jsonb)
+		FROM workspaces w WHERE w.tenant_id=memberships.tenant_id AND w.id=memberships.resource_id)
+	END`
 
 func (r *IdentityRepo) GetMembership(ctx context.Context, tenantID, membershipID string) (*didentity.Membership, error) {
 	return scanMembership(r.store.db(ctx).QueryRow(ctx,
@@ -346,7 +365,7 @@ func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID st
 		return nil, 0, wrapQuery(err, "count memberships")
 	}
 	args = append(args, page.Limit, page.Offset)
-	rows, err := db.Query(ctx, `SELECT `+membershipCols+` FROM memberships WHERE `+where+
+	rows, err := db.Query(ctx, `SELECT `+membershipCols+`, `+membershipResource+` FROM memberships WHERE `+where+
 		` ORDER BY created_at LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list tenant memberships")
@@ -354,9 +373,15 @@ func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID st
 	defer rows.Close()
 	var out []didentity.Membership
 	for rows.Next() {
-		m, err := scanMembership(rows)
+		var resource []byte
+		m, err := scanMembership(rows, &resource)
 		if err != nil {
 			return nil, 0, err
+		}
+		if resource != nil {
+			if err := json.Unmarshal(resource, &m.Resource); err != nil {
+				return nil, 0, wrapQuery(err, "membership resource")
+			}
 		}
 		out = append(out, *m)
 	}

@@ -14,7 +14,7 @@
  * call().
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   getHierarchyAncestors,
   getHierarchyDescendants,
@@ -115,7 +115,9 @@ export default function HierarchyPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // A link can name the node to open.
+  const linkedNode = useSearchParams()[0].get("node");
+  const [selectedId, setSelectedId] = useState<string | null>(linkedNode);
 
   // dialogs
   const [createParent, setCreateParent] = useState<HierarchyNode | null>(null);
@@ -161,7 +163,10 @@ export default function HierarchyPage() {
       for (const n of items) map[n.id] = n;
       setNodes(map);
       setChildLoaded(new Set(items.map((n) => n.id)));
-      setExpanded((cur) => new Set(items.filter((n) => (reload ? cur.has(n.id) : n.depth === 0)).map((n) => n.id)));
+      const aboveLinked = linkedNode && !reload ? map[linkedNode]?.path.split("/").filter(Boolean) ?? [] : [];
+      setExpanded(
+        (cur) => new Set([...items.filter((n) => (reload ? cur.has(n.id) : n.depth === 0)).map((n) => n.id), ...aboveLinked]),
+      );
       shownWorkspace.current = wsId;
       setSelectedId((cur) => (cur && map[cur] ? cur : items[0]?.id ?? null));
       // Node-type catalogues for every schema used in this workspace.
@@ -192,7 +197,7 @@ export default function HierarchyPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [linkedNode]);
 
   useEffect(() => {
     if (workspaceId) void loadWorkspace(workspaceId);

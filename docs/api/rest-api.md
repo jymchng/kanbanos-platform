@@ -98,6 +98,10 @@ DELETE /credentials/{id}          (revocation)
 GET|POST /memberships             DELETE /memberships/{id}
 ```
 
+`GET /memberships` adds `resource` to each item: `{name, path, archived}`, with
+the names above it from the workspace down. It is left out for a tenant
+membership and when the workspace, node or board no longer exists.
+
 Identity: `{id, tenant_id, type: human|agent|service_account, username,
 display_name, email, avatar_url, description, status, metadata}`.
 
@@ -157,7 +161,7 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 ## Boards and views
 
 ```
-GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
+GET|POST /boards?workspace_id=&q=   GET|PUT|DELETE /boards/{id}
 GET /boards/{id}/snapshot?limit=&include_cancelled=
 GET /boards/{id}/export              # portable JSON: board + your saved views
 POST /boards/import                 # {workspace_id, conflict, dry_run, document}

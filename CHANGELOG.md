@@ -73,6 +73,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `hierarchy.node.updated`, `entity.created`, `entity.updated`,
   `entity.archived`, `configuration.published` and `automation.executed` never
   were, and are gone from it (card #385).
+### Fixed
+
+- Access is granted and reviewed by name on the Agents and Settings pages: pick
+  a workspace, node or board by searching or by pasting an id, read in words
+  what the person will be able to do and where, and see names and links instead
+  of ids. Revoking a person's last access or your own administration warns
+  first, and nothing is requested that the server would refuse. Automation
+  recipients, assignees and boards are picked by name too. `GET /memberships`
+  returns `resource` (name, path, archived), `GET /hierarchy/search` returns
+  `path_names`, and `GET /boards` accepts `q` (card #411).
 
 ## [1.1.0] - 2026-12-25
 

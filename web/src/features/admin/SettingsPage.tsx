@@ -11,13 +11,12 @@
  * the current identity; the plaintext secret is shown once.
  *
  * Raw `api` calls: tenant read/update, identity creation, credential
- * list/create/revoke, membership grant — bodies not covered by the shared
- * typed contracts. `unwrap()` normalizes payload-or-envelope responses.
- * getMe, listIdentities({type}), listMemberships and revokeMembership use
- * typed helpers.
+ * list/create/revoke — bodies not covered by the shared typed contracts.
+ * `unwrap()` normalizes payload-or-envelope responses. getMe and
+ * listIdentities({type}) use typed helpers.
  */
 import { useCallback, useEffect, useId, useState } from "react";
-import { api, getMe, listIdentities, listMemberships, revokeMembership, versionConflictDetails } from "@/lib/api";
+import { api, getMe, listIdentities, versionConflictDetails } from "@/lib/api";
 import { requestTour } from "@/features/shell/useTour";
 import { ThemePreferenceField } from "@/features/shell/ThemeToggle";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -31,12 +30,12 @@ import {
   Dialog,
   EmptyState,
   Input,
-  Select,
   Spinner,
 } from "@/components/ui";
+import { AccessCard } from "./access/AccessCard";
 import { SaveConflictDialog } from "./SaveConflictDialog";
 import { conflictRows, type FieldTexts } from "./saveConflict";
-import { NeedsPermission, useMayAdminister } from "./tenantPermission";
+import { NeedsPermission, useMayAdminister, useMayRead } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
 
@@ -78,18 +77,6 @@ interface CreateCredentialResult {
   credential: CredentialLocal;
   secret: string;
 }
-
-interface MembershipGrant {
-  identity_id: string;
-  resource_type: string;
-  resource_id?: string;
-  workspace_id?: string;
-  role_keys: string[];
-}
-
-const RESOURCE_TYPES = ["tenant", "workspace", "hierarchy_node", "board"];
-
-const ROLE_KEYS_FALLBACK = ["tenant_admin", "workspace_admin", "member", "viewer", "agent_worker", "agent_coordinator"];
 
 /** Normalize a raw client response (payload or {data, meta} envelope). */
 function unwrap<T>(res: unknown): T {
@@ -339,8 +326,8 @@ export default function SettingsPage() {
 
       {selectedMember ? (
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-          <MemberMembershipCard member={selectedMember} onError={setError} onNotice={setNotice} />
-          <CredentialsCard member={selectedMember} onError={setError} onNotice={setNotice} />
+          <AccessCard key={selectedMember.id} identity={selectedMember} />
+          <CredentialsCard key={`credentials-${selectedMember.id}`} member={selectedMember} onError={setError} onNotice={setNotice} />
         </div>
       ) : null}
 
@@ -532,169 +519,6 @@ function MembersCard(props: {
   );
 }
 
-function MemberMembershipCard(props: {
-  member: Identity;
-  onError: (msg: string) => void;
-  onNotice: (msg: string) => void;
-}) {
-  const { member } = props;
-  const [memberships, setMemberships] = useState<Membership[]>([]);
-  const [roles, setRoles] = useState<string[]>(ROLE_KEYS_FALLBACK);
-  const mayManage = useMayAdminister("manage_permissions", "membership");
-  const [resourceType, setResourceType] = useState("tenant");
-  const [resourceId, setResourceId] = useState("");
-  const [selectedRoles, setSelectedRoles] = useState<Set<string>>(new Set(["member"]));
-  const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    try {
-      const list = unwrap<Membership[]>((await listMemberships({ identity_id: member.id })) as unknown) ?? [];
-      setMemberships(list);
-      try {
-        const rls = unwrap<Array<Record<string, unknown>>>((await api.get("/roles")) as unknown) ?? [];
-        if (rls.length > 0) setRoles(rls.map((r) => String(r.key ?? "")).filter(Boolean));
-      } catch {
-        /* fallback list already set */
-      }
-    } catch (e) {
-      props.onError(errText(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [member.id, props.onError]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  const toggleRole = (key: string) => {
-    const next = new Set(selectedRoles);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setSelectedRoles(next);
-  };
-
-  const grant = async () => {
-    if (selectedRoles.size === 0) {
-      props.onError("Select at least one role.");
-      return;
-    }
-    const needsResource = resourceType !== "tenant";
-    if (needsResource && !resourceId.trim()) {
-      props.onError(`resource_id is required for resource_type "${resourceType}".`);
-      return;
-    }
-    const body: MembershipGrant = {
-      identity_id: member.id,
-      resource_type: resourceType,
-      ...(needsResource ? { resource_id: resourceId.trim() } : {}),
-      ...(resourceType === "workspace" ? { workspace_id: resourceId.trim() } : {}),
-      role_keys: Array.from(selectedRoles),
-    };
-    setBusy(true);
-    try {
-      await api.post("/memberships", body);
-      props.onNotice("Membership granted.");
-      setResourceId("");
-      await load();
-    } catch (e) {
-      props.onError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const revoke = async (m: Membership) => {
-    setBusy(true);
-    try {
-      await revokeMembership(m.id);
-      props.onNotice("Membership revoked.");
-      await load();
-    } catch (e) {
-      props.onError(errText(e));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Card className="p-4">
-      <h2 className="mb-2 text-sm font-semibold text-slate-100">
-        Memberships: {member.display_name || member.username}
-      </h2>
-      {loading ? (
-        <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner label="" /> Loading...
-        </div>
-      ) : memberships.length === 0 ? (
-        <p className="mb-3 text-sm text-slate-500">No memberships yet.</p>
-      ) : (
-        <div className="overflow-x-auto">
-        <table className="mb-3 w-full text-sm">
-          <thead>
-            <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-              <th className="py-1 pr-3 font-medium">Resource</th>
-              <th className="py-1 pr-3 font-medium">Resource ID</th>
-              <th className="py-1 pr-3 font-medium">Roles</th>
-              <th className="py-1 font-medium" />
-            </tr>
-          </thead>
-          <tbody>
-            {memberships.map((m) => (
-              <tr key={m.id} className="border-b border-slate-900">
-                <td className="py-1.5 pr-3"><Badge>{m.resource_type}</Badge></td>
-                <td className="py-1.5 pr-3 font-mono text-xs text-slate-400">{m.resource_id || "tenant-wide"}</td>
-                <td className="py-1.5 pr-3 text-slate-300">{m.role_keys.join(", ")}</td>
-                <td className="py-1.5 text-right">
-                  {mayManage ? (
-                    <Button size="sm" variant="danger" onClick={() => void revoke(m)} disabled={busy}>
-                      Revoke
-                    </Button>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        </div>
-      )}
-
-      {mayManage ? (
-        <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Grant membership</h3>
-          <div className="flex flex-wrap items-end gap-2">
-            <Field label="Resource type">
-              <Select className="w-40" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
-                {RESOURCE_TYPES.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </Select>
-            </Field>
-            {resourceType !== "tenant" ? (
-              <Field label="Resource ID">
-                <Input className="w-64 font-mono" value={resourceId} onChange={(e) => setResourceId(e.target.value)} />
-              </Field>
-            ) : null}
-            <Button size="sm" onClick={grant} disabled={busy}>Grant</Button>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-3">
-            {roles.map((r) => (
-              <label key={r} className="flex items-center gap-1.5 text-sm text-slate-300">
-                <input type="checkbox" checked={selectedRoles.has(r)} onChange={() => toggleRole(r)} />
-                {r}
-              </label>
-            ))}
-          </div>
-        </div>
-      ) : (
-        <NeedsPermission action="Changing memberships" permission="manage_permissions" />
-      )}
-    </Card>
-  );
-}
-
 // ---------------------------------------------------------------- credentials
 
 function CredentialsCard(props: {
@@ -704,8 +528,8 @@ function CredentialsCard(props: {
 }) {
   const { member } = props;
   const [credentials, setCredentials] = useState<CredentialLocal[]>([]);
-  // Revoking your own needs no permission, and only your own are listed without it.
-  const mayCreate = useMayAdminister("manage_permissions", "credential");
+  // Your own can be listed and revoked without the permission.
+  const { mayRead, mayManage: mayCreate, loading: checking } = useMayRead("credential", member.id);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [credName, setCredName] = useState("");
@@ -727,8 +551,8 @@ function CredentialsCard(props: {
   }, [member.id, props.onError]);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    if (mayRead) void load();
+  }, [load, mayRead]);
 
   const createApiKey = async () => {
     setBusy(true);
@@ -794,11 +618,11 @@ function CredentialsCard(props: {
         </div>
       ) : null}
 
-      {loading ? (
+      {checking || loading ? (
         <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
           <Spinner label="" /> Loading...
         </div>
-      ) : credentials.length === 0 ? (
+      ) : !mayRead ? null : credentials.length === 0 ? (
         <p className="mb-3 text-sm text-slate-500">No credentials.</p>
       ) : (
         <div className="overflow-x-auto">
@@ -850,7 +674,10 @@ function CredentialsCard(props: {
           <Button onClick={createApiKey} disabled={busy}>Create API key</Button>
         </div>
       ) : (
-        <NeedsPermission action="Creating an API key" permission="manage_permissions" />
+        <NeedsPermission
+          action={mayRead ? "Creating an API key" : "Seeing the credentials of somebody else or creating an API key"}
+          permission="manage_permissions"
+        />
       )}
       <p className="mt-2 text-xs text-slate-500">
         API keys authenticate REST/MCP calls as this identity; the secret is hashed with PBKDF2 and

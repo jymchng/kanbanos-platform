@@ -10,6 +10,7 @@ import {
   serializeRoutingRules,
   validateRoutingRules,
 } from "./routingRules";
+import { NamedIdsField } from "./access/NamedIdsField";
 import { RoutingJSONEditor } from "./RoutingJSONEditor";
 import type { JSONSchema } from "./routingSchema";
 
@@ -210,18 +211,30 @@ export function RoutingRuleEditor({ value, onChange, schema = null }: RoutingRul
                     Type keys
                     <Input aria-label={`Rule ${index + 1} type keys`} value={rule.typeKeys} onChange={(event) => patch(index, { typeKeys: event.target.value })} />
                   </label>
-                  <label className="text-[10px] uppercase tracking-wide text-slate-500">
-                    Assignee ids
-                    <Input aria-label={`Rule ${index + 1} assignee ids`} value={rule.assigneeIds} onChange={(event) => patch(index, { assigneeIds: event.target.value })} />
-                  </label>
-                  <label className="text-[10px] uppercase tracking-wide text-slate-500">
-                    Board id
-                    <Input aria-label={`Rule ${index + 1} board id`} value={rule.boardId} onChange={(event) => patch(index, { boardId: event.target.value })} />
-                  </label>
-                  <label className="text-[10px] uppercase tracking-wide text-slate-500 sm:col-span-2">
-                    Recipients
-                    <Input aria-label={`Rule ${index + 1} recipients`} value={rule.recipients} onChange={(event) => patch(index, { recipients: event.target.value })} />
-                  </label>
+                  <NamedIdsField
+                    kind="person"
+                    label="Assignees"
+                    ariaLabel={`Rule ${index + 1} assignees`}
+                    value={rule.assigneeIds}
+                    onChange={(assigneeIds) => patch(index, { assigneeIds })}
+                  />
+                  <NamedIdsField
+                    single
+                    kind="board"
+                    label="Board"
+                    ariaLabel={`Rule ${index + 1} board`}
+                    value={rule.boardId}
+                    onChange={(boardId) => patch(index, { boardId })}
+                  />
+                  <div className="sm:col-span-2">
+                    <NamedIdsField
+                      kind="person"
+                      label="Recipients"
+                      ariaLabel={`Rule ${index + 1} recipients`}
+                      value={rule.recipients}
+                      onChange={(recipients) => patch(index, { recipients })}
+                    />
+                  </div>
                 </div>
               </li>
             ))}

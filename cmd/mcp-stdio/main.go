@@ -171,7 +171,7 @@ func (s stdioSearch) Nodes(ctx context.Context, tenantID, workspaceID, query str
 }
 
 func (s stdioSearch) Boards(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
-	return s.boards.List(ctx, tenantID, workspaceID, page)
+	return s.boards.List(ctx, tenantID, workspaceID, "", page)
 }
 
 func envOr(key, def string) string {

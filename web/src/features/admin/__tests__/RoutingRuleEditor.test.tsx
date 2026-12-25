@@ -1,15 +1,28 @@
 import { useState } from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { describe, expect, it, vi } from "vitest";
 import { RoutingRuleEditor } from "../RoutingRuleEditor";
 
 const id = (n: number) => `a1000000-0000-4000-8000-00000000000${n}`;
 
+const client = new QueryClient();
+
 function Harness({ initial }: { initial: string }) {
   const [value, setValue] = useState(initial);
-  return <RoutingRuleEditor value={value} onChange={setValue} />;
+  return (
+    <QueryClientProvider client={client}>
+      <RoutingRuleEditor value={value} onChange={setValue} />
+    </QueryClientProvider>
+  );
 }
+
+vi.stubGlobal("fetch", vi.fn(async () => new Response('{"data":[]}')));
+
+/** The id of a rule's only recipient. */
+const recipient = (rule: number, root: Pick<typeof screen, "getByRole"> = screen) =>
+  within(root.getByRole("list", { name: `Chosen: Rule ${rule} recipients` })).getByRole("listitem").title;
 
 function rule(recipient: string, extra = "") {
   return `{"priorities":["high"]${extra},"recipients":["${recipient}"]}`;
@@ -18,23 +31,23 @@ function rule(recipient: string, extra = "") {
 describe("RoutingRuleEditor", () => {
   it("moves a rule with the keyboard controls", async () => {
     render(<Harness initial={`[${rule(id(1))},${rule(id(2))}]`} />);
-    expect((screen.getByLabelText("Rule 1 recipients") as HTMLInputElement).value).toBe(id(1));
+    expect(recipient(1)).toBe(id(1));
 
     await userEvent.click(screen.getByRole("button", { name: "Move rule 2 up" }));
-    expect((screen.getByLabelText("Rule 1 recipients") as HTMLInputElement).value).toBe(id(2));
-    expect((screen.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(1));
+    expect(recipient(1)).toBe(id(2));
+    expect(recipient(2)).toBe(id(1));
   });
 
   it("keeps focus on the moved rule's control", async () => {
     render(<Harness initial={`[${rule(id(1))},${rule(id(2))},${rule(id(3))},${rule(id(4))}]`} />);
 
     await userEvent.click(screen.getByRole("button", { name: "Move rule 2 down" }));
-    expect((screen.getByLabelText("Rule 3 recipients") as HTMLInputElement).value).toBe(id(2));
+    expect(recipient(3)).toBe(id(2));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Move rule 3 down" }));
 
     // Enter on the still-focused control moves the same rule again.
     await userEvent.keyboard("{Enter}");
-    expect((screen.getByLabelText("Rule 4 recipients") as HTMLInputElement).value).toBe(id(2));
+    expect(recipient(4)).toBe(id(2));
   });
 
   it("reorders with drag and drop and keeps focus on the moved rule's handle", () => {
@@ -44,8 +57,8 @@ describe("RoutingRuleEditor", () => {
     fireEvent.dragOver(screen.getByTestId("routing-rule-1"));
     fireEvent.drop(screen.getByTestId("routing-rule-1"));
 
-    expect((screen.getByLabelText("Rule 1 recipients") as HTMLInputElement).value).toBe(id(2));
-    expect((screen.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(1));
+    expect(recipient(1)).toBe(id(2));
+    expect(recipient(2)).toBe(id(1));
     expect(document.activeElement).toBe(screen.getByTestId("routing-rule-handle-1"));
   });
 
@@ -73,7 +86,7 @@ describe("RoutingRuleEditor", () => {
 
     await userEvent.click(editorB.getByRole("button", { name: "Move rule 1 down" }));
 
-    expect((editorB.getByLabelText("Rule 2 recipients") as HTMLInputElement).value).toBe(id(3));
+    expect(recipient(2, editorB)).toBe(id(3));
     expect(document.activeElement).toBe(editorB.getByRole("button", { name: "Move rule 2 down" }));
   });
 
@@ -84,7 +97,7 @@ describe("RoutingRuleEditor", () => {
     fireEvent.drop(screen.getByTestId("routing-rule-0"));
 
     expect(screen.getByRole("alert").textContent).toMatch(/Catch-all rule must stay last/);
-    expect((screen.getByLabelText("Rule 1 recipients") as HTMLInputElement).value).toBe(id(1));
+    expect(recipient(1)).toBe(id(1));
   });
 
   it("keeps the JSON tab and the structured rules in sync", async () => {
@@ -98,6 +111,6 @@ describe("RoutingRuleEditor", () => {
     await userEvent.click(screen.getByRole("tab", { name: "Rules" }));
 
     expect((screen.getByLabelText("Rule 1 type keys") as HTMLInputElement).value).toBe("bug");
-    expect((screen.getByLabelText("Rule 1 recipients") as HTMLInputElement).value).toBe(id(2));
+    expect(recipient(1)).toBe(id(2));
   });
 });
