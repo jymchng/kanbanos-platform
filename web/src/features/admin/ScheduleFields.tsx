@@ -5,7 +5,7 @@
 import { useEffect, useId, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Input, Select } from "@/components/ui";
-import { formatDateWith } from "@/lib/format";
+import { browserTimeZone, formatDateWith } from "@/lib/format";
 import { previewSchedule } from "@/lib/api";
 
 export interface ScheduleConfig {
@@ -26,11 +26,9 @@ const ZONES = (Intl as { supportedValuesOf?: (key: string) => string[] }).suppor
 
 const PREVIEW_DELAY_MS = 300;
 
-const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-
 /** The config of a new schedule: every Monday at 09:00 in the user's zone. */
 export function defaultSchedule(): string {
-  return JSON.stringify({ frequency: "weekly", weekdays: ["mon"], time: "09:00", timezone: localZone() });
+  return JSON.stringify({ frequency: "weekly", weekdays: ["mon"], time: "09:00", timezone: browserTimeZone() });
 }
 
 /** Reads JSON text as an object, or {} when it is none. */

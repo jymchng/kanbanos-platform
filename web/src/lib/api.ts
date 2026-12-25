@@ -467,6 +467,8 @@ export interface CreateTaskRelationshipInput {
 
 export interface BoardDefinition {
   id: string;
+  /** Raised by every update; send it back as expected_version. */
+  version?: number;
   tenant_id: string;
   workspace_id: string;
   key: string;
@@ -2134,7 +2136,8 @@ export async function listIdentitiesByIds(ids: string[], signal?: AbortSignal): 
 }
 
 export async function getIdentity(identityId: string, signal?: AbortSignal): Promise<Identity> {
-  return request<Identity>(`/identities/${identityId}`, { signal });
+  // The memberships next to it are left out for callers who may not see them.
+  return (await request<{ identity: Identity }>(`/identities/${identityId}`, { signal })).identity;
 }
 
 export interface IdentitySearchParams {
@@ -2620,6 +2623,18 @@ export interface Role {
 
 export async function listRoles(signal?: AbortSignal): Promise<Page<Role>> {
   return list<Role>("/roles", { signal });
+}
+
+/** An enabled ABAC rule. No actions or resource type means any. */
+export interface PolicyRule {
+  key: string;
+  effect: "allow" | "deny";
+  actions?: string[] | null;
+  resource_type?: string;
+}
+
+export async function listPolicyRules(signal?: AbortSignal): Promise<Page<PolicyRule>> {
+  return list<PolicyRule>("/policies/rules", { signal, query: { limit: 200 } });
 }
 
 export interface FeatureFlag {

@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
@@ -479,7 +480,14 @@ func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) 
 		writeError(w, err)
 		return
 	}
-	if err := s.automations.Delete(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+	expected := 0
+	if raw := r.URL.Query().Get("expected_version"); raw != "" {
+		if expected, err = strconv.Atoi(raw); err != nil {
+			writeError(w, apperrors.Validation("expected_version must be an integer"))
+			return
+		}
+	}
+	if err := s.automations.Delete(r.Context(), tenantID, pathValue(r, "id"), expected); err != nil {
 		writeError(w, err)
 		return
 	}
