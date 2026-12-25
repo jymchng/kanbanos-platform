@@ -156,9 +156,17 @@ GET|POST /views                     PUT|DELETE /views/{id}
 `{format:"kanbanos.board", format_version:2, exported_at, board, saved_views}`
 with no ids, tenant/owner fields, timestamps or credential-looking config
 values. `POST /boards/import` validates the document (format version,
-workflow, columns, views, sharing) and returns a dry-run diff or applies it.
+workflow, columns, sharing) and returns a dry-run diff or applies it in one
+transaction. A board can be imported again from any export while its workflow
+still has the states of its columns: keys may contain dashes, and an owner node,
+view type or view config that cannot be kept is left out or replaced and named
+in that action's `reason`.
 `conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
-action is reported separately. Dry runs never write. Version 1 documents
+action is reported separately. `replace` stores the document's board settings but
+not its key, and the board keeps its owner node unless the document names another
+one in the workspace. A board with cards cannot get another `workflow_key` that
+way (`409`), because its cards would keep states the new columns do not have; use
+`rename`, or empty the board first. Dry runs never write. Version 1 documents
 (`kanbanos.board/v1` or no `format_version`) still import with a warning and
 are upgraded to v2; newer versions preview with a warning but are rejected for
 import until the server supports them.
@@ -189,7 +197,8 @@ view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`
 takes `board_id` and returns the caller's views plus views shared with
 `workspace`/`tenant`. `POST /views` creates one (owner = caller). `PUT
 /views/{id}` is a partial update (`name`, `view_type`, `config`, `sharing`,
-`shared_with`) allowed only for the owner. `DELETE /views/{id}` removes it,
+`shared_with`) allowed only for the owner. `view_type` is `kanban` (default),
+`table`, `list` or `calendar`; `board` is accepted for `kanban`. `DELETE /views/{id}` removes it,
 also owner-only.
 
 Snapshot:
@@ -214,6 +223,17 @@ apply. When the board has more cards, `truncated` is `true` and only the newest
 `wip_usage` and `over_limit` always cover every card on the board;
 `wip_usage` leaves out cancelled cards. Cards that await triage are not board
 cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
+
+The snapshot accepts card filters, which search every card of the board and not
+only its newest: `type`, `priority`, `assignee`, `tag`, `milestone`,
+`component_id` and `fix_version_id` (repeat one for alternatives),
+`unassigned=true` (with `assignee`, cards that match either), `cancelled` and
+`q`. Unlike on `GET /tasks`, `q` is plain text matched against what a card
+shows: title, number, type, priority, state, tags and assignee names, not the
+description. In a filtered snapshot `columns`, `card_count`, `total` and
+`truncated` describe the matching cards, `wip_usage` and `over_limit` still
+cover the whole board, and `dependencies`, `links` and `hidden_pending_triage`
+are left out.
 
 ## Workflows and task types
 
@@ -298,6 +318,9 @@ GET|DELETE /milestones/{id}             GET /milestones/{id}/release-notes
 PUT  /milestones/{id}                   {name, version, description, due_date, closed?}
 PUT|DELETE /milestones/{id}/tasks/{taskId}
 ```
+
+`DELETE /milestones/{id}/tasks/{taskId}` returns `404` and changes nothing when
+the card is not in that milestone.
 
 **`PUT /milestones/{id}` replaces the milestone.** An omitted `version`,
 `description` or `due_date` is cleared, so send the current values with

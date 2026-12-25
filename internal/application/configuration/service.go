@@ -173,6 +173,10 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 		return nil, err
 	}
 	if err := s.repo.CreateVersion(ctx, ver); err != nil {
+		if apperrors.Is(err, apperrors.CodeConflict) {
+			// Not a taken key, which an import skips.
+			return nil, apperrors.ConcurrencyConflict("configuration %s/%s was changed while it was created; try again", in.Domain, in.Key)
+		}
 		return nil, err
 	}
 	return def, nil

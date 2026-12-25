@@ -201,9 +201,11 @@ func (r *AutomationRepo) DeleteDefinition(ctx context.Context, tenantID, automat
 	return wrapQuery(err, "delete automation")
 }
 
+// ListEnabled returns the rules in a fixed order. Workers hold the rows of the
+// rules they run until the event is done, so they must take them in one order.
 func (r *AutomationRepo) ListEnabled(ctx context.Context, tenantID string) ([]dautomation.Definition, error) {
 	rows, err := r.store.db(ctx).Query(ctx,
-		`SELECT `+autoCols+` FROM automation_definitions WHERE tenant_id=$1 AND enabled=TRUE`, tenantID)
+		`SELECT `+autoCols+` FROM automation_definitions WHERE tenant_id=$1 AND enabled=TRUE ORDER BY created_at, id`, tenantID)
 	if err != nil {
 		return nil, wrapQuery(err, "list enabled automations")
 	}

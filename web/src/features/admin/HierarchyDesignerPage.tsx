@@ -599,7 +599,16 @@ function VersionsTab(props: { versions: ConfigVersion[] }) {
               className="cursor-pointer border-b border-slate-900 hover:bg-slate-900/60"
               onClick={() => setOpenVersion(openVersion === v.version ? null : v.version)}
             >
-              <td className="py-1.5 pr-3 font-mono text-slate-200">v{v.version}</td>
+              <td className="py-1.5 pr-3 font-mono text-slate-200">
+                {/* Its click bubbles to the row, which toggles the document. */}
+                <button
+                  type="button"
+                  aria-expanded={openVersion === v.version}
+                  className="rounded focus:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+                >
+                  v{v.version}
+                </button>
+              </td>
               <td className="py-1.5 pr-3">
                 <Badge className="normal-case">{v.status}</Badge>
               </td>

@@ -82,7 +82,7 @@ type Repository interface {
 	UpdateMilestone(ctx context.Context, m *dtask.Milestone) error
 	DeleteMilestone(ctx context.Context, tenantID, milestoneID string) error
 	AssignMilestone(ctx context.Context, tenantID, milestoneID, taskID string) error
-	UnassignMilestone(ctx context.Context, tenantID, taskID string) error
+	UnassignMilestone(ctx context.Context, tenantID, milestoneID, taskID string) error
 	MilestoneTasks(ctx context.Context, tenantID, milestoneID string) ([]dtask.Task, error)
 	MilestoneClosedTaskIDs(ctx context.Context, tenantID, milestoneID string) ([]string, error)
 
@@ -725,12 +725,18 @@ func (s *Service) ListComponents(ctx context.Context, tenantID, workspaceID stri
 	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionView); err != nil {
 		return nil, err
 	}
+	if err := validate.RequiredString("workspace_id", workspaceID, 64); err != nil {
+		return nil, err
+	}
 	return s.repo.ListComponents(ctx, tenantID, workspaceID)
 }
 
 // CreateComponent adds a module with an optional owner.
 func (s *Service) CreateComponent(ctx context.Context, tenantID, workspaceID string, in dtask.Component) (*dtask.Component, error) {
 	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("workspace_id", workspaceID, 64); err != nil {
 		return nil, err
 	}
 	if err := validate.StableKey("key", in.Key); err != nil {
@@ -790,12 +796,18 @@ func (s *Service) ListReleaseVersions(ctx context.Context, tenantID, workspaceID
 	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionView); err != nil {
 		return nil, err
 	}
+	if err := validate.RequiredString("workspace_id", workspaceID, 64); err != nil {
+		return nil, err
+	}
 	return s.repo.ListReleaseVersions(ctx, tenantID, workspaceID)
 }
 
 // CreateReleaseVersion adds a release train.
 func (s *Service) CreateReleaseVersion(ctx context.Context, tenantID, workspaceID string, in dtask.Version) (*dtask.Version, error) {
 	if err := s.authorizeTenant(ctx, tenantID, dpolicy.ActionConfigure); err != nil {
+		return nil, err
+	}
+	if err := validate.RequiredString("workspace_id", workspaceID, 64); err != nil {
 		return nil, err
 	}
 	if err := validate.RequiredString("name", in.Name, 80); err != nil {

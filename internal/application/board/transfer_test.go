@@ -21,6 +21,7 @@ type transferRepo struct {
 	boardUpdates int
 	viewCreates  int
 	viewUpdates  int
+	hasCards     bool
 }
 
 func newTransferRepo() *transferRepo {
@@ -92,6 +93,14 @@ func (r *transferRepo) UpdateView(_ context.Context, v *dboard.SavedView) error 
 	r.views[v.ID] = &cp
 	r.viewUpdates++
 	return nil
+}
+
+func (r *transferRepo) HasCards(context.Context, string, string) (bool, error) {
+	return r.hasCards, nil
+}
+
+func (r *transferRepo) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
 }
 
 func transferIdentityCtx() context.Context {
