@@ -69,19 +69,18 @@ func (repo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpolicy.R
 
 func (repo) ListRules(context.Context, string) ([]dpolicy.Rule, error) { return nil, nil }
 
-func (r repo) AncestorIDs(_ context.Context, _, nodeID string) ([]string, error) {
+func (r repo) above(nodeID string) []string {
 	var out []string
 	for p := r.parents[nodeID]; p != ""; p = r.parents[p] {
 		out = append(out, p)
 	}
-	return out, nil
+	return out
 }
 
-func (r repo) Placement(ctx context.Context, tenantID string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
+func (r repo) Placement(_ context.Context, _ string, ref apppolicy.PlaceRef) (apppolicy.Placement, error) {
 	at := apppolicy.Placement{BoardID: ref.BoardID}
 	if ref.NodeID != "" {
-		above, _ := r.AncestorIDs(ctx, tenantID, ref.NodeID)
-		at.NodePath = append(above, ref.NodeID)
+		at.NodePath = append(r.above(ref.NodeID), ref.NodeID)
 	}
 	return at, nil
 }

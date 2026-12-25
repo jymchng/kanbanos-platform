@@ -57,8 +57,6 @@ func (feedPolicies) Placement(_ context.Context, _ string, ref apppolicy.PlaceRe
 	return apppolicy.Placement{NodePath: []string{ref.NodeID}, BoardID: ref.BoardID, BoardNodePath: []string{node}, WorkspaceID: "w1"}, nil
 }
 
-func (feedPolicies) AncestorIDs(context.Context, string, string) ([]string, error) { return nil, nil }
-
 type countingFeed struct {
 	queries  int
 	lastSkip bool

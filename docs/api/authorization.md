@@ -89,7 +89,9 @@ membership, the resources and actions that end. It needs no migration, and
 PostgreSQL refuses writes on its connection. It prints names, ids and card
 numbers, no card content, email addresses or credentials. It covers every
 action a role can carry, including some that no service asks for on that kind of
-resource. `handoff` is a handoff note, `view content` a board's cards and
+resource. Memberships on nodes that no
+longer exist are listed on their own: they grant nothing now, while their roles
+used to count wherever the identity had access. `handoff` is a handoff note, `view content` a board's cards and
 activity.
 
 ## Tenant administration

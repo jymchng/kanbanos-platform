@@ -41,6 +41,7 @@ type fakeTaskRepo struct {
 	templates              []dtask.CardTemplate
 	// Board workspace lookup for card-template validation.
 	boardWorkspaces map[string]string
+	nodeWorkspaces  map[string]string
 }
 
 func (f *fakeTaskRepo) Engagement(context.Context, string, string, string) (dtask.Engagement, error) {
@@ -214,6 +215,12 @@ func (f *fakeTaskRepo) BoardWorkspace(_ context.Context, _, boardID string) (str
 		return workspaceID, nil
 	}
 	return "", apperrors.NotFound("board %q", boardID)
+}
+func (f *fakeTaskRepo) NodeWorkspace(_ context.Context, _, nodeID string) (string, error) {
+	if workspaceID, ok := f.nodeWorkspaces[nodeID]; ok {
+		return workspaceID, nil
+	}
+	return "", apperrors.NotFound("node %q", nodeID)
 }
 func (f *fakeTaskRepo) Archive(context.Context, string, string, time.Time) error { return nil }
 func (f *fakeTaskRepo) Restore(context.Context, string, string) error            { return nil }

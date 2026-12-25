@@ -1217,6 +1217,20 @@ func (r *TaskRepo) BoardOwnerNode(ctx context.Context, tenantID, boardID string)
 	return owner, nil
 }
 
+// NodeWorkspace returns the workspace a hierarchy node is in.
+func (r *TaskRepo) NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error) {
+	return nodeWorkspace(ctx, r.store.db(ctx), tenantID, nodeID)
+}
+
+func nodeWorkspace(ctx context.Context, db dbtx, tenantID, nodeID string) (string, error) {
+	var workspaceID string
+	if err := db.QueryRow(ctx, `SELECT workspace_id FROM hierarchy_nodes WHERE tenant_id=$1 AND id=$2`,
+		tenantID, nodeID).Scan(&workspaceID); err != nil {
+		return "", wrapQuery(err, "node workspace")
+	}
+	return workspaceID, nil
+}
+
 // DeleteAttachment removes one tenant-scoped row and returns its storage key
 // so the caller can decide whether the blob is still referenced.
 func (r *TaskRepo) DeleteAttachment(ctx context.Context, tenantID, attachmentID string) (string, error) {

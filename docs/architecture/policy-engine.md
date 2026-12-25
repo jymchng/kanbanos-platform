@@ -61,7 +61,8 @@ For `require(ctx, action, resource)` inside application services:
 A workflow transition can add `required_permissions` and allow/deny `rules`
 (role, capability, assignee, reporter). The engine answers the permissions
 through `Authorize` and supplies the caller's covering roles and capabilities
-through `ResolveSubject`; precedence is described in
+through `ResolveSubject`. Both take the roles from one function (`rolesOn` in
+`scope.go`), so they cannot disagree about a person. Precedence is described in
 [workflow engine](workflow-engine.md#who-may-execute-a-transition).
 
 ## Agent-specific security

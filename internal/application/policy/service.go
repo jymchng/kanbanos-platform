@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
@@ -28,7 +29,6 @@ type Repository interface {
 	RolesByKeys(ctx context.Context, tenantID string, keys []string) ([]dpolicy.Role, error)
 	ListRules(ctx context.Context, tenantID string) ([]dpolicy.Rule, error)
 	MembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]MembershipRow, error)
-	AncestorIDs(ctx context.Context, tenantID, nodeID string) ([]string, error)
 	Placement(ctx context.Context, tenantID string, ref PlaceRef) (Placement, error)
 	ProfileCapabilities(ctx context.Context, tenantID, identityID string) ([]string, error)
 }
@@ -164,30 +164,14 @@ func (s *Service) decide(ctx context.Context, action, resourceType string, res d
 		}
 	}
 
-	// 3. RBAC: role permission sets from the memberships that cover the
-	// resource. All held roles are loaded, so checks on different resources
-	// share one query per request.
-	counts := map[string]bool{}
-	for _, m := range scope.Memberships {
-		if m.covers(res, at, action) || pooled && !tenantLevel(res) {
-			for _, key := range m.RoleKeys {
-				counts[key] = true
-			}
-		}
-	}
-	heldElsewhere := false
-	roles, err := s.repo.RolesByKeys(ctx, res.TenantID, scope.RoleKeys)
+	// 3. RBAC: role permission sets from the memberships that cover the resource.
+	roles, elsewhere, err := s.rolesOn(ctx, action, res, scope, at, pooled)
 	if err != nil {
 		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve roles", Err: err}
 	}
 	for _, role := range roles {
-		if !hasPermission(role.Permissions, action) {
-			continue
-		}
-		if counts[role.Key] {
+		if hasPermission(role.Permissions, action) {
 			matched = append(matched, "role:"+role.Key)
-		} else {
-			heldElsewhere = true
 		}
 	}
 	if len(matched) > 0 {
@@ -209,7 +193,7 @@ func (s *Service) decide(ctx context.Context, action, resourceType string, res d
 	}
 
 	reason := fmt.Sprintf("no role or rule grants %q on %s", action, resourceType)
-	if heldElsewhere {
+	if slices.ContainsFunc(elsewhere, func(r dpolicy.Role) bool { return hasPermission(r.Permissions, action) }) {
 		reason += "; a role held on another scope does not apply here"
 	}
 	return dpolicy.Decision{Allowed: false, Reason: reason, Err: ruleErr}

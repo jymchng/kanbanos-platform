@@ -42,21 +42,22 @@ func run(ctx context.Context, database string, out io.Writer) error {
 	}
 	defer store.Close()
 	repo := postgres.NewPolicyRepo(store)
-	checked, lost, err := apppolicy.NewService(repo).AccessReport(ctx, repo)
+	changes, err := apppolicy.NewService(repo).AccessReport(ctx, repo)
 	if err != nil {
 		return err
 	}
-	return write(out, checked, lost)
+	return write(out, changes)
 }
 
 // write prints one line per resource; tasks and entities that lose the same
 // actions share a line.
-func write(out io.Writer, checked int, lost []apppolicy.LostAccess) error {
+func write(out io.Writer, changes *apppolicy.AccessChanges) error {
+	checked, lost := changes.Checked, changes.Lost
 	var b strings.Builder
 	fmt.Fprintf(&b, "Access that ends when roles count only inside their membership's scope.\n")
 	fmt.Fprintf(&b, "Identities with a workspace, node or board membership: %d\n", checked)
 	if len(lost) == 0 {
-		b.WriteString("No identity loses access.\n")
+		b.WriteString("No identity loses access through a membership on an existing scope.\n")
 	}
 	identities, last := 0, ""
 	for i := 0; i < len(lost); i++ {
@@ -84,6 +85,14 @@ func write(out io.Writer, checked int, lost []apppolicy.LostAccess) error {
 	}
 	if identities > 0 {
 		fmt.Fprintf(&b, "\n%d of %d identities lose access. To keep any of it, grant the role on that scope.\n", identities, checked)
+	}
+	if len(changes.Stale) > 0 {
+		b.WriteString("\nMemberships on nodes that no longer exist. They grant nothing now; before, their roles\n" +
+			"could count wherever the identity had access. Check these by hand:\n")
+		for _, m := range changes.Stale {
+			fmt.Fprintf(&b, "  %s %q (%s, %s) in tenant %s, node %s: roles %s\n", m.Identity.Type, m.Identity.Name, m.Identity.ID,
+				m.Identity.Status, m.Identity.TenantID, m.NodeID, strings.Join(m.RoleKeys, ", "))
+		}
 	}
 	_, err := io.WriteString(out, b.String())
 	return err

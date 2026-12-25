@@ -15,21 +15,21 @@ func TestWriteGroupsCardsThatLoseTheSame(t *testing.T) {
 			Resource: apppolicy.ReportResource{Kind: kind, Label: label, Res: dpolicy.Resource{ID: "id-" + label}}}
 	}
 	var b strings.Builder
-	if err := write(&b, 3, []apppolicy.LostAccess{
+	if err := write(&b, &apppolicy.AccessChanges{Checked: 3, Lost: []apppolicy.LostAccess{
 		entry("board", "Ops", "configure"), entry("task", "#1", "edit"), entry("task", "#2", "edit"), entry("task", "#3", "edit", "assign"),
-	}); err != nil {
+	}, Stale: []apppolicy.StaleMembership{{Identity: ann, NodeID: "n-gone", RoleKeys: []string{"member"}}}}); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
 		`human "ann" (u1, active) in tenant t1`, `board     "Ops" (id-Ops): configure`,
-		"task      #1 #2: edit\n", "task      #3: edit, assign\n", "1 of 3 identities lose access",
+		"task      #1 #2: edit\n", "task      #3: edit, assign\n", "1 of 3 identities lose access", "node n-gone: roles member",
 	} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("missing %q in:\n%s", want, b.String())
 		}
 	}
 	b.Reset()
-	if err := write(&b, 3, nil); err != nil || !strings.Contains(b.String(), "No identity loses access.") {
+	if err := write(&b, &apppolicy.AccessChanges{Checked: 3}); err != nil || !strings.Contains(b.String(), "No identity loses access") {
 		t.Errorf("empty report: %v\n%s", err, b.String())
 	}
 }
