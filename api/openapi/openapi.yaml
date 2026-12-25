@@ -1989,6 +1989,18 @@ paths:
       responses:
         '200': {description: "The JSON Schema document.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, additionalProperties: true}}}}}}
 
+  /api/v1/automations/schedule-preview:
+    post:
+      tags: [automations]
+      summary: List the next due times of a schedule
+      description: "Checks the config of a scheduled trigger, saved or not. Requires configure on automations."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [config], properties: {config: {$ref: '#/components/schemas/AutomationSchedule'}}}}}}
+      responses:
+        '200': {description: "The next five due times, with the offset of the time zone.", content: {application/json: {schema: {type: object, properties: {data: {type: object, required: [next_runs], properties: {next_runs: {type: array, items: {type: string, format: date-time}}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+
   /api/v1/automations/routing-warnings:
     post:
       tags: [automations]
@@ -3122,13 +3134,25 @@ components:
       type: object
       description: The trigger and action types that automation rules can use.
       required: [triggers, actions]
-      properties: {triggers: {type: array, items: {type: object, required: [type, description, about_card], properties: {type: {type: string}, description: {type: string}, about_card: {type: boolean, description: "Whether the trigger's events concern a card."}}}}, actions: {type: array, items: {type: object, required: [type, description, needs_card, config], properties: {type: {type: string}, description: {type: string}, needs_card: {type: boolean, description: "Whether the action only works after a trigger about a card."}, config: {type: array, items: {type: object, required: [key, description, required], properties: {key: {type: string}, description: {type: string}, required: {type: boolean}}}}}}}}
+      properties: {triggers: {type: array, items: {type: object, required: [type, description, about_card], properties: {type: {type: string}, description: {type: string}, about_card: {type: boolean, description: "Whether the trigger's events concern a card."}}}}, actions: {type: array, items: {type: object, required: [type, description, needs_card, config], properties: {type: {type: string}, description: {type: string}, needs_card: {type: boolean, description: "Whether the action only works after a trigger about a card."}, not_with: {type: array, items: {type: string}, description: "Triggers the action must not be used with; omitted when there are none."}, config: {type: array, items: {type: object, required: [key, description, required], properties: {key: {type: string}, description: {type: string}, required: {type: boolean}, list: {type: boolean, description: "The setting is a list of strings; omitted otherwise."}}}}}}}}
+
+    AutomationSchedule:
+      type: object
+      description: "Config of a scheduled trigger. Times are wall-clock times in the time zone."
+      required: [frequency]
+      properties:
+        frequency: {type: string, enum: [daily, weekly, monthly, cron]}
+        time: {type: string, pattern: '^[0-2][0-9]:[0-5][0-9]$', description: "HH:MM; required except for cron."}
+        timezone: {type: string, description: "IANA name such as Europe/Berlin; UTC when omitted."}
+        weekdays: {type: array, items: {type: string, enum: [mon, tue, wed, thu, fri, sat, sun]}, description: "Required for weekly."}
+        day_of_month: {type: integer, minimum: 1, maximum: 31, description: "Required for monthly; a shorter month uses its last day."}
+        cron: {type: string, description: "Minute, hour, day, month, weekday; required for cron. The minute is one number."}
 
     AutomationDefinition:
       type: object
       description: Trigger/condition/action automation executed by the worker from the domain event outbox.
       required: [id, tenant_id, key, name, trigger]
-      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, problems: {type: array, items: {type: string}, description: "Why the rule cannot run; empty when it can."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, version: {type: integer, description: "Raised by every update; send it back as expected_version."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, problems: {type: array, items: {type: string}, description: "Why the rule cannot run; empty when it can."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, version: {type: integer, description: "Raised by every update; send it back as expected_version."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, updated_by: {type: string, description: "Who last saved the rule; omitted when not recorded."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     AutomationRun:
       type: object
@@ -3138,7 +3162,9 @@ components:
         id: {type: string, format: uuid}
         tenant_id: {type: string, format: uuid}
         automation_id: {type: string, format: uuid}
-        trigger_event: {type: string, description: "Event that started the run."}
+        automation_key: {type: string, description: "Key of the rule; omitted for runs from before it was recorded."}
+        saved_by: {type: string, description: "Who had last saved the rule when the run started; omitted when not recorded."}
+        trigger_event: {type: string, description: "Event that started the run; for a scheduled rule, scheduled: and the due time in UTC."}
         trigger_type: {type: string, description: "Omitted when empty."}
         task_id: {type: string, format: uuid, description: "Card the run acted on; omitted when there is none."}
         status: {type: string, enum: [running, completed, failed, skipped, dry_run]}

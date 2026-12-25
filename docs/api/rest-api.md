@@ -585,6 +585,7 @@ POST     /agent/tickets          POST /agent/tickets/verify
 GET|POST /automations            GET|PUT|DELETE /automations/{id}
 GET      /automations/catalog          # supported triggers and actions with their config
 GET      /automations/routing-schema   # published JSON schema for routing rules
+POST     /automations/schedule-preview  # next due times of a schedule
 GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
@@ -643,8 +644,57 @@ again by later scans while they are in the window. Conditions see `task_id`,
 `board_id`, `state_key`, `title`, `type_key`, `priority`, `assignee_ids`, `tags`
 and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 
+A `scheduled` rule runs when a time comes. Its trigger config is
+`{"frequency", "time", "timezone", ...}`:
+
+| `frequency` | Further settings |
+|---|---|
+| `daily` | `time`, such as `"09:00"` |
+| `weekly` | `time`, `weekdays` such as `["mon","fri"]` |
+| `monthly` | `time`, `day_of_month` from 1 to 31; a shorter month uses its last day |
+| `cron` | `cron` with the five fields minute, hour, day, month and weekday. The minute is one number, so a rule runs at most once an hour. If day and weekday are both restricted, either is enough |
+
+- **Time zone.** `timezone` is an IANA name such as `Europe/Berlin`; without it
+  the times are UTC. A rule keeps its local time when the clocks change. A time
+  that is skipped then runs at the first moment after the gap, and a time that
+  comes twice runs only the first time.
+- **Once per due time.** The worker looks every minute. The run is recorded
+  under its due time (`trigger_event`, such as `scheduled:2026-03-29T07:00:00Z`)
+  and commits together with what its actions did, so several workers, a restart
+  or a crash neither repeat nor lose it.
+- **After downtime** only the latest missed due time is made up. Times from
+  before the rule was created or enabled, or before its trigger last changed, are
+  never made up.
+- **A failed run stays failed** until somebody retries it; the next due time runs
+  as usual.
+- Conditions are refused, because there is no card or event for them to check.
+
+`POST /automations/schedule-preview` takes `{"config": {...}}` and returns the
+next five due times in `next_runs`, or `400` with the reason. It needs
+`configure`, like saving a rule.
+
+`create_task` creates a card through the task service, so required fields and the
+workflow's start state apply. Its creator is the system actor `automation` and
+its reporter is whoever created the rule. The config needs `title`, a board and a
+card type. Board and type may come from the template; the board decides the
+workspace. Assignees and tags are added to those of the template.
+
+- Saving an enabled rule needs `create` on the board, besides `configure`. It is
+  refused if the board, template, type, an assignee or a tag does not exist in the
+  tenant, if the board is archived, or if it lies outside the rule's workspace.
+  Disabling a rule is not checked.
+- The worker checks the same again at each run, except the permission of a person
+  and whether an assignee is still active. What is gone by then makes the run
+  fail; other rules go on.
+- A retry or replay of a run that created its card does not create another.
+- It works with every trigger except `task_stale`: the new card would go stale
+  too and start the rule again. A card's events never start the rule that created
+  it; such an attempt is recorded as a failed run with the reason
+  `loop protection`.
+
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
+`automation_key`, `saved_by` (who had last saved the rule when it ran),
 `trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,
 error and timestamps) and the run's started/finished times. `POST
 /automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
@@ -682,7 +732,8 @@ list that saving a rule is checked against and that the web form offers.
 | `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
 | `task_stale` | a card stays in one state longer than the threshold |
 | `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
-| `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` can follow, because the event is not about a card |
+| `scheduled` | a due time comes; only `create_task` and `send_notification` with an `identity_id` can follow |
+| `agent_execution_started`, `agent_execution_completed`, `agent_execution_failed` | an agent execution changes status; only `send_notification` and `create_task` can follow, because the event is not about a card |
 
 | Action | Config | Effect |
 |---|---|---|
@@ -690,6 +741,7 @@ list that saving a rule is checked against and that the web form offers.
 | `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
 | `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
+| `create_task` | `title` (required), `board_id`, `type_key`, `template_id`, `description`, `priority`, `assignee_ids`, `tags` | Creates a card, once per original run and action; not with `task_stale` |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on

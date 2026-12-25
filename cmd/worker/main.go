@@ -212,6 +212,10 @@ func main() {
 			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
+			if err := automationSvc.ScanSchedules(staleCtx, clock.Now(), store.InSteps); err != nil && ctx.Err() == nil {
+				logger.Error("schedule scan failed", "error", err)
+				staleSpan.RecordError(err)
+			}
 			fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC())
 			if err != nil {
 				logger.Error("stale automation scan failed", "error", err)

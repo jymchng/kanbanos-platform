@@ -898,7 +898,9 @@ export interface AutomationCatalog {
     type: string;
     description: string;
     needs_card: boolean;
-    config: { key: string; description: string; required: boolean }[];
+    /** Triggers that the action must not be used with. */
+    not_with?: string[];
+    config: { key: string; description: string; required: boolean; list?: boolean }[];
   }[];
 }
 
@@ -2089,6 +2091,11 @@ export async function analyzeAutomationRouting(policy: {
     body: policy,
   });
   return result.warnings;
+}
+
+/** Checks the config of a scheduled trigger and lists its next due times. */
+export async function previewSchedule(config: object, signal?: AbortSignal): Promise<{ next_runs: string[] }> {
+  return request<{ next_runs: string[] }>("/automations/schedule-preview", { method: "POST", body: { config }, signal });
 }
 
 export async function listTags(q?: string): Promise<Page<Tag>> {

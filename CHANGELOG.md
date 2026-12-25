@@ -5,6 +5,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Added
+
+- Recurring cards: automation rules can use the trigger `scheduled` (daily,
+  weekly, monthly or a cron expression, in a time zone) and the action
+  `create_task`. Each due time creates one card, also with several workers,
+  after a restart and over daylight saving changes; after downtime only the
+  latest missed time is made up. Saving such a rule needs `create` on its board.
+  The rule form shows the next runs, and `POST /automations/schedule-preview`
+  computes them. Runs now record the rule's key and who last saved it (migration
+  `000055_scheduled_automations`; card #384).
+
 ## [1.1.0] - 2026-12-25
 
 Everything merged since the 1.0.0 snapshot.

@@ -45,11 +45,11 @@ func (r *AutomationRepo) CreateDefinition(ctx context.Context, a *dautomation.De
 	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
-		INSERT INTO automation_definitions (id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+		INSERT INTO automation_definitions (id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at, updated_by, scheduled_from)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$14)`,
 		a.ID, a.TenantID, interfaceOrNil(a.WorkspaceID), a.Key, a.Name, a.Description, a.Enabled,
 		jsonOrObject(mustJSON(a.Trigger)), jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)),
-		jsonOrObject(mustJSON(a.Policy)), a.CreatedBy, a.CreatedAt, a.UpdatedAt)
+		jsonOrObject(mustJSON(a.Policy)), a.CreatedBy, a.CreatedAt, a.UpdatedAt, a.UpdatedBy)
 	if uniqueViolation(err) {
 		return apperrors.Conflict("automation key already exists")
 	}
@@ -61,7 +61,7 @@ func scanAutomation(row pgxRow) (*dautomation.Definition, error) {
 	var workspaceID *string
 	var trigger, conditions, actions, policy []byte
 	if err := row.Scan(&a.ID, &a.TenantID, &workspaceID, &a.Key, &a.Name, &a.Description, &a.Enabled,
-		&trigger, &conditions, &actions, &policy, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt, &a.Version); err != nil {
+		&trigger, &conditions, &actions, &policy, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt, &a.Version, &a.UpdatedBy, &a.ScheduledFrom); err != nil {
 		return nil, wrapQuery(err, "automation definition")
 	}
 	a.WorkspaceID = workspaceID
@@ -72,7 +72,7 @@ func scanAutomation(row pgxRow) (*dautomation.Definition, error) {
 	return &a, nil
 }
 
-const autoCols = `id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at, version`
+const autoCols = `id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at, version, updated_by, scheduled_from`
 
 func (r *AutomationRepo) GetDefinition(ctx context.Context, tenantID, automationID string) (*dautomation.Definition, error) {
 	return scanAutomation(r.store.db(ctx).QueryRow(ctx,
@@ -120,10 +120,11 @@ func (r *AutomationRepo) updateDefinition(ctx context.Context, a *dautomation.De
 	db := r.store.db(ctx)
 	err := db.QueryRow(ctx, `
 		UPDATE automation_definitions SET name=$3, description=$4, enabled=$5, trigger=$6, conditions=$7,
-			actions=$8, execution_policy=$9, updated_at=$10, version=version+1
+			actions=$8, execution_policy=$9, updated_at=$10, version=version+1, updated_by=$11,
+			scheduled_from=CASE WHEN trigger IS DISTINCT FROM $6::jsonb OR ($5 AND NOT enabled) THEN $10 ELSE scheduled_from END
 		WHERE tenant_id=$1 AND id=$2 RETURNING version`,
 		a.TenantID, a.ID, a.Name, a.Description, a.Enabled, jsonOrObject(mustJSON(a.Trigger)),
-		jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)), jsonOrObject(mustJSON(a.Policy)), a.UpdatedAt).Scan(&a.Version)
+		jsonArray(mustJSON(a.Conditions)), jsonArray(mustJSON(a.Actions)), jsonOrObject(mustJSON(a.Policy)), a.UpdatedAt, a.UpdatedBy).Scan(&a.Version)
 	return wrapQuery(err, "update automation")
 }
 
@@ -276,12 +277,13 @@ func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) er
 	}
 	ct, err := db.Exec(ctx, `
 		INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, trigger_type, task_id,
-			status, actions_run, error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+			status, actions_run, error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at,
+			automation_key, saved_by)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
 		ON CONFLICT DO NOTHING`,
 		run.ID, run.TenantID, run.AutomationID, run.TriggerEvent, run.TriggerType, taskID,
 		run.Status, run.ActionsRun, run.Error, run.DryRun, jsonArray(mustJSON(run.ActionResults)),
-		interfaceOrNilRun(run.OriginRunID), defaultKind(run.Kind), run.ActorID, run.StartedAt, timePtr(run.FinishedAt))
+		interfaceOrNilRun(run.OriginRunID), defaultKind(run.Kind), run.ActorID, run.StartedAt, timePtr(run.FinishedAt), run.AutomationKey, run.SavedBy)
 	if err != nil {
 		return wrapQuery(err, "create automation run")
 	}
@@ -399,7 +401,7 @@ func (r *AutomationRepo) ListRuns(
 }
 
 const runCols = `id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
-	error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at`
+	error, dry_run, action_results, origin_run_id, kind, actor_id, started_at, finished_at, automation_key, saved_by`
 
 func scanRun(row pgxRow) (*dautomation.Run, error) {
 	var run dautomation.Run
@@ -408,7 +410,7 @@ func scanRun(row pgxRow) (*dautomation.Run, error) {
 	var actionResults []byte
 	if err := row.Scan(&run.ID, &run.TenantID, &run.AutomationID, &run.TriggerEvent, &run.TriggerType,
 		&taskID, &run.Status, &run.ActionsRun, &run.Error, &run.DryRun, &actionResults,
-		&originRunID, &run.Kind, &run.ActorID, &run.StartedAt, &finishedAt); err != nil {
+		&originRunID, &run.Kind, &run.ActorID, &run.StartedAt, &finishedAt, &run.AutomationKey, &run.SavedBy); err != nil {
 		return nil, wrapQuery(err, "automation run row")
 	}
 	if taskID != nil {

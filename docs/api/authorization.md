@@ -150,6 +150,8 @@ answer with the same `forbidden` error.
 |----------|----------|------------|
 | `POST /configurations`, `POST /configurations/import`, `PUT /configurations/{id}/draft`, `POST /configurations/{id}/publish` | `configure` | tenant |
 | `POST /automations`, `PUT /automations/{id}`, `DELETE /automations/{id}` | `configure` | tenant: actions run as the platform |
+| `POST /automations`, `PUT /automations/{id}` that leave a rule with `create_task` enabled | `create` too | the board on which the rule creates cards; the worker does not check it again |
+| `POST /automations/schedule-preview` | `configure` | tenant |
 | `POST /task-types`, `POST /entity-types` | `configure` | tenant |
 | `POST /tags`, `POST /tag-categories` | `configure` | tenant |
 | `POST /tags/bind`, `POST /tags/unbind` | `edit` | the tagged task, entity or node |
@@ -206,7 +208,7 @@ MCP share these checks.
 | `POST /entities` | `workspace_id`, `hierarchy_node_id` | `400` |
 | `POST /hierarchy-nodes` | `workspace_id`; `parent_id` | `400`; `404` for the parent |
 | `POST /hierarchy-nodes/{id}/move`, `/hierarchy-node-relationships` | the nodes | `404` |
-| `POST /automations`, `PUT /automations/{id}` | `workspace_id` (create only); `board_id` in the trigger and in alert routes | `400` |
+| `POST /automations`, `PUT /automations/{id}` | `workspace_id` (create only); `board_id` in the trigger and in alert routes; the board, template, type, assignees and tags of `create_task` while the rule is enabled | `400` |
 | `POST /agent/subscriptions`, `PATCH /agent/subscriptions/{id}` (MCP `create_agent_subscription`, `update_agent_subscription`) | `board_id`, `task_id` | `400` |
 | `POST /tasks`, `PUT /tasks/{id}` (MCP `create_task`) | `workspace_id` (create only), `board_id`, `node_id` (create only), `parent_id` | `400` |
 | `POST /agent/tasks` (MCP `file_card`) | `board_id`, `parent_id` | `404` |
