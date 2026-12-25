@@ -7,6 +7,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Worker: webhook and email delivery run beside the event loop, so an endpoint
+  that hangs no longer delays events, notifications, automations and due scans.
+  Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
+  their lease; on shutdown, deliveries in progress get 5 seconds to finish.
+  Webhooks can therefore reach one endpoint in any order: see `occurred_at`.
 - Webhooks: a delivery is recorded whatever the receiver answers. A response
   that was not valid UTF-8, contained a NUL byte or was cut inside a character
   at 4096 bytes could not be stored, so the delivery stayed `delivering` with

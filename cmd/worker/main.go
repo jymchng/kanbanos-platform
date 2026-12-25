@@ -172,10 +172,6 @@ func main() {
 
 	dueTicker := time.NewTicker(time.Minute)
 	defer dueTicker.Stop()
-	webhookTicker := time.NewTicker(pollInterval)
-	defer webhookTicker.Stop()
-	emailTicker := time.NewTicker(pollInterval)
-	defer emailTicker.Stop()
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
@@ -183,16 +179,14 @@ func main() {
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
 	go listener.Run(ctx)
+	defer startDelivery(ctx, "webhook", pollInterval, notificationSvc.DeliverDueWebhooks, logger)()
+	defer startDelivery(ctx, "email", pollInterval, notificationSvc.DeliverDueEmails, logger)()
 	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
 	(&loop{
 		batchSize:    outboxBatchSize,
 		pollInterval: pollInterval,
 		wake:         outboxEvents.C(),
-		webhookTick:  webhookTicker.C,
-		webhooks:     func(ctx context.Context) { drainWebhooks(ctx, notificationSvc, logger) },
-		emailTick:    emailTicker.C,
-		emails:       func(ctx context.Context) { drainEmails(ctx, notificationSvc, logger) },
 		dueTick:      dueTicker.C,
 		gcTick:       gcTick,
 		gc:           gcRun,
@@ -400,40 +394,6 @@ func envDuration(logger *slog.Logger, key string, def time.Duration) time.Durati
 		return def
 	}
 	return d
-}
-
-// drainWebhooks claims and sends due webhook deliveries outside any
-// transaction, bounded per tick so the worker stays responsive.
-func drainWebhooks(ctx context.Context, notifications *appnotification.Service, logger *slog.Logger) {
-	for i := 0; i < 5; i++ {
-		n, err := notifications.DeliverDueWebhooks(ctx, 20)
-		if err != nil {
-			if ctx.Err() == nil {
-				logger.Error("webhook delivery failed", "error", err)
-			}
-			return
-		}
-		if n == 0 {
-			return
-		}
-	}
-}
-
-// drainEmails claims and sends due email deliveries outside any transaction,
-// bounded per tick so the worker stays responsive.
-func drainEmails(ctx context.Context, notifications *appnotification.Service, logger *slog.Logger) {
-	for i := 0; i < 5; i++ {
-		n, err := notifications.DeliverDueEmails(ctx, 20)
-		if err != nil {
-			if ctx.Err() == nil {
-				logger.Error("email delivery failed", "error", err)
-			}
-			return
-		}
-		if n == 0 {
-			return
-		}
-	}
 }
 
 // runDueDateScan emits due-date-approaching notifications for tasks due
