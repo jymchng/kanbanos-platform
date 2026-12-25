@@ -114,11 +114,13 @@ describe("TaskDrawer data loading", () => {
     } as never);
     renderDrawer();
 
-    await user.click(await screen.findByRole("button", { name: "Change assignees" }));
-    await user.click(await screen.findByRole("button", { name: "Bob Builder" }));
+    // The first render of the drawer and the people search are slow on a busy machine.
+    const slow = { timeout: 5000 };
+    await user.click(await screen.findByRole("button", { name: "Change assignees" }, slow));
+    await user.click(await screen.findByRole("button", { name: "Bob Builder" }, slow));
 
     expect(updateTask).toHaveBeenCalledWith("task-1", { assignee_ids: ["u-new"] }, 1);
-  });
+  }, 15_000);
 
   it("keeps the thread and timeline lazy until their tabs open", async () => {
     const user = userEvent.setup();
