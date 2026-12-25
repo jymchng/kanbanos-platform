@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
@@ -15,6 +16,7 @@ import (
 )
 
 // MembershipRow is a flat membership view used for scope resolution.
+// WorkspaceID is the workspace the membership's scope lies in.
 type MembershipRow struct {
 	ResourceType string
 	ResourceID   string
@@ -27,8 +29,7 @@ type Repository interface {
 	RolesByKeys(ctx context.Context, tenantID string, keys []string) ([]dpolicy.Role, error)
 	ListRules(ctx context.Context, tenantID string) ([]dpolicy.Rule, error)
 	MembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]MembershipRow, error)
-	AncestorIDs(ctx context.Context, tenantID, nodeID string) ([]string, error)
-	SubtreeIDs(ctx context.Context, tenantID, rootID string, limit int) ([]string, error)
+	Placement(ctx context.Context, tenantID string, ref PlaceRef) (Placement, error)
 	ProfileCapabilities(ctx context.Context, tenantID, identityID string) ([]string, error)
 }
 
@@ -71,12 +72,14 @@ func Require(ctx context.Context, e Enforcer, action string, res dpolicy.Resourc
 	return DenyError(e.Authorize(ctx, action, res.Type, res))
 }
 
-// ScopeInfo summarizes which resources an identity can reach.
+// ScopeInfo summarizes the memberships an identity holds.
 type ScopeInfo struct {
-	AllNodes     bool
-	NodeIDs      map[string]bool
-	WorkspaceIDs map[string]bool
-	RoleKeys     []string
+	Memberships []MembershipRow
+	// AllNodes is set by a tenant-scoped membership.
+	AllNodes bool
+	// RoleKeys is every role held anywhere. A role counts for a resource only
+	// when its membership covers that resource, see MembershipRow.covers.
+	RoleKeys []string
 	// TenantRoleKeys is the subset of RoleKeys held through tenant-scoped
 	// memberships; only these count for tenant-level resources.
 	TenantRoleKeys []string
@@ -96,40 +99,28 @@ func (s *Service) scopeForIdentity(ctx context.Context, tenantID, identityID str
 	if err != nil {
 		return ScopeInfo{}, err
 	}
-	info := ScopeInfo{NodeIDs: map[string]bool{}, WorkspaceIDs: map[string]bool{}}
+	info := ScopeInfo{Memberships: rows}
 	for _, m := range rows {
 		info.RoleKeys = append(info.RoleKeys, m.RoleKeys...)
-		switch m.ResourceType {
-		case "tenant", "":
+		if m.tenantWide() {
 			info.AllNodes = true
 			info.TenantRoleKeys = append(info.TenantRoleKeys, m.RoleKeys...)
-		case "workspace":
-			if m.ResourceID != "" {
-				info.WorkspaceIDs[m.ResourceID] = true
-			} else if m.WorkspaceID != "" {
-				info.WorkspaceIDs[m.WorkspaceID] = true
-			}
-		case "hierarchy_node":
-			// Expand membership to the whole subtree (PRD 17.4 inheritance).
-			ids, err := s.repo.SubtreeIDs(ctx, tenantID, m.ResourceID, 10000)
-			if err == nil {
-				for _, id := range ids {
-					info.NodeIDs[id] = true
-				}
-			} else {
-				info.NodeIDs[m.ResourceID] = true
-			}
-		case "board":
-			// Board-scoped roles only grant permissions on that board.
-			info.NodeIDs["board:"+m.ResourceID] = true
 		}
 	}
 	return info, nil
 }
 
 // Authorize evaluates an authorization request (PRD 17.1). Decisions are
-// explainable: the matched roles and rules are returned (PRD 17.4).
+// explainable: the matched roles and rules are returned (PRD 17.4). Only roles
+// from memberships that cover the resource count.
 func (s *Service) Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision {
+	return s.decide(ctx, action, resourceType, res, false)
+}
+
+// decide implements Authorize. With pooled set it answers as releases before
+// scoped role resolution did, when every role counted wherever the caller had
+// access at all; only the access report asks for that.
+func (s *Service) decide(ctx context.Context, action, resourceType string, res dpolicy.Resource, pooled bool) dpolicy.Decision {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok || idn.Type == appctx.ActorSystem {
 		return dpolicy.Decision{Allowed: true, Reason: "system actor"}
@@ -142,15 +133,14 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 	if len(scope.RoleKeys) == 0 && !scope.AllNodes {
 		return dpolicy.Decision{Allowed: false, Reason: "caller has no membership in this tenant"}
 	}
-
-	// 1. Membership scope check: the resource must be inside the subject scope.
-	if !s.inScope(ctx, res, scope) {
-		return dpolicy.Decision{Allowed: false, Reason: "resource is outside the caller's membership scope"}
+	at, err := s.place(ctx, action, res, scope)
+	if err != nil {
+		return dpolicy.Decision{Allowed: false, Reason: "failed to locate the resource", Err: err}
 	}
 
-	roleKeys := scope.RoleKeys
-	if tenantLevel(res) {
-		roleKeys = scope.TenantRoleKeys
+	// 1. Membership scope check: the resource must be inside the subject scope.
+	if !inScope(res, scope, at) {
+		return dpolicy.Decision{Allowed: false, Reason: "resource is outside the caller's membership scope"}
 	}
 
 	matched := []string{}
@@ -165,13 +155,17 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 		if r.Effect != "deny" || !ruleApplies(r, action, resourceType) {
 			continue
 		}
-		if ok, _ := s.evalCondition(ctx, res, r, scope); ok {
+		applies, err := s.evalCondition(ctx, res, r, scope, at)
+		if err != nil {
+			return dpolicy.Decision{Allowed: false, Reason: "failed to evaluate rule " + r.Key, Err: err}
+		}
+		if applies {
 			return dpolicy.Decision{Allowed: false, Reason: "denied by rule " + r.Key, MatchedRules: []string{r.Key}}
 		}
 	}
 
-	// 3. RBAC: role permission sets resolved from memberships.
-	roles, err := s.repo.RolesByKeys(ctx, res.TenantID, roleKeys)
+	// 3. RBAC: role permission sets from the memberships that cover the resource.
+	roles, elsewhere, err := s.rolesOn(ctx, action, res, scope, at, pooled)
 	if err != nil {
 		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve roles", Err: err}
 	}
@@ -184,20 +178,25 @@ func (s *Service) Authorize(ctx context.Context, action, resourceType string, re
 		return dpolicy.Decision{Allowed: true, Reason: "granted by roles", MatchedRules: matched}
 	}
 
-	// 4. ABAC allow rules.
+	// 4. ABAC allow rules. One that cannot be evaluated grants nothing.
+	var ruleErr error
 	for _, r := range rules {
 		if r.Effect != "allow" || !ruleApplies(r, action, resourceType) {
 			continue
 		}
-		if ok, _ := s.evalCondition(ctx, res, r, scope); ok {
+		ok, err := s.evalCondition(ctx, res, r, scope, at)
+		if err != nil {
+			ruleErr = err
+		} else if ok {
 			return dpolicy.Decision{Allowed: true, Reason: "granted by rule " + r.Key, MatchedRules: []string{r.Key}}
 		}
 	}
 
-	return dpolicy.Decision{
-		Allowed: false,
-		Reason:  fmt.Sprintf("no role or rule grants %q on %s", action, resourceType),
+	reason := fmt.Sprintf("no role or rule grants %q on %s", action, resourceType)
+	if slices.ContainsFunc(elsewhere, func(r dpolicy.Role) bool { return hasPermission(r.Permissions, action) }) {
+		reason += "; a role held on another scope does not apply here"
 	}
+	return dpolicy.Decision{Allowed: false, Reason: reason, Err: ruleErr}
 }
 
 // AuthorizeRoleGrant checks that the caller may hand out roleKeys: every key
@@ -243,42 +242,7 @@ func (s *Service) AuthorizeRoleGrant(ctx context.Context, tenantID string, roleK
 	return nil
 }
 
-// tenantLevel reports whether only tenant-scoped memberships count for res.
-func tenantLevel(res dpolicy.Resource) bool {
-	return res.NodeID == nil && res.BoardID == nil && !res.AnyMembership
-}
-
-func (s *Service) inScope(ctx context.Context, res dpolicy.Resource, scope ScopeInfo) bool {
-	if tenantLevel(res) {
-		return scope.AllNodes
-	}
-	if res.NodeID == nil && res.BoardID == nil {
-		// AnyMembership resource: a membership of any scope suffices.
-		return scope.AllNodes || len(scope.WorkspaceIDs) > 0 || len(scope.NodeIDs) > 0
-	}
-	for nodeID := range scope.NodeIDs {
-		if res.NodeID != nil && nodeID == *res.NodeID {
-			return true
-		}
-		if res.BoardID != nil && nodeID == "board:"+*res.BoardID {
-			return true
-		}
-	}
-	// Node inheritance: a membership on any ancestor covers descendants.
-	if res.NodeID != nil && !scope.AllNodes {
-		ancestors, err := s.repo.AncestorIDs(ctx, res.TenantID, *res.NodeID)
-		if err == nil {
-			for _, a := range ancestors {
-				if scope.NodeIDs[a] {
-					return true
-				}
-			}
-		}
-	}
-	return scope.AllNodes
-}
-
-func (s *Service) evalCondition(ctx context.Context, res dpolicy.Resource, r dpolicy.Rule, scope ScopeInfo) (bool, error) {
+func (s *Service) evalCondition(ctx context.Context, res dpolicy.Resource, r dpolicy.Rule, scope ScopeInfo, at Placement) (bool, error) {
 	switch r.Condition {
 	case dpolicy.CondIsAssignee:
 		ids, _ := toStringSlice(res.Attributes["assignee_ids"])
@@ -294,27 +258,9 @@ func (s *Service) evalCondition(ctx context.Context, res dpolicy.Resource, r dpo
 		v, _ := res.Attributes["creator_id"].(string)
 		return v == idn.ID, nil
 	case dpolicy.CondSameNode:
-		if res.NodeID == nil {
-			return false, nil
-		}
-		return scope.NodeIDs[*res.NodeID], nil
+		return res.NodeID != nil && scope.nodeMembershipOn(at.NodePath), nil
 	case dpolicy.CondInNodeSubtree:
-		if res.NodeID == nil {
-			return false, nil
-		}
-		if scope.AllNodes || scope.NodeIDs[*res.NodeID] {
-			return true, nil
-		}
-		ancestors, err := s.repo.AncestorIDs(ctx, res.TenantID, *res.NodeID)
-		if err != nil {
-			return false, err
-		}
-		for _, a := range ancestors {
-			if scope.NodeIDs[a] {
-				return true, nil
-			}
-		}
-		return false, nil
+		return res.NodeID != nil && (scope.AllNodes || scope.nodeMembershipOn(at.NodePath)), nil
 	case dpolicy.CondIdentityTypeIs:
 		idn, _ := appctx.IdentityFrom(ctx)
 		var want string
@@ -323,7 +269,10 @@ func (s *Service) evalCondition(ctx context.Context, res dpolicy.Resource, r dpo
 	case dpolicy.CondHasCapability:
 		var want string
 		_ = json.Unmarshal(r.ConditionValue, &want)
-		caps, _ := s.repo.ProfileCapabilities(ctx, res.TenantID, mustCaller(ctx))
+		caps, err := s.repo.ProfileCapabilities(ctx, res.TenantID, mustCaller(ctx))
+		if err != nil {
+			return false, err
+		}
 		for _, c := range caps {
 			if c == want {
 				return true, nil
@@ -335,7 +284,7 @@ func (s *Service) evalCondition(ctx context.Context, res dpolicy.Resource, r dpo
 		_ = json.Unmarshal(r.ConditionValue, &want)
 		return fmtAny(res.Attributes[r.ConditionField]) == fmtAny(want), nil
 	default:
-		return false, fmt.Errorf("unknown condition %q", r.Condition)
+		return false, nil // a rule with an unknown condition never applies
 	}
 }
 
