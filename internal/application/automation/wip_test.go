@@ -54,7 +54,7 @@ func (k *kanban) GetDefinition(_ context.Context, _, boardID string) (*dboard.Bo
 	}
 	return nil, apperrors.NotFound("no board")
 }
-func (k *kanban) ListDefinitions(context.Context, string, string, pagination.PageRequest) ([]dboard.BoardDefinition, int64, error) {
+func (k *kanban) ListDefinitions(context.Context, string, string, string, pagination.PageRequest) ([]dboard.BoardDefinition, int64, error) {
 	k.reads++
 	return []dboard.BoardDefinition{*k.boards[wipBoard], *k.boards[otherBoard]}, 2, nil
 }

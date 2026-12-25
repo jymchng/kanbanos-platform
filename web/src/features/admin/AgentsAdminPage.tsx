@@ -10,7 +10,7 @@
  * Page<T>. Agent registration and the capability catalogue have none, so they
  * go through call().
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { call, listAgents, listIdentities } from "@/lib/api";
 import type { AgentProfile, Identity } from "@/lib/api";
 import { errText } from "@/lib/errors";

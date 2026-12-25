@@ -20,7 +20,7 @@ func (l ColumnLoad) Over() bool { return l.Usage > *l.Column.WIPLimit }
 // loadBoards reads board definitions, archived ones included in GetDefinition only.
 type loadBoards interface {
 	GetDefinition(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error)
-	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
+	ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 }
 
 type loadCards interface {
@@ -54,7 +54,7 @@ func (r *LoadReader) Boards(ctx context.Context, tenantID, workspaceID string) (
 	var all []dboard.BoardDefinition
 	for {
 		page := pagination.PageRequest{Limit: pagination.MaxLimit, Offset: len(all)}
-		items, total, err := r.boards.ListDefinitions(ctx, tenantID, workspaceID, page)
+		items, total, err := r.boards.ListDefinitions(ctx, tenantID, workspaceID, "", page)
 		all = append(all, items...)
 		if err != nil || len(items) == 0 || int64(len(all)) >= total {
 			return all, err

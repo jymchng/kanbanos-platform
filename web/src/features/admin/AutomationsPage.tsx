@@ -1700,10 +1700,10 @@ export function EditAutomationDialog(props: {
   );
 }
 
-/** The rule form. Without `rule` it creates one, with it edits that one. */
 /** Actions with fields of their own instead of a JSON config. */
 const PICKER_ACTIONS = ["create_task", "assign_user"];
 
+/** The rule form. Without `rule` it creates one, with it edits that one. */
 function RuleDialog(props: {
   rule?: AutomationLocal;
   catalog?: AutomationCatalog;
