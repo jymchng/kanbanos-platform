@@ -21,6 +21,8 @@ export interface BoardColumnProps {
   onDrop: (column: ColumnWithCards) => void;
   children: ReactNode;
   wipThresholds?: WipThresholds;
+  /** The snapshot left cards out, so the header also shows the full count. */
+  truncated?: boolean;
 }
 
 function SelectAllCheckbox({ selection }: { selection: ColumnSelection }) {
@@ -53,6 +55,7 @@ export function BoardColumn({
   onDrop,
   children,
   wipThresholds = DEFAULT_WIP_THRESHOLDS,
+  truncated = false,
 }: BoardColumnProps) {
   const wip = wipState(column.wip_usage, column.wip_limit, wipThresholds);
   return (
@@ -87,7 +90,12 @@ export function BoardColumn({
         <span className="truncate font-mono text-[10px] font-bold uppercase tracking-label text-slate-400">
           {column.column.label}
         </span>
-        <span className="font-mono text-[10px] tabular-nums text-slate-500">{column.cards.length}</span>
+        <span
+          title={truncated ? "Cards shown / cards in this column" : undefined}
+          className="whitespace-nowrap font-mono text-[10px] tabular-nums text-slate-500"
+        >
+          {truncated ? `${column.cards.length}/${column.card_count}` : column.cards.length}
+        </span>
         {selection ? <SelectAllCheckbox selection={selection} /> : null}
         {wip !== "none" ? (
           <span

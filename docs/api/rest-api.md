@@ -145,7 +145,7 @@ position, archived_at}`. `DELETE` archives (soft), `restore` unarchives,
 
 ```
 GET|POST /boards?workspace_id=      GET|PUT|DELETE /boards/{id}
-GET /boards/{id}/snapshot
+GET /boards/{id}/snapshot?limit=&include_cancelled=
 GET /boards/{id}/export              # portable JSON: board + your saved views
 POST /boards/import                 # {workspace_id, conflict, dry_run, document}
 GET|POST /views                     PUT|DELETE /views/{id}
@@ -198,9 +198,17 @@ Snapshot:
                           "agent_id": null, "tags": ["go"],
                           "due_date": "...", "fields": {"pr_url": "..."},
                           "position": 1.0, "version": 7}],
-               "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
-  "total": 9}}
+               "card_count": 3, "wip_usage": 3, "wip_limit": 4, "over_limit": false}],
+  "total": 9, "limit": 1000, "truncated": false}}
 ```
+
+A snapshot holds up to `limit` cards: 1000 by default, 2000 at most (larger
+values are lowered to 2000). The 200-row page limit of `GET /tasks` does not
+apply. When the board has more cards, `truncated` is `true` and only the newest
+`limit` cards (highest number first) are in `columns`. `total`, `card_count`,
+`wip_usage` and `over_limit` always cover every card on the board;
+`wip_usage` leaves out cancelled cards. Cards that await triage are not board
+cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
 
 ## Workflows and task types
 

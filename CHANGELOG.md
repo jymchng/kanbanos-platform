@@ -45,6 +45,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   transition opens one dialog instead of two stacked ones, and a closing
   transition with required fields collects the fields and the resolution
   together. Task list cells line up with their headers again (card #221).
+- Boards with more than 200 cards no longer lose the older ones: the snapshot
+  returns up to 1,000 cards (`limit` up to 2,000) instead of being cut to the
+  public page size. Beyond that it reports `truncated`, and `total`, the new
+  per-column `card_count` and WIP usage cover every card. The web board says
+  when older cards are not shown.
 
 ### Security
 

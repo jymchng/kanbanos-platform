@@ -63,6 +63,10 @@ type Repository interface {
 	// cursor is opaque and optional (nil starts at the first page); the total
 	// is still returned so the HTTP envelope keeps its shape.
 	ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error)
+	// ListForBoard returns up to limit tasks, newest first, and ignores the
+	// public page limit; the caller owns the bound.
+	ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error)
+	CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error)
 	// Count returns the exact number of tasks matching f.
 	Count(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error)
@@ -521,6 +525,17 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 // keeps deep pages as cheap as the first one.
 func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
+}
+
+// ListForBoard returns up to limit board cards, newest first. It is internal
+// to the board snapshot: public lists go through List and its page limit.
+func (s *Service) ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error) {
+	return s.repo.ListForBoard(ctx, tenantID, f, limit)
+}
+
+// CountPerState counts the matching cards by workflow state.
+func (s *Service) CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error) {
+	return s.repo.CountPerState(ctx, tenantID, f)
 }
 
 // StateEnteredAt reports when each task entered its current workflow state.

@@ -42,6 +42,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
+import { TruncatedBoardNotice } from "./TruncatedBoardNotice";
 import { useRolesLack } from "./useRolesLack";
 import { ActionHistoryPanel } from "./ActionHistoryPanel";
 import { BulkUndoToast } from "./BulkUndoToast";
@@ -1141,6 +1142,7 @@ export default function BoardPage() {
         wipWarnRatio={wipThresholds.warnRatio}
         onWipWarnRatioChange={changeWipWarn}
       />
+      <TruncatedBoardNotice snapshot={snapshotQuery.data} />
       <HiddenTriageNotice count={snapshotQuery.data?.hidden_pending_triage} workspaceId={workspaceId} />
 
       {activeView === "kanban" ? (
@@ -1313,6 +1315,7 @@ export default function BoardPage() {
                   onDragLeave={handleDragLeaveColumn}
                   onDrop={handleDrop}
                   wipThresholds={wipThresholds}
+                  truncated={snapshotQuery.data?.truncated}
                 >
                   <VirtualizedCardList
                     items={column.cards}
