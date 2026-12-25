@@ -941,6 +941,10 @@ func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
+	if err := s.tasks.RequireReadable(r.Context(), tenantID, pathValue(r, "id")); err != nil {
+		writeError(w, err)
+		return
+	}
 	history, err := s.workflows.ListHistoryPage(r.Context(), tenantID, pathValue(r, "id"), req)
 	if err != nil {
 		writeError(w, err)

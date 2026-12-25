@@ -112,6 +112,26 @@ func (r *PolicyRepo) Placement(ctx context.Context, tenantID string, ref policy.
 	return at, nil
 }
 
+// LimitsReading reports whether the tenant limits reading to roles.
+func (r *PolicyRepo) LimitsReading(ctx context.Context, tenantID string) (bool, error) {
+	var limited bool
+	err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM tenants WHERE id=$1 AND limit_reading)`, tenantID).Scan(&limited)
+	return limited, wrapQuery(err, "read limits")
+}
+
+// NodesAndBoardsBelow resolves node memberships for a ReadScope. It compares
+// path elements, as MembershipRow.covers does.
+func (r *PolicyRepo) NodesAndBoardsBelow(ctx context.Context, tenantID string, nodeIDs []string) (nodes, boards []string, err error) {
+	err = r.store.db(ctx).QueryRow(ctx, `
+		WITH below AS MATERIALIZED (
+			SELECT id FROM hierarchy_nodes WHERE tenant_id=$1 AND string_to_array(path, '/') && $2::text[])
+		SELECT ARRAY(SELECT id::text FROM below),
+			ARRAY(SELECT b.id::text FROM board_definitions b JOIN below ON below.id=b.owner_node_id WHERE b.tenant_id=$1)`,
+		tenantID, nodeIDs).Scan(&nodes, &boards)
+	return nodes, boards, wrapQuery(err, "readable nodes")
+}
+
 func (r *PolicyRepo) ProfileCapabilities(ctx context.Context, tenantID, identityID string) ([]string, error) {
 	var caps []byte
 	err := r.store.db(ctx).QueryRow(ctx,

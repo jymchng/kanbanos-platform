@@ -104,7 +104,7 @@ func seedBoardReadFixture(tb testing.TB, ctx context.Context, store *postgres.St
 	boardExec(tb, ctx, store, `ANALYZE tasks; ANALYZE task_relationships; ANALYZE task_comments; ANALYZE domain_events`)
 
 	taskRepo := postgres.NewTaskRepo(store)
-	taskService := apptask.NewService(taskRepo, nil, nil, nil, nil, nil, nil)
+	taskService := apptask.NewService(taskRepo, nil, nil, allowBoardEnforcer{}, nil, nil, nil)
 	fixture := &boardReadFixture{
 		boardID:     boardID,
 		taskIDs:     taskIDs,
@@ -203,4 +203,8 @@ func BenchmarkBoardReadPaths(b *testing.B) {
 			}
 		})
 	}
+}
+
+func (allowBoardEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

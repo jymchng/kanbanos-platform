@@ -115,7 +115,9 @@ type Repository interface {
 	SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error
 	GetPendingReview(ctx context.Context, tenantID, taskID, reviewerID string) (*dtask.ReviewRequest, error)
 	ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error)
-	ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error)
+	ReviewQueue(ctx context.Context, tenantID, reviewerID string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error)
+	// ReadableTasks returns those of the ids that name a card in the scope.
+	ReadableTasks(ctx context.Context, tenantID string, scope dpolicy.ReadScope, ids []string) ([]string, error)
 }
 
 // engagementRepository is the optional reactions/timeline half of the
@@ -147,6 +149,7 @@ type TaskTypeReader interface {
 // Enforcer is the authorization boundary.
 type Enforcer interface {
 	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
+	ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error)
 }
 
 // Events publishes domain events (transactional outbox).
@@ -419,7 +422,7 @@ func nilDenied(err error) bool {
 
 // Get returns one task.
 func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -435,7 +438,7 @@ func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task
 
 // RequireView checks that the caller may view the task.
 func (s *Service) RequireView(ctx context.Context, tenantID, taskID string) error {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return err
 	}
@@ -509,7 +512,7 @@ func (s *Service) ListVersions(ctx context.Context, tenantID, taskID string, pag
 	if _, ok := appctx.IdentityFrom(ctx); !ok {
 		return pagination.Page[dtask.VersionEntry]{}, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return pagination.Page[dtask.VersionEntry]{}, err
 	}
@@ -528,6 +531,10 @@ func (s *Service) ListVersions(ctx context.Context, tenantID, taskID string, pag
 
 // List returns a filtered page of tasks.
 func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, page pagination.PageRequest) (pagination.Page[dtask.Task], error) {
+	f, err := s.limited(ctx, tenantID, f)
+	if err != nil {
+		return pagination.Page[dtask.Task]{}, err
+	}
 	items, total, err := s.repo.List(ctx, tenantID, f, page.Normalize())
 	if err != nil {
 		return pagination.Page[dtask.Task]{}, err
@@ -539,17 +546,29 @@ func (s *Service) List(ctx context.Context, tenantID string, f dtask.Filter, pag
 // Omitting the cursor starts at the first page; limiting the scan to a page
 // keeps deep pages as cheap as the first one.
 func (s *Service) ListCursor(ctx context.Context, tenantID string, f dtask.Filter, req pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
+	f, err := s.limited(ctx, tenantID, f)
+	if err != nil {
+		return pagination.CursorPage[dtask.Task]{}, 0, err
+	}
 	return s.repo.ListCursor(ctx, tenantID, f, req.Normalize())
 }
 
 // ListForBoard returns up to limit board cards, newest first. It is internal
 // to the board snapshot: public lists go through List and its page limit.
 func (s *Service) ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error) {
+	f, err := s.limited(ctx, tenantID, f)
+	if err != nil {
+		return nil, err
+	}
 	return s.repo.ListForBoard(ctx, tenantID, f, limit)
 }
 
 // CountPerState counts the matching cards by workflow state.
 func (s *Service) CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error) {
+	f, err := s.limited(ctx, tenantID, f)
+	if err != nil {
+		return nil, err
+	}
 	return s.repo.CountPerState(ctx, tenantID, f)
 }
 
@@ -582,7 +601,7 @@ func (in WorklogInput) validate() (time.Time, error) {
 // ListWorklogs returns a card's entries plus estimate/spent totals and the
 // per-day breakdown.
 func (s *Service) ListWorklogs(ctx context.Context, tenantID, taskID string, filter dtask.WorklogFilter) (*dtask.WorklogPage, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -620,7 +639,7 @@ func (s *Service) CreateWorklog(ctx context.Context, tenantID, taskID string, in
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -679,7 +698,7 @@ func (s *Service) editableWorklog(ctx context.Context, tenantID, taskID, worklog
 	if !ok {
 		return idn, nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return idn, nil, err
 	}
@@ -858,7 +877,7 @@ func (s *Service) DeleteReleaseVersion(ctx context.Context, tenantID, versionID 
 // SetClassification replaces a card's components/affects/fix versions after
 // checking every id belongs to the tenant.
 func (s *Service) SetClassification(ctx context.Context, tenantID, taskID string, in dtask.Classification) (*dtask.Task, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -889,7 +908,7 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1201,7 +1220,7 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1284,7 +1303,7 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 			if duplicateOf == taskID {
 				return nil, apperrors.Validation("a task cannot be a duplicate of itself")
 			}
-			if _, err := s.repo.Get(ctx, tenantID, duplicateOf); err != nil {
+			if _, err := s.card(ctx, tenantID, duplicateOf); err != nil {
 				return nil, apperrors.Validation("duplicate_of_task_id does not reference a task in this tenant")
 			}
 		}
@@ -1370,7 +1389,7 @@ func (s *Service) ToggleReaction(ctx context.Context, tenantID, taskID string, i
 	if utf8.RuneCountInString(in.Emoji) < 1 || utf8.RuneCountInString(in.Emoji) > 8 || strings.ContainsAny(in.Emoji, "\r\n") {
 		return nil, apperrors.Validation("emoji must be 1-8 characters on one line")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1400,7 +1419,7 @@ func (s *Service) ToggleReaction(ctx context.Context, tenantID, taskID string, i
 }
 
 func (s *Service) ListReactions(ctx context.Context, tenantID, taskID string) ([]dtask.Reaction, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1417,7 +1436,7 @@ func (s *Service) ListReactions(ctx context.Context, tenantID, taskID string) ([
 // Timeline returns the unified, filterable card timeline.
 func (s *Service) Timeline(ctx context.Context, tenantID, taskID string, f dtask.TimelineFilter,
 	page pagination.PageRequest) (pagination.Page[dtask.TimelineEntry], error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return pagination.Page[dtask.TimelineEntry]{}, err
 	}
@@ -1439,6 +1458,9 @@ func (s *Service) Timeline(ctx context.Context, tenantID, taskID string, f dtask
 	}
 	items, total, err := repo.Timeline(ctx, tenantID, taskID, f, page.Normalize())
 	if err != nil {
+		return pagination.Page[dtask.TimelineEntry]{}, err
+	}
+	if err := s.hideTimelineLinks(ctx, tenantID, items); err != nil {
 		return pagination.Page[dtask.TimelineEntry]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
@@ -1483,7 +1505,7 @@ func (s *Service) RevertState(ctx context.Context, tenantID, taskID string, in R
 	if in.HistoryID == "" {
 		return nil, apperrors.Validation("history_id is required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1831,7 +1853,7 @@ func (s *Service) ClaimForAgent(ctx context.Context, tenantID, taskID, agentID s
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1863,7 +1885,7 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 	if _, ok := appctx.IdentityFrom(ctx); !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -1928,7 +1950,7 @@ func (s *Service) Cancel(ctx context.Context, tenantID, taskID string, in Cancel
 	if n := utf8.RuneCountInString(reason); n < MinCancelReasonLength || n > MaxCancelReasonLength {
 		return nil, apperrors.Validation("reason must be %d-%d characters (got %d)", MinCancelReasonLength, MaxCancelReasonLength, n)
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2039,7 +2061,7 @@ func (s *Service) Restore(ctx context.Context, tenantID, taskID string) (*dtask.
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2130,7 +2152,7 @@ func (s *Service) Reopen(ctx context.Context, tenantID, taskID string, in Reopen
 	if n := utf8.RuneCountInString(note); n < MinReopenNoteLength || n > MaxReopenNoteLength {
 		return nil, apperrors.Validation("note must be %d-%d characters (got %d)", MinReopenNoteLength, MaxReopenNoteLength, n)
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2397,7 +2419,7 @@ func (s *Service) AssignUser(ctx context.Context, tenantID, taskID, identityID s
 	if !ok {
 		return apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return err
 	}
@@ -2429,7 +2451,7 @@ func (s *Service) AssignUser(ctx context.Context, tenantID, taskID, identityID s
 // comment starting with marker is left alone. Like the automation comments
 // before it, it publishes no event, so it cannot trigger notifications.
 func (s *Service) AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return err
 	}
@@ -2472,7 +2494,7 @@ func (s *Service) AddComment(ctx context.Context, tenantID, taskID string, in Co
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2537,7 +2559,7 @@ func (s *Service) ResolveComment(ctx context.Context, tenantID, taskID, commentI
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2572,7 +2594,7 @@ func (s *Service) UnresolveComment(ctx context.Context, tenantID, taskID, commen
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2604,6 +2626,9 @@ func (s *Service) UnresolveComment(ctx context.Context, tenantID, taskID, commen
 // chronological order with replies nested under their parents. Comments
 // without a parent are unchanged from the flat listing.
 func (s *Service) ListComments(ctx context.Context, tenantID, taskID string) ([]dtask.Comment, error) {
+	if err := s.RequireReadable(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
 	flat, err := s.repo.ListComments(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
@@ -2616,6 +2641,9 @@ func (s *Service) ListComments(ctx context.Context, tenantID, taskID string) ([]
 // which keeps incremental loading trivial; the cursor always points at the
 // last top-level comment so a page never splits a reply subtree.
 func (s *Service) ListCommentsPage(ctx context.Context, tenantID, taskID string, req pagination.CursorRequest) (pagination.CursorPage[dtask.Comment], error) {
+	if err := s.RequireReadable(ctx, tenantID, taskID); err != nil {
+		return pagination.CursorPage[dtask.Comment]{}, err
+	}
 	return s.repo.ListCommentPage(ctx, tenantID, taskID, req)
 }
 
@@ -2736,7 +2764,7 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 	if err := validateRelationshipType(in.FromTaskID, in.ToTaskID, in.TypeKey); err != nil {
 		return nil, err
 	}
-	from, err := s.repo.Get(ctx, tenantID, in.FromTaskID)
+	from, err := s.card(ctx, tenantID, in.FromTaskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2787,7 +2815,21 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 }
 
 func (s *Service) ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error) {
-	return s.repo.ListRelationships(ctx, tenantID, taskID)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if scope.All {
+		return s.repo.ListRelationships(ctx, tenantID, taskID)
+	}
+	if _, err := s.card(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
+	rels, err := s.repo.ListRelationships(ctx, tenantID, taskID)
+	if err != nil {
+		return nil, err
+	}
+	return s.hideLinkedCards(ctx, tenantID, scope, taskID, rels)
 }
 
 // ListBoardDependencies returns the blocks/depends_on edges with both ends on
@@ -2814,7 +2856,7 @@ func (s *Service) LinkAsOrigin(ctx context.Context, tenantID, fromTaskID, origin
 	if _, err := s.repo.Get(ctx, tenantID, fromTaskID); err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.Get(ctx, tenantID, originTaskID); err != nil {
+	if _, err := s.card(ctx, tenantID, originTaskID); err != nil {
 		return nil, err
 	}
 	rel := &dtask.TaskRelationship{
@@ -2842,7 +2884,10 @@ func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string
 	if err != nil {
 		return err
 	}
-	from, err := s.repo.Get(ctx, tenantID, rel.FromTaskID)
+	from, err := s.card(ctx, tenantID, rel.FromTaskID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return apperrors.NotFound("task relationship not found") // like a missing one
+	}
 	if err != nil {
 		return err
 	}
@@ -2853,7 +2898,7 @@ func (s *Service) DeleteRelationship(ctx context.Context, tenantID, relID string
 }
 
 func (s *Service) ListAttachments(ctx context.Context, tenantID, taskID string) ([]dtask.Attachment, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2878,7 +2923,7 @@ func (s *Service) RequestReview(ctx context.Context, tenantID, taskID string, in
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2932,7 +2977,7 @@ func (s *Service) RecordReviewVerdict(ctx context.Context, tenantID, taskID stri
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -2988,12 +3033,15 @@ func (s *Service) RecordReviewVerdict(ctx context.Context, tenantID, taskID stri
 
 // ListReviews returns every review request on a task.
 func (s *Service) ListReviews(ctx context.Context, tenantID, taskID string) ([]dtask.ReviewRequest, error) {
+	if err := s.RequireReadable(ctx, tenantID, taskID); err != nil {
+		return nil, err
+	}
 	return s.repo.ListReviews(ctx, tenantID, taskID)
 }
 
 // ReviewSummary aggregates review verdict counts for a task.
 func (s *Service) ReviewSummary(ctx context.Context, tenantID, taskID string) (dtask.ReviewSummary, error) {
-	reviews, err := s.repo.ListReviews(ctx, tenantID, taskID)
+	reviews, err := s.ListReviews(ctx, tenantID, taskID)
 	if err != nil {
 		return dtask.ReviewSummary{}, err
 	}
@@ -3002,7 +3050,11 @@ func (s *Service) ReviewSummary(ctx context.Context, tenantID, taskID string) (d
 
 // ReviewQueue returns pending review requests addressed to one identity.
 func (s *Service) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) (pagination.Page[dtask.ReviewQueueItem], error) {
-	items, total, err := s.repo.ReviewQueue(ctx, tenantID, reviewerID, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[dtask.ReviewQueueItem]{}, err
+	}
+	items, total, err := s.repo.ReviewQueue(ctx, tenantID, reviewerID, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[dtask.ReviewQueueItem]{}, err
 	}
@@ -3023,7 +3075,7 @@ func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
 	if !ok {
 		return apperrors.Unauthorized("authentication required")
 	}
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return err
 	}

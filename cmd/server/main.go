@@ -102,7 +102,7 @@ func loadConfig() config {
 
 // listenChannels are the PostgreSQL channels this process waits on. They all
 // share the one listener connection created in main.
-var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
+var listenChannels = []string{postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
 
 func main() {
 	cfg := loadConfig()
@@ -118,6 +118,11 @@ func main() {
 	}
 	defer store.Close()
 	logger.Info("database connected")
+	readLimits, err := store.NewReadLimits(ctx, logger)
+	if err != nil {
+		logger.Error("read limits", "error", err)
+		os.Exit(1)
+	}
 
 	// Observability: Prometheus metrics on METRICS_ADDR and OTLP tracing
 	// when OTEL_EXPORTER_OTLP_ENDPOINT is set (no-op otherwise).
@@ -169,7 +174,7 @@ func main() {
 	}
 
 	// Services (explicit constructor injection).
-	policySvc := apppolicy.NewService(policyRepo)
+	policySvc := apppolicy.NewService(policyRepo, apppolicy.WithReadLimits(readLimits))
 	tenantSvc := apptenant.NewService(tenantRepo, policySvc)
 	identitySvc := appidentity.NewService(identityRepo, policySvc)
 	// Email routing needs a recipient address; identities without one are
@@ -237,6 +242,7 @@ func main() {
 	executor := appautomation.NewExecutor(taskSvc, tagSvc, notificationSvc, identitySvc)
 	automationSvc = appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
+	go readLimits.Run(ctx, listener.Subscribe(postgres.ReadLimitsChannel, nil).C())
 	go listener.Run(ctx)
 
 	// WebSocket hub: tails the event log and the notifications table.

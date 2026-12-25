@@ -49,6 +49,11 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
+	readLimits, err := store.NewReadLimits(ctx, logger)
+	if err != nil {
+		logger.Error("read limits", "error", err)
+		os.Exit(1)
+	}
 
 	// Observability: per-process metrics on METRICS_ADDR (compose gives the
 	// worker its own network namespace) and optional OTLP tracing.
@@ -138,7 +143,7 @@ func main() {
 			"smtp_host", emailCfg.Host, "smtp_port", emailCfg.Port, "smtp_tls", emailCfg.TLSMode,
 			"from", emailCfg.From, "password_set", emailCfg.Password != "")
 	}
-	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store), apppolicy.WithReadLimits(readLimits))
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc, notificationOpts...)
 
 	// Automation actions run as the platform, not as a request identity. The
@@ -165,13 +170,14 @@ func main() {
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
-	listener := store.NewListener(logger, postgres.EventsChannel, postgres.AgentPushChannel)
+	listener := store.NewListener(logger, postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.AgentPushChannel)
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
+	go readLimits.Run(ctx, listener.Subscribe(postgres.ReadLimitsChannel, nil).C())
 	go listener.Run(ctx)
 	defer startDelivery(ctx, "webhook", pollInterval, notificationSvc.DeliverDueWebhooks, logger)()
 	defer startDelivery(ctx, "email", pollInterval, notificationSvc.DeliverDueEmails, logger)()
-	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
+	defer startPusher(ctx, policySvc, agentEventRepo, listener, logger)()
 
 	// handleEvent writes only through ctx, the event's transaction. A consumer
 	// that fails is logged and neither stops the others nor is retried.
@@ -261,7 +267,7 @@ func durationFromEnv(logger *slog.Logger, key string, def time.Duration) time.Du
 // startPusher pushes agent events to Unix domain sockets (KOS-IMP-38) next to
 // the outbox loop, never inside it. The returned function waits until all
 // connections have ended, which happens once ctx is cancelled.
-func startPusher(ctx context.Context, store *postgres.Store, repo *postgres.AgentEventRepo, listener *postgres.Listener, logger *slog.Logger) (wait func()) {
+func startPusher(ctx context.Context, policySvc *apppolicy.Service, repo *postgres.AgentEventRepo, listener *postgres.Listener, logger *slog.Logger) (wait func()) {
 	sockets, err := agentsocket.FromEnv(os.Getenv)
 	master := os.Getenv("AUTH_SECRET")
 	switch {
@@ -274,7 +280,7 @@ func startPusher(ctx context.Context, store *postgres.Store, repo *postgres.Agen
 		logger.Error("socket delivery is off: AUTH_SECRET is not set")
 		return func() {}
 	}
-	pusher := appagentevents.NewPusher(repo, apppolicy.NewService(postgres.NewPolicyRepo(store)), sockets.Dial, master,
+	pusher := appagentevents.NewPusher(repo, policySvc, sockets.Dial, master,
 		func(match func(string) bool) (<-chan struct{}, func()) {
 			sub := listener.Subscribe(postgres.AgentPushChannel, match)
 			return sub.C(), sub.Close
@@ -368,6 +374,10 @@ type automationEnforcer struct{}
 
 func (automationEnforcer) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
 	return dpolicy.Decision{Allowed: true, Reason: "trusted automation worker"}
+}
+
+func (automationEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }
 
 func envOr(key, def string) string {
