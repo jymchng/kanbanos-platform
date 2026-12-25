@@ -1107,26 +1107,14 @@ func (s *Server) handleAddAttachment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		FileName    string `json:"file_name"`
 		ContentType string `json:"content_type"`
-		SizeBytes   int64  `json:"size_bytes"`
-		StorageKey  string `json:"storage_key"`
-		Checksum    string `json:"checksum"`
 		DataBase64  string `json:"data_base64"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		writeError(w, apperrors.Validation("invalid JSON body: %v", err))
 		return
 	}
-	// Backward-compatible metadata registration for externally stored bytes.
 	if in.DataBase64 == "" {
-		att, err := s.tasks.AddAttachment(r.Context(), tenantID, apptask.AddAttachmentInput{
-			TaskID: taskID, FileName: in.FileName, ContentType: in.ContentType,
-			SizeBytes: in.SizeBytes, StorageKey: in.StorageKey, Checksum: in.Checksum,
-		})
-		if err != nil {
-			writeError(w, err)
-			return
-		}
-		writeCreated(w, att)
+		writeError(w, apperrors.Validation("data_base64 is required: an attachment is created from its bytes"))
 		return
 	}
 
@@ -1154,9 +1142,9 @@ func (s *Server) handleAddAttachment(w http.ResponseWriter, r *http.Request) {
 	writeCreated(w, att)
 }
 
-// handleGetAttachmentContent streams stored bytes with their validated
-// content type. Content is immutable (content-addressed), so it is cacheable
-// privately for a year.
+// handleGetAttachmentContent streams stored bytes: allowed image types inline,
+// anything else as a download. Content is immutable (content-addressed), so it
+// is cacheable privately for a year.
 func (s *Server) handleGetAttachmentContent(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
@@ -1170,9 +1158,14 @@ func (s *Server) handleGetAttachmentContent(w http.ResponseWriter, r *http.Reque
 	}
 	defer func() { _ = content.Close() }()
 
-	w.Header().Set("Content-Type", att.ContentType)
+	contentType, inline := apptask.ServedAttachmentType(att.ContentType)
+	disposition := "attachment"
+	if inline {
+		disposition = "inline"
+	}
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(att.SizeBytes, 10))
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": att.FileName}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": att.FileName}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 	if att.Checksum != "" {
