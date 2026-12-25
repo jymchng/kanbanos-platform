@@ -34,6 +34,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Worker: stopping it in the middle of a batch no longer repeats events. What an
+  event causes (automation actions, notifications, queued webhooks and email,
+  agent event deliveries) now commits together with the mark that it is
+  published, one event at a time; before, up to 50 events could be handled
+  again, with new webhook delivery ids. Sending webhooks and email stays
+  at-least-once, with an unchanged delivery id. An event that keeps
+  losing its database connection is set aside for a while instead of blocking
+  the others. Stop old workers before starting new ones (card #272).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive

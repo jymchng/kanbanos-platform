@@ -81,20 +81,25 @@ func (s *Store) Ping(ctx context.Context) error {
 	return s.pool.Ping(ctx)
 }
 
-// Query exposes pool-level queries for read-only projections.
+// Query runs a query outside the repositories. Like them it joins the ambient
+// transaction.
 func (s *Store) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
-	return s.pool.Query(ctx, sql, args...)
+	return s.db(ctx).Query(ctx, sql, args...)
 }
 
-// Exec exposes pool-level statements for audit-side writers.
+// Exec runs a statement outside the repositories. Like them it joins the
+// ambient transaction.
 func (s *Store) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	return s.pool.Exec(ctx, sql, args...)
+	return s.db(ctx).Exec(ctx, sql, args...)
 }
 
 // InTx executes fn inside a database transaction; the transaction is
 // carried in the context so repositories and the outbox publisher join it
 // automatically (transaction requirements, PRD 27.6).
 func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	if event, ok := ctx.Value(txKey{}).(*eventTx); ok {
+		return event.inTx(ctx, fn)
+	}
 	if _, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
 		// Already inside a transaction: join it.
 		return fn(ctx)
@@ -118,7 +123,7 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context) error) er
 
 // db returns the ambient transaction or the pool.
 func (s *Store) db(ctx context.Context) dbtx {
-	if tx, ok := ctx.Value(txKey{}).(pgx.Tx); ok {
+	if tx, ok := ctx.Value(txKey{}).(dbtx); ok {
 		return tx
 	}
 	return s.pool
@@ -190,48 +195,6 @@ func (s *Store) MarkPublished(ctx context.Context, seqs []int64) error {
 	_, err := s.pool.Exec(ctx,
 		`UPDATE domain_events SET published_at = now() WHERE seq = ANY($1)`, seqs)
 	return err
-}
-
-// ConsumeBatch atomically fetches unpublished events with SKIP LOCKED so
-// multiple application instances can share the transport without
-// double-processing, invokes handler, then marks them published.
-func (s *Store) ConsumeBatch(ctx context.Context, limit int, handler func([]devent.Event) error) error {
-	return s.InTx(ctx, func(txCtx context.Context) error {
-		rows, err := s.db(txCtx).Query(txCtx, `
-                        SELECT seq, id, tenant_id, workspace_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at
-                        FROM domain_events WHERE published_at IS NULL
-                        ORDER BY seq ASC LIMIT $1
-                        FOR UPDATE SKIP LOCKED`, limit)
-		if err != nil {
-			return wrapQuery(err, "consume batch")
-		}
-		var events []devent.Event
-		var seqs []int64
-		for rows.Next() {
-			var evt devent.Event
-			var workspaceID *string
-			if err := rows.Scan(&evt.Seq, &evt.ID, &evt.TenantID, &workspaceID, &evt.Type,
-				&evt.AggregateType, &evt.AggregateID, &evt.ActorType, &evt.ActorID, &evt.Payload, &evt.OccurredAt); err != nil {
-				rows.Close()
-				return wrapQuery(err, "consume row")
-			}
-			evt.WorkspaceID = workspaceID
-			events = append(events, evt)
-			seqs = append(seqs, evt.Seq)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		if len(events) == 0 {
-			return nil
-		}
-		if err := handler(events); err != nil {
-			return err
-		}
-		_, err = s.db(txCtx).Exec(txCtx, `UPDATE domain_events SET published_at=now() WHERE seq = ANY($1)`, seqs)
-		return wrapQuery(err, "mark consumed")
-	})
 }
 
 // ReplaySince returns persisted events after a sequence number (event
