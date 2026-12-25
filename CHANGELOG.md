@@ -42,6 +42,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at-least-once, with an unchanged delivery id. An event that keeps
   losing its database connection is set aside for a while instead of blocking
   the others. Stop old workers before starting new ones (card #272).
+- The dependency graph is a named group with the number of cards and links, no
+  longer an image, so assistive technology may not skip the cards and links in
+  it. A link that gets keyboard focus has a visible mark and moves into view
+  (card #368).
 - Cards open from the triage inbox and from the cycle panel: the title is a link
   to the card drawer, as in the task list. When the drawer closes, both lists
   are read again and focus returns to the title, or to the next card if the card
