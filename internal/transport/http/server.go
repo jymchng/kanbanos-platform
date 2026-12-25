@@ -488,7 +488,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Ping(ctx); err != nil {
 		status = "degraded"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.0.0"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.1.0"})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
