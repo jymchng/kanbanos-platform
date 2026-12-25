@@ -46,8 +46,10 @@ Recommended order if adopted: hierarchy repo (most SQL surface), task repo
   contract at `api/openapi/openapi.yaml` mirrors it and can be regenerated
   from it.
 - `api/openapi/routes_test.go` compares that route table with the spec in the
-  normal Go test job. A new route must be documented; the routes that still
-  lack documentation are listed in `undocumentedRoutes`, which may only shrink.
+  normal Go test job. Every REST route is documented, and a new route must be
+  too.
+- `api/openapi/schema_fields_test.go` compares schemas with the JSON tags of the
+  Go structs behind them. Add a line there when you add a schema.
 - `api/openapi/` is the home for the spec and, if desired, generated
   client/server stubs.
 - Response shapes are stable and documented in

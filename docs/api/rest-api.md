@@ -564,9 +564,9 @@ A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
 states optional). The worker scans every minute; a rule fires once per card
 and state entry, and `POST /automations/{id}/dry-run` previews matches without
-recording runs or executing actions. A `change_status` action config is
-`{"transition_key":"..."}`, for example the transition that moves a card to
-triage.
+executing actions (each match is recorded in the run history as a dry run). A
+`change_status` action config is `{"transition_key":"..."}`, for example the
+transition that moves a card to triage.
 
 `due_date_approaching` and `due_date_exceeded` rules need no trigger config.
 Every minute the worker runs them for open cards that are due within the next

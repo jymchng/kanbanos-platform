@@ -193,6 +193,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   transition request, transition listing, history entries and task fields match
   what the server accepts and returns. A Go test now compares the REST route
   table with the spec, so a new undocumented route fails CI.
+- OpenAPI: the remaining 45 routes (milestones, components, versions, card
+  templates, triage, feature flags, analytics, board import and export, saved
+  view updates, automation runs, routing and alerts) are documented, so the spec
+  now covers every REST route. The saved view and automation run schemas match
+  what the server returns, and a Go test compares schema fields with the JSON
+  tags of the structs behind them (card #273).
 
 - Due-date reminders are now sent. The worker scanned for cards due within 24
   hours, but `task.due_date_approaching` had no recipients. Assignees get one
