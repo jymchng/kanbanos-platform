@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AutomationRoutingAudit, exportRoutingAudit, listRoutingAudit } from "@/lib/api";
 import { Badge, Button, Card, Input, Spinner } from "@/components/ui";
 import { formatDateTime, formatNumber } from "@/lib/format";
+import { NamedIdsField } from "./access/NamedIdsField";
 import { parseRouting, reorderRouting, routeLabel, routingDiff } from "./routingAudit";
 
 export interface RoutingCardProps {
@@ -137,10 +138,7 @@ export function RoutingCard({
 
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="space-y-2">
-          <label className="block text-[10px] uppercase tracking-label text-slate-500">
-            Fallback recipients (comma-separated ids)
-            <Input className="mt-1" readOnly={!canConfigure} value={fallbackText} onChange={(e) => setFallbackText(e.target.value)} />
-          </label>
+          <NamedIdsField kind="person" label="Fallback recipients" readOnly={!canConfigure} value={fallbackText} onChange={setFallbackText} />
           <label className="block text-[10px] uppercase tracking-label text-slate-500">
             Alert routing rules (JSON array)
             <textarea

@@ -26,7 +26,7 @@ type Repository interface {
 	CreateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	GetDefinition(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error)
 	GetDefinitionByKey(ctx context.Context, tenantID, workspaceID, key string) (*dboard.BoardDefinition, error)
-	ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
+	ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	ArchiveDefinition(ctx context.Context, tenantID, boardID string) error
 
@@ -266,11 +266,13 @@ func (s *Service) RequireContentAccess(ctx context.Context, tenantID, boardID st
 	return s.require(ctx, dpolicy.ActionView, res)
 }
 
-func (s *Service) List(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
+// List returns the boards whose name contains query; an empty query or
+// workspace does not restrict.
+func (s *Service) List(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
 	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, "", workspaceID)); err != nil {
 		return pagination.Page[dboard.BoardDefinition]{}, err
 	}
-	items, total, err := s.repo.ListDefinitions(ctx, tenantID, workspaceID, page.Normalize())
+	items, total, err := s.repo.ListDefinitions(ctx, tenantID, workspaceID, query, page.Normalize())
 	if err != nil {
 		return pagination.Page[dboard.BoardDefinition]{}, err
 	}

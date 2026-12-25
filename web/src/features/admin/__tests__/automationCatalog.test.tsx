@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
@@ -31,6 +32,10 @@ const catalog = {
 
 const options = (select: HTMLElement) => within(select).getAllByRole("option").map((o) => o.textContent);
 
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+);
+
 beforeEach(() => {
   vi.clearAllMocks();
   mocks.getRoutingRuleSchema.mockResolvedValue({});
@@ -39,7 +44,7 @@ beforeEach(() => {
 
 describe("automation types", () => {
   it("offers only the server's types, and card actions only for card triggers", async () => {
-    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />, { wrapper });
     const trigger = screen.getByLabelText("Trigger type");
     await waitFor(() => expect((trigger as HTMLSelectElement).disabled).toBe(false));
     expect(options(trigger)).toEqual(["task_assigned", "agent_execution_failed"]);
@@ -57,7 +62,7 @@ describe("automation types", () => {
 
   it("blocks creation when the list cannot be loaded", async () => {
     mocks.getAutomationCatalog.mockRejectedValue(new Error("offline"));
-    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />, { wrapper });
     expect((await screen.findByRole("alert")).textContent).toContain("offline");
     expect((screen.getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(true);
   });

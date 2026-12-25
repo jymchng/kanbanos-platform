@@ -2,6 +2,7 @@ package hierarchy_test
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -94,7 +95,7 @@ func (f *fakeHierarchyRepo) NodesByIDs(_ context.Context, _ string, ids []string
 	return out, nil
 }
 func (f *fakeHierarchyRepo) SearchNodes(context.Context, string, string, string, []string, pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
-	return []dhierarchy.Node{}, 0, nil
+	return []dhierarchy.Node{*f.nodes["f1"], *f.nodes["g3"]}, 2, nil
 }
 func (f *fakeHierarchyRepo) CountChildren(context.Context, string, string) (map[string]int, error) {
 	return map[string]int{}, nil
@@ -274,6 +275,21 @@ func TestMoveNodeRejectsNonContainerParent(t *testing.T) {
 	}
 	if err != nil && !strings.Contains(err.Error(), "cannot contain children") {
 		t.Errorf("unexpected error: %v", err)
+	}
+}
+
+func TestSearchNamesThePath(t *testing.T) {
+	repo, svc := newHierarchyFixture()
+	page, err := svc.Search(context.Background(), "t1", "", "", nil, pagination.PageRequest{})
+	if err != nil {
+		t.Fatalf("Search failed: %v", err)
+	}
+	if got := page.Items[0].PathNames; len(got) != 0 {
+		t.Errorf("a root has no path names, got %v", got)
+	}
+	want := []string{repo.nodes["f1"].Name, repo.nodes["p2"].Name}
+	if got := page.Items[1].PathNames; !slices.Equal(got, want) {
+		t.Errorf("path names = %v, want %v", got, want)
 	}
 }
 

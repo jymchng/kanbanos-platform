@@ -19,6 +19,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Access is granted and reviewed by name on the Agents and Settings pages: pick
+  a workspace, node or board by searching or by pasting an id, read in words
+  what the person will be able to do and where, and see names and links instead
+  of ids. Revoking a person's last access or your own administration warns
+  first, and nothing is requested that the server would refuse. Automation
+  recipients, assignees and boards are picked by name too. `GET /memberships`
+  returns `resource` (name, path, archived), `GET /hierarchy/search` returns
+  `path_names`, and `GET /boards` accepts `q` (card #411).
 - Administration pages (automations, workflow, hierarchy, entity types, agents,
   feature flags, settings) offer an action only to people the server allows it.
   Others can read as before and see which permission is needed. When roles

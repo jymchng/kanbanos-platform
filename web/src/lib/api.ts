@@ -485,6 +485,7 @@ export interface BoardDefinition {
   default_view?: string;
   allowed_views?: string[];
   card_fields?: string[];
+  archived_at?: string | null;
 }
 
 export interface ColumnWithCards {
@@ -661,10 +662,13 @@ export interface HierarchyNode {
   description?: string;
   metadata?: Record<string, unknown>;
   path: string;
+  /** Names of the nodes above it, root first; in search results only. */
+  path_names?: string[];
   depth: number;
   position: number;
   created_at: string;
   updated_at: string;
+  archived_at?: string | null;
 }
 
 export interface ConfigDefinition {
@@ -723,6 +727,8 @@ export interface Membership {
   resource_id?: string | null;
   role_keys: string[];
   created_at: string;
+  /** What the scope is called, in lists; absent for the tenant and when it no longer exists. */
+  resource?: { name: string; path: string[]; archived: boolean };
 }
 
 export interface AgentProfile {
@@ -1173,12 +1179,22 @@ export async function listWorkspaces(): Promise<Page<Workspace>> {
   return list<Workspace>("/workspaces");
 }
 
+/** Up to `limit` workspaces, for pickers. */
+export async function listWorkspacesUpTo(limit: number, signal?: AbortSignal): Promise<Page<Workspace>> {
+  return list<Workspace>("/workspaces", { query: { limit }, signal });
+}
+
 export async function getWorkspace(workspaceId: string, signal?: AbortSignal): Promise<Workspace> {
   return request<Workspace>(`/workspaces/${workspaceId}`, { signal });
 }
 
 export async function listBoards(workspaceId?: string, signal?: AbortSignal): Promise<Page<BoardDefinition>> {
   return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId }, signal });
+}
+
+/** Boards in any workspace whose name contains `q`. */
+export async function searchBoards(q: string, limit: number, signal?: AbortSignal): Promise<Page<BoardDefinition>> {
+  return list<BoardDefinition>("/boards", { query: { q: q || undefined, limit }, signal });
 }
 
 export async function getBoardSnapshot(boardId: string, signal?: AbortSignal): Promise<BoardSnapshot> {
@@ -1907,8 +1923,13 @@ export async function getHierarchyDescendants(nodeId: string): Promise<Hierarchy
   return Array.from(page);
 }
 
+export async function getHierarchyNode(nodeId: string, signal?: AbortSignal): Promise<HierarchyNode> {
+  return request<HierarchyNode>(`/hierarchy-nodes/${nodeId}`, { signal });
+}
+
+/** Without a workspace, nodes in all of them. */
 export async function searchHierarchy(
-  workspaceId: string,
+  workspaceId: string | undefined,
   q: string,
   params: { limit?: number } = {},
   signal?: AbortSignal,
@@ -2090,9 +2111,10 @@ export async function getConfigEffective(configId: string): Promise<ConfigVersio
 }
 
 export async function listMemberships(
-  params: { workspace_id?: string; identity_id?: string } = {},
+  params: { workspace_id?: string; identity_id?: string; limit?: number } = {},
+  signal?: AbortSignal,
 ): Promise<Page<Membership>> {
-  return list<Membership>("/memberships", { query: params });
+  return list<Membership>("/memberships", { query: params, signal });
 }
 
 export async function listIdentities(
@@ -2944,6 +2966,18 @@ export async function replayAutomationRun(
     method: "POST",
     query: dryRun ? {} : { dry_run: "false" },
   });
+}
+
+export interface GrantMembershipInput {
+  identity_id: string;
+  resource_type: string;
+  resource_id?: string;
+  workspace_id?: string;
+  role_keys: string[];
+}
+
+export async function grantMembership(input: GrantMembershipInput): Promise<Membership> {
+  return request<Membership>("/memberships", { method: "POST", body: input });
 }
 
 export async function revokeMembership(membershipId: string): Promise<void> {

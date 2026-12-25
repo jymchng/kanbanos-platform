@@ -3,39 +3,29 @@
  *
  * Lists agent identities (typed listIdentities({type:"agent"})) joined with
  * agent profiles (typed listAgents), registers new agents (POST /agents ->
- * one-time token shown once with copy button), edits memberships per
- * identity (typed listMemberships + POST /memberships + DELETE
- * /memberships/{id} with role keys from GET /roles) and shows the
- * capability catalogue (GET /agent/capabilities).
+ * one-time token shown once with copy button), shows and edits their access
+ * (AccessCard) and the capability catalogue (GET /agent/capabilities).
  *
- * lib/api usage: listIdentities, listAgents and listMemberships are typed
- * helpers returning Page<T>. Agent registration, capability catalogue, role
- * catalogue, membership grant and revoke have no typed helper in the
- * scaffold client (which also has no generic `api` export), so they go
- * through a local rawCall() mirroring the client conventions.
+ * lib/api usage: listIdentities and listAgents are typed helpers returning
+ * Page<T>. Agent registration and the capability catalogue have none, so they
+ * go through a local rawCall() mirroring the client conventions.
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { getToken, listAgents, listIdentities, listMemberships } from "@/lib/api";
-import type { AgentProfile, Identity, Membership } from "@/lib/api";
+import { getToken, listAgents, listIdentities } from "@/lib/api";
+import type { AgentProfile, Identity } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Input } from "@/components/ui/Input";
-import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { formatNumber } from "@/lib/format";
+import { AccessCard } from "./access/AccessCard";
 import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
 // ---------------------------------------------------------------- helpers
-
-interface Role {
-  key: string;
-  name: string;
-  description?: string;
-}
 
 interface Capability {
   key: string;
@@ -47,8 +37,6 @@ interface RegisterResult {
   profile: AgentProfile;
   token: string;
 }
-
-const RESOURCE_TYPES = ["tenant", "workspace", "hierarchy_node", "board"];
 
 /** Estimated height of one agent row before VirtualList measures it. */
 const AGENT_ROW_HEIGHT = 56;
@@ -108,7 +96,6 @@ function Field(props: { label: string; children: React.ReactNode; hint?: string 
 export default function AgentsAdminPage() {
   const [identities, setIdentities] = useState<Identity[]>([]);
   const [profiles, setProfiles] = useState<AgentProfile[]>([]);
-  const [roles, setRoles] = useState<Role[]>([]);
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -189,13 +176,9 @@ export default function AgentsAdminPage() {
     setError(null);
     try {
       const [ids, profs] = await Promise.all([listIdentities({ type: "agent" }), listAgents()]);
-      const [rls, caps] = await Promise.all([
-        rawCall<Role[]>("GET", "/roles").catch(() => [] as Role[]),
-        rawCall<Capability[]>("GET", "/agent/capabilities").catch(() => [] as Capability[]),
-      ]);
+      const caps = await rawCall<Capability[]>("GET", "/agent/capabilities").catch(() => [] as Capability[]);
       setIdentities(ids.items);
       setProfiles(profs.items);
-      setRoles(Array.isArray(rls) ? rls : []);
       setCapabilities(Array.isArray(caps) ? caps : []);
       setSelectedId((cur) =>
         cur && ids.items.some((i) => i.id === cur) ? cur : ids.items[0]?.id ?? null,
@@ -350,14 +333,7 @@ export default function AgentsAdminPage() {
                 ) : null}
               </Card>
 
-              <MembershipEditor
-                identity={selected}
-                roles={roles}
-                busy={busy}
-                setBusy={setBusy}
-                onError={setError}
-                onNotice={setNotice}
-              />
+              <AccessCard key={selected.id} identity={selected} />
             </>
           ) : (
             <Card className="p-6">
@@ -406,175 +382,6 @@ function Fact(props: { label: string; value: string }) {
       <div className="text-xs text-slate-500">{props.label}</div>
       <div className="truncate text-slate-200">{props.value}</div>
     </div>
-  );
-}
-
-// ---------------------------------------------------------------- memberships
-
-function MembershipEditor(props: {
-  identity: Identity;
-  roles: Role[];
-  busy: boolean;
-  setBusy: (b: boolean) => void;
-  onError: (msg: string) => void;
-  onNotice: (msg: string) => void;
-}) {
-  const { identity, roles } = props;
-  const [memberships, setMemberships] = useState<Membership[]>([]);
-  const mayManage = useMayAdminister("manage_permissions", "membership");
-  const [loading, setLoading] = useState(false);
-  const [resourceType, setResourceType] = useState("tenant");
-  const [resourceId, setResourceId] = useState("");
-  const [selectedRoles, setSelectedRoles] = useState<Set<string>>(new Set(["member"]));
-
-  const loadMemberships = useCallback(async () => {
-    setLoading(true);
-    try {
-      const page = await listMemberships({ identity_id: identity.id });
-      setMemberships(page.items);
-    } catch (e) {
-      props.onError(errText(e));
-    } finally {
-      setLoading(false);
-    }
-  }, [identity.id, props.onError]);
-
-  useEffect(() => {
-    void loadMemberships();
-  }, [loadMemberships]);
-
-  const toggleRole = (key: string) => {
-    const next = new Set(selectedRoles);
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    setSelectedRoles(next);
-  };
-
-  const grant = async () => {
-    if (selectedRoles.size === 0) {
-      props.onError("Select at least one role.");
-      return;
-    }
-    const needsResource = resourceType !== "tenant";
-    if (needsResource && !resourceId.trim()) {
-      props.onError(`resource_id is required for resource_type "${resourceType}".`);
-      return;
-    }
-    props.setBusy(true);
-    try {
-      await rawCall("POST", "/memberships", {
-        identity_id: identity.id,
-        resource_type: resourceType,
-        ...(needsResource ? { resource_id: resourceId.trim() } : {}),
-        ...(resourceType === "workspace" ? { workspace_id: resourceId.trim() } : {}),
-        role_keys: Array.from(selectedRoles),
-      });
-      props.onNotice("Membership granted.");
-      setResourceId("");
-      await loadMemberships();
-    } catch (e) {
-      props.onError(errText(e));
-    } finally {
-      props.setBusy(false);
-    }
-  };
-
-  const revoke = async (m: Membership) => {
-    props.setBusy(true);
-    try {
-      await rawCall("DELETE", `/memberships/${m.id}`);
-      props.onNotice("Membership revoked.");
-      await loadMemberships();
-    } catch (e) {
-      props.onError(errText(e));
-    } finally {
-      props.setBusy(false);
-    }
-  };
-
-  return (
-    <Card className="p-4">
-      <h2 className="mb-2 text-sm font-semibold text-slate-100">
-        Memberships for {identity.display_name || identity.username}
-      </h2>
-      {loading ? (
-        <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
-          <Spinner label="" /> Loading memberships...
-        </div>
-      ) : memberships.length === 0 ? (
-        <p className="mb-3 text-sm text-slate-500">{mayManage ? "No memberships. Grant one below." : "No memberships."}</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="mb-3 w-full text-sm">
-            <thead>
-              <tr className="border-b border-slate-800 text-left text-xs uppercase tracking-wide text-slate-500">
-                <th className="py-1 pr-3 font-medium">Resource</th>
-                <th className="py-1 pr-3 font-medium">Resource ID</th>
-                <th className="py-1 pr-3 font-medium">Roles</th>
-                <th className="py-1 font-medium"><span className="sr-only">Actions</span></th>
-              </tr>
-            </thead>
-            <tbody>
-              {memberships.map((m) => (
-                <tr key={m.id} className="border-b border-slate-900">
-                  <td className="py-1.5 pr-3">
-                    <Badge className="normal-case">{m.resource_type}</Badge>
-                  </td>
-                  <td className="py-1.5 pr-3 font-mono text-xs text-slate-400">
-                    {m.resource_id || "tenant-wide"}
-                  </td>
-                  <td className="py-1.5 pr-3 text-slate-300">{m.role_keys.join(", ")}</td>
-                  <td className="py-1.5 text-right">
-                    {mayManage ? (
-                      <Button size="sm" variant="destructive" onClick={() => void revoke(m)} disabled={props.busy}>
-                        Revoke
-                      </Button>
-                    ) : null}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {mayManage ? (
-        <div className="rounded border border-slate-800 bg-slate-950/60 p-3">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">Grant membership</h3>
-          <div className="flex flex-wrap items-end gap-2">
-            <Field label="Resource type">
-              <Select className="w-44" value={resourceType} onChange={(e) => setResourceType(e.target.value)}>
-                {RESOURCE_TYPES.map((t) => (
-                  <option key={t} value={t}>{t}</option>
-                ))}
-              </Select>
-            </Field>
-            {resourceType !== "tenant" ? (
-              <Field label={resourceType === "workspace" ? "Workspace ID" : "Resource ID"}>
-                <Input
-                  className="w-72 font-mono"
-                  value={resourceId}
-                  onChange={(e) => setResourceId(e.target.value)}
-                  placeholder={resourceType === "workspace" ? "workspace uuid" : "node/board uuid"}
-                />
-              </Field>
-            ) : null}
-            <Button size="sm" onClick={() => void grant()} disabled={props.busy}>Grant</Button>
-          </div>
-          <div className="mt-2 flex flex-wrap gap-3">
-            {roles.map((r) => (
-              <label key={r.key} className="flex items-center gap-1.5 text-sm text-slate-300" title={r.description}>
-                <input type="checkbox" checked={selectedRoles.has(r.key)} onChange={() => toggleRole(r.key)} />
-                {r.key}
-              </label>
-            ))}
-            {roles.length === 0 ? <span className="text-sm text-slate-500">No roles found.</span> : null}
-          </div>
-        </div>
-      ) : (
-        <NeedsPermission action="Changing memberships" permission="manage_permissions" />
-      )}
-    </Card>
   );
 }
 

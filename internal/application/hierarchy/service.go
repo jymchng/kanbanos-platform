@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -471,7 +473,41 @@ func (s *Service) Search(ctx context.Context, tenantID, workspaceID, query strin
 	if err != nil {
 		return pagination.Page[dhierarchy.Node]{}, err
 	}
+	if err := s.namePaths(ctx, tenantID, items); err != nil {
+		return pagination.Page[dhierarchy.Node]{}, err
+	}
 	return pagination.NewPage(items, total, page), nil
+}
+
+// namePaths fills PathNames, so that equal names can be told apart.
+func (s *Service) namePaths(ctx context.Context, tenantID string, nodes []dhierarchy.Node) error {
+	above := map[string]bool{}
+	for _, n := range nodes {
+		for _, id := range splitPath(n.Path) {
+			if id != n.ID {
+				above[id] = true
+			}
+		}
+	}
+	if len(above) == 0 {
+		return nil
+	}
+	found, err := s.repo.NodesByIDs(ctx, tenantID, slices.Collect(maps.Keys(above)))
+	if err != nil {
+		return err
+	}
+	names := map[string]string{}
+	for _, n := range found {
+		names[n.ID] = n.Name
+	}
+	for i, n := range nodes {
+		for _, id := range splitPath(n.Path) {
+			if name, ok := names[id]; ok && id != n.ID {
+				nodes[i].PathNames = append(nodes[i].PathNames, name)
+			}
+		}
+	}
+	return nil
 }
 
 func (s *Service) ListNodeTypes(ctx context.Context, tenantID, schemaID string) ([]dhierarchy.NodeType, error) {

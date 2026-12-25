@@ -70,6 +70,7 @@ import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
 import { RoutingCard } from "./RoutingCard";
 import { changedParts, mergePolicy, ruleBody, sortProblems } from "./automationEdit";
+import { NamedIdsField } from "./access/NamedIdsField";
 import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 import {
   applyRoutingImport,
@@ -1406,12 +1407,8 @@ function RoutingSimulatorCard(props: { automationId: string; name: string }) {
         <Field label="Task type">
           <Input aria-label="Simulated task type" placeholder="bug" value={typeKey} onChange={(e) => setTypeKey(e.target.value)} />
         </Field>
-        <Field label="Assignee id">
-          <Input aria-label="Simulated assignee" placeholder="UUID" value={assignee} onChange={(e) => setAssignee(e.target.value)} />
-        </Field>
-        <Field label="Board id">
-          <Input aria-label="Simulated board" placeholder="UUID" value={boardId} onChange={(e) => setBoardId(e.target.value)} />
-        </Field>
+        <NamedIdsField single kind="person" label="Assignee" ariaLabel="Simulated assignee" value={assignee} onChange={setAssignee} />
+        <NamedIdsField single kind="board" label="Board" ariaLabel="Simulated board" value={boardId} onChange={setBoardId} />
       </div>
       <Button size="sm" variant="secondary" disabled={busy} onClick={() => void simulate()}>Simulate</Button>
 
@@ -2095,9 +2092,7 @@ function RuleDialog(props: {
           <Field label="Alert cooldown (optional, e.g. 30m)">
             <Input value={alertCooldown} onChange={(e) => setAlertCooldown(e.target.value)} />
           </Field>
-          <Field label="Alert recipients (comma-separated ids, optional)">
-            <Input value={alertRecipients} onChange={(e) => setAlertRecipients(e.target.value)} />
-          </Field>
+          <NamedIdsField kind="person" label="Alert recipients (optional)" value={alertRecipients} onChange={setAlertRecipients} />
           <Field label="Alert digest">
             <Select value={alertDigest} onChange={(e) => setAlertDigest(e.target.value)}>
               <option value="">Send immediately</option>
@@ -2108,9 +2103,7 @@ function RuleDialog(props: {
           <Field label="Escalate after failures (optional)">
             <Input type="number" min={1} value={escalationAfter} onChange={(e) => setEscalationAfter(e.target.value)} />
           </Field>
-          <Field label="Escalation recipients (comma-separated ids, optional)">
-            <Input value={escalationRecipients} onChange={(e) => setEscalationRecipients(e.target.value)} />
-          </Field>
+          <NamedIdsField kind="person" label="Escalation recipients (optional)" value={escalationRecipients} onChange={setEscalationRecipients} />
           <Field label="Escalation webhook">
             <label className="flex items-center gap-1 text-sm text-slate-300">
               <input type="checkbox" checked={escalationWebhook} onChange={(e) => setEscalationWebhook(e.target.checked)} />
@@ -2126,9 +2119,7 @@ function RuleDialog(props: {
           <Field label="Quiet hours timezone (optional)">
             <Input placeholder="UTC" value={quietTimezone} onChange={(e) => setQuietTimezone(e.target.value)} />
           </Field>
-          <Field label="Fallback recipients (comma-separated ids, optional)">
-            <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
-          </Field>
+          <NamedIdsField kind="person" label="Fallback recipients (optional)" value={alertFallback} onChange={setAlertFallback} />
           <Field label="Alert routing rules (ordered, optional)">
             <RoutingRuleEditor
               value={alertRouting}

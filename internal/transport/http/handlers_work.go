@@ -27,7 +27,7 @@ func (s *Server) handleListBoards(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	workspaceID := r.URL.Query().Get("workspace_id")
-	page, err := s.boards.List(r.Context(), tenantID, workspaceID, pageFromRequest(r))
+	page, err := s.boards.List(r.Context(), tenantID, workspaceID, r.URL.Query().Get("q"), pageFromRequest(r))
 	if err != nil {
 		writeError(w, err)
 		return
