@@ -5,6 +5,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- Webhooks: a delivery is recorded whatever the receiver answers. A response
+  that was not valid UTF-8, contained a NUL byte or was cut inside a character
+  at 4096 bytes could not be stored, so the delivery stayed `delivering` with
+  0 attempts and was sent again after every 2-minute lease. One delivery that
+  cannot be recorded no longer stops the rest of its batch (webhooks and email).
+- Notifications: mentions in comments longer than 140 bytes are no longer lost
+  when the preview was cut inside a non-ASCII character.
+
 ### Changed
 
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
