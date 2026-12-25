@@ -48,6 +48,9 @@ func (r *TagRepo) ListCategories(ctx context.Context, tenantID string) ([]dtag.C
 }
 
 func (r *TagRepo) UpsertTag(ctx context.Context, t *dtag.Tag) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO tags (id, tenant_id, workspace_id, key, name, description, color, icon, category_key, parent_key, created_at)
@@ -153,10 +156,13 @@ func (r *TagRepo) Unbind(ctx context.Context, tenantID, tagKey, targetType, targ
 	ct, err := db.Exec(ctx, `
 		DELETE FROM tag_bindings WHERE tenant_id=$1 AND tag_key=$2 AND target_type=$3 AND target_id=$4`,
 		tenantID, tagKey, targetType, targetID)
+	if err != nil {
+		return wrapQuery(err, "unbind tag")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("tag binding")
 	}
-	return wrapQuery(err, "unbind tag")
+	return nil
 }
 
 func (r *TagRepo) ListBindingsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]dtag.Binding, error) {

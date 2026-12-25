@@ -181,6 +181,43 @@ Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,
 because `Publish` did. Automation actions run in the worker as the system
 actor, and the tags they set are recorded as created by `system`.
 
+## Ids in requests
+
+A workspace, board or node id in a request must name a record of the caller's
+tenant. The answer is the same for an id that does not exist and for one of
+another tenant, so it does not tell whether a record exists elsewhere. REST and
+MCP share these checks.
+
+| Write | Ids | Answer for an id the tenant does not have |
+|-------|-----|-------------------------------------------|
+| `POST /memberships` | `workspace_id`; `resource_id` as `resource_type` says | `400` |
+| `POST /configurations` | `workspace_id`; `scope_id` as `scope_type` says (left out for `tenant`) | `400` |
+| `POST /task-types`, `/entity-types`, `/tags` | `workspace_id` | `400` |
+| `POST /milestones`, `/components`, `/versions` | `workspace_id` | `400` |
+| `POST /card-templates`, `PUT /card-templates/{id}` | `workspace_id` (create only), `board_id` | `400` |
+| `POST /views` | `board_id` | `400` |
+| `POST /boards` | `workspace_id`, `owner_node_id` | `400` |
+| `POST /boards/import` | `workspace_id` | `400`; an unknown owner node is left out and reported |
+| `POST /entities` | `workspace_id`, `hierarchy_node_id` | `400` |
+| `POST /hierarchy-nodes` | `workspace_id`; `parent_id` | `400`; `404` for the parent |
+| `POST /hierarchy-nodes/{id}/move`, `/hierarchy-node-relationships` | the nodes | `404` |
+| `POST /automations`, `PUT /automations/{id}` | `workspace_id` (create only); `board_id` in the trigger and in alert routes | `400` |
+| `POST /agent/subscriptions`, `PATCH /agent/subscriptions/{id}` (MCP `create_agent_subscription`, `update_agent_subscription`) | `board_id`, `task_id` | `400` |
+| `POST /tasks`, `PUT /tasks/{id}` (MCP `create_task`) | `board_id`, `node_id` (create only), `parent_id` | `400` |
+| `POST /agent/tasks` (MCP `file_card`) | `board_id`, `parent_id` | `404` |
+| `POST /boards/{id}/cycles`, `POST /tags/bind`, `/tags/unbind` | the board; the node, entity or task | `404` |
+
+Not checked, because nothing is looked up through them: ids inside saved search
+queries, view configs, automation conditions and notification mutes. They only
+filter or hide what the caller can already see.
+
+An update checks only the ids it changes, so a rule or subscription whose board
+is gone can still be edited.
+
+`scripts/foreign-references.sql` lists rows, stored by earlier versions, whose
+ids do not belong to their tenant. It changes nothing: see the
+[runbook](../operations/runbook.md#7-logs-and-worker-operations).
+
 ## ABAC conditions
 
 Rules add attribute- and identity-based logic beyond roles. Each rule:

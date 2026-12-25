@@ -34,6 +34,22 @@ func scanDefinition(row pgxRow) (*dconfig.Definition, error) {
 }
 
 func (r *ConfigRepo) CreateDefinition(ctx context.Context, def *dconfig.Definition) error {
+	refs := []reference{{aWorkspace, "workspace_id", def.WorkspaceID}}
+	switch def.ScopeType {
+	case dconfig.ScopeWorkspace:
+		refs = append(refs, reference{aWorkspace, "scope_id", def.ScopeID})
+	case dconfig.ScopeNode:
+		refs = append(refs, reference{aNode, "scope_id", def.ScopeID})
+	case dconfig.ScopeBoard:
+		refs = append(refs, reference{aBoard, "scope_id", def.ScopeID})
+	case dconfig.ScopeTenant:
+		if def.ScopeID != nil && *def.ScopeID != def.TenantID {
+			return apperrors.Validation("scope_id must be left out for a tenant scope")
+		}
+	}
+	if err := r.store.requireReferences(ctx, def.TenantID, refs...); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO configuration_definitions

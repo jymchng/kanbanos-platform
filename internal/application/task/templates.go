@@ -288,9 +288,7 @@ func (s *Service) UpdateCardTemplate(ctx context.Context, tenantID, templateID s
 	if err := s.requireTemplate(ctx, dpolicy.ActionConfigure, tenantID, t.WorkspaceID); err != nil {
 		return nil, err
 	}
-	if in.WorkspaceID == "" {
-		in.WorkspaceID = t.WorkspaceID
-	}
+	in.WorkspaceID = t.WorkspaceID // it cannot change, and the board must be in it
 	if err := s.validateCardTemplate(ctx, tenantID, &in); err != nil {
 		return nil, err
 	}

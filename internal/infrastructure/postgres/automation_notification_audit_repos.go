@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -22,7 +23,26 @@ type AutomationRepo struct {
 
 func NewAutomationRepo(store *Store) *AutomationRepo { return &AutomationRepo{store: store} }
 
+// requireBoards checks the boards that the rule's settings name. Those the rule
+// already had are left alone: a board may be gone, and the rule must stay
+// editable.
+func (r *AutomationRepo) requireBoards(ctx context.Context, a *dautomation.Definition, stored []string) error {
+	var refs []reference
+	for _, boardID := range a.BoardIDs() {
+		if !slices.Contains(stored, boardID) {
+			refs = append(refs, reference{aBoard, "board_id", &boardID})
+		}
+	}
+	return r.store.requireReferences(ctx, a.TenantID, refs...)
+}
+
 func (r *AutomationRepo) CreateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	if err := r.store.requireWorkspace(ctx, a.TenantID, a.WorkspaceID); err != nil {
+		return err
+	}
+	if err := r.requireBoards(ctx, a, nil); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO automation_definitions (id, tenant_id, workspace_id, key, name, description, enabled, trigger, conditions, actions, execution_policy, created_by, created_at, updated_at, updated_by, scheduled_from)
@@ -88,6 +108,15 @@ func (r *AutomationRepo) ListDefinitions(ctx context.Context, tenantID string, p
 }
 
 func (r *AutomationRepo) updateDefinition(ctx context.Context, a *dautomation.Definition) error {
+	if len(a.BoardIDs()) > 0 {
+		stored, err := r.GetDefinition(ctx, a.TenantID, a.ID)
+		if err != nil {
+			return err
+		}
+		if err := r.requireBoards(ctx, a, stored.BoardIDs()); err != nil {
+			return err
+		}
+	}
 	db := r.store.db(ctx)
 	err := db.QueryRow(ctx, `
 		UPDATE automation_definitions SET name=$3, description=$4, enabled=$5, trigger=$6, conditions=$7,
@@ -338,10 +367,23 @@ func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) er
 		WHERE tenant_id=$1 AND id=$2`,
 		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error,
 		jsonArray(mustJSON(run.ActionResults)), timePtr(run.FinishedAt))
-	if err == nil && ct.RowsAffected() == 0 {
+	if err != nil {
+		return wrapQuery(err, "finish automation run")
+	}
+	if ct.RowsAffected() == 0 {
 		return errNotFound("automation run")
 	}
-	return wrapQuery(err, "finish automation run")
+	return nil
+}
+
+// FailAbandonedRuns ends child runs whose process died before recording them.
+// Until then the partial unique index refuses every retry of the origin run.
+func (r *AutomationRepo) FailAbandonedRuns(ctx context.Context, tenantID, originRunID string, startedBefore time.Time) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_runs SET status='failed', error='the process stopped before it recorded this run', finished_at=now()
+		WHERE tenant_id=$1 AND origin_run_id=$2 AND status='running' AND started_at < $3`,
+		tenantID, originRunID, startedBefore)
+	return wrapQuery(err, "end abandoned automation runs")
 }
 
 // CountRunsSince counts for max_runs_per_hour; a dry run does nothing and does

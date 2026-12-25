@@ -136,6 +136,11 @@ PostgreSQL is the only state. The full strategy is in
 - A handler error is logged and the batch is still marked published. When
   automations or notifications go missing, read worker logs -- outbox lag
   alone will not reveal it.
+- `psql "$DATABASE_URL" -f scripts/foreign-references.sql` lists workspace,
+  board, node and task ids that do not belong to the tenant of their row. New
+  requests cannot store them; older rows are left alone. It only reads. For a row
+  marked `another tenant`, correct the id or delete the row; `nowhere` means
+  that the record is gone. It scans the whole tables, so run it at a quiet time.
 - Useful queries: outbox backlog
   (`SELECT count(*) FROM domain_events WHERE published_at IS NULL;`),
   automation runs by status (`SELECT status, count(*) FROM automation_runs

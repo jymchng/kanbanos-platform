@@ -62,6 +62,8 @@ type Repository interface {
 type SubscriptionChange struct {
 	Cursor   bool
 	Delivery bool
+	Board    bool
+	Task     bool
 }
 
 // FanOutStore is the dispatcher side: matching subscriptions receive
@@ -279,7 +281,7 @@ func (s *Service) Update(ctx context.Context, tenantID, subscriptionID string, i
 		}
 	}
 	sub.UpdatedAt = now
-	change := SubscriptionChange{Cursor: in.Cursor != nil, Delivery: in.Delivery.Set}
+	change := SubscriptionChange{Cursor: in.Cursor != nil, Delivery: in.Delivery.Set, Board: in.BoardID != nil, Task: in.TaskID != nil}
 	if err := s.repo.UpdateSubscription(ctx, sub, change); err != nil {
 		return nil, err
 	}
