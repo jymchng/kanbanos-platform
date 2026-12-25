@@ -3006,8 +3006,31 @@ func (s *Service) CountByStates(ctx context.Context, tenantID, boardID string, s
 	return s.repo.CountByStates(ctx, tenantID, boardID, stateKeys)
 }
 
+// Archive takes a card off the boards; Restore brings it back. It requires the
+// archive permission on the card, like Cancel. The write and its event share
+// one transaction. Archiving an archived card changes nothing.
 func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
-	return s.repo.Archive(ctx, tenantID, taskID, clock.Now())
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionArchive, taskResource(t)); err != nil {
+		return err
+	}
+	if t.ArchivedAt != nil {
+		return nil
+	}
+	return s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.Archive(tx, tenantID, taskID, clock.Now()); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskArchived, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "state_key": t.StateKey})))
+	})
 }
 
 func taskResource(t *dtask.Task) dpolicy.Resource {

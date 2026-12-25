@@ -19,6 +19,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   with a uuid parameter. It now loads, and an integration test covers every
   timeline source, filter and page.
 
+### Security
+
+- Archiving a card (`DELETE /tasks/{id}`) now requires the `archive` permission
+  on the card, like cancelling. The seeded `member`, `viewer` and agent roles do
+  not have it and get `403`; `tenant_admin` and `workspace_admin` do. Grant
+  `archive` to a role to let it archive. Each archive now writes a
+  `task.archived` event in the same transaction, so automations with the
+  `entity_archived` trigger also run for archived cards. The board's bulk bar
+  tells people whose roles do not include archiving.
+
 ### Changed
 
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
