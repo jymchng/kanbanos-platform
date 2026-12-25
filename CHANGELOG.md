@@ -11,6 +11,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
   (card #270).
+- Overdue notifications and the `due_date_approaching` and `due_date_exceeded`
+  automation triggers now work; the settings offered them, but nothing fired
+  them. Assignees of an open card are told once per due date that it is
+  overdue, and a rule runs once per card and due date. Only due dates that
+  passed within the last 24 hours count, so an upgrade does not announce or act
+  on old cards. Existing enabled rules with these triggers start to run: review
+  them before upgrading. Includes migration 000049 (card #293).
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.

@@ -130,7 +130,7 @@ func (r *fakeRepo) DeleteWebhook(_ context.Context, _, webhookID string) error {
 	return apperrors.NotFound("webhook not found")
 }
 
-func (r *fakeRepo) ListDueReminders(context.Context, time.Time, time.Time) ([]dnotification.DueReminder, error) {
+func (r *fakeRepo) ListDueReminders(context.Context, string, time.Time, time.Time) ([]dnotification.DueReminder, error) {
 	return nil, nil
 }
 

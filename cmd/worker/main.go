@@ -7,6 +7,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -183,7 +184,7 @@ func main() {
 		gc:           gcRun,
 		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
-			if err := notificationSvc.SendDueReminders(scanCtx, clock.Now(), store.InTx); err != nil && ctx.Err() == nil {
+			if err := errors.Join(notificationSvc.SendDueReminders(scanCtx, clock.Now(), store.InTx), automationSvc.ScanDueDates(scanCtx, clock.Now())); err != nil && ctx.Err() == nil {
 				logger.Error("due date scan failed", "error", err)
 				scanSpan.RecordError(err)
 			}
