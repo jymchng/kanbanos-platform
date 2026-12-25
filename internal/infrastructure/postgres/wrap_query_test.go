@@ -39,7 +39,7 @@ func TestRowErrorsAreClassified(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bare := regexp.MustCompile(`return [^\n]*[^(]rows\.Err\(\)`)
+	bare := regexp.MustCompile(`return ([^\n]*, )?rows\.Err\(\)`)
 	for _, entry := range entries {
 		source, err := os.ReadFile(entry.Name())
 		if err != nil {
