@@ -41,7 +41,7 @@ var exemptReadPaths = map[string][]string{
 		"GET /configurations/{id}/versions/{version}", "GET /feature-flags", "GET /feature-flags/{key}",
 		"GET /hierarchy-schemas/{schemaID}/node-types", "GET /hierarchy-schemas/{schemaID}/rules", "GET /identities",
 		"GET /identities/{id}", "GET /identities/{id}/credentials", "GET /memberships", "GET /policies/rules", "GET /roles",
-		"GET /tag-categories", "GET /tags", "GET /task-types", "GET /tenants", "GET /tenants/{id}", "GET /versions",
+		"GET /health", "GET /tag-categories", "GET /tags", "GET /task-types", "GET /tenants", "GET /tenants/{id}", "GET /versions",
 		"GET /workflows", "GET /workflows/{key}", "GET /workspaces", "GET /workspaces/{id}",
 		"resource platform://workflows/{workflow_key}", "resource platform://workspaces", "tool get_agent",
 		"tool list_accessible_workspaces", "tool list_agent_endpoints", "tool list_agents", "tool list_task_types",
@@ -87,7 +87,7 @@ func TestReadPaths(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE memberships SET resource_type='hierarchy_node', resource_id=$2, workspace_id=NULL, role_keys=jsonb_build_array($1::text)
 		WHERE tenant_id::text=$1`, tenant, ownNode)
 	mustExec(ctx, t, store, `UPDATE tasks SET assignee_ids=jsonb_build_array($1::text) WHERE id::text=$1`, tenant)
-	mustExec(ctx, t, store, `UPDATE tasks SET triage_state='pending', description=tenant_id::text WHERE tenant_id=$1 AND title='child'`, tenant)
+	mustExec(ctx, t, store, `UPDATE tasks SET triage_state='pending', description=tenant_id::text, board_id=tenant_id WHERE tenant_id=$1 AND title='child'`, tenant)
 	mustExec(ctx, t, store, `UPDATE tag_bindings SET target_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE audit_events SET resource_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE agent_presence SET task_ids=jsonb_build_array(tenant_id) WHERE tenant_id=$1`, tenant)
