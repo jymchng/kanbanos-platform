@@ -35,6 +35,15 @@ export function shortcutGroups(): ShortcutGroup[] {
       ],
     },
     {
+      context: "Dependency graph",
+      shortcuts: [
+        { keys: ["Enter"], label: "Open the focused card" },
+        { keys: ["←", "→", "↑", "↓"], label: "Pan the graph" },
+        { keys: ["+", "−"], label: "Zoom in / out" },
+        { keys: ["0"], label: "Reset the pan and zoom" },
+      ],
+    },
+    {
       context: "Review queue",
       shortcuts: [
         { keys: ["j", "k"], label: "Next / previous item" },
