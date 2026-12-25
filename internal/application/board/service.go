@@ -44,6 +44,7 @@ type TaskSource interface {
 	// public page limit.
 	ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error)
 	CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error)
+	CountHiddenPending(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
 	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
 }
@@ -361,8 +362,12 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	limit = min(limit, MaxSnapshotLimit)
 	filter := dtask.Filter{
 		BoardID: &b.ID, WorkspaceID: b.WorkspaceID,
-		TriageStates:             dtask.BoardTriageStates(),
 		IncludeCancelledArchived: opts.IncludeCancelled,
+	}
+	filter.ApplyBoardTriageDefault()
+	hiddenPending, err := s.tasks.CountHiddenPending(ctx, tenantID, filter)
+	if err != nil {
+		return nil, err
 	}
 	// One card beyond the limit tells whether any were left out, so only a
 	// truncated board pays for counting the rest.
@@ -399,7 +404,8 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		}
 	}
 
-	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{}, Limit: limit, Truncated: truncated}
+	snapshot := &dboard.BoardSnapshot{Definition: *b, Columns: []dboard.ColumnWithCards{},
+		Limit: limit, Truncated: truncated, HiddenPendingTriage: hiddenPending}
 	for _, c := range counts {
 		snapshot.Total += c.Total
 	}

@@ -6,7 +6,7 @@ export function TruncatedBoardNotice({ snapshot }: { snapshot?: Pick<BoardSnapsh
   return (
     <p role="status" className="border-b border-amber-800 bg-amber-500/10 px-4 py-1.5 text-xs text-amber-300">
       Showing the newest {snapshot.limit.toLocaleString("en-US")} of {snapshot.total.toLocaleString("en-US")} cards.
-      Older cards are not shown and filters do not search them. Column counts and WIP include every card.
+      Older cards are not shown and filters do not search them. Column counts and WIP still include them.
     </p>
   );
 }

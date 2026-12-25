@@ -16,18 +16,20 @@ const (
 	snapshotCards     = pagination.MaxLimit + 50
 	snapshotReview    = 30 // the oldest cards, in review
 	snapshotCancelled = 5  // of those, cancelled
+	snapshotPending   = 7  // more cards, the newest, awaiting triage
 )
 
 // snapshotFixture is a board with more cards than one public task page.
 func snapshotFixture(t *testing.T) (context.Context, *postgres.Store, *appboard.Service, string) {
 	t.Helper()
 	ctx, store := requireDatabase(t)
-	boardID, taskIDs := fixtureBoard(t, ctx, store, snapshotCards)
+	boardID, taskIDs := fixtureBoard(t, ctx, store, snapshotCards+snapshotPending)
 	mustExec(ctx, t, store, `UPDATE board_definitions SET columns = '[
 		{"key":"backlog","label":"Backlog","state_keys":["backlog"]},
 		{"key":"review","label":"Review","state_keys":["review"],"wip_limit":10}]' WHERE id = $1`, boardID)
 	mustExec(ctx, t, store, `UPDATE tasks SET state_key = 'review' WHERE id = ANY($1::uuid[])`, taskIDs[:snapshotReview])
 	mustExec(ctx, t, store, `UPDATE tasks SET cancelled_at = now() WHERE id = ANY($1::uuid[])`, taskIDs[:snapshotCancelled])
+	mustExec(ctx, t, store, `UPDATE tasks SET triage_state = 'pending' WHERE id = ANY($1::uuid[])`, taskIDs[snapshotCards:])
 	tasks := apptask.NewService(postgres.NewTaskRepo(store), nil, nil, nil, nil, nil, nil)
 	return ctx, store, appboard.NewService(postgres.NewBoardRepo(store), tasks, nil, allowBoardEnforcer{}), boardID
 }
@@ -61,7 +63,8 @@ func TestBoardSnapshotReturnsMoreThanOnePage(t *testing.T) {
 }
 
 // TestBoardSnapshotSaysItIsTruncated: over its limit the snapshot keeps the
-// newest cards, while totals and WIP still cover the ones left out.
+// newest cards, while totals and WIP still cover the ones left out. Cards
+// awaiting triage are reported separately, truncated or not.
 func TestBoardSnapshotSaysItIsTruncated(t *testing.T) {
 	ctx, _, boards, boardID := snapshotFixture(t)
 	for _, tc := range []struct {
@@ -79,6 +82,9 @@ func TestBoardSnapshotSaysItIsTruncated(t *testing.T) {
 		backlog, review := snapshotColumn(t, s, "backlog"), snapshotColumn(t, s, "review")
 		if got := len(backlog.Cards) + len(review.Cards); got != tc.cards || s.Truncated != tc.truncated || s.Limit != tc.limit {
 			t.Errorf("limit %d: cards = %d, truncated = %v, limit = %d; want %d, %v", tc.limit, got, s.Truncated, s.Limit, tc.cards, tc.truncated)
+		}
+		if s.HiddenPendingTriage != snapshotPending {
+			t.Errorf("limit %d: hidden pending = %d, want %d", tc.limit, s.HiddenPendingTriage, snapshotPending)
 		}
 		if s.Total != snapshotCards || backlog.CardCount != snapshotCards-snapshotReview || review.CardCount != snapshotReview {
 			t.Errorf("limit %d: total = %d, backlog = %d, review = %d", tc.limit, s.Total, backlog.CardCount, review.CardCount)

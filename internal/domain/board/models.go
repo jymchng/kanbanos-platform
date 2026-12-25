@@ -109,6 +109,9 @@ type BoardSnapshot struct {
 	// the column counts still cover all of them.
 	Limit     int  `json:"limit"`
 	Truncated bool `json:"truncated"`
+	// HiddenPendingTriage counts the board's cards that still await a triage
+	// decision and are therefore in no column. Omitted when there are none.
+	HiddenPendingTriage int64 `json:"hidden_pending_triage,omitempty"`
 	// Dependencies are the blocks/depends_on edges whose endpoints are both
 	// on this board. The graph view consumes them read-only.
 	Dependencies []TaskDependency `json:"dependencies,omitempty"`

@@ -20,10 +20,11 @@ package test covers is tabulated in [tests/README.md](../../tests/README.md).
 | Integration | `internal/infrastructure/postgres`, `internal/application` with a real test database | repositories, TxRunner, outbox consume/publish, atomic claims, SKIP LOCKED concurrency | implemented (opt-in `KANBANOS_INTEGRATION=1`) |
 | MCP protocol | `tests/integration/mcp_protocol_test.go` | JSON-RPC lifecycle: initialize, tools/list, tools/call, resources, prompts, auth, batch requests, audit records | implemented (in-memory fakes) |
 | MCP stdio E2E | `tests/integration/mcp_stdio_test.go` | real binary against seeded Postgres, guarded by `KANBANOS_INTEGRATION=1` | implemented (opt-in) |
+| Repository SQL smoke | `tests/integration/repository_sql_test.go` | every exported repository method called once with placeholder arguments in a rolled-back transaction; fails on SQLSTATE class 42 (bad column, operator or syntax) | implemented (opt-in) |
 | HTTP | `internal/transport/http` | routing, envelope/error mapping, middleware auth + revocation | implemented |
 | Web (Vitest) | `web/src/**/*.test.{ts,tsx}` | board, admin, shell, graph, accessibility and render-performance suites | implemented; runs in the CI Web build job |
 | E2E scenarios | `tests/e2e` | the PRD acceptance scenarios A-H (below) against a seeded stack | not created; planned |
-| Performance | `tests/performance` | benchmarks: claim races, outbox throughput, subtree moves | not created; planned |
+| Performance | `tests/performance` | hot API paths over HTTP: board snapshot, lists, search, transition ([harness](api-performance.md)); claim races, outbox throughput and subtree moves are planned | implemented (opt-in, not in CI) |
 
 Principles:
 
@@ -46,7 +47,8 @@ make lint          # golangci-lint (config in .golangci.yml)
 
 Benchmarks are opt-in and need the integration database too; see
 [benchmarks](benchmarks.md) for the task-list pagination benchmark and its
-recorded output.
+recorded output, and the [API performance harness](api-performance.md) for
+latency percentiles of the hot API paths.
 
 The integration test under `tests/integration/` is opt-in: set
 `KANBANOS_INTEGRATION=1` and point it at a seeded PostgreSQL (CI applies
@@ -100,4 +102,4 @@ are the remaining work; the design above is the contract for them.
    job). `npm test` (Vitest) exists but is not wired into CI yet.
 6. golangci-lint runs advisory (`continue-on-error` in `.github/workflows/ci.yml`).
 
-E2E scenarios A-H and performance benchmarks are still to be added.
+E2E scenarios A-H are still to be added.

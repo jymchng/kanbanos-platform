@@ -34,7 +34,7 @@ machine-dependent; the query counts are the regression contract.
 
 | Read path | Queries | Time (ns/op) |
 |---|---:|---:|
-| snapshot | 4-5 | 6,860,299 |
+| snapshot | 5-6 | 6,860,299 |
 | list | 2 | 4,454,027 |
 | cursor | 2 | 2,754,583 |
 | activity | 2 | 20,410,723 |
@@ -42,16 +42,18 @@ machine-dependent; the query counts are the regression contract.
 | comments | 1 | 1,129,368 |
 | identities | 2 | 1,696,539 |
 
-The first snapshot call issues 5 statements; warm calls issue 4. The guard
-baseline records 5, so an extra statement on either path fails. A board with
-more cards than the snapshot limit adds one count per workflow state. The
-snapshot timing predates card #250: it read 200 of the 500 cards, and the
-snapshot now reads all of them.
+The first snapshot call issues 6 statements; warm calls issue 5. The guard
+baseline records 6, so an extra statement on either path fails. One of them,
+added by card #208, counts the board's pending cards for
+`hidden_pending_triage`, using `tasks_board_triage_idx`. A board with more
+cards than the snapshot limit adds one count per workflow state. The snapshot
+timing above predates cards #208 and #250: it read 200 of the 500 cards, and
+the snapshot now reads all of them.
 
 `TestBoardReadPathQueryBudget` asserts these exact ceilings:
 
 ```text
-snapshot 5 · list 2 · cursor 2 · activity 2 · dependencies 1 · comments 1 · identities 2
+snapshot 6 · list 2 · cursor 2 · activity 2 · dependencies 1 · comments 1 · identities 2
 ```
 
 A deliberate change to a read path should update both the test ceiling and

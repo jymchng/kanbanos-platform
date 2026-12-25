@@ -26,7 +26,14 @@ func (snapshotBoards) GetDefinition(_ context.Context, _, boardID string) (*dboa
 	}, nil
 }
 
-type snapshotTasks struct{ tasks []dtask.Task }
+type snapshotTasks struct {
+	tasks   []dtask.Task
+	pending int64
+}
+
+func (s *snapshotTasks) CountHiddenPending(context.Context, string, dtask.Filter) (int64, error) {
+	return s.pending, nil
+}
 
 func (s *snapshotTasks) ListForBoard(context.Context, string, dtask.Filter, int) ([]dtask.Task, error) {
 	return s.tasks, nil
@@ -128,6 +135,22 @@ func TestBoardSnapshotCardCarriesStateEnteredAt(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), `"state_entered_at":"2026-01-02T03:04:05Z"`) {
 		t.Errorf("body = %s, want the workflow entered_at on the card", rec.Body)
+	}
+}
+
+func TestBoardSnapshotReportsHiddenPendingTriage(t *testing.T) {
+	tasks := &snapshotTasks{}
+	h := snapshotServer(t, tasks)
+	none := snapshotRequest(t, h, "")
+	if strings.Contains(none.Body.String(), "hidden_pending_triage") {
+		t.Errorf("body = %s, want no hidden count when nothing is pending", none.Body)
+	}
+	// A card entering triage changes the representation, so a client holding
+	// the old ETag is told about it.
+	tasks.pending = 3
+	rec := snapshotRequest(t, h, none.Header().Get("ETag"))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"hidden_pending_triage":3`) {
+		t.Errorf("status = %d body = %s, want 200 with hidden_pending_triage 3", rec.Code, rec.Body)
 	}
 }
 

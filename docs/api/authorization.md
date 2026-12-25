@@ -109,6 +109,7 @@ answer with the same `forbidden` error.
 | `POST /task-types`, `POST /entity-types` | `configure` | tenant |
 | `POST /tags`, `POST /tag-categories` | `configure` | tenant |
 | `POST /tags/bind`, `POST /tags/unbind` | `edit` | the tagged task, entity or node |
+| `DELETE /tasks/{id}` (archive), `POST /tasks/{id}/cancel` | `archive` | the card |
 | `POST /entities` | `create` | the node in `hierarchy_node_id` |
 | `PUT /entities/{id}`, `DELETE /entities/{id}`, restore | `edit`, `archive`, `restore` | the entity's node |
 | Entity relationships | `edit` on the source, `view` on the target | their nodes |
@@ -119,7 +120,9 @@ answer with the same `forbidden` error.
 | `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
 
 An entity on no node can be reached from any membership, like an unplaced task.
-The seeded `member` role has no `archive`, `restore` or `configure`.
+The seeded `member` role has no `archive`, `restore` or `configure`, so members
+cannot archive or cancel cards. A tenant that wants this grants `archive` to the
+role.
 
 Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,
 because `Publish` did. Automation actions run in the worker as the system
