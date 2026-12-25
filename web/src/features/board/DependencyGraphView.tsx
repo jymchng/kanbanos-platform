@@ -378,7 +378,7 @@ export function DependencyGraphView({
       setFocusRootId(edge?.from ?? null);
       setFilters(emptyGraphFilters());
     }
-    setTimeout(() => document.querySelector<SVGPathElement>(`[data-edge-id="${note.targetId}"]`)?.focus(), 0);
+    setTimeout(() => document.querySelector<SVGGElement>(`[data-edge-id="${note.targetId}"]`)?.focus(), 0);
   };
   const targetLabel = selectedEdge
     ? `#${graph.nodes.find((node) => node.id === selectedEdge.from)?.number ?? "?"} → #${graph.nodes.find((node) => node.id === selectedEdge.to)?.number ?? "?"}`
@@ -534,18 +534,29 @@ export function DependencyGraphView({
     event.preventDefault();
   };
 
-  // Tab reaches cards outside the canvas. A press must not move the card away
-  // from under the pointer; `drag` is set before the press gives focus.
-  const showNode = (node: { x: number; y: number }) => {
+  // Tab reaches cards and links outside the canvas. A press must not move them
+  // away from under the pointer; `drag` is set before the press gives focus.
+  const showBox = (left: number, top: number, boxWidth: number, boxHeight: number) => {
     if (drag.current) return;
     const width = viewportRef.current?.clientWidth || viewportSize.width;
     const height = viewportRef.current?.clientHeight || viewportSize.height;
     setView((current) => ({
       ...current,
-      x: current.x + shiftIntoView(current.x + node.x * current.scale, GRAPH_NODE_WIDTH * current.scale, width),
-      y: current.y + shiftIntoView(current.y + node.y * current.scale, GRAPH_NODE_HEIGHT * current.scale, height),
+      x: current.x + shiftIntoView(current.x + left * current.scale, boxWidth * current.scale, width),
+      y: current.y + shiftIntoView(current.y + top * current.scale, boxHeight * current.scale, height),
     }));
   };
+  const showEdge = (edge: { from: string; to: string }) => {
+    const from = layout.nodes.find((node) => node.id === edge.from);
+    const to = layout.nodes.find((node) => node.id === edge.to);
+    if (!from || !to) return;
+    const [x1, x2] = [from.x + GRAPH_NODE_WIDTH, to.x];
+    const [y1, y2] = [from.y + GRAPH_NODE_HEIGHT / 2, to.y + GRAPH_NODE_HEIGHT / 2];
+    showBox(Math.min(x1, x2), Math.min(y1, y2), Math.abs(x2 - x1), Math.abs(y2 - y1));
+  };
+  const cardCount = shownGraph.nodes.length;
+  const linkCount = shownGraph.edges.length;
+  const graphSummary = `Task dependency graph, ${formatNumber(cardCount)} card${cardCount === 1 ? "" : "s"}, ${formatNumber(linkCount)} link${linkCount === 1 ? "" : "s"}`;
 
   if (graph.nodes.length === 0) {
     return (
@@ -1097,7 +1108,8 @@ export function DependencyGraphView({
             setView((current) => ({ ...current, scale: clampScale(current.scale - event.deltaY * 0.001) }));
           }}
         >
-          <svg className="h-full w-full" role="img" aria-label="Task dependency graph">
+          {/* Not role="img": the cards and links in it are controls. */}
+          <svg className="h-full w-full" role="group" aria-label={graphSummary}>
             <defs>
               {marker("dep-arrow-blocks", EDGE_COLORS.blocks)}
               {marker("dep-arrow-depends", EDGE_COLORS.depends_on)}
@@ -1112,20 +1124,15 @@ export function DependencyGraphView({
                 const stroke = cyclic ? EDGE_COLORS.cycle : chained ? EDGE_COLORS.chain : typeColor;
                 const arrow = cyclic ? "cycle" : chained ? "chain" : edge.typeKey === "depends_on" ? "depends" : "blocks";
                 return (
-                  <path
+                  <g
                     key={edge.id}
-                    d={edge.path}
-                    fill="none"
-                    stroke={stroke}
-                    strokeDasharray={edgeDashPattern(edge.typeKey, { cyclic, chained })}
-                    strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
                     opacity={filterResult.dimmedEdgeIds.has(edge.id) ? 0.15 : 1}
-                    markerEnd={`url(#dep-arrow-${arrow})`}
                     data-edge-id={edge.id}
                     role="button"
                     aria-label={graphEdgeLabel(edge, displayGraph.nodes)}
                     tabIndex={0}
-                    className="cursor-pointer outline-none focus-visible:stroke-indigo-400"
+                    className="group cursor-pointer outline-none focus-visible:opacity-100"
+                    onFocus={() => showEdge(edge)}
                     onClick={(event) => {
                       event.stopPropagation();
                       setSelectedEdgeId(edge.id);
@@ -1135,7 +1142,24 @@ export function DependencyGraphView({
                       event.preventDefault();
                       setSelectedEdgeId(edge.id);
                     }}
-                  />
+                  >
+                    <path
+                      data-focus-ring
+                      d={edge.path}
+                      fill="none"
+                      stroke={GRAPH_NODE_STROKES.selected}
+                      strokeWidth={9}
+                      className="pointer-events-none opacity-0 group-focus-visible:opacity-100"
+                    />
+                    <path
+                      d={edge.path}
+                      fill="none"
+                      stroke={stroke}
+                      strokeDasharray={edgeDashPattern(edge.typeKey, { cyclic, chained })}
+                      strokeWidth={edge.id === selectedEdgeId ? 4 : cyclic || chained ? 2.5 : 1.5}
+                      markerEnd={`url(#dep-arrow-${arrow})`}
+                    />
+                  </g>
                 );
               })}
               {layout.nodes.map((node) => {
@@ -1154,7 +1178,7 @@ export function DependencyGraphView({
                     aria-label={graphNodeLabel(node)}
                     opacity={filterResult.dimmedNodeIds.has(node.id) ? 0.25 : 1}
                     className="group cursor-pointer outline-none focus-visible:opacity-100"
-                    onFocus={() => showNode(node)}
+                    onFocus={() => showBox(node.x, node.y, GRAPH_NODE_WIDTH, GRAPH_NODE_HEIGHT)}
                     onClick={() => {
                       setSelectedEdgeId(null);
                       setSelectedId(node.id);
