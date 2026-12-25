@@ -268,57 +268,6 @@ func (r *AutomationRepo) ListEnabledByTrigger(ctx context.Context, trigger strin
 	return out, wrapQuery(rows.Err(), "list enabled automations")
 }
 
-// ListStaleTasks projects cards whose current workflow state began at or
-// before cutoff, oldest first. boardID and stateKeys are optional: without
-// state keys, cards in every state that is not terminal match.
-func (r *AutomationRepo) ListStaleTasks(
-	ctx context.Context,
-	tenantID string,
-	cutoff time.Time,
-	boardID string,
-	stateKeys []string,
-) ([]dautomation.StaleTask, error) {
-	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT t.id, t.tenant_id, COALESCE(t.board_id::text, ''), t.state_key, t.title,
-		       t.type_key, t.priority, t.assignee_ids, t.tags, wi.entered_at
-		FROM tasks t
-		JOIN workflow_instances wi ON wi.task_id = t.id AND wi.tenant_id = t.tenant_id
-		WHERE t.tenant_id=$1 AND t.archived_at IS NULL AND t.cancelled_at IS NULL
-		  AND wi.entered_at <= $2
-		  AND ($3 = '' OR t.board_id = $3::uuid)
-		  AND CASE WHEN COALESCE(cardinality($4::text[]), 0) = 0
-		           THEN NOT `+closedTaskExpr+`
-		           ELSE t.state_key = ANY($4::text[]) END
-		ORDER BY wi.entered_at`, tenantID, cutoff, boardID, stateKeys)
-	if err != nil {
-		return nil, wrapQuery(err, "list stale tasks")
-	}
-	defer rows.Close()
-	out := []dautomation.StaleTask{}
-	for rows.Next() {
-		var task dautomation.StaleTask
-		var assignees, tags []byte
-		if err := rows.Scan(&task.ID, &task.TenantID, &task.BoardID, &task.StateKey, &task.Title,
-			&task.TypeKey, &task.Priority, &assignees, &tags, &task.EnteredAt); err != nil {
-			return nil, wrapQuery(err, "stale task row")
-		}
-		_ = json.Unmarshal(assignees, &task.AssigneeIDs)
-		_ = json.Unmarshal(tags, &task.Tags)
-		out = append(out, task)
-	}
-	return out, wrapQuery(rows.Err(), "stale task row")
-}
-
-// HasRunForTrigger reports whether a rule already fired for this exact event
-// key (used to make stale rules once-only per state entry).
-func (r *AutomationRepo) HasRunForTrigger(ctx context.Context, automationID, triggerEvent string) (bool, error) {
-	var exists bool
-	err := r.store.db(ctx).QueryRow(ctx,
-		`SELECT EXISTS(SELECT 1 FROM automation_runs WHERE automation_id=$1 AND trigger_event=$2 AND dry_run=FALSE)`,
-		automationID, triggerEvent).Scan(&exists)
-	return exists, wrapQuery(err, "check automation run")
-}
-
 func (r *AutomationRepo) CreateRun(ctx context.Context, run *dautomation.Run) error {
 	db := r.store.db(ctx)
 	var taskID any

@@ -13,7 +13,7 @@ HTTP).
 ## Capabilities
 
 Protocol: JSON-RPC 2.0, `protocolVersion 2024-11-05`, server
-`{"name":"kanbanos","version":"1.0.0"}`.
+`{"name":"kanbanos","version":"1.1.0"}`.
 
 | Capability | Supported | Notes |
 |------------|-----------|-------|
