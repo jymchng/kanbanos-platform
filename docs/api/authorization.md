@@ -205,7 +205,7 @@ MCP share these checks.
 | `POST /hierarchy-nodes/{id}/move`, `/hierarchy-node-relationships` | the nodes | `404` |
 | `POST /automations`, `PUT /automations/{id}` | `workspace_id` (create only); `board_id` in the trigger and in alert routes; the board, template, type, assignees and tags of `create_task` while the rule is enabled | `400` |
 | `POST /agent/subscriptions`, `PATCH /agent/subscriptions/{id}` (MCP `create_agent_subscription`, `update_agent_subscription`) | `board_id`, `task_id` | `400` |
-| `POST /tasks`, `PUT /tasks/{id}` (MCP `create_task`) | `board_id`, `node_id` (create only), `parent_id` | `400` |
+| `POST /tasks`, `PUT /tasks/{id}` (MCP `create_task`) | `workspace_id` (create only), `board_id`, `node_id` (create only), `parent_id` | `400` |
 | `POST /agent/tasks` (MCP `file_card`) | `board_id`, `parent_id` | `404` |
 | `POST /boards/{id}/cycles`, `POST /tags/bind`, `/tags/unbind` | the board; the node, entity or task | `404` |
 
