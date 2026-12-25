@@ -37,7 +37,7 @@ function inList(words: string[]): string {
   return words.length < 2 ? words.join("") : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`;
 }
 
-export function permissionsOf(roles: Role[], keys: Iterable<string>): Set<string> {
+export function permissionsOf(roles: Pick<Role, "key" | "permissions">[], keys: Iterable<string>): Set<string> {
   const wanted = new Set(keys);
   const held = new Set(roles.filter((r) => wanted.has(r.key)).flatMap((r) => r.permissions ?? []));
   return held.has("*") ? new Set([...held, ...Object.keys(DOES)]) : held;

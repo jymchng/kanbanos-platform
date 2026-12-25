@@ -99,7 +99,6 @@ export default function AgentsAdminPage() {
   const [capabilities, setCapabilities] = useState<Capability[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const mayAddIdentity = useMayAdminister("manage_permissions", "identity");

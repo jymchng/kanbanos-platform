@@ -19,8 +19,10 @@ import { abilities, permissionsOf, placeInWords, SCOPE_WORDS, type ScopeKind } f
 import { pathText, type Named } from "./lookup";
 import { NamePicker } from "./NamePicker";
 
+type GrantableRole = Pick<Role, "key" | "name" | "description" | "permissions">;
+
 /** The seeded roles, for when the server's list cannot be loaded. */
-const SEEDED_ROLES: Role[] = ["tenant_admin", "workspace_admin", "member", "viewer", "agent_worker", "agent_coordinator"].map(
+const SEEDED_ROLES: GrantableRole[] = ["tenant_admin", "workspace_admin", "member", "viewer", "agent_worker", "agent_coordinator"].map(
   (key) => ({ key, name: key }),
 );
 
@@ -57,6 +59,7 @@ export function AccessCard({ identity }: { identity: Identity }) {
     queryFn: ({ signal }) => listMemberships({ identity_id: identity.id, limit: 200 }, signal),
     enabled: mayRead,
   });
+  const items = memberships.data ?? [];
   const [message, setMessage] = useState<{ kind: "error" | "notice"; text: string } | null>(null);
   const [asking, setAsking] = useState<{ membership: Membership; warnings: string[] } | null>(null);
   const messageBox = useRef<HTMLDivElement>(null);
@@ -87,7 +90,7 @@ export function AccessCard({ identity }: { identity: Identity }) {
   });
 
   const askOrRevoke = (m: Membership) => {
-    const rest = (memberships.data ?? []).filter((other) => other.id !== m.id);
+    const rest = items.filter((other) => other.id !== m.id);
     const warnings: string[] = [];
     if ((memberships.data?.total ?? 0) === 1) {
       warnings.push(`This is the only access ${person} has. Without it, ${own ? "you" : "they"} can no longer open any board, node or card.`);
@@ -139,7 +142,7 @@ export function AccessCard({ identity }: { identity: Identity }) {
               The access of {person} could not be loaded. {reason(memberships.error)}{" "}
               <button type="button" className="underline" onClick={() => void memberships.refetch()}>Retry</button>
             </p>
-          ) : memberships.data.length === 0 ? (
+          ) : items.length === 0 ? (
             <p className="mb-3 text-sm text-slate-400">{person} has no access yet.</p>
           ) : (
             <div className="overflow-x-auto">
@@ -153,7 +156,7 @@ export function AccessCard({ identity }: { identity: Identity }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {memberships.data.map((m) => {
+                  {items.map((m) => {
                     const to = linkTo(m);
                     return (
                       <tr key={m.id} className="border-b border-slate-900 align-top">
@@ -236,7 +239,7 @@ export function AccessCard({ identity }: { identity: Identity }) {
 
 function GrantForm(props: {
   identity: Identity;
-  roles: Role[];
+  roles: GrantableRole[];
   rolesFailed: boolean;
   onRetryRoles: () => void;
   /** The signed-in person's memberships, or undefined while unknown. */
@@ -263,7 +266,7 @@ function GrantForm(props: {
   const held = props.mine && !props.rolesFailed
     ? permissionsOf(roles, props.mine.filter(tenantWide).flatMap((m) => m.role_keys))
     : null;
-  const beyondMe = (role: Role) => !!held && !held.has("*") && (role.permissions ?? []).some((p) => !held.has(p));
+  const beyondMe = (role: GrantableRole) => !!held && !held.has("*") && (role.permissions ?? []).some((p) => !held.has(p));
 
   const grant = useMutation({
     // What was asked for travels along: the form may change while this runs.

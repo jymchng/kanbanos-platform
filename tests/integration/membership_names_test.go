@@ -25,7 +25,7 @@ func TestMembershipNames(t *testing.T) {
 		Logger:     quietLogger(),
 		Store:      store,
 		Identities: appidentity.NewService(postgres.NewIdentityRepo(store), policy),
-		Boards:     appboard.NewService(postgres.NewBoardRepo(store), nil, policy),
+		Boards:     appboard.NewService(postgres.NewBoardRepo(store), nil, nil, policy),
 	}).Handler()
 	token := seededToken(t)
 	get := func(path string, out any) {
