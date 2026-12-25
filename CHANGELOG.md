@@ -14,6 +14,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   cannot be recorded no longer stops the rest of its batch (webhooks and email).
 - Notifications: mentions in comments longer than 140 bytes are no longer lost
   when the preview was cut inside a non-ASCII character.
+- The card timeline (`GET /tasks/{id}/timeline` and the drawer's Timeline tab)
+  failed on every request against PostgreSQL because it compared a text column
+  with a uuid parameter. It now loads, and an integration test covers every
+  timeline source, filter and page.
 
 ### Changed
 
