@@ -41,6 +41,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `assign_user`, `assign_agent`, `create_task`, `trigger_webhook`,
   `start_agent_execution`, `request_approval`, `move_entity`) or lack required
   config now fail the run with the reason instead of doing nothing (card #280).
+- Automations no longer offer types that never worked. Saving a rule with an
+  unsupported trigger (`wip_limit_exceeded`, `scheduled`, `webhook_received`) or
+  action, or without an action's required config, is refused with the reason.
+  Existing rules like that stay readable, say why they cannot run (`problems`)
+  and can be disabled or deleted. The web form takes its types from the new
+  `GET /automations/catalog` (card #294).
 
 ### Security
 
@@ -75,6 +81,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation action `assign_user` adds a person (`identity_id`) to a card's
+  assignees, with the usual history and `task.assigned` event (card #294).
 - API performance harness: `tests/performance` seeds a sized, deterministic
   dataset in a database it creates and drops, and reports p50/p95/p99 latency
   and throughput for the board snapshot, board list, filtered list, search and

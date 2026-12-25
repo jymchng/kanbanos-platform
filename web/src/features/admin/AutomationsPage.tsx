@@ -23,6 +23,7 @@ import {
   analyzeAutomationRouting,
   api,
   getAutomationAlertState,
+  getAutomationCatalog,
   getSessionIdentity,
   getAutomationRun,
   getRoutingRuleSchema,
@@ -39,6 +40,7 @@ import {
 import type {
   AutomationAlertHistory,
   AutomationAlertState,
+  AutomationCatalog,
   AutomationDef,
   AutomationRun,
   RoutingSimulation,
@@ -88,23 +90,10 @@ import {
 
 // ---------------------------------------------------------------- helpers
 
-const TRIGGER_TYPES = [
-  "entity_created", "entity_updated", "entity_archived", "task_assigned",
-  "workflow_transition", "due_date_approaching", "due_date_exceeded",
-  "wip_limit_exceeded", "agent_execution_started", "agent_execution_completed",
-  "agent_execution_failed", "scheduled", "webhook_received", "task_stale",
-] as const;
-
 const CONDITION_TYPES = ["field", "tag_present", "assignee_is", "state_in"] as const;
 
 const CONDITION_OPS = [
   "equals", "not_equals", "greater_than", "less_than", "contains", "empty", "not_empty", "in",
-] as const;
-
-const ACTION_TYPES = [
-  "update_entity", "change_status", "assign_user", "assign_agent", "add_tag", "remove_tag",
-  "create_task", "create_comment", "send_notification", "trigger_webhook",
-  "start_agent_execution", "request_approval", "move_entity",
 ] as const;
 
 interface ConditionRow {
@@ -144,6 +133,7 @@ interface AutomationLocal {
   quiet_start: string;
   quiet_end: string;
   quiet_timezone: string;
+  problems: string[];
   created_at?: string;
 }
 
@@ -231,6 +221,7 @@ function asAutomation(v: unknown): AutomationLocal | null {
       ? String((policy.quiet_hours as Record<string, unknown>).end) : "",
     quiet_timezone: typeof (policy.quiet_hours as Record<string, unknown> | undefined)?.timezone === "string"
       ? String((policy.quiet_hours as Record<string, unknown>).timezone) : "",
+    problems: Array.isArray(a.problems) ? a.problems.map(String) : [],
     created_at: a.created_at ? String(a.created_at) : undefined,
   };
 }
@@ -261,6 +252,7 @@ function toAutomationLocal(def: AutomationDef): AutomationLocal {
     quiet_start: "",
     quiet_end: "",
     quiet_timezone: "",
+    problems: [],
   };
 }
 
@@ -460,10 +452,13 @@ export default function AutomationsPage() {
                     }
                   >
                     <div className="flex items-center gap-2">
-                      <span className="truncate text-sm text-slate-200">{a.name}</span>
+                      <span className="mr-auto truncate text-sm text-slate-200">{a.name}</span>
+                      {a.problems.length > 0 ? (
+                        <Badge className="shrink-0 border-amber-700 text-amber-300">cannot run</Badge>
+                      ) : null}
                       <Badge
                         className={
-                          "ml-auto shrink-0 " +
+                          "shrink-0 " +
                           (a.enabled ? "border-emerald-700 text-emerald-300" : "text-slate-400")
                         }
                       >
@@ -506,6 +501,15 @@ export default function AutomationsPage() {
                   </Button>
                 </span>
               </div>
+              {selected.problems.length > 0 ? (
+                <div className="mb-3 rounded border border-amber-700 bg-amber-950/40 px-3 py-2 text-sm text-amber-200">
+                  <p className="font-semibold">This rule cannot run as configured</p>
+                  <ul className="mt-1 list-disc pl-5">
+                    {selected.problems.map((problem) => <li key={problem} className="break-words">{problem}</li>)}
+                  </ul>
+                  <p className="mt-1">Disable it here, or correct or delete it through the API.</p>
+                </div>
+              ) : null}
               {selected.description ? (
                 <p className="mb-3 text-sm text-slate-400">{selected.description}</p>
               ) : null}
@@ -1557,7 +1561,14 @@ function RunDiffPanel(props: {
 
 // ---------------------------------------------------------------- create
 
-/** Exported for the focused accessibility tests. */
+/** A config with every required key, or the first optional one. */
+function configExample(fields: AutomationCatalog["actions"][number]["config"]): string {
+  const required = fields.filter((field) => field.required);
+  const shown = required.length > 0 ? required : fields.slice(0, 1);
+  return JSON.stringify(Object.fromEntries(shown.map((field) => [field.key, "..."])));
+}
+
+/** Exported for the focused tests. */
 export function CreateAutomationDialog(props: {
   onClose: () => void;
   onCreated: (msg: string) => void | Promise<void>;
@@ -1585,6 +1596,8 @@ export function CreateAutomationDialog(props: {
   const [quietTimezone, setQuietTimezone] = useState("");
   const [alertRouting, setAlertRouting] = useState("");
   const [alertFallback, setAlertFallback] = useState("");
+  const [catalog, setCatalog] = useState<AutomationCatalog | null>(null);
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [routingSchema, setRoutingSchema] = useState<Record<string, unknown> | null>(null);
   const [importText, setImportText] = useState("");
   const [importMode, setImportMode] = useState<ImportMode>("merge");
@@ -1680,6 +1693,30 @@ export function CreateAutomationDialog(props: {
     } catch {
       setImportNotice("Clipboard unavailable; use the JSON field directly.");
     }
+  };
+
+  useEffect(() => {
+    let active = true;
+    getAutomationCatalog()
+      .then((loaded) => { if (active) setCatalog(loaded); })
+      .catch((e) => { if (active) setCatalogError(errText(e)); });
+    return () => { active = false; };
+  }, []);
+
+  // Actions on a card are no use after a trigger that is not about one.
+  const actionsFor = (trigger: string) => {
+    const aboutCard = catalog?.triggers.find((t) => t.type === trigger)?.about_card ?? true;
+    return (catalog?.actions ?? []).filter((action) => aboutCard || !action.needs_card);
+  };
+  const actionOptions = actionsFor(triggerType);
+
+  const changeTrigger = (next: string) => {
+    setTriggerType(next);
+    const allowed = actionsFor(next);
+    setActions(actions.map((a) =>
+      allowed.length === 0 || allowed.some((option) => option.type === a.type)
+        ? a
+        : { type: allowed[0].type, config: "" }));
   };
 
   useEffect(() => {
@@ -1785,6 +1822,9 @@ export function CreateAutomationDialog(props: {
     >
       <div className="space-y-3">
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
+        {catalogError ? (
+          <Banner kind="error" text={`Could not load the available triggers and actions: ${catalogError}`} />
+        ) : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Key (stable identifier)">
             <Input
@@ -1811,9 +1851,9 @@ export function CreateAutomationDialog(props: {
         </Field>
         <div className="grid grid-cols-2 gap-3">
           <Field label="Trigger type">
-            <Select value={triggerType} onChange={(e) => setTriggerType(e.target.value)}>
-              {TRIGGER_TYPES.map((t) => (
-                <option key={t} value={t}>{t}</option>
+            <Select value={triggerType} onChange={(e) => changeTrigger(e.target.value)} disabled={!catalog}>
+              {(catalog?.triggers ?? []).map((t) => (
+                <option key={t.type} value={t.type}>{t.type}</option>
               ))}
             </Select>
           </Field>
@@ -2098,9 +2138,13 @@ export function CreateAutomationDialog(props: {
         <div>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Actions</h3>
           <div className="space-y-2">
-            {actions.map((a, i) => (
+            {actions.map((a, i) => {
+              const fields = catalog?.actions.find((option) => option.type === a.type)?.config ?? [];
+              return (
               <div key={i} className="flex flex-wrap items-start gap-2">
                 <Select
+                  aria-label={`Action ${i + 1} type`}
+                  disabled={!catalog}
                   className="w-52"
                   value={a.type}
                   onChange={(e) => {
@@ -2109,14 +2153,16 @@ export function CreateAutomationDialog(props: {
                     setActions(next);
                   }}
                 >
-                  {ACTION_TYPES.map((t) => (
-                    <option key={t} value={t}>{t}</option>
+                  {actionOptions.map((option) => (
+                    <option key={option.type} value={option.type}>{option.type}</option>
                   ))}
                 </Select>
                 <Textarea
                   rows={2}
+                  aria-label={`Action ${i + 1} config`}
+                  aria-describedby={fields.length > 0 ? `${errorId}-action-${i}` : undefined}
                   className="w-72 font-mono"
-                  placeholder='{"state": "in_review"}'
+                  placeholder={configExample(fields)}
                   value={a.config}
                   onChange={(e) => {
                     const next = [...actions];
@@ -2131,14 +2177,26 @@ export function CreateAutomationDialog(props: {
                 >
                   remove
                 </button>
+                {fields.length > 0 ? (
+                  <p id={`${errorId}-action-${i}`} className="w-full text-xs text-slate-400">
+                    {fields.map((field) => (
+                      <span key={field.key} className="mr-3">
+                        <span className="font-mono">{field.key}</span>
+                        {field.required ? " (required)" : " (optional)"}: {field.description}
+                      </span>
+                    ))}
+                  </p>
+                ) : null}
               </div>
-            ))}
+              );
+            })}
           </div>
           <Button
             size="sm"
             variant="secondary"
             className="mt-2"
-            onClick={() => setActions([...actions, { type: "create_comment", config: "" }])}
+            disabled={!catalog}
+            onClick={() => setActions([...actions, { type: actionOptions[0]?.type ?? "", config: "" }])}
           >
             + Add action
           </Button>
@@ -2146,7 +2204,7 @@ export function CreateAutomationDialog(props: {
       </div>
             <>
           <Button variant="secondary" onClick={props.onClose}>Cancel</Button>
-          <Button onClick={submit} disabled={busy}>Create</Button>
+          <Button onClick={submit} disabled={busy || !catalog}>Create</Button>
         </>
 </Dialog>
   );

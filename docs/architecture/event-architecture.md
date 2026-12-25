@@ -230,11 +230,13 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
    chain. It counts as a failure for the rule's alerts.
 5. A `Run` record is created (`automation_runs`), actions execute
    (`add_tag`, `remove_tag`, `create_comment`, `send_notification`,
-   `change_status`), and the run is finalized with `automation.executed` event.
+   `change_status`, `assign_user`), and the run is finalized with `automation.executed` event.
    The worker and the API's retry and replay share one executor
    (`internal/application/automation/executor.go`). It acts as the identity in
    the context: the caller for a retry or replay, the system in the worker. An
-   action that is unsupported or incomplete fails the run.
+   action that is unsupported or incomplete fails the run. The supported types
+   are listed once, in `internal/domain/automation/catalog.go`; add a type there
+   together with the code that fires or performs it.
 
 The chain travels in the event payload: `_automation` (key of the rule that
 caused the event), `_automation_root` (rule that started the chain) and

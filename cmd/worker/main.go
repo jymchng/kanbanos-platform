@@ -146,6 +146,7 @@ func main() {
 	// Automation actions run as the platform, not as a request identity. The
 	// dedicated task service still uses the real workflow engine (guards,
 	// history, events) but authorizes the trusted worker path.
+	identitySvc := appidentity.NewService(identityRepo, policySvc)
 	automationTasks := apptask.NewService(
 		taskRepo,
 		appworkflow.NewService(postgres.NewWorkflowRepo(store)),
@@ -153,10 +154,10 @@ func main() {
 		automationEnforcer{},
 		postgres.NewOutboxPublisher(store),
 		store,
-		appidentity.NewService(identityRepo, policySvc),
+		identitySvc,
 	)
 
-	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc)
+	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc, identitySvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	logger.Info("worker started", "poll_interval", pollInterval.String())

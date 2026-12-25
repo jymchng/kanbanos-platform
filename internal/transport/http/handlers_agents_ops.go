@@ -411,6 +411,11 @@ func (s *Server) handleCreateAutomation(w http.ResponseWriter, r *http.Request) 
 	writeCreated(w, def)
 }
 
+// handleAutomationCatalog lists the triggers and actions rules can use.
+func (s *Server) handleAutomationCatalog(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, s.automations.Catalog())
+}
+
 // handleAutomationRoutingSchema publishes the routing JSON schema used by the
 // admin raw editor for hints and path-level validation.
 func (s *Server) handleAutomationRoutingSchema(w http.ResponseWriter, _ *http.Request) {
