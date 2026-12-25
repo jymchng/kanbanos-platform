@@ -278,7 +278,17 @@ GET  /tasks/{id}/reviews
 POST /tasks/{id}/review-verdicts       {verdict: approve|request_changes, summary}
 GET  /review-queue                     (pending reviews for the caller)
 GET|POST /tasks/{id}/handoffs
+GET  /milestones?workspace_id=           POST /milestones {workspace_id, name, version, description, due_date}
+GET|DELETE /milestones/{id}             GET /milestones/{id}/release-notes
+PUT  /milestones/{id}                   {name, version, description, due_date, closed?}
+PUT|DELETE /milestones/{id}/tasks/{taskId}
 ```
+
+**`PUT /milestones/{id}` replaces the milestone.** An omitted `version`,
+`description` or `due_date` is cleared, so send the current values with
+every update, including one that only changes `closed`. Two fields are
+exceptions: an empty `name` keeps the current name, and an omitted `closed`
+leaves the milestone open or closed as it was.
 
 Board task listings (`board_id=...`) may report a planner-estimated
 `meta.total`; pass `count=exact` to force an exact `COUNT(*)`. A short page

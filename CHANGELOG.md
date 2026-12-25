@@ -33,6 +33,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.archived` event in the same transaction, so automations with the
   `entity_archived` trigger also run for archived cards. The board's bulk bar
   tells people whose roles do not include archiving.
+- Closing or reopening a milestone in the web app no longer erases its version,
+  description and due date, and a failed close, reopen or delete now shows an
+  error (card #220).
 
 ### Changed
 
