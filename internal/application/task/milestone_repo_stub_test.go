@@ -20,7 +20,9 @@ func (r *cancelRepo) DeleteMilestone(context.Context, string, string) error   { 
 func (r *cancelRepo) AssignMilestone(context.Context, string, string, string) error {
 	return nil
 }
-func (r *cancelRepo) UnassignMilestone(context.Context, string, string) error { return nil }
+func (r *cancelRepo) UnassignMilestone(context.Context, string, string, string) error {
+	return nil
+}
 func (r *cancelRepo) MilestoneTasks(context.Context, string, string) ([]dtask.Task, error) {
 	return nil, nil
 }

@@ -35,6 +35,11 @@ type Repository interface {
 	ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error)
 	UpdateView(ctx context.Context, v *dboard.SavedView) error
 	DeleteView(ctx context.Context, tenantID, viewID string) error
+
+	// HasNode reports whether the tenant has the hierarchy node.
+	HasNode(ctx context.Context, tenantID, nodeID string) (bool, error)
+	// InTx runs fn in one transaction that the other methods join through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
 
 // TaskSource supplies tasks for the board snapshot (implemented by the
@@ -225,17 +230,14 @@ func validateColumns(wf *dworkflow.Definition, columns []dboard.Column) error {
 // validateViews checks the view configuration: every view must be a known
 // view type and the default view must be one of the allowed views.
 func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error {
-	known := map[dboard.ViewType]bool{
-		dboard.ViewKanban: true, dboard.ViewTable: true, dboard.ViewList: true, dboard.ViewCalendar: true,
-	}
 	allowedSet := map[dboard.ViewType]bool{}
 	for i, v := range allowed {
-		if !known[v] {
+		if !v.Known() {
 			return apperrors.Validation("allowed_views[%d] is not a supported view type (got %q)", i, v)
 		}
 		allowedSet[v] = true
 	}
-	if !known[defaultView] {
+	if !defaultView.Known() {
 		return apperrors.Validation("default_view is not a supported view type (got %q)", defaultView)
 	}
 	if !allowedSet[defaultView] {
@@ -516,13 +518,20 @@ func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in Sav
 	default:
 		return nil, apperrors.Validation("sharing must be private|users|team|workspace|tenant")
 	}
+	viewType, err := savedViewType(in.ViewType)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateViewConfig(in.Config); err != nil {
+		return nil, err
+	}
 	v := &dboard.SavedView{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
 		BoardID:    in.BoardID,
 		OwnerID:    ownerID,
 		Name:       in.Name,
-		ViewType:   in.ViewType,
+		ViewType:   viewType,
 		Config:     in.Config,
 		Sharing:    orDefaultStr(in.Sharing, "private"),
 		SharedWith: in.SharedWith,
@@ -537,6 +546,21 @@ func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in Sav
 
 func (s *Service) ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error) {
 	return s.repo.ListViews(ctx, tenantID, ownerID, boardID)
+}
+
+func savedViewType(v dboard.ViewType) (dboard.ViewType, error) {
+	if v = v.Canonical(); !v.Known() {
+		return "", apperrors.Validation("view_type must be kanban, table, list or calendar (got %q)", v)
+	}
+	return v, nil
+}
+
+func validateViewConfig(config json.RawMessage) error {
+	var object map[string]any
+	if len(config) > 0 && json.Unmarshal(config, &object) != nil {
+		return apperrors.Validation("config must be a JSON object")
+	}
+	return nil
 }
 
 // UpdateViewInput is a partial update: omitted fields keep their stored value.
@@ -564,9 +588,14 @@ func (s *Service) UpdateView(ctx context.Context, tenantID, ownerID, viewID stri
 		v.Name = in.Name
 	}
 	if in.ViewType != "" {
-		v.ViewType = in.ViewType
+		if v.ViewType, err = savedViewType(in.ViewType); err != nil {
+			return nil, err
+		}
 	}
 	if in.Config != nil {
+		if err := validateViewConfig(in.Config); err != nil {
+			return nil, err
+		}
 		v.Config = in.Config
 	}
 	if in.Sharing != "" {

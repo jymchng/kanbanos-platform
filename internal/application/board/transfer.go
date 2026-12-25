@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	dboard "github.com/kanbanos/platform/internal/domain/board"
@@ -99,7 +100,7 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 	// Older documents are upgraded in memory; their content is still
 	// validated below before anything is written.
 	in.Document = dboard.UpgradeTransferDocument(in.Document)
-	exported, err := s.validateBoardExport(ctx, tenantID, in.Document.Board)
+	exported, note, err := s.validateBoardExport(ctx, tenantID, in.Document.Board)
 	if err != nil {
 		return nil, err
 	}
@@ -154,6 +155,9 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 			}
 		}
 	}
+	if note != "" {
+		boardAction.Reason = strings.TrimPrefix(boardAction.Reason+"; "+note, "; ")
+	}
 	viewActions := make([]dboard.TransferAction, 0, len(in.Document.SavedViews))
 	viewExports := make([]dboard.SavedViewExport, 0, len(in.Document.SavedViews))
 	takenViewNames := map[string]bool{}
@@ -161,13 +165,13 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		takenViewNames[name] = true
 	}
 	for _, view := range in.Document.SavedViews {
-		clean, err := s.validateSavedViewExport(view)
+		clean, note, err := s.validateSavedViewExport(view)
 		if err != nil {
 			return nil, err
 		}
 		viewExports = append(viewExports, clean)
 		action := dboard.TransferAction{
-			Item: dboard.TransferItemView, Name: clean.Name, Target: clean.Name, Action: dboard.TransferActionCreate,
+			Item: dboard.TransferItemView, Name: clean.Name, Target: clean.Name, Action: dboard.TransferActionCreate, Reason: note,
 		}
 		if boardAction.Action == dboard.TransferActionSkip {
 			action.Action, action.Target = dboard.TransferActionSkip, ""
@@ -197,23 +201,44 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		return result, nil
 	}
 
-	// Apply the board first, then the views against its final id.
+	// Apply the board first, then the views against its final id, in one
+	// transaction: a failure leaves nothing of the import behind.
+	if err := s.repo.InTx(ctx, func(ctx context.Context) error {
+		result.BoardID, err = s.applyImport(ctx, tenantID, ownerID, in.WorkspaceID, idn.ID, exported, existing, boardAction, viewExports, viewActions, existingViews)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// applyImport writes a planned import and returns the board's id, or "" when
+// the board is skipped.
+func (s *Service) applyImport(
+	ctx context.Context,
+	tenantID, ownerID, workspaceID, createdBy string,
+	exported dboard.BoardExport,
+	existing *dboard.BoardDefinition,
+	boardAction dboard.TransferAction,
+	viewExports []dboard.SavedViewExport,
+	viewActions []dboard.TransferAction,
+	existingViews map[string]*dboard.SavedView,
+) (string, error) {
 	var board *dboard.BoardDefinition
 	switch boardAction.Action {
 	case dboard.TransferActionCreate, dboard.TransferActionRename:
-		board = newBoardFromExport(idn.TenantID, in.WorkspaceID, idn.ID, boardAction.Target, exported)
+		board = newBoardFromExport(tenantID, workspaceID, createdBy, boardAction.Target, exported)
 		if err := s.repo.CreateDefinition(ctx, board); err != nil {
-			return nil, err
+			return "", err
 		}
 	case dboard.TransferActionReplace:
 		board = applyExportToBoard(existing, exported)
 		if err := s.repo.UpdateDefinition(ctx, board); err != nil {
-			return nil, err
+			return "", err
 		}
 	default:
-		return result, nil
+		return "", nil
 	}
-	result.BoardID = board.ID
 
 	for i, action := range viewActions {
 		exportedView := viewExports[i]
@@ -221,44 +246,57 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 		case dboard.TransferActionCreate, dboard.TransferActionRename:
 			v := &dboard.SavedView{
 				ID: id.NewID(), TenantID: tenantID, BoardID: &board.ID, OwnerID: ownerID,
-				Name: action.Target, ViewType: orViewType(exportedView.ViewType), Config: exportedView.Config,
+				Name: action.Target, ViewType: exportedView.ViewType, Config: exportedView.Config,
 				Sharing: orDefaultStr(exportedView.Sharing, "private"), SharedWith: exportedView.SharedWith,
 				CreatedAt: clock.Now(), UpdatedAt: clock.Now(),
 			}
 			if err := s.repo.CreateView(ctx, v); err != nil {
-				return nil, err
+				return "", err
 			}
 		case dboard.TransferActionReplace:
 			current := existingViews[exportedView.Name]
-			current.ViewType = orViewType(exportedView.ViewType)
+			current.ViewType = exportedView.ViewType
 			current.Config = exportedView.Config
 			current.Sharing = orDefaultStr(exportedView.Sharing, "private")
 			current.SharedWith = exportedView.SharedWith
 			current.UpdatedAt = clock.Now()
 			if err := s.repo.UpdateView(ctx, current); err != nil {
-				return nil, err
+				return "", err
 			}
 		}
 	}
-	return result, nil
+	return board.ID, nil
 }
 
-func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, error) {
-	if err := validate.StableKey("board.key", in.Key); err != nil {
-		return in, err
+// importedKey accepts every key a board can have. New boards need a snake_case
+// key, but seeded and imported ones ("<key>-import-1") contain dashes, and a
+// rename could make a key longer than the 64 characters of a new one.
+var importedKey = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,127}$`)
+
+const (
+	maxKeyLen          = 64
+	maxNameLen         = 120
+	maxImportedNameLen = 160 // earlier renames could exceed maxNameLen
+)
+
+// validateBoardExport returns the board to import and a note about anything
+// that had to be left out.
+func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, string, error) {
+	if !importedKey.MatchString(in.Key) {
+		return in, "", apperrors.Validation("board.key must be 2-128 lowercase letters, digits, underscores or dashes and start with a letter (got %q)", in.Key)
 	}
 	if err := validate.RequiredString("board.name", in.Name, 120); err != nil {
-		return in, err
+		return in, "", err
 	}
 	if strings.TrimSpace(in.WorkflowKey) == "" {
-		return in, apperrors.Validation("board.workflow_key is required")
+		return in, "", apperrors.Validation("board.workflow_key is required")
 	}
 	wf, err := s.workflows.GetPublished(ctx, tenantID, in.WorkflowKey)
 	if err != nil {
-		return in, apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey)
+		return in, "", apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey)
 	}
 	if err := validateColumns(wf, in.Columns); err != nil {
-		return in, err
+		return in, "", err
 	}
 	if in.DefaultView == "" {
 		in.DefaultView = dboard.ViewKanban
@@ -267,7 +305,7 @@ func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in d
 		in.AllowedViews = []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
 	}
 	if err := validateViews(in.DefaultView, in.AllowedViews); err != nil {
-		return in, err
+		return in, "", err
 	}
 	if in.WIP.Behavior == "" {
 		in.WIP.Behavior = "warn"
@@ -279,49 +317,72 @@ func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in d
 		in.TypeKey = "kanban"
 	}
 	if len(in.Filters) > 0 && !json.Valid(in.Filters) {
-		return in, apperrors.Validation("board.filters is not valid JSON")
+		return in, "", apperrors.Validation("board.filters is not valid JSON")
 	}
 	in.Filters = sanitizeTransferJSON(in.Filters)
-	return in, nil
+	// The document may come from another tenant, or the node may be gone.
+	if in.OwnerNodeID != nil {
+		found := false
+		if id.IsValid(*in.OwnerNodeID) {
+			if found, err = s.repo.HasNode(ctx, tenantID, *in.OwnerNodeID); err != nil {
+				return in, "", err
+			}
+		}
+		if !found {
+			in.OwnerNodeID = nil
+			return in, "the owner node does not exist here, so the board has none", nil
+		}
+	}
+	return in, "", nil
 }
 
-func (s *Service) validateSavedViewExport(in dboard.SavedViewExport) (dboard.SavedViewExport, error) {
-	if err := validate.RequiredString("saved_views[].name", in.Name, 120); err != nil {
-		return in, err
+// validateSavedViewExport returns the view to import and a note about anything
+// that was replaced. Views used to be stored with any view_type and config, so
+// exports made then must still import.
+func (s *Service) validateSavedViewExport(in dboard.SavedViewExport) (dboard.SavedViewExport, string, error) {
+	if err := validate.RequiredString("saved_views[].name", in.Name, maxImportedNameLen); err != nil {
+		return in, "", err
 	}
-	if in.ViewType != "" && !knownViewType(in.ViewType) {
-		return in, apperrors.Validation("saved view %q has unsupported view_type %q", in.Name, in.ViewType)
+	var notes []string
+	if in.ViewType = in.ViewType.Canonical(); !in.ViewType.Known() {
+		notes = append(notes, fmt.Sprintf("view_type %q is not supported, so the view becomes a kanban view", in.ViewType))
+		in.ViewType = dboard.ViewKanban
 	}
 	switch in.Sharing {
 	case "", "private", "users", "team", "workspace", "tenant":
 	default:
-		return in, apperrors.Validation("saved view %q has invalid sharing %q", in.Name, in.Sharing)
+		return in, "", apperrors.Validation("saved view %q has invalid sharing %q", in.Name, in.Sharing)
 	}
 	if len(in.Config) > 0 {
 		if !json.Valid(in.Config) {
-			return in, apperrors.Validation("saved view %q config is not valid JSON", in.Name)
+			return in, "", apperrors.Validation("saved view %q config is not valid JSON", in.Name)
 		}
 		var object map[string]any
 		if err := json.Unmarshal(in.Config, &object); err != nil {
-			return in, apperrors.Validation("saved view %q config must be a JSON object", in.Name)
+			notes = append(notes, "the config is not a JSON object and was left out")
+			in.Config = nil
 		}
 	}
 	in.Config = sanitizeTransferJSON(in.Config)
-	return in, nil
+	return in, strings.Join(notes, "; "), nil
 }
 
-func knownViewType(v dboard.ViewType) bool {
-	switch v {
-	case dboard.ViewKanban, dboard.ViewTable, dboard.ViewList, dboard.ViewCalendar:
-		return true
-	default:
-		return false
+// importSuffix is what earlier imports added to a key or name. It is replaced
+// rather than repeated, so that importing again and again does not grow it.
+var importSuffix = regexp.MustCompile(`(-import-\d+)+$|( \(imported \d+\))+$`)
+
+// importedAs adds suffix to base within max bytes.
+func importedAs(base, suffix string, max int) string {
+	base = importSuffix.ReplaceAllString(base, "")
+	if len(base)+len(suffix) > max {
+		base = strings.TrimRight(strings.ToValidUTF8(base[:max-len(suffix)], ""), " -_")
 	}
+	return base + suffix
 }
 
 func (s *Service) uniqueBoardKey(ctx context.Context, tenantID, workspaceID, base string) (string, error) {
 	for i := 1; i <= 100; i++ {
-		candidate := fmt.Sprintf("%s-import-%d", base, i)
+		candidate := importedAs(base, fmt.Sprintf("-import-%d", i), maxKeyLen)
 		if _, err := s.repo.GetDefinitionByKey(ctx, tenantID, workspaceID, candidate); apperrors.Is(err, apperrors.CodeNotFound) {
 			return candidate, nil
 		} else if err != nil {
@@ -333,12 +394,12 @@ func (s *Service) uniqueBoardKey(ctx context.Context, tenantID, workspaceID, bas
 
 func uniqueViewName(base string, taken map[string]bool) string {
 	for i := 1; i <= 100; i++ {
-		candidate := fmt.Sprintf("%s (imported %d)", base, i)
+		candidate := importedAs(base, fmt.Sprintf(" (imported %d)", i), maxNameLen)
 		if !taken[candidate] {
 			return candidate
 		}
 	}
-	return base + " (imported)"
+	return importedAs(base, " (imported)", maxNameLen)
 }
 
 func newBoardFromExport(tenantID, workspaceID, createdBy, key string, in dboard.BoardExport) *dboard.BoardDefinition {
@@ -377,13 +438,6 @@ func countActions(result *dboard.TransferResult) {
 			result.Skipped++
 		}
 	}
-}
-
-func orViewType(v dboard.ViewType) dboard.ViewType {
-	if v == "" {
-		return dboard.ViewKanban
-	}
-	return v
 }
 
 var secretKeyParts = []string{

@@ -44,7 +44,23 @@ func scanBoard(row pgxRow) (*dboard.BoardDefinition, error) {
 	return &b, nil
 }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *BoardRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
+// HasNode reports whether the tenant has the hierarchy node.
+func (r *BoardRepo) HasNode(ctx context.Context, tenantID, nodeID string) (bool, error) {
+	var ok bool
+	err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT EXISTS (SELECT 1 FROM hierarchy_nodes WHERE tenant_id=$1 AND id=$2)`, tenantID, nodeID).Scan(&ok)
+	return ok, wrapQuery(err, "check hierarchy node")
+}
+
 func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {
+	if err := r.store.requireWorkspace(ctx, b.TenantID, b.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO board_definitions (id, tenant_id, workspace_id, key, name, description, icon, color, type_key,
@@ -133,6 +149,9 @@ func (r *BoardRepo) CreateView(ctx context.Context, v *dboard.SavedView) error {
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		v.ID, v.TenantID, interfaceOrNil(v.BoardID), v.OwnerID, v.Name, v.ViewType, jsonOrObject(v.Config),
 		v.Sharing, jsonArray(mustJSON(v.SharedWith)), v.CreatedAt, v.UpdatedAt)
+	if foreignKeyViolation(err) {
+		return apperrors.Validation("board_id does not reference a board")
+	}
 	return wrapQuery(err, "create view")
 }
 
@@ -144,6 +163,7 @@ func scanView(row pgxRow) (*dboard.SavedView, error) {
 	if err := row.Scan(&v.ID, &v.TenantID, &boardID, &v.OwnerID, &v.Name, &v.ViewType, &config, &v.Sharing, &sharedWith, &v.CreatedAt, &v.UpdatedAt); err != nil {
 		return nil, wrapQuery(err, "saved view")
 	}
+	v.ViewType = v.ViewType.Canonical()
 	v.BoardID = boardID
 	v.Config = json.RawMessage(config)
 	v.SharedWith = scanStrings(sharedWith)
@@ -179,7 +199,7 @@ func (r *BoardRepo) ListViews(ctx context.Context, tenantID, ownerID string, boa
 		}
 		out = append(out, *v)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list views")
 }
 
 func (r *BoardRepo) UpdateView(ctx context.Context, v *dboard.SavedView) error {

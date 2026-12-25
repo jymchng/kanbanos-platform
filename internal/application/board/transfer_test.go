@@ -94,6 +94,12 @@ func (r *transferRepo) UpdateView(_ context.Context, v *dboard.SavedView) error 
 	return nil
 }
 
+func (r *transferRepo) HasNode(context.Context, string, string) (bool, error) { return false, nil }
+
+func (r *transferRepo) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func transferIdentityCtx() context.Context {
 	return appctx.WithIdentity(context.Background(), appctx.IdentityContext{
 		ID: "owner-1", TenantID: "tenant-1", Type: appctx.ActorHuman,
