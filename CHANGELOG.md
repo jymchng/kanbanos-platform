@@ -52,6 +52,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   a `forbidden` error with a reason, and `GET /tasks/{id}/transitions` and the
   MCP `get_available_transitions` tool report `allowed` and `denied_reason`.
 
+- Board listings say when cards are waiting in triage: `GET /tasks?board_id=...`
+  without `triage_state` reports the pending cards it left out as
+  `meta.hidden_pending_triage`, the board snapshot carries the same count, and
+  the web board shows a notice linking to the Triage Inbox. The triage default
+  itself is unchanged.
 - Task resolution: terminal workflow transitions record a resolution
   (completed, duplicate, won't do, cancelled) and, for duplicates, the original
   card. The task drawer asks before closing, shows the resolution and reciprocal

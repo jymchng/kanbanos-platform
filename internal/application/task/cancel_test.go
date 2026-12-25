@@ -109,6 +109,9 @@ func (r *cancelRepo) List(context.Context, string, dtask.Filter, pagination.Page
 func (r *cancelRepo) ListCursor(context.Context, string, dtask.Filter, pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	return pagination.CursorPage[dtask.Task]{}, 0, nil
 }
+func (r *cancelRepo) Count(context.Context, string, dtask.Filter) (int64, error) {
+	return 0, nil
+}
 func (r *cancelRepo) CountByStates(context.Context, string, string, []string) (int, error) {
 	return 0, nil
 }

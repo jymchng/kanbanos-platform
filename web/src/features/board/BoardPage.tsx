@@ -59,6 +59,7 @@ import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
 import { BoardSkeleton } from "./BoardSkeleton";
 import { BoardToolbar } from "./BoardToolbar";
+import { HiddenTriageNotice } from "./HiddenTriageNotice";
 import { CyclePanel } from "./CyclePanel";
 import { CardMoveMenu } from "./CardMoveMenu";
 import { VirtualizedCardList } from "./VirtualizedCardList";
@@ -1138,6 +1139,7 @@ export default function BoardPage() {
         wipWarnRatio={wipThresholds.warnRatio}
         onWipWarnRatioChange={changeWipWarn}
       />
+      <HiddenTriageNotice count={snapshotQuery.data?.hidden_pending_triage} workspaceId={workspaceId} />
 
       {activeView === "kanban" ? (
         <BulkActionBar

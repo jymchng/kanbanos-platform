@@ -236,7 +236,8 @@ GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          component_id=&affects_version_id=&fix_version_id=
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
-         # board_id listings default to accepted+assigned triage states.
+         # board_id listings default to accepted+assigned triage states;
+         # meta.hidden_pending_triage counts the pending cards left out.
          # sort=number|created_at|priority|votes, order=asc|desc (default number desc).
          # votes is offset-only (rejected with a cursor); voted_by=<identity id>
          # and min_votes=<n> filter by card votes.
@@ -286,6 +287,21 @@ or any narrowing filter still reports an exact total.
 and are listed by `GET /triage`; board listings exclude them until
 `POST /triage/actions` accepts or assigns them. A card can also be marked
 `duplicate` (with `duplicate_of_task_id`) or `declined` (with a note).
+
+`GET /tasks?board_id=...` without `triage_state` returns only `accepted` and
+`assigned` cards, so a card just created through the API is not in it. When
+that default hides pending cards, `meta.hidden_pending_triage` says how many;
+the field is absent when none are hidden, when the request names any
+`triage_state`, and when there is no `board_id`. The count respects every other
+filter of the request (it is the number of pending cards that would also have
+matched), ignores paging, and never includes archived cards. `duplicate` and
+`declined` cards are also left out but are not counted, because a decision was
+already made on them. To list pending cards, pass `triage_state=pending`; to
+list them with the board's cards, repeat the parameter:
+`triage_state=accepted&triage_state=assigned&triage_state=pending`.
+`GET /boards/{id}/snapshot` applies the same default and reports the board's
+count as `data.hidden_pending_triage`.
+
 `accept`, `assign`, `duplicate` and `decline` all work on a `task_ids`
 selection; the response reports each card's outcome separately.
 
