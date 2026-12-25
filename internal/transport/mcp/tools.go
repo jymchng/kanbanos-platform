@@ -113,6 +113,8 @@ func schema(props map[string]any, required ...string) map[string]any {
 		"type":       "object",
 		"properties": props,
 		"required":   required,
+		// Unknown arguments are rejected; see Tool.checkArgs.
+		"additionalProperties": false,
 	}
 }
 
@@ -368,7 +370,6 @@ func BuildTools(d ToolDeps) []Tool {
 		Tool{
 			Name:        "transition_task",
 			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Send missing required_fields, and the fields of field_exists and field_not_empty guards, in attributes. On failure, error data has the code and details (e.g. missing_fields).",
-			StrictArgs:  true,
 			InputSchema: schema(map[string]any{
 				"task_id":              strProp("task id"),
 				"transition_key":       strProp("transition key from get_available_transitions"),

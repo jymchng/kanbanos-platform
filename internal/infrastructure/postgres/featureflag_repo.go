@@ -38,7 +38,7 @@ func (r *FeatureFlagRepo) List(ctx context.Context, tenantID string) ([]dff.Flag
 		}
 		out = append(out, *flag)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list feature flags")
 }
 
 func (r *FeatureFlagRepo) Get(ctx context.Context, tenantID, key string) (*dff.Flag, error) {

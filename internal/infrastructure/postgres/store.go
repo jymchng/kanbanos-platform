@@ -188,7 +188,7 @@ func (s *Store) FetchBatch(ctx context.Context, limit int) ([]devent.Event, erro
 		evt.WorkspaceID = workspaceID
 		out = append(out, evt)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "fetch events")
 }
 
 // MarkPublished marks a batch as dispatched.
@@ -222,7 +222,7 @@ func (s *Store) ReplaySince(ctx context.Context, tenantID string, sinceSeq int64
 		evt.WorkspaceID = workspaceID
 		out = append(out, evt)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "replay event row")
 }
 
 // Helpers shared by repositories.

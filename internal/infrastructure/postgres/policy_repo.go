@@ -40,7 +40,7 @@ func (r *PolicyRepo) RolesByKeys(ctx context.Context, tenantID string, keys []st
 		role.ScopeID = scopeID
 		out = append(out, role)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "role row")
 }
 
 func (r *PolicyRepo) ListRules(ctx context.Context, tenantID string) ([]dpolicy.Rule, error) {
@@ -64,7 +64,7 @@ func (r *PolicyRepo) ListRules(ctx context.Context, tenantID string) ([]dpolicy.
 		rule.ConditionValue = rawOrNull(conditionValue)
 		out = append(out, rule)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "policy rule row")
 }
 
 // MembershipsForIdentity returns the memberships with the workspace their scope
@@ -88,7 +88,7 @@ func (r *PolicyRepo) MembershipsForIdentity(ctx context.Context, tenantID, ident
 		m.RoleKeys = scanStrings(roleKeys)
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "policy membership row")
 }
 
 // Placement resolves where a task, node or board is, in one statement. A

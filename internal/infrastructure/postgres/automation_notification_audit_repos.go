@@ -84,7 +84,7 @@ func (r *AutomationRepo) ListDefinitions(ctx context.Context, tenantID string, p
 		}
 		out = append(out, *a)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list automations")
 }
 
 func (r *AutomationRepo) updateDefinition(ctx context.Context, a *dautomation.Definition) error {
@@ -186,13 +186,13 @@ func (r *AutomationRepo) ListRoutingAudit(ctx context.Context, tenantID, automat
 		_ = json.Unmarshal(after, &entry.After)
 		out = append(out, entry)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list routing audit")
 }
 
 func (r *AutomationRepo) DeleteDefinition(ctx context.Context, tenantID, automationID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM automation_definitions WHERE tenant_id=$1 AND id=$2`, tenantID, automationID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("automation")
 	}
 	return wrapQuery(err, "delete automation")
@@ -215,7 +215,7 @@ func (r *AutomationRepo) ListEnabled(ctx context.Context, tenantID string) ([]da
 		}
 		out = append(out, *a)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list enabled automations")
 }
 
 // ListEnabledByTrigger returns every enabled rule of a trigger type across
@@ -236,7 +236,7 @@ func (r *AutomationRepo) ListEnabledByTrigger(ctx context.Context, trigger strin
 		}
 		out = append(out, *a)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list enabled automations")
 }
 
 // ListStaleTasks projects cards whose current workflow state began at or
@@ -277,7 +277,7 @@ func (r *AutomationRepo) ListStaleTasks(
 		_ = json.Unmarshal(tags, &task.Tags)
 		out = append(out, task)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "stale task row")
 }
 
 // HasRunForTrigger reports whether a rule already fired for this exact event
@@ -336,7 +336,7 @@ func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) er
 		WHERE tenant_id=$1 AND id=$2`,
 		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error,
 		jsonArray(mustJSON(run.ActionResults)), timePtr(run.FinishedAt))
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("automation run")
 	}
 	return wrapQuery(err, "finish automation run")
@@ -404,7 +404,7 @@ func (r *AutomationRepo) ListRuns(
 		}
 		out = append(out, *run)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list automation runs")
 }
 
 const runCols = `id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
@@ -588,7 +588,7 @@ func (r *AutomationRepo) ListAlertHistory(
 		}
 		out = append(out, entry)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "automation alert history row")
 }
 
 // IncrementPendingAlert adds one batched alert and returns the pending count.
@@ -678,7 +678,7 @@ func (r *AutomationRepo) ForEachPendingDigestState(ctx context.Context, fn func(
 			return err
 		}
 	}
-	return rows.Err()
+	return wrapQuery(rows.Err(), "list pending digest states")
 }
 
 // NotificationRepo implements application/notification.Repository.
@@ -745,14 +745,14 @@ func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, reci
 		n.ReadAt = readAt
 		out = append(out, n)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "notification row")
 }
 
 func (r *NotificationRepo) MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$4
 		WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3`, tenantID, recipientID, notificationID, at)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("notification")
 	}
 	return wrapQuery(err, "mark notification read")
@@ -795,7 +795,7 @@ func (r *NotificationRepo) UpsertRule(ctx context.Context, rule *dnotification.R
 func (r *NotificationRepo) DeleteRule(ctx context.Context, tenantID, ruleID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM notification_rules WHERE tenant_id=$1 AND id=$2`, tenantID, ruleID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("notification rule")
 	}
 	return wrapQuery(err, "delete notification rule")
@@ -820,7 +820,7 @@ func (r *NotificationRepo) ListRules(ctx context.Context, tenantID, ownerID stri
 		_ = jsonUnmarshal(channels, &rule.Channels)
 		out = append(out, rule)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "notification rule row")
 }
 
 func (r *NotificationRepo) CreateWebhook(ctx context.Context, w *dnotification.WebhookEndpoint) error {
@@ -851,7 +851,7 @@ func (r *NotificationRepo) UpdateWebhook(ctx context.Context, w *dnotification.W
 		UPDATE webhook_endpoints SET url=$3, events=$4, active=$5, updated_at=$6
 		WHERE tenant_id=$1 AND id=$2`,
 		w.TenantID, w.ID, w.URL, jsonArray(mustJSON(w.Events)), w.Active, w.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("webhook")
 	}
 	return wrapQuery(err, "update webhook")
@@ -860,7 +860,7 @@ func (r *NotificationRepo) UpdateWebhook(ctx context.Context, w *dnotification.W
 func (r *NotificationRepo) DeleteWebhook(ctx context.Context, tenantID, webhookID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM webhook_endpoints WHERE tenant_id=$1 AND id=$2`, tenantID, webhookID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("webhook")
 	}
 	return wrapQuery(err, "delete webhook")
@@ -884,7 +884,7 @@ func (r *NotificationRepo) ListWebhooks(ctx context.Context, tenantID string) ([
 		w.Events = scanStrings(events)
 		out = append(out, w)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "webhook row")
 }
 
 // ListSince returns notifications at or after since, oldest first, for the
@@ -910,7 +910,7 @@ func (r *NotificationRepo) ListSince(ctx context.Context, tenantID, recipientID 
 		n.ReadAt = readAt
 		out = append(out, n)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "notification row")
 }
 
 // MarkGroupRead marks every unread notification in one resource group read.
@@ -943,7 +943,7 @@ func (r *NotificationRepo) ListGroups(ctx context.Context, tenantID, recipientID
 		}
 		out = append(out, g)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "notification group row")
 }
 
 // Preferences.
@@ -965,7 +965,7 @@ func (r *NotificationRepo) ListPreferences(ctx context.Context, tenantID, ownerI
 		}
 		out = append(out, p)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "notification preference row")
 }
 
 func (r *NotificationRepo) UpsertPreference(ctx context.Context, tenantID, ownerID string, p *dnotification.Preference) error {
@@ -1009,7 +1009,7 @@ func (r *NotificationRepo) ListMutes(ctx context.Context, tenantID, ownerID stri
 		m.Until = until
 		out = append(out, m)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "notification mute row")
 }
 
 func (r *NotificationRepo) UpsertMute(ctx context.Context, m *dnotification.Mute) error {
@@ -1113,5 +1113,5 @@ func (r *AuditRepo) List(ctx context.Context, tenantID string, f appaudit.Filter
 		e.After = rawOrNull(after)
 		out = append(out, e)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "audit event row")
 }

@@ -44,7 +44,7 @@ func (r *TagRepo) ListCategories(ctx context.Context, tenantID string) ([]dtag.C
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "tag category row")
 }
 
 func (r *TagRepo) UpsertTag(ctx context.Context, t *dtag.Tag) error {
@@ -106,7 +106,7 @@ func (r *TagRepo) ListTags(ctx context.Context, tenantID string, categoryKey str
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list tags")
 }
 
 func (r *TagRepo) SearchTags(ctx context.Context, tenantID, query string, page pagination.PageRequest) ([]dtag.Tag, int64, error) {
@@ -131,7 +131,7 @@ func (r *TagRepo) SearchTags(ctx context.Context, tenantID, query string, page p
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "search tags")
 }
 
 func (r *TagRepo) Bind(ctx context.Context, b *dtag.Binding) error {
@@ -175,7 +175,7 @@ func (r *TagRepo) ListBindingsForTarget(ctx context.Context, tenantID, targetTyp
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "binding row")
 }
 
 func (r *TagRepo) ListBindingsForTag(ctx context.Context, tenantID, tagKey string, page pagination.PageRequest) ([]dtag.Binding, int64, error) {
@@ -200,7 +200,7 @@ func (r *TagRepo) ListBindingsForTag(ctx context.Context, tenantID, tagKey strin
 		}
 		out = append(out, b)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list bindings for tag")
 }
 
 // TargetResource implements tag.Repository. The attributes match the ones the

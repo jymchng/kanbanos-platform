@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "@/lib/api";
 import AutomationsPage from "../AutomationsPage";
+import { sortProblems } from "../automationEdit";
 
 const mocks = vi.hoisted(() => ({
   put: vi.fn(),
@@ -263,5 +264,11 @@ describe("without the configure permission", () => {
     await act(async () => {});
     for (const name of ["Edit", "Delete", "Fix this rule"]) expect(screen.queryByRole("button", { name })).toBeNull();
     expect(screen.getByText(/has to correct or delete it/)).toBeTruthy();
+  });
+
+  it("shows a stale rule's bad threshold or board next to its trigger", () => {
+    const threshold = 'task_stale threshold "soon": time: invalid duration "soon"';
+    const board = 'task_stale trigger has board_id "x", which is not a board ID';
+    expect(sortProblems([threshold, board])).toEqual({ trigger: [threshold, board], actions: new Map(), other: [] });
   });
 });

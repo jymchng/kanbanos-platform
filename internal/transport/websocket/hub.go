@@ -16,6 +16,7 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/authx"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	"github.com/kanbanos/platform/internal/shared/dbwait"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
@@ -110,6 +111,9 @@ var upgrader = websocket.Upgrader{
 func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	session, err := h.authenticate(r)
 	if err != nil {
+		if apperrors.CodeOf(err) == apperrors.CodeInternal {
+			h.logger.Error("websocket authentication failed", "request_id", appctx.RequestIDFrom(r.Context()), "error", err)
+		}
 		writeWSError(w, http.StatusUnauthorized, err)
 		return
 	}
@@ -298,5 +302,5 @@ func (h *Hub) Presence(tenantID string) []string {
 
 func writeWSError(w http.ResponseWriter, status int, err error) {
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": apperrors.PublicMessage(err)})
 }

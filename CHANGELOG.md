@@ -308,6 +308,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- MCP: every tool rejects arguments it does not know with `validation_failed`
+  and names them. They were ignored before, except by `transition_task`. Tool
+  schemas say so with `additionalProperties: false`, and `tools/list` returns
+  the tools sorted by name.
+- REST and MCP: database and other internal failures no longer show their text to
+  callers. They answer `internal_error` with a plain message, and the server
+  logs the full error with the request id. MCP returns that id as
+  `data.request_id` and accepts `X-Request-ID` over HTTP.
+- Completing a cancelled or archived card is refused with `invalid_transition`.
+  A cancelled card could be reopened by it before.
+- Malformed ids answer `validation_failed` in more places instead of
+  `internal_error` or `not_found`. A database failure during an update or delete
+  is no longer reported as `not_found` or `conflict`.
+- The web transition dialog offers Yes and No for boolean fields. It was a text
+  box in which anything but `true` counted as no.
 - Performance: task text search is served by indexes again. It matches title or
   description, and migration `000045_task_description_trgm_index` adds the
   missing description index; building it blocks card writes for about 3 s per

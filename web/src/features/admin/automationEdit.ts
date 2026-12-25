@@ -53,7 +53,7 @@ export function sortProblems(problems: string[]) {
   for (const problem of problems) {
     const action = /^actions\[(\d+)\]: (.*)$/s.exec(problem);
     if (action) sorted.actions.set(Number(action[1]), action[2]);
-    else if (problem.startsWith("trigger ")) sorted.trigger.push(problem);
+    else if (/^(trigger|task_stale) /.test(problem)) sorted.trigger.push(problem);
     else sorted.other.push(problem);
   }
   return sorted;
