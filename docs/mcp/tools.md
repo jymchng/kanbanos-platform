@@ -53,14 +53,16 @@ out-of-tenant ids yield `not_found`.
 | Tool | Inputs | Summary |
 |------|--------|---------|
 | `list_workflows` | -- | Published workflow definitions (states/transitions vary per tenant). |
-| `get_available_transitions` | `task_id` | Transitions currently available on a task, including a synthetic `reopen` for cancelled cards. Call before `transition_task` or `reopen_task`. |
+| `get_available_transitions` | `task_id` | Transitions out of a task's current state, including a synthetic `reopen` for cancelled cards. `allowed` is false, with a `denied_reason`, when the caller may not execute one. Call before `transition_task` or `reopen_task`. |
 | `transition_task` | `task_id`, `transition_key` | Execute a guarded transition. Backend validates guards; errors explain failures (e.g. missing `pr_url`). |
 
 Error semantics for `transition_task`:
 - `invalid_transition` -- no such transition from the current state, or a
   guard failed (details include the human-readable guard reasons, e.g.
   `required field pr_url is missing`).
-- `forbidden` -- caller's roles do not grant the `transition` action.
+- `forbidden` -- caller's roles do not grant the `transition` action, or the
+  transition's `required_permissions` or `rules` deny the caller (details
+  carry `reason` and `matched_rules`).
 
 ## G. Tasks
 

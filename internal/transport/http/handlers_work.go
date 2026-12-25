@@ -813,17 +813,12 @@ func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	task, err := s.tasks.Get(r.Context(), tenantID, pathValue(r, "id"))
+	transitions, err := s.tasks.TransitionsFor(r.Context(), tenantID, pathValue(r, "id"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	wf, err := s.workflows.GetPublished(r.Context(), tenantID, task.WorkflowKey)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, apptask.AvailableTransitions(wf, task))
+	writeJSON(w, http.StatusOK, transitions)
 }
 
 func (s *Server) handleListTaskReactions(w http.ResponseWriter, r *http.Request) {

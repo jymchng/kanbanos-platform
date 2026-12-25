@@ -212,6 +212,16 @@ GET|POST /tasks/{id}/reactions  # POST {target_type: task|comment, target_id, em
 GET|POST /task-types
 ```
 
+`GET /tasks/{id}/transitions` entries carry `allowed` and, when the caller may
+not execute the transition, `denied_reason`. Executing it anyway returns 403:
+
+```json
+{"data": {"error": {"code": "forbidden",
+  "message": "forbidden: transition \"approve\": denied for assignees of the task",
+  "details": {"transition_key": "approve", "matched_rules": ["deny:assignee"],
+              "reason": "denied for assignees of the task"}}}}
+```
+
 Workflow definition document shape: see
 [workflow engine](../architecture/workflow-engine.md). Task types carry
 `workflow_key`, `required_capabilities`, `attribute_schema`.

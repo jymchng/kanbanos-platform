@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
@@ -118,6 +119,16 @@ func ValidateDefinitionDocument(document json.RawMessage) []dconfig.Issue {
 			issues = append(issues, dconfig.Issue{Path: path + ".key", Code: "duplicate", Message: fmt.Sprintf("transition key %q duplicated", tr.Key)})
 		}
 		transitionKeys[tr.Key] = true
+		for j, p := range tr.RequiredPermissions {
+			if strings.TrimSpace(p) == "" {
+				issues = append(issues, dconfig.Issue{Path: fmt.Sprintf("%s.required_permissions[%d]", path, j), Code: "required", Message: "a permission must not be blank"})
+			}
+		}
+		for j, r := range tr.Rules {
+			if err := r.Validate(); err != nil {
+				issues = append(issues, dconfig.Issue{Path: fmt.Sprintf("%s.rules[%d]", path, j), Code: "invalid_rule", Message: err.Error()})
+			}
+		}
 		for j, g := range tr.Guards {
 			if !knownGuard(g.Type) {
 				issues = append(issues, dconfig.Issue{Path: fmt.Sprintf("$.transitions[%d].guards[%d]", i, j), Code: "unknown_guard", Message: fmt.Sprintf("unknown guard type %q", string(g.Type))})
@@ -174,14 +185,7 @@ func ValidateTransition(def *dworkflow.Definition, currentState, transitionKey s
 	if def == nil {
 		return nil, apperrors.ConfigurationInvalid("workflow definition not found")
 	}
-	var selected *dworkflow.Transition
-	for i := range def.Document.Transitions {
-		t := &def.Document.Transitions[i]
-		if t.FromKey == currentState && (t.Key == transitionKey || t.Label == transitionKey || transitionKey == "") {
-			selected = t
-			break
-		}
-	}
+	selected := dworkflow.SelectTransition(def, currentState, transitionKey)
 	if selected == nil {
 		return nil, apperrors.InvalidTransition("no transition %q from state %q in workflow %q", transitionKey, currentState, def.Key)
 	}

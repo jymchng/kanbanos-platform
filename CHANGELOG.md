@@ -14,7 +14,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the testing matrix and migration range now match the current Go/Vitest
   suites, and the OpenAPI conventions describe both offset and cursor pages.
 
+- `required_permissions` on a workflow transition is now enforced. It was
+  documented and stored, but never checked. Workflows that declare it deny
+  callers who lack one of the permissions; workflows that do not are
+  unaffected.
+
 ### Added
+
+- Transition rules: a workflow transition can allow or deny callers by role,
+  capability, assignee or reporter. Deny wins, and unknown rules are rejected
+  at validation. Cancel, reopen, restore and revert obey them too. A denial is
+  a `forbidden` error with a reason, and `GET /tasks/{id}/transitions` and the
+  MCP `get_available_transitions` tool report `allowed` and `denied_reason`.
 
 - Task resolution: terminal workflow transitions record a resolution
   (completed, duplicate, won't do, cancelled) and, for duplicates, the original
