@@ -1212,6 +1212,9 @@ func (s *Service) Transition(ctx context.Context, tenantID, taskID string, in Tr
 			return nil, apperrors.Validation("actions[%d]: %v", i, err)
 		}
 	}
+	if err := s.checkCallerActions(ctx, t, actions, in.Actions); err != nil {
+		return nil, err
+	}
 	actions = append(actions, in.Actions...)
 	// A blocked card may not start active work. Terminal moves (done,
 	// cancelled) and moves back to an open state stay available.
@@ -2603,8 +2606,9 @@ func relationshipEdge(rel dtask.TaskRelationship) (from, to string, ok bool) {
 }
 
 // dependencyWouldCycle reports whether adding the requested edge closes a
-// cycle in the existing graph for a cycle-rejecting relationship type.
-func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string) (bool, error) {
+// cycle in the existing graph for a cycle-rejecting relationship type. pending
+// adds edges that are not stored yet.
+func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string, pending ...dtask.TaskRelationship) (bool, error) {
 	var edgeFrom, edgeTo string
 	switch typeKey {
 	case dtask.RelBlocks:
@@ -2629,7 +2633,7 @@ func (s *Service) dependencyWouldCycle(ctx context.Context, tenantID, fromTaskID
 		if err != nil {
 			return false, err
 		}
-		for _, rel := range rels {
+		for _, rel := range append(rels, pending...) {
 			from, to, ok := relationshipEdge(rel)
 			if !ok || from != current || seen[to] {
 				continue
@@ -2646,31 +2650,18 @@ func (s *Service) CreateRelationship(ctx context.Context, tenantID string, in Cr
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	if in.FromTaskID == in.ToTaskID {
-		return nil, apperrors.Validation("a task cannot relate to itself")
-	}
-	if !knownRelTypes[in.TypeKey] {
-		// Custom relationship types must be declared by configuration.
-		return nil, apperrors.Validation("unknown relationship type %q; custom types must be registered in configuration", in.TypeKey)
+	if err := validateRelationshipType(in.FromTaskID, in.ToTaskID, in.TypeKey); err != nil {
+		return nil, err
 	}
 	from, err := s.repo.Get(ctx, tenantID, in.FromTaskID)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.repo.Get(ctx, tenantID, in.ToTaskID); err != nil {
-		return nil, err
-	}
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(from)); err != nil {
 		return nil, err
 	}
-	if dtask.RelationshipRejectsCycle(in.TypeKey) {
-		cycle, err := s.dependencyWouldCycle(ctx, tenantID, in.FromTaskID, in.ToTaskID, in.TypeKey)
-		if err != nil {
-			return nil, err
-		}
-		if cycle {
-			return nil, apperrors.Validation("dependency would create a cycle")
-		}
+	if err := s.validateRelationshipTarget(ctx, tenantID, in.FromTaskID, in.ToTaskID, in.TypeKey); err != nil {
+		return nil, err
 	}
 	rel := &dtask.TaskRelationship{
 		ID:         id.NewID(),
