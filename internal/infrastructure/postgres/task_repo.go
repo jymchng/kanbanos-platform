@@ -1273,6 +1273,34 @@ func (r *TaskRepo) LockStorageKey(ctx context.Context, storageKey string) error 
 	return wrapQuery(err, "lock attachment storage key")
 }
 
+// RemoveUnreferenced calls remove while it holds the lock on one stored
+// object, unless an attachment references the object or its lock is taken. It
+// does not wait for the lock: whoever holds it is using or removing the object.
+func (r *TaskRepo) RemoveUnreferenced(ctx context.Context, storageKey string, remove func(context.Context) error) (bool, error) {
+	removed := false
+	err := r.store.InTx(ctx, func(ctx context.Context) error {
+		var locked bool
+		if err := r.store.db(ctx).QueryRow(ctx,
+			`SELECT pg_try_advisory_xact_lock(hashtextextended('attachment-blob:' || $1::text, 0))`,
+			storageKey).Scan(&locked); err != nil {
+			return wrapQuery(err, "lock attachment storage key")
+		}
+		if !locked {
+			return nil
+		}
+		referenced, err := r.StorageKeyReferenced(ctx, storageKey)
+		if err != nil || referenced {
+			return err
+		}
+		if err := remove(ctx); err != nil {
+			return err
+		}
+		removed = true
+		return nil
+	})
+	return removed, err
+}
+
 // StorageUsage returns a tenant's logical attachment bytes and row count.
 // Identical content is deduplicated on disk but counted once per attachment
 // here, which is the quota the uploader sees.

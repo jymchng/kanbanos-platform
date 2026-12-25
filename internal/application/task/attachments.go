@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 	"unicode"
 
 	devent "github.com/kanbanos/platform/internal/domain/event"
@@ -24,6 +25,15 @@ import (
 
 // MaxAttachmentBytes bounds an uploaded screenshot (10 MiB).
 const MaxAttachmentBytes int64 = 10 << 20
+
+const (
+	// blobLockTimeout bounds how long slow storage can keep a database
+	// connection and the lock on one stored file.
+	blobLockTimeout  = 5 * time.Second
+	maxStoreAttempts = 3
+)
+
+var errBlobRemoved = apperrors.ConcurrencyConflict("the stored file was removed during the upload; try again")
 
 // allowedImageTypes is the magic-byte-derived MIME allowlist. Extensions and
 // client-declared content types are never trusted on their own.
@@ -99,18 +109,9 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 		UploadedBy:  idn.ID,
 		CreatedAt:   clock.Now(),
 	}
-	// Metadata and the attachment.created event commit together. The lock
-	// keeps releaseBlob from removing the bytes before this row is visible.
-	if err := s.tx.InTx(ctx, func(ctx context.Context) error {
-		if err := s.attachments.LockStorageKey(ctx, key); err != nil {
+	record := func(ctx context.Context) error {
+		if err := s.holdBlob(ctx, key); err != nil {
 			return err
-		}
-		stored, err := s.blobs.Put(ctx, in.Data)
-		if err != nil {
-			return apperrors.Internal("failed to store attachment: %v", err)
-		}
-		if stored != key {
-			return apperrors.Internal("attachment stored under an unexpected key")
 		}
 		if err := s.repo.AddAttachment(ctx, a); err != nil {
 			return err
@@ -119,11 +120,48 @@ func (s *Service) UploadAttachment(ctx context.Context, tenantID string, in Uplo
 			string(idn.Type), idn.ID, mustJSON(map[string]any{
 				"attachment_id": a.ID, "file_name": a.FileName, "content_type": a.ContentType, "size_bytes": a.SizeBytes,
 			})))
-	}); err != nil {
+	}
+	// Storage can be slow, so the bytes are written before the transaction and
+	// written again if a removal of the same file came in between.
+	for attempt := 1; ; attempt++ {
+		stored, err := s.blobs.Put(ctx, in.Data)
+		if err != nil {
+			return nil, apperrors.Internal("failed to store attachment: %v", err)
+		}
+		if stored != key {
+			return nil, apperrors.Internal("attachment stored under an unexpected key")
+		}
+		// Metadata and the attachment.created event commit together.
+		err = s.tx.InTx(ctx, record)
+		if err == nil {
+			return a, nil
+		}
+		if errors.Is(err, errBlobRemoved) && attempt < maxStoreAttempts {
+			continue
+		}
 		s.releaseBlob(ctx, key)
 		return nil, err
 	}
-	return a, nil
+}
+
+// holdBlob locks stored bytes until the transaction ends, so that nothing
+// removes them before the caller's row is visible. It returns errBlobRemoved
+// when they are already gone.
+func (s *Service) holdBlob(ctx context.Context, key string) error {
+	ctx, cancel := context.WithTimeout(ctx, blobLockTimeout)
+	defer cancel()
+	if err := s.attachments.LockStorageKey(ctx, key); err != nil {
+		return err
+	}
+	rc, err := s.blobs.Get(ctx, key)
+	if errors.Is(err, fs.ErrNotExist) {
+		return errBlobRemoved
+	}
+	if err != nil {
+		return apperrors.Internal("failed to check stored attachment: %v", err)
+	}
+	_ = rc.Close()
+	return nil
 }
 
 // GetAttachment authorizes and opens one attachment's bytes. The caller owns
@@ -200,6 +238,8 @@ func (s *Service) releaseBlob(ctx context.Context, key string) {
 	if s.blobs == nil || key == "" {
 		return
 	}
+	ctx, cancel := context.WithTimeout(ctx, blobLockTimeout)
+	defer cancel()
 	_ = s.tx.InTx(ctx, func(ctx context.Context) error {
 		if err := s.attachments.LockStorageKey(ctx, key); err != nil {
 			return err
