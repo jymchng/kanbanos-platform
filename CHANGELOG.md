@@ -5,6 +5,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- Access is granted and reviewed by name on the Agents and Settings pages: pick
+  a workspace, node or board by searching or by pasting an id, read in words
+  what the person will be able to do and where, and see names and links instead
+  of ids. Revoking a person's last access or your own administration warns
+  first, and nothing is requested that the server would refuse. Automation
+  recipients, assignees and boards are picked by name too. `GET /memberships`
+  returns `resource` (name, path, archived), `GET /hierarchy/search` returns
+  `path_names`, and `GET /boards` accepts `q` (card #411).
+
 ## [1.1.0] - 2026-12-25
 
 Everything merged since the 1.0.0 snapshot.
@@ -59,14 +70,6 @@ Everything merged since the 1.0.0 snapshot.
 
 ### Fixed
 
-- Access is granted and reviewed by name on the Agents and Settings pages: pick
-  a workspace, node or board by searching or by pasting an id, read in words
-  what the person will be able to do and where, and see names and links instead
-  of ids. Revoking a person's last access or your own administration warns
-  first, and nothing is requested that the server would refuse. Automation
-  recipients, assignees and boards are picked by name too. `GET /memberships`
-  returns `resource` (name, path, archived), `GET /hierarchy/search` returns
-  `path_names`, and `GET /boards` accepts `q` (card #411).
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).
