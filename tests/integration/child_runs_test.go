@@ -17,10 +17,12 @@ import (
 
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
+	apptag "github.com/kanbanos/platform/internal/application/tag"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
@@ -134,6 +136,10 @@ func TestDisconnectedCallerLeavesNoRunningRun(t *testing.T) {
 	if n := countRuns(ctx, t, store, "running", rule); n != 0 {
 		t.Errorf("runs left in running = %d, want 0", n)
 	}
+	// Only the stale run itself failed because of the rule.
+	if n := scalar[int](ctx, t, store, `SELECT consecutive_failures FROM automation_alert_state WHERE automation_id=$1`, rule); n != 1 {
+		t.Errorf("failures counted for the rule's alert = %d, want 1", n)
+	}
 	svc := automationService(store, func(context.Context) error { return nil })
 	if _, err := svc.RetryRun(ctx, seedTenantID, rule, run); err != nil {
 		t.Errorf("retry after the disconnect: %v", err)
@@ -143,6 +149,47 @@ func TestDisconnectedCallerLeavesNoRunningRun(t *testing.T) {
 	_, _ = gone.ReplayRun(request, seedTenantID, rule, run, false)
 	if n := countRuns(ctx, t, store, "failed", rule); n != before {
 		t.Errorf("failed runs = %d, want %d", n, before)
+	}
+}
+
+// A killed process leaves its retry in "running", which blocks the others.
+func TestAbandonedRetryStopsBlocking(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	rule, run := staleRun(ctx, t, store)
+	child := id.NewID()
+	mustExec(ctx, t, store, `INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, trigger_type, status, kind, origin_run_id, started_at)
+		VALUES ($1,$2,$3,'task.stale','task_stale','running','retry',$4,now() - interval '50 minutes')`, child, seedTenantID, rule, run)
+	svc := automationService(store, func(context.Context) error { return nil })
+	if _, err := svc.RetryRun(ctx, seedTenantID, rule, run); !apperrors.Is(err, apperrors.CodeConflict) {
+		t.Errorf("retry beside a running one: err = %v, want a conflict", err)
+	}
+	mustExec(ctx, t, store, `UPDATE automation_runs SET started_at = now() - interval '61 minutes' WHERE id=$1`, child)
+	if _, err := svc.RetryRun(ctx, seedTenantID, rule, run); err != nil {
+		t.Errorf("retry after an abandoned one: %v", err)
+	}
+	if got := scalar[string](ctx, t, store, `SELECT status FROM automation_runs WHERE id=$1 AND finished_at IS NOT NULL`, child); got != "failed" {
+		t.Errorf("abandoned retry = %q, want failed", got)
+	}
+}
+
+func TestRemoveTagNeedsAnExistingTag(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	_, tasks := fixtureBoard(t, ctx, store, 1)
+	tag := "gone_" + strings.ReplaceAll(id.NewID(), "-", "")
+	mustExec(ctx, t, store, `INSERT INTO tags (id, tenant_id, key, name, created_at) VALUES ($1,$2,$3,$3,now())`, id.NewID(), seedTenantID, tag)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `DELETE FROM tags WHERE tenant_id=$1 AND key=$2`, seedTenantID, tag)
+	})
+	exec := appautomation.NewExecutor(nil, apptag.NewService(postgres.NewTagRepo(store), policytest.AllowAll{}), nil)
+	remove := func(key string) error {
+		return exec.Execute(ctx, &dautomation.Definition{}, dautomation.Action{Type: dautomation.ActionRemoveTag,
+			Config: json.RawMessage(`{"tag_key":"` + key + `"}`)}, devent.Event{TenantID: seedTenantID, AggregateType: "task", AggregateID: tasks[0]})
+	}
+	if err := remove(tag); err != nil {
+		t.Errorf("a tag the card does not have: %v", err)
+	}
+	if err := remove(tag + "_typo"); !apperrors.Is(err, apperrors.CodeNotFound) {
+		t.Errorf("a tag that does not exist: err = %v, want not found", err)
 	}
 }
 

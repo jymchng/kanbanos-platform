@@ -39,6 +39,9 @@ type Repository interface {
 
 	CreateRun(ctx context.Context, r *dautomation.Run) error
 	FinishRun(ctx context.Context, r *dautomation.Run) error
+	// FailAbandonedRuns ends the retries and replays of a run that are still
+	// running although they started before the given time.
+	FailAbandonedRuns(ctx context.Context, tenantID, originRunID string, startedBefore time.Time) error
 	GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error)
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
 	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
@@ -361,11 +364,18 @@ func (s *Service) executePlan(
 	}
 	createCtx, cancelCreate := recordContext(ctx)
 	defer cancelCreate()
+	if originRunID != "" {
+		if err := s.repo.FailAbandonedRuns(createCtx, run.TenantID, originRunID, run.StartedAt.Add(-abandonedAfter)); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.repo.CreateRun(createCtx, run); err != nil {
 		return nil, err
 	}
 	// Whatever the actions publish carries this run's place in the chain.
-	actionCtx := devent.WithAutomationCause(ctx, evt.AutomationCause().Next(def.Key))
+	actionCtx, cancelActions := context.WithTimeout(ctx, maxRunTime)
+	defer cancelActions()
+	actionCtx = devent.WithAutomationCause(actionCtx, evt.AutomationCause().Next(def.Key))
 	failed := ""
 	for _, plan := range plans {
 		actionEvt := evt
@@ -413,7 +423,11 @@ func (s *Service) executePlan(
 	if err := s.repo.FinishRun(finishCtx, run); err != nil {
 		return run, err
 	}
-	s.noteOutcome(finishCtx, def, run)
+	// A caller that left or a worker that stopped says nothing about the rule:
+	// such a run neither raises nor resolves its alert.
+	if ctx.Err() == nil {
+		s.noteOutcome(ctx, def, run)
+	}
 	return run, nil
 }
 

@@ -194,8 +194,8 @@ func (s *Service) TagTarget(ctx context.Context, tenantID, tagKey, targetType, t
 	return s.repo.Bind(ctx, b)
 }
 
-// ErrNotTagged is returned by UntagTarget when the target exists but does not
-// have the tag.
+// ErrNotTagged is returned by UntagTarget when the target and the tag exist but
+// the target does not have the tag.
 var ErrNotTagged = apperrors.NotFound("tag binding not found")
 
 func (s *Service) UntagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error {
@@ -204,6 +204,9 @@ func (s *Service) UntagTarget(ctx context.Context, tenantID, tagKey, targetType,
 	}
 	err := s.repo.Unbind(ctx, tenantID, tagKey, targetType, targetID)
 	if apperrors.Is(err, apperrors.CodeNotFound) {
+		if _, err := s.repo.GetTag(ctx, tenantID, tagKey); err != nil {
+			return err
+		}
 		return ErrNotTagged
 	}
 	return err

@@ -589,9 +589,19 @@ run, and `/replay` re-executes all of them: it is a dry run unless
 `origin_run_id`, which is always the first run, also when a retry or replay is
 itself repeated. Action side effects reuse the first run's idempotency keys. A
 retry returns `400` when the rule now has an action of another type, or none, at
-the position of a failed one; a replay performs the rule's current actions. If
-the caller disconnects, the remaining actions are recorded as failed and the run
-can be retried.
+the position of a failed one. A replay performs all of the rule's current
+actions, also those that succeeded before, except that a `create_comment` action
+is skipped when an earlier run already commented for an action at its position.
+If the caller disconnects, the actions that did not finish are recorded as
+failed and can be retried; this does not count as a failure for the rule's
+alerts. With `stop_on_action_error` a run ends at its first failed action, also
+after a disconnect: the actions behind it are not recorded and a retry does not
+perform them, only a replay does.
+
+One retry or replay of the same first run executes at a time, others get `409`.
+A run may take 10 minutes; what is left then fails. A retry or replay whose
+server was killed stays `running`; the next retry or replay marks it as failed
+once it is an hour old.
 Retries and replays perform actions exactly as the worker does, but as the
 caller: besides `configure` on the tenant, the caller needs the permission for
 each action on the card (`transition`, including the workflow's transition

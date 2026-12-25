@@ -158,8 +158,10 @@ transaction has not committed yet is never collected. The listing only picks
 candidates: each file is checked again and removed under the lock uploads take,
 one file at a time and for at most 10 seconds. A file that is in use is skipped
 until the next run, and a run that stops half way is continued by the next one.
-A run ends after 3 removals in a row that timed out, so that storage that hangs
-does not hold up the worker for longer than about 30 seconds of removals.
+A run ends after 3 removals in a row that timed out, so S3 storage that hangs
+holds up the worker for about 30 seconds of removals. This limit does not cover
+listing the storage, nor removals by the `local` driver, which cannot be
+interrupted.
 `STORAGE_GC_INTERVAL`
 (default `6h`) sets the cadence and `STORAGE_GC_ENABLED=false` disables it.
 Identical bytes are shared, so a blob is removed only when its last

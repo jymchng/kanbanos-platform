@@ -9,10 +9,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Retrying and replaying the run of a `task_stale` rule works; it always
   answered with a conflict. Replaying a replay no longer posts its comment
-  twice, `remove_tag` succeeds when the tag is already gone, a caller that
+  twice, `remove_tag` succeeds when the card no longer has the tag, a caller that
   disconnects no longer leaves a run in `running`, and a retry is refused when
-  the rule has another type of action at that position. Includes migration
-  000050 (card #332).
+  the rule has another type of action at that position. A run ends after 10
+  minutes, and a retry or replay left behind by a killed server blocks others
+  for at most an hour. Includes migration 000050 (card #332).
 - Attachments: uploading a file that stays locked for more than 5 seconds
   returns `409` instead of `500`, and garbage collection ends its run after 3
   storage timeouts in a row (card #332).

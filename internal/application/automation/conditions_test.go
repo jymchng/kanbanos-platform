@@ -142,6 +142,10 @@ func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, st
 	return f.dueTasks, nil
 }
 
+func (f *fakeAutoRepo) FailAbandonedRuns(context.Context, string, string, time.Time) error {
+	return nil
+}
+
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
 	cp := *r
 	if f.runs == nil {

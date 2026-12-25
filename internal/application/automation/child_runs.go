@@ -10,8 +10,16 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
-// recordTimeout bounds writing a run's record once its caller is gone.
-const recordTimeout = 10 * time.Second
+const (
+	// recordTimeout bounds writing a run's record once its caller is gone.
+	recordTimeout = 10 * time.Second
+	// maxRunTime bounds the actions of one run.
+	maxRunTime = 10 * time.Minute
+	// abandonedAfter is the age at which a running retry or replay belongs to a
+	// process that was killed. It is far above maxRunTime, so that hosts whose
+	// clocks differ do not end each other's runs.
+	abandonedAfter = time.Hour
+)
 
 // recordContext keeps a run's record going when the caller disconnects or the
 // worker stops. A run left in "running" would block every later retry.
@@ -43,13 +51,13 @@ func failedActions(def *dautomation.Definition, run *dautomation.Run) ([]planned
 		}
 		if result.Index < 0 || result.Index >= len(def.Actions) {
 			return nil, apperrors.Validation(
-				"the rule changed since this run: action %d (%s) no longer exists; replay the run to perform the rule's current actions",
+				"the rule changed since this run: action %d (%s) no longer exists, so it cannot be retried",
 				result.Index+1, result.ActionType)
 		}
 		action := def.Actions[result.Index]
 		if action.Type != result.ActionType {
 			return nil, apperrors.Validation(
-				"the rule changed since this run: action %d was %s and is now %s; replay the run to perform the rule's current actions",
+				"the rule changed since this run: action %d was %s and is now %s, so it cannot be retried",
 				result.Index+1, result.ActionType, action.Type)
 		}
 		plans = append(plans, plannedAction{action: action, index: result.Index})
@@ -60,8 +68,9 @@ func failedActions(def *dautomation.Definition, run *dautomation.Run) ([]planned
 	return plans, nil
 }
 
-// ignoreNotTagged makes remove_tag repeatable: a tag that is already gone, for
-// example when a run is replayed, is what the rule asked for.
+// ignoreNotTagged makes remove_tag repeatable: a card without the tag, for
+// example when a run is replayed, is what the rule asked for. A tag that does
+// not exist is another error and still fails the action.
 func ignoreNotTagged(err error) error {
 	if errors.Is(err, apptag.ErrNotTagged) {
 		return nil

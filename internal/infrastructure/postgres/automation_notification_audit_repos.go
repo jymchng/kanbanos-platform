@@ -334,10 +334,23 @@ func (r *AutomationRepo) FinishRun(ctx context.Context, run *dautomation.Run) er
 		WHERE tenant_id=$1 AND id=$2`,
 		run.TenantID, run.ID, run.Status, run.ActionsRun, run.Error,
 		jsonArray(mustJSON(run.ActionResults)), timePtr(run.FinishedAt))
+	if err != nil {
+		return wrapQuery(err, "finish automation run")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("automation run")
 	}
-	return wrapQuery(err, "finish automation run")
+	return nil
+}
+
+// FailAbandonedRuns ends child runs whose process died before recording them.
+// Until then the partial unique index refuses every retry of the origin run.
+func (r *AutomationRepo) FailAbandonedRuns(ctx context.Context, tenantID, originRunID string, startedBefore time.Time) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+		UPDATE automation_runs SET status='failed', error='the process stopped before it recorded this run', finished_at=now()
+		WHERE tenant_id=$1 AND origin_run_id=$2 AND status='running' AND started_at < $3`,
+		tenantID, originRunID, startedBefore)
+	return wrapQuery(err, "end abandoned automation runs")
 }
 
 func (r *AutomationRepo) CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error) {
