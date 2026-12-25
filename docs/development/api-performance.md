@@ -1,0 +1,105 @@
+# API performance harness
+
+`BenchmarkHotPaths` in
+[`tests/performance`](../../tests/performance/hot_paths_test.go) measures the
+hot API paths over HTTP: it creates and seeds a database, starts the real
+`cmd/server` binary on it, and reports throughput and latency percentiles per
+path. It measures only; it has no pass/fail threshold and CI does not run it.
+
+## Run it
+
+```bash
+KANBANOS_INTEGRATION=1 \
+DATABASE_URL='postgres://kanbanos:kanbanos@localhost:5544/kanbanos_perf?sslmode=disable' \
+  go test ./tests/performance -run '^$' -bench HotPaths -benchtime 5s -cpu 4
+```
+
+`DATABASE_URL` names a database that **does not exist yet**. The harness
+creates it, applies `migrations/`, seeds it and drops it at the end, so the
+role needs `CREATEDB` and access to the `postgres` maintenance database. Two
+checks protect other data:
+
+- the integration suite's guard (`tests/testdb`) refuses a database named
+  `kanbanos`, the deployed one;
+- a database that already exists is refused, never reused or dropped. After an
+  interrupted run (Ctrl-C), drop the leftover database by hand.
+
+Use a separate PostgreSQL server as well: load on the deployed server slows it
+down whatever the database is called.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `KANBANOS_PERF_CARDS` | `10000` | cards to seed (at least 2000) |
+| `-cpu` | all cores | concurrent clients; each sends its next request when the last one is answered |
+| `-benchtime` | `1s` | time per path, or `500x` for a fixed number of requests |
+| `-count` | `1` | repetitions of each path, all on the one seeded database |
+
+The default run takes about a minute. Without `KANBANOS_INTEGRATION=1` the
+benchmark skips, and without `-bench` it is not started at all, so
+`go test ./...` needs no database.
+
+## What is measured
+
+| Name | Request |
+|---|---|
+| `board_snapshot` | `GET /boards/{id}/snapshot?include_cancelled=true`, what the web board loads, without `If-None-Match` |
+| `board_list` | `GET /tasks?board_id=…&limit=50` |
+| `filtered_list` | the same with `state`, `priority` and `tag` filters |
+| `task_search` | `GET /search`, rotating through a term matching 1 card in 11, one matching 1 in 77 and one matching a single title |
+| `transition` | `POST /tasks/{id}/transitions`, moving cards between `implementation` and `blocked` |
+
+The cards are spread evenly over 10 boards and the board paths read one of
+them. Every seeded value, ids and timestamps included, is computed from the
+card number, so a given size always produces the same rows; `dataset-md5` in
+the output is a checksum over the card content, and results are comparable
+only when it matches.
+
+Latency is measured in the client, from sending the request to reading the
+last body byte, and includes authentication, authorization and gzip. The
+client, the server and usually PostgreSQL share the machine, so throughput is
+a figure for that machine, not the server's capacity. No worker runs, so the
+events written by `transition` stay unpublished.
+
+The snapshot currently returns 200 cards, although the board has 1,000 and the
+board service asks for up to 1,000: the task page limit clamps it. A change to
+that behaviour changes the work `board_snapshot` does.
+
+## Baseline
+
+Recorded 2026-12-25 on a **noisy, shared machine**: a cloud VM with 4 AMD EPYC
+cores and 8 GB of memory running other builds and tests at the same time (load
+average 5-11), PostgreSQL 16.16 in a container limited to 512 MB, Go 1.27.5.
+These are two consecutive runs of the command above on the same code:
+
+```
+cards: 10000
+boards: 10
+board-cards: 1000
+dataset-md5: 9c4673f33fdaec94889cdb09b31b7bff
+database-size: 30 MB
+postgres: 16.16
+goos: linux
+goarch: amd64
+pkg: github.com/kanbanos/platform/tests/performance
+cpu: AMD EPYC
+BenchmarkHotPaths/board_snapshot-4         	     630	        37.27 p50-ms	        68.70 p95-ms	        85.57 p99-ms	        99.86 req/s
+BenchmarkHotPaths/board_list-4             	    1758	        12.98 p50-ms	        30.11 p95-ms	        43.53 p99-ms	       266.7 req/s
+BenchmarkHotPaths/filtered_list-4          	    1010	        19.87 p50-ms	        50.57 p95-ms	        67.50 p99-ms	       174.3 req/s
+BenchmarkHotPaths/task_search-4            	     187	       125.9 p50-ms	       237.1 p95-ms	       298.7 p99-ms	        29.27 req/s
+BenchmarkHotPaths/transition-4             	    1368	        15.91 p50-ms	        39.31 p95-ms	        60.13 p99-ms	       218.7 req/s
+```
+
+```
+BenchmarkHotPaths/board_snapshot-4         	     406	        72.41 p50-ms	       125.3 p95-ms	       163.5 p99-ms	        52.67 req/s
+BenchmarkHotPaths/board_list-4             	    1047	        18.10 p50-ms	        40.84 p95-ms	        57.54 p99-ms	       196.6 req/s
+BenchmarkHotPaths/filtered_list-4          	    1208	        16.72 p50-ms	        38.42 p95-ms	        50.27 p99-ms	       213.2 req/s
+BenchmarkHotPaths/task_search-4            	     364	        67.01 p50-ms	       120.8 p95-ms	       149.7 p99-ms	        55.58 req/s
+BenchmarkHotPaths/transition-4             	    2154	        12.98 p50-ms	        40.07 p95-ms	        57.26 p99-ms	       248.5 req/s
+```
+
+The same code differed by up to a factor of two between the runs, so treat
+these numbers as orders of magnitude. To judge a change, do not compare with
+this table: run the old and the new code on the same quiet machine, several
+times each (`-count 6`), and compare the two outputs with
+[`benchstat`](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat), which reads
+this format.

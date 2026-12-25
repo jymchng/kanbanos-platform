@@ -262,18 +262,12 @@ func bodyFor(eventType string, evt map[string]any) string {
 			return title
 		}
 	case "comment.created":
-		if body, ok := evt["body"].(string); ok && len(body) > 140 {
-			return body[:140]
-		} else if ok {
-			return body
+		if body, ok := evt["body"].(string); ok {
+			return storableText(body, 140)
 		}
 	}
 	b, _ := json.Marshal(evt)
-	s := string(b)
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
+	return storableText(string(b), 200)
 }
 
 func stringSlice(v any) []string {

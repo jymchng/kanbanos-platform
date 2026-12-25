@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
@@ -19,6 +20,13 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	appid "github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
+)
+
+const (
+	// maxResponseBody is how many bytes of a receiver's answer are recorded.
+	maxResponseBody = 4096
+	// maxLastError bounds the recorded error text of a webhook or email.
+	maxLastError = 4096
 )
 
 // WebhookRepository is the persistence surface for webhook endpoints and
@@ -306,7 +314,10 @@ func (s *Service) EnqueueWebhookEvent(ctx context.Context, evt devent.Event) err
 
 // DeliverDueWebhooks claims due deliveries and performs their HTTP calls.
 // It must run outside any database transaction: network I/O never holds a
-// transaction open. It returns how many deliveries were processed.
+// transaction open. Deliveries of a batch are sent concurrently, so their order
+// is not defined. It returns how many deliveries were processed. A delivery
+// whose outcome cannot be recorded does not stop the others; the errors are
+// returned together and its lease makes it due again.
 func (s *Service) DeliverDueWebhooks(ctx context.Context, limit int) (int, error) {
 	if limit <= 0 {
 		limit = 20
@@ -315,14 +326,7 @@ func (s *Service) DeliverDueWebhooks(ctx context.Context, limit int) (int, error
 	if err != nil {
 		return 0, err
 	}
-	processed := 0
-	for i := range claimed {
-		if err := s.deliverOne(ctx, &claimed[i]); err != nil {
-			return processed, err
-		}
-		processed++
-	}
-	return processed, nil
+	return deliverEach(ctx, claimed, webhookConcurrency, s.deliverOne)
 }
 
 // deliverOne sends one claimed delivery and records the outcome.
@@ -330,7 +334,7 @@ func (s *Service) deliverOne(ctx context.Context, d *dnotification.WebhookDelive
 	now := clock.Now()
 	attempts := d.Attempts + 1
 	if !d.EndpointActive {
-		return s.repo.CompleteWebhookDelivery(ctx, d.ID, WebhookAttemptResult{
+		return s.completeWebhook(ctx, d.ID, WebhookAttemptResult{
 			Status:        dnotification.WebhookCancelled,
 			Attempts:      d.Attempts,
 			NextAttemptAt: now,
@@ -354,17 +358,22 @@ func (s *Service) deliverOne(ctx context.Context, d *dnotification.WebhookDelive
 		return s.recordAttempt(ctx, d, attempts, 0, "", errWebhookAddressRefused.Error())
 	}
 	if err != nil {
+		if deliveryStopped(ctx) {
+			return errDeliveryStopped
+		}
 		return s.recordAttempt(ctx, d, attempts, 0, "", "request failed: "+err.Error())
 	}
 	defer func() { _ = resp.Body.Close() }()
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	// Read a little more than is stored, to see the character at the cut.
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxResponseBody+utf8.UTFMax))
+	body := storableText(string(raw), maxResponseBody)
 	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-		return s.repo.CompleteWebhookDelivery(ctx, d.ID, WebhookAttemptResult{
+		return s.completeWebhook(ctx, d.ID, WebhookAttemptResult{
 			Status:         dnotification.WebhookDelivered,
 			Attempts:       attempts,
 			NextAttemptAt:  now,
 			ResponseStatus: resp.StatusCode,
-			ResponseBody:   string(body),
+			ResponseBody:   body,
 			DeliveredAt:    &now,
 		})
 	}
@@ -372,7 +381,13 @@ func (s *Service) deliverOne(ctx context.Context, d *dnotification.WebhookDelive
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		reason = "non-2xx response: redirects are not followed"
 	}
-	return s.recordAttempt(ctx, d, attempts, resp.StatusCode, string(body), reason)
+	return s.recordAttempt(ctx, d, attempts, resp.StatusCode, body, reason)
+}
+
+func (s *Service) completeWebhook(ctx context.Context, id string, result WebhookAttemptResult) error {
+	ctx, cancel := recordContext(ctx)
+	defer cancel()
+	return s.repo.CompleteWebhookDelivery(ctx, id, result)
 }
 
 // recordAttempt schedules a retry or dead-letters the delivery once the
@@ -383,7 +398,7 @@ func (s *Service) recordAttempt(ctx context.Context, d *dnotification.WebhookDel
 		Attempts:       attempts,
 		ResponseStatus: status,
 		ResponseBody:   body,
-		LastError:      errMsg,
+		LastError:      storableText(errMsg, maxLastError),
 		NextAttemptAt:  now,
 	}
 	if attempts >= d.MaxAttempts {
@@ -392,7 +407,7 @@ func (s *Service) recordAttempt(ctx context.Context, d *dnotification.WebhookDel
 		result.Status = dnotification.WebhookRetrying
 		result.NextAttemptAt = now.Add(s.backoff(attempts))
 	}
-	return s.repo.CompleteWebhookDelivery(ctx, d.ID, result)
+	return s.completeWebhook(ctx, d.ID, result)
 }
 
 // backoff returns base * 2^(attempts-1), capped at BackoffMax.

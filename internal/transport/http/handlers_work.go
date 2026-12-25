@@ -349,10 +349,20 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 			writeError(w, err)
 			return
 		}
-		writeTaskCursorPage(w, result, total)
+		hidden, err := s.tasks.CountHiddenPending(r.Context(), tenantID, f)
+		if err != nil {
+			writeError(w, err)
+			return
+		}
+		writeTaskCursorPage(w, result, total, hidden)
 		return
 	}
 	result, err := s.tasks.List(r.Context(), tenantID, f, page)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	hidden, err := s.tasks.CountHiddenPending(r.Context(), tenantID, f)
 	if err != nil {
 		writeError(w, err)
 		return
@@ -369,7 +379,7 @@ func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 			Sort: string(f.Sort.Field), Order: string(f.Sort.Order), Key: last.SortKey(f.Sort),
 		}.Encode()
 	}
-	writeTaskPage(w, result, next)
+	writeTaskPage(w, result, next, hidden)
 }
 
 // Triage inbox (card #47): pending cards plus one bulk decision endpoint.
@@ -509,9 +519,7 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 	}
 	// A board listing is board work: cards still in triage are excluded
 	// unless the caller explicitly asks for a triage state.
-	if f.BoardID != nil && len(f.TriageStates) == 0 {
-		f.TriageStates = dtask.BoardTriageStates()
-	}
+	f.ApplyBoardTriageDefault()
 	// Board listings may report a planner-estimated total: the page is what
 	// the board renders, and an exact COUNT(*) over a large board doubles the
 	// work. The repository still counts exactly whenever a narrowing filter
@@ -813,17 +821,12 @@ func (s *Server) handleTaskTransitions(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	task, err := s.tasks.Get(r.Context(), tenantID, pathValue(r, "id"))
+	transitions, err := s.tasks.TransitionsFor(r.Context(), tenantID, pathValue(r, "id"))
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	wf, err := s.workflows.GetPublished(r.Context(), tenantID, task.WorkflowKey)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, apptask.AvailableTransitions(wf, task))
+	writeJSON(w, http.StatusOK, transitions)
 }
 
 func (s *Server) handleListTaskReactions(w http.ResponseWriter, r *http.Request) {

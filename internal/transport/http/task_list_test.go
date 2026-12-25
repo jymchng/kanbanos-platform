@@ -24,6 +24,13 @@ type listTaskRepo struct {
 	gotFilter   dtask.Filter
 	listCalls   int
 	cursorCalls int
+	pending     int64
+	countFilter *dtask.Filter
+}
+
+func (r *listTaskRepo) Count(_ context.Context, _ string, f dtask.Filter) (int64, error) {
+	r.countFilter = &f
+	return r.pending, nil
 }
 
 func (r *listTaskRepo) List(_ context.Context, _ string, f dtask.Filter, page pagination.PageRequest) ([]dtask.Task, int64, error) {
@@ -199,5 +206,41 @@ func TestTaskListPassesSortToRepository(t *testing.T) {
 	}
 	if repo.gotFilter.Sort != (dtask.ListSort{Field: dtask.SortCreatedAt, Order: dtask.SortAscending}) {
 		t.Errorf("filter sort = %+v, want created_at asc", repo.gotFilter.Sort)
+	}
+}
+
+// The implicit board triage default is reported in meta on both paging paths;
+// listings where the caller chose, or where nothing is hidden, stay as before.
+func TestTaskListReportsHiddenPendingTriage(t *testing.T) {
+	const board = "board_id=e0000000-0000-4000-8000-000000000001"
+	cursor := pagination.NumberCursor{Number: 8, ID: "9f8e7d6c-0000-4000-8000-000000000008"}.Encode()
+	for _, tc := range []struct {
+		name      string
+		query     string
+		pending   int64
+		wantCount bool // the repository is asked for the hidden count
+		want      any  // meta.hidden_pending_triage; nil means absent
+	}{
+		{"board default", board, 28, true, float64(28)},
+		{"board default, cursor page", board + "&cursor=" + cursor, 28, true, float64(28)},
+		{"board default, nothing pending", board, 0, true, nil},
+		{"explicit triage state", board + "&triage_state=accepted", 28, false, nil},
+		{"explicit triage state, cursor page", board + "&triage_state=accepted&cursor=" + cursor, 28, false, nil},
+		{"no board", "workspace_id=b0000000-0000-4000-8000-000000000001", 28, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &listTaskRepo{pending: tc.pending}
+			rec := serveTaskList(t, listServer(t, repo), "/api/v1/tasks?"+tc.query)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body)
+			}
+			meta, _ := decodeEnvelope(t, rec)["meta"].(map[string]any)
+			if got := meta["hidden_pending_triage"]; got != tc.want {
+				t.Errorf("hidden_pending_triage = %v, want %v", got, tc.want)
+			}
+			if (repo.countFilter != nil) != tc.wantCount {
+				t.Errorf("hidden count queried = %v, want %v", repo.countFilter != nil, tc.wantCount)
+			}
+		})
 	}
 }

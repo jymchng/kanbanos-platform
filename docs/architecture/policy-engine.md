@@ -54,6 +54,14 @@ For `require(ctx, action, resource)` inside application services:
 4. Return the decision; services translate denials into
    `apperrors.Forbidden` carrying the reason.
 
+## Transition rules
+
+A workflow transition can add `required_permissions` and allow/deny `rules`
+(role, capability, assignee, reporter). The engine answers the permissions
+through `Authorize` and supplies the caller's covering roles and capabilities
+through `ResolveSubject`; precedence is described in
+[workflow engine](workflow-engine.md#who-may-execute-a-transition).
+
 ## Agent-specific security
 
 - Agents authenticate as identities of type `agent`; `identity_type_is` and

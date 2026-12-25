@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -18,25 +19,22 @@ func startLoop(t *testing.T, l *loop) {
 
 func TestIdleLoopFetchesOncePerPollInterval(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		fetches, webhooks, scans := 0, 0, 0
-		webhookTick := time.NewTicker(100 * time.Millisecond)
-		defer webhookTick.Stop()
+		fetches, scans := 0, 0
 		dueTick := time.NewTicker(time.Minute)
 		defer dueTick.Stop()
 		startLoop(t, &loop{
 			batchSize: 50, pollInterval: 2 * time.Second, wake: make(chan struct{}),
-			consume:     func(context.Context) (int, error) { fetches++; return 0, nil },
-			webhookTick: webhookTick.C, webhooks: func(context.Context) { webhooks++ },
+			consume: func(context.Context) (int, error) { fetches++; return 0, nil },
 			dueTick: dueTick.C, dueScan: func(context.Context) { scans++ },
 		})
 		time.Sleep(61 * time.Second)
 		synctest.Wait()
-		// One at startup, then one per 2 s; the other ticks add none.
+		// One at startup, then one per 2 s; the other tick adds none.
 		if fetches != 31 {
 			t.Errorf("fetches in 61 s = %d, want 31", fetches)
 		}
-		if webhooks < 600 || scans != 1 {
-			t.Errorf("webhook runs = %d, due scans = %d; want about 610 and 1", webhooks, scans)
+		if scans != 1 {
+			t.Errorf("due scans = %d, want 1", scans)
 		}
 	})
 }
@@ -63,10 +61,10 @@ func TestLoopDrainsFullBatchesWithoutWaitingAndStillRunsJobs(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		batches := []int{50, 50, 50, 7}
-		fetches, webhooks := 0, 0
+		fetches, scans := 0, 0
 		var drained time.Time
-		webhookTick := make(chan time.Time, 1)
-		webhookTick <- start
+		dueTick := make(chan time.Time, 1)
+		dueTick <- start
 		startLoop(t, &loop{
 			batchSize: 50, pollInterval: time.Hour, wake: make(chan struct{}),
 			consume: func(context.Context) (int, error) {
@@ -74,13 +72,13 @@ func TestLoopDrainsFullBatchesWithoutWaitingAndStillRunsJobs(t *testing.T) {
 				fetches++
 				if fetches == len(batches) {
 					drained = time.Now()
-					if webhooks != 1 {
-						t.Errorf("webhook runs during the drain = %d, want 1", webhooks)
+					if scans != 1 {
+						t.Errorf("due scans during the drain = %d, want 1", scans)
 					}
 				}
 				return n, nil
 			},
-			webhookTick: webhookTick, webhooks: func(context.Context) { webhooks++ },
+			dueTick: dueTick, dueScan: func(context.Context) { scans++ },
 		})
 		synctest.Wait()
 		if fetches != len(batches) || !drained.Equal(start) {
@@ -92,21 +90,21 @@ func TestLoopDrainsFullBatchesWithoutWaitingAndStillRunsJobs(t *testing.T) {
 func TestLoopBacksOffAfterAnError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		wake := make(chan struct{}, 1)
-		fetches := 0
+		var fetches atomic.Int32
 		startLoop(t, &loop{
 			batchSize: 50, pollInterval: 2 * time.Second, wake: wake,
-			consume: func(context.Context) (int, error) { fetches++; return 0, errors.New("database down") },
+			consume: func(context.Context) (int, error) { fetches.Add(1); return 0, errors.New("database down") },
 		})
 		wake <- struct{}{}
 		time.Sleep(time.Second)
 		synctest.Wait()
-		if fetches != 1 {
-			t.Fatalf("fetches in the first second = %d, want 1", fetches)
+		if n := fetches.Load(); n != 1 {
+			t.Fatalf("fetches in the first second = %d, want 1", n)
 		}
 		time.Sleep(1500 * time.Millisecond)
 		synctest.Wait()
-		if fetches != 2 {
-			t.Fatalf("fetches after the interval = %d, want 2", fetches)
+		if n := fetches.Load(); n != 2 {
+			t.Fatalf("fetches after the interval = %d, want 2", n)
 		}
 	})
 }

@@ -93,10 +93,13 @@ func (r *NotificationRepo) CompleteWebhookDelivery(ctx context.Context, id strin
 		WHERE id=$1`,
 		id, result.Status, result.Attempts, next, result.ResponseStatus,
 		result.ResponseBody, result.LastError, timePtr(result.DeliveredAt))
+	if err != nil {
+		return wrapQuery(err, "complete webhook delivery")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("webhook delivery")
 	}
-	return wrapQuery(err, "complete webhook delivery")
+	return nil
 }
 
 const webhookDeliveryColumns = `id, tenant_id, endpoint_id, event_id, event_type, payload,

@@ -5,6 +5,42 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Fixed
+
+- Worker: webhook and email delivery run beside the event loop, so an endpoint
+  that hangs no longer delays events, notifications, automations and due scans.
+  Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
+  their lease; on shutdown, deliveries in progress get 5 seconds to finish.
+  Webhooks can therefore reach one endpoint in any order: see `occurred_at`.
+- Webhooks: a delivery is recorded whatever the receiver answers. A response
+  that was not valid UTF-8, contained a NUL byte or was cut inside a character
+  at 4096 bytes could not be stored, so the delivery stayed `delivering` with
+  0 attempts and was sent again after every 2-minute lease. One delivery that
+  cannot be recorded no longer stops the rest of its batch (webhooks and email).
+- Notifications: mentions in comments longer than 140 bytes are no longer lost
+  when the preview was cut inside a non-ASCII character.
+- The card timeline (`GET /tasks/{id}/timeline` and the drawer's Timeline tab)
+  failed on every request against PostgreSQL because it compared a text column
+  with a uuid parameter. It now loads, and an integration test covers every
+  timeline source, filter and page.
+- Closing or reopening a milestone in the web app no longer erases its version,
+  description and due date, and a failed close, reopen or delete now shows an
+  error (card #220).
+- Task drawer: "Revert to …" opens its dialog at once on the Activity tab, a
+  transition opens one dialog instead of two stacked ones, and a closing
+  transition with required fields collects the fields and the resolution
+  together. Task list cells line up with their headers again (card #221).
+
+### Security
+
+- Archiving a card (`DELETE /tasks/{id}`) now requires the `archive` permission
+  on the card, like cancelling. The seeded `member`, `viewer` and agent roles do
+  not have it and get `403`; `tenant_admin` and `workspace_admin` do. Grant
+  `archive` to a role to let it archive. Each archive now writes a
+  `task.archived` event in the same transaction, so automations with the
+  `entity_archived` trigger also run for archived cards. The board's bulk bar
+  tells people whose roles do not include archiving.
+
 ### Changed
 
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
@@ -15,9 +51,34 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Documentation refresh after the merge wave: README and COVERAGE counts,
   the testing matrix and migration range now match the current Go/Vitest
   suites, and the OpenAPI conventions describe both offset and cursor pages.
+- OpenAPI: the card lifecycle routes (reopen, revert, classification, worklogs,
+  timeline, reactions, engagement, watch and vote) are documented, and the
+  transition request, transition listing, history entries and task fields match
+  what the server accepts and returns. A Go test now compares the REST route
+  table with the spec, so a new undocumented route fails CI.
+
+- `required_permissions` on a workflow transition is now enforced. It was
+  documented and stored, but never checked. Workflows that declare it deny
+  callers who lack one of the permissions; workflows that do not are
+  unaffected.
 
 ### Added
 
+- API performance harness: `tests/performance` seeds a sized, deterministic
+  dataset in a database it creates and drops, and reports p50/p95/p99 latency
+  and throughput for the board snapshot, board list, filtered list, search and
+  transition endpoints. Opt-in; see `docs/development/api-performance.md`.
+- Transition rules: a workflow transition can allow or deny callers by role,
+  capability, assignee or reporter. Deny wins, and unknown rules are rejected
+  at validation. Cancel, reopen, restore and revert obey them too. A denial is
+  a `forbidden` error with a reason, and `GET /tasks/{id}/transitions` and the
+  MCP `get_available_transitions` tool report `allowed` and `denied_reason`.
+
+- Board listings say when cards are waiting in triage: `GET /tasks?board_id=...`
+  without `triage_state` reports the pending cards it left out as
+  `meta.hidden_pending_triage`, the board snapshot carries the same count, and
+  the web board shows a notice linking to the Triage Inbox. The triage default
+  itself is unchanged.
 - Task resolution: terminal workflow transitions record a resolution
   (completed, duplicate, won't do, cancelled) and, for duplicates, the original
   card. The task drawer asks before closing, shows the resolution and reciprocal
