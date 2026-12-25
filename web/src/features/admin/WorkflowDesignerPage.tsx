@@ -8,14 +8,14 @@
  * (guard types are the declarative, interpreted kinds from PRD 12.3).
  *
  * lib/api usage: listConfigs, getConfigEffective and publishConfig are typed
- * helpers. Draft update, versions, validate and create go through a local
- * rawCall() mirroring the client conventions (bearer token from storage,
- * /api/v1 base, {data} envelope unwrapping) because the scaffold client has
- * no typed helpers for them and no generic `api` export.
+ * helpers. Draft update, versions, validate and create go through
+ * call().
  */
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { getConfigEffective, getToken, listConfigs, publishConfig } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { call, getConfigEffective, listConfigs, publishConfig } from "@/lib/api";
 import type { ConfigDefinition, ConfigVersion } from "@/lib/api";
+import { errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -92,29 +92,6 @@ const CATEGORY_COLOR: Record<StateCategory, string> = {
 };
 
 const PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a", "#6e644c"];
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
-    | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
-}
 
 function asDocument(v: unknown): WorkflowDoc {
   const d = (v ?? {}) as Partial<WorkflowDoc>;
@@ -204,7 +181,7 @@ export default function WorkflowDesignerPage() {
     setError(null);
     setIssues(null);
     try {
-      const vs = await rawCall<ConfigVersion[]>("GET", `/configurations/${id}/versions`);
+      const vs = await call<ConfigVersion[]>("GET", `/configurations/${id}/versions`);
       const sorted = [...(Array.isArray(vs) ? vs : [])].sort((a, b) => b.version - a.version);
       setVersions(sorted);
       const d = asDocument(sorted[0]?.document);
@@ -232,7 +209,7 @@ export default function WorkflowDesignerPage() {
     setBusy(true);
     setError(null);
     try {
-      await rawCall("PUT", `/configurations/${selectedId}/draft`, {
+      await call("PUT", `/configurations/${selectedId}/draft`, {
         document: doc,
         change_summary: changeSummary || "draft update from designer",
       });
@@ -267,7 +244,7 @@ export default function WorkflowDesignerPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await rawCall<{ issues: ValidationIssue[]; valid: boolean }>(
+      const res = await call<{ issues: ValidationIssue[]; valid: boolean }>(
         "GET",
         `/configurations/${selectedId}/validate`,
       );
@@ -870,7 +847,7 @@ function CreateWorkflowDialog(props: {
   onCreated: (id: string, msg: string) => void | Promise<void>;
 }) {
   const [key, setKey] = useState("");
-  const errorId = useId();
+  const { errorId, point, at } = useFieldError();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -882,6 +859,7 @@ function CreateWorkflowDialog(props: {
     }
     setBusy(true);
     setError(null);
+    point(null);
     try {
       const document: WorkflowDoc = {
         name: name.trim(),
@@ -908,7 +886,7 @@ function CreateWorkflowDialog(props: {
         ],
         transitions: [{ key: "todo_to_done", from: "todo", to: "done", label: "Complete", guards: [] }],
       };
-      const res = await rawCall<{ id: string }>("POST", "/configurations", {
+      const res = await call<{ id: string }>("POST", "/configurations", {
         domain: "workflow",
         key: key.trim(),
         name: name.trim(),
@@ -919,6 +897,7 @@ function CreateWorkflowDialog(props: {
       await props.onCreated(res.id, `Workflow "${name.trim()}" created as draft.`);
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -929,10 +908,10 @@ function CreateWorkflowDialog(props: {
       <div className="space-y-3">
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="software_dev" />
+          <Input {...at("key")} value={key} onChange={(e) => setKey(e.target.value)} placeholder="software_dev" />
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Development" />
+          <Input {...at("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Software Development" />
         </Field>
         <p className="text-xs text-slate-500">
           The draft starts with a minimal todo-done flow; edit states and transitions after creation.

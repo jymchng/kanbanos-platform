@@ -1096,11 +1096,11 @@ func triggerMatches(trigger, eventType string) bool {
 	case "workflow_transition":
 		return eventType == devent.TypeTaskTransitioned
 	case "entity_created":
-		return eventType == devent.TypeEntityCreated || eventType == devent.TypeTaskCreated
+		return eventType == devent.TypeTaskCreated
 	case "entity_updated":
-		return eventType == devent.TypeEntityUpdated || eventType == devent.TypeTaskUpdated
+		return eventType == devent.TypeTaskUpdated
 	case "entity_archived":
-		return eventType == devent.TypeTaskArchived || eventType == devent.TypeEntityArchived
+		return eventType == devent.TypeTaskArchived
 	case "agent_execution_started":
 		return eventType == devent.TypeAgentExecStarted
 	case "agent_execution_completed":

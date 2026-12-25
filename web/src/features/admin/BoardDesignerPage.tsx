@@ -6,21 +6,21 @@
  * name/key/workflow/task types/columns (key, label, state keys projected
  * from the selected workflow, WIP limit, color), swimlane mode, WIP
  * behavior and default view. Create uses POST /boards and update uses
- * PUT /boards/{id} through a local rawCall() (the scaffold client has no
- * typed helpers for board writes and no generic `api` export). A live
- * preview strip renders each column with its color.
+ * PUT /boards/{id}. A live preview strip renders each column with its color.
  */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
+  api,
   getBoardSnapshot,
-  getToken,
   listBoards,
   listTaskTypes,
   listWorkflows,
   listWorkspaces,
 } from "@/lib/api";
 import type { BoardDefinition, WorkflowDefinition } from "@/lib/api";
+import { errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
 import { readableChip } from "@/lib/color";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -74,29 +74,6 @@ const WIP_BEHAVIORS = ["warn", "block", "require_justification"];
 const VIEW_TYPES = ["kanban", "table", "list", "calendar"];
 
 const COLUMN_PALETTE = ["#8e2a22", "#2c5677", "#3d6b4f", "#a8731f", "#a33226", "#5b3a6b", "#2f5d5a"];
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
-    | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
-}
 
 function asBoard(b: BoardDefinition | undefined | null): BoardDef | null {
   if (!b || !b.id) return null;
@@ -171,6 +148,7 @@ export default function BoardDesignerPage() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { errorId, point, at } = useFieldError();
   const [notice, setNotice] = useState<string | null>(null);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
   const [showCreate, setShowCreate] = useState(false);
@@ -254,8 +232,9 @@ export default function BoardDesignerPage() {
     if (!board) return;
     setBusy(true);
     setError(null);
+    point(null);
     try {
-      await rawCall("PUT", `/boards/${board.id}`, {
+      await api.put(`/boards/${board.id}`, {
         workspace_id: board.workspace_id,
         key: board.key,
         name: board.name,
@@ -279,6 +258,7 @@ export default function BoardDesignerPage() {
       await loadBoards(workspaceId);
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -337,7 +317,7 @@ export default function BoardDesignerPage() {
         </div>
       </div>
 
-      {error ? <Banner kind="error" text={error} /> : null}
+      {error ? <Banner id={errorId} kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
@@ -392,7 +372,7 @@ export default function BoardDesignerPage() {
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-4">
                 <Field label="Name">
-                  <Input value={board.name} onChange={(e) => setBoard({ ...board, name: e.target.value })} />
+                  <Input {...at("name")} value={board.name} onChange={(e) => setBoard({ ...board, name: e.target.value })} />
                 </Field>
                 <Field label="Key">
                   <Input value={board.key} disabled className="font-mono opacity-70" />
@@ -481,7 +461,7 @@ export default function BoardDesignerPage() {
                     <div key={i} className="rounded border border-slate-800 bg-slate-900/50 p-2">
                       <div className="flex flex-wrap items-end gap-2">
                         <Field label="Key">
-                          <Input className="w-32" value={c.key} onChange={(e) => patchColumn(i, { key: e.target.value })} />
+                          <Input {...at(`columns[${i}].key`)} className="w-32" value={c.key} onChange={(e) => patchColumn(i, { key: e.target.value })} />
                         </Field>
                         <Field label="Label">
                           <Input className="w-36" value={c.label} onChange={(e) => patchColumn(i, { label: e.target.value })} />

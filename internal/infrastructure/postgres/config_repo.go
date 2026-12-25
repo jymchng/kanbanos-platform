@@ -43,7 +43,7 @@ func (r *ConfigRepo) CreateDefinition(ctx context.Context, def *dconfig.Definiti
 		interfaceOrNil(def.ParentID), intPtrAny(def.ParentVersion), def.ScopeType, interfaceOrNil(def.ScopeID),
 		def.LatestVersion, def.Status, def.CreatedBy, def.CreatedAt, def.UpdatedAt)
 	if uniqueViolation(err) {
-		return apperrors.Conflict("configuration key already exists in this tenant")
+		return apperrors.Conflict("configuration key already exists in this tenant").OnField("key")
 	}
 	return wrapQuery(err, "create configuration definition")
 }

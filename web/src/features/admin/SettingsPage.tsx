@@ -23,6 +23,7 @@ import { ThemePreferenceField } from "@/features/shell/ThemeToggle";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { normalizeLocale, setLocale, useLocale } from "@/lib/locale";
 import type { Identity, Membership } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import {
   Badge,
   Button,
@@ -94,12 +95,6 @@ function unwrap<T>(res: unknown): T {
 /** The labels in `draft` that differ from the ones this page loaded. */
 function editedTerms(draft: Record<string, string>, loaded: Record<string, string> = {}): Record<string, string> {
   return Object.fromEntries(Object.entries(draft).filter(([term, label]) => label !== (loaded[term] ?? "")));
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {

@@ -13,6 +13,7 @@ import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
 import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import { getTask } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { getPrefetchBudget } from "@/lib/prefetchBudget";
 import { useListPrefetch } from "@/lib/useListPrefetch";
 import { moveReviewIndex, ReviewAction, ReviewItem } from "./reviewHelpers";
@@ -56,11 +57,6 @@ function Kbd({ children }: { children: ReactNode }) {
       {children}
     </kbd>
   );
-}
-
-function errorMessage(error: unknown): string | undefined {
-  if (error instanceof Error) return error.message;
-  return undefined;
 }
 
 const reviewItemKey = (item: ReviewItem) => item.id;
@@ -340,7 +336,7 @@ export function ReviewQueue({
     return (
       <ErrorState
         title="Could not load the review queue"
-        description={errorMessage(queueError) ?? "The review queue request failed."}
+        description={errText(queueError, "The review queue request failed.")}
         onRetry={onRetryQueue}
       />
     );
@@ -466,7 +462,7 @@ export function ReviewQueue({
       {queueError ? (
         <div className="flex items-center gap-2 rounded-md border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-xs text-amber-200">
           <span className="min-w-0 flex-1">
-            Could not load review requests addressed to you: {errorMessage(queueError) ?? "request failed"}. Queue items
+            Could not load review requests addressed to you: {errText(queueError, "request failed")}. Queue items
             still show, but the quick filter may be incomplete.
           </span>
           {onRetryQueue ? (

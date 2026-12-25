@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useId, useState } from "react";
 import type { AgentMessageKind } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { Badge, Button, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
 import { formatNumber } from "@/lib/format";
@@ -17,12 +18,6 @@ import {
 } from "./messagingHelpers";
 
 const MAX_BODY_BYTES = 64 * 1024;
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (error && typeof error === "object" && "message" in error) return String((error as { message: unknown }).message);
-  return String(error);
-}
 
 export interface ComposeMessageProps {
   targets: ComposeTarget[];
@@ -119,7 +114,7 @@ export function ComposeMessage({
         setIdempotencyKey(newIdempotencyKey());
       }
     } catch (error) {
-      setLocalError(errorText(error));
+      setLocalError(errText(error));
     } finally {
       setSending(false);
     }

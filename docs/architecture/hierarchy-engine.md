@@ -94,7 +94,9 @@ same lock, so a new child is never stored below an outdated path.
 5. The node takes the requested `position`, or the place after its last sibling.
    With the same parent, a `position` only reorders; without one nothing changes
    (`moved_node_ids: 0`).
-6. The result carries the new path and depth; the REST handler records an audit
+6. `hierarchy.node.moved` is published in the same transaction, with the old and
+   the new parent. The hierarchy page and open boards refresh on it.
+7. The result carries the new path and depth; the REST handler records an audit
    event.
 
 Roles held on a node, and boards a node owns, are resolved from these paths on

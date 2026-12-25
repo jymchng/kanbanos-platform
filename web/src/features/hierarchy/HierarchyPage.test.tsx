@@ -2,10 +2,11 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "@/lib/api";
+import { wsClient } from "@/lib/ws";
 import HierarchyPage from "./HierarchyPage";
 
-vi.mock("@/lib/api", () => ({
-  getToken: () => "token",
+vi.mock("@/lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api")>()),
   listWorkspaces: vi.fn(async () => ({ items: [{ id: "w1", name: "Main" }] })),
   listNodeTypes: vi.fn(async () => ({ items: [{ key: "folder", label_singular: "Folder", is_container: true }] })),
   listHierarchyChildren: vi.fn(async () => []),
@@ -86,4 +87,29 @@ it("keeps the tree when reloading it after a move fails", async () => {
   await openMoveDialog();
   expect((await screen.findByRole("alert")).textContent).toBe("server unavailable");
   expect(row("Node child")).toBeTruthy();
+});
+
+it("follows a node that someone else moves in this workspace", async () => {
+  let deliver: Parameters<typeof wsClient.onEvent>[0] = () => {};
+  vi.spyOn(wsClient, "onEvent").mockImplementation((listener) => {
+    deliver = listener;
+    return () => {};
+  });
+  const subscribe = vi.spyOn(wsClient, "subscribe");
+  render(<MemoryRouter><HierarchyPage /></MemoryRouter>);
+  await waitFor(() => expect(row("Node right")).toBeTruthy(), { timeout: 5000 });
+  expect(subscribe).toHaveBeenLastCalledWith(["project"]);
+  toggle("Node right");
+  toggle("Node inner");
+  stored = after;
+  vi.mocked(api.searchHierarchy).mockClear();
+
+  deliver({ type: "hierarchy.node.moved", workspace_id: "w2", aggregate_id: "x" });
+  deliver({ type: "task.updated", workspace_id: "w1", aggregate_id: "t" });
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  expect(api.searchHierarchy).not.toHaveBeenCalled();
+
+  deliver({ type: "hierarchy.node.moved", workspace_id: "w1", aggregate_id: "moving" });
+  await waitFor(() => expect(row("Node inner")!.closest("li")!.contains(row("Node moving")!)).toBe(true), { timeout: 5000 });
+  vi.restoreAllMocks();
 });

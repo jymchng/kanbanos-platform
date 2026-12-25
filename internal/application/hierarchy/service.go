@@ -11,11 +11,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kanbanos/platform/internal/application/common"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dconfig "github.com/kanbanos/platform/internal/domain/configuration"
+	devent "github.com/kanbanos/platform/internal/domain/event"
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -53,10 +56,11 @@ type Repository interface {
 type Service struct {
 	repo     Repository
 	enforcer apppolicy.Enforcer
+	events   common.EventPublisher
 }
 
-func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
-	return &Service{repo: repo, enforcer: enforcer}
+func NewService(repo Repository, enforcer apppolicy.Enforcer, events common.EventPublisher) *Service {
+	return &Service{repo: repo, enforcer: enforcer, events: events}
 }
 
 // require authorizes action on a node; memberships on an ancestor count.
@@ -473,7 +477,38 @@ func (s *Service) moveNode(ctx context.Context, tenantID, nodeID string, in Move
 	if err := s.repo.SetNodePosition(ctx, tenantID, nodeID, in.Position); err != nil {
 		return nil, err
 	}
+	if err := s.publishMoved(ctx, node, newParentID); err != nil {
+		return nil, err
+	}
 	return &dhierarchy.MoveResult{MovedNodeIDs: 1, NewPath: newPath, NewDepth: newDepth}, nil
+}
+
+// publishMoved records the move, or a new position under the same parent, in
+// the transaction of ctx. Events reach receivers all over the tenant, so the
+// payload holds ids only, and leaves out an old parent of another workspace
+// (possible in data from before parents had to be in the same one).
+func (s *Service) publishMoved(ctx context.Context, node *dhierarchy.Node, newParentID string) error {
+	payload := map[string]any{"old_parent_id": node.ParentID, "new_parent_id": nil}
+	if newParentID != "" {
+		payload["new_parent_id"] = newParentID
+	}
+	if oldParentID := deref(node.ParentID); oldParentID != "" && oldParentID != newParentID {
+		oldParent, err := s.repo.GetNode(ctx, node.TenantID, oldParentID)
+		if err != nil {
+			return err
+		}
+		if oldParent.WorkspaceID != node.WorkspaceID {
+			delete(payload, "old_parent_id")
+		}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return apperrors.Internal("encode node move: %v", err)
+	}
+	idn, _ := appctx.IdentityFrom(ctx)
+	evt := devent.New(node.TenantID, devent.TypeNodeMoved, "hierarchy_node", node.ID, string(idn.Type), idn.ID, raw)
+	evt.WorkspaceID = &node.WorkspaceID
+	return s.events.Publish(ctx, evt)
 }
 
 func deref(s *string) string {
@@ -659,23 +694,23 @@ func validateMetadata(schema json.RawMessage, metadata json.RawMessage) error {
 	}
 	if len(metadata) == 0 {
 		if len(spec.Required) > 0 {
-			return apperrors.Validation("metadata is required for this node type")
+			return apperrors.Validation("metadata is required for this node type").OnField("metadata")
 		}
 		return nil
 	}
 	var m map[string]any
 	if err := json.Unmarshal(metadata, &m); err != nil {
-		return apperrors.Validation("metadata must be a JSON object")
+		return apperrors.Validation("metadata must be a JSON object").OnField("metadata")
 	}
 	for _, req := range spec.Required {
 		if _, ok := m[req]; !ok {
-			return apperrors.Validation("metadata.%s is required", req)
+			return apperrors.Validation("metadata.%s is required", req).OnField("metadata")
 		}
 	}
 	for k, v := range m {
 		if p, ok := spec.Props[k]; ok {
 			if !typeMatches(p.Type, v) {
-				return apperrors.Validation("metadata.%s must be of type %s", k, p.Type)
+				return apperrors.Validation("metadata.%s must be of type %s", k, p.Type).OnField("metadata")
 			}
 		}
 	}

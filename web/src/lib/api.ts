@@ -8,6 +8,9 @@ import {
   notifyRateLimit,
   rateLimitDelayMs,
 } from "./rateLimit";
+import { ApiError, toApiError } from "./errors";
+
+export { ApiError };
 
 const API_BASE = "/api/v1";
 
@@ -99,36 +102,10 @@ export function getActiveWorkspace(): string | null {
   return activeWorkspaceId;
 }
 
-export class ApiError extends Error {
-  readonly code: string;
-  readonly status: number;
-  readonly details?: unknown;
-
-  constructor(message: string, code: string, status: number, details?: unknown) {
-    super(message);
-    this.name = "ApiError";
-    this.code = code;
-    this.status = status;
-    this.details = details;
-  }
-}
-
 interface Envelope<T> {
   data?: T;
   meta?: { total?: number; limit?: number; offset?: number };
   error?: { code?: string; message?: string; details?: unknown };
-}
-
-/** The server wraps errors like any other payload: `{data: {error: {...}}}`. */
-function toApiError(status: number, payload: unknown): ApiError {
-  const envelope = payload as Envelope<Envelope<unknown> | null> | null;
-  const err = envelope?.data?.error ?? envelope?.error;
-  return new ApiError(
-    err?.message ?? `Request failed (${status})`,
-    err?.code ?? "internal_error",
-    status,
-    err?.details,
-  );
 }
 
 export interface Page<T> extends Array<T> {
@@ -280,6 +257,11 @@ async function requestRaw<T>(
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { data } = await requestRaw<T>(path, options);
   return data;
+}
+
+/** One call to an endpoint without a typed wrapper; returns its unwrapped data. */
+export async function call<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+  return request<T>(path, { method, body });
 }
 
 // Raw transport used by the `api` helper below: returns the parsed response

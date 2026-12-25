@@ -10,13 +10,14 @@
  *
  * lib/api usage: listIdentities, listAgents and listMemberships are typed
  * helpers returning Page<T>. Agent registration, capability catalogue, role
- * catalogue, membership grant and revoke have no typed helper in the
- * scaffold client (which also has no generic `api` export), so they go
- * through a local rawCall() mirroring the client conventions.
+ * catalogue, membership grant and revoke have no typed helper
+ * and go through call().
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { getToken, listAgents, listIdentities, listMemberships } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { call, listAgents, listIdentities, listMemberships } from "@/lib/api";
 import type { AgentProfile, Identity, Membership } from "@/lib/api";
+import { errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -51,29 +52,6 @@ const RESOURCE_TYPES = ["tenant", "workspace", "hierarchy_node", "board"];
 
 /** Estimated height of one agent row before VirtualList measures it. */
 const AGENT_ROW_HEIGHT = 56;
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
-    | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
-}
 
 function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {
   return (
@@ -184,8 +162,8 @@ export default function AgentsAdminPage() {
     try {
       const [ids, profs] = await Promise.all([listIdentities({ type: "agent" }), listAgents()]);
       const [rls, caps] = await Promise.all([
-        rawCall<Role[]>("GET", "/roles").catch(() => [] as Role[]),
-        rawCall<Capability[]>("GET", "/agent/capabilities").catch(() => [] as Capability[]),
+        call<Role[]>("GET", "/roles").catch(() => [] as Role[]),
+        call<Capability[]>("GET", "/agent/capabilities").catch(() => [] as Capability[]),
       ]);
       setIdentities(ids.items);
       setProfiles(profs.items);
@@ -447,7 +425,7 @@ function MembershipEditor(props: {
     }
     props.setBusy(true);
     try {
-      await rawCall("POST", "/memberships", {
+      await call("POST", "/memberships", {
         identity_id: identity.id,
         resource_type: resourceType,
         ...(needsResource ? { resource_id: resourceId.trim() } : {}),
@@ -467,7 +445,7 @@ function MembershipEditor(props: {
   const revoke = async (m: Membership) => {
     props.setBusy(true);
     try {
-      await rawCall("DELETE", `/memberships/${m.id}`);
+      await call("DELETE", `/memberships/${m.id}`);
       props.onNotice("Membership revoked.");
       await loadMemberships();
     } catch (e) {
@@ -564,7 +542,7 @@ function RegisterAgentDialog(props: {
   onRegistered: (msg: string) => void | Promise<void>;
 }) {
   const [username, setUsername] = useState("");
-  const errorId = useId();
+  const { errorId, point, at } = useFieldError();
   const [displayName, setDisplayName] = useState("");
   const [provider, setProvider] = useState("anthropic");
   const [model, setModel] = useState("");
@@ -583,8 +561,9 @@ function RegisterAgentDialog(props: {
     }
     setBusy(true);
     setError(null);
+    point(null);
     try {
-      const res = await rawCall<RegisterResult>("POST", "/agents", {
+      const res = await call<RegisterResult>("POST", "/agents", {
         username: username.trim(),
         display_name: displayName.trim(),
         provider: provider.trim(),
@@ -599,6 +578,7 @@ function RegisterAgentDialog(props: {
       setResult(res);
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -651,10 +631,10 @@ function RegisterAgentDialog(props: {
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <div className="grid grid-cols-2 gap-3">
           <Field label="Username">
-            <Input value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />
+            <Input {...at("username")} value={username} onChange={(e) => setUsername(e.target.value)} placeholder="atlas" />
           </Field>
           <Field label="Display name">
-            <Input value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Atlas" />
+            <Input {...at("display_name")} value={displayName} onChange={(e) => setDisplayName(e.target.value)} placeholder="Atlas" />
           </Field>
           <Field label="Provider">
             <Input value={provider} onChange={(e) => setProvider(e.target.value)} />
@@ -675,7 +655,7 @@ function RegisterAgentDialog(props: {
           </Field>
         </div>
         <Field label="Capabilities (comma separated)" hint="Matched against task type required_capabilities">
-          <Input
+          <Input {...at("capabilities")}
             value={capabilities}
             onChange={(e) => setCapabilities(e.target.value)}
             placeholder="backend-development, code-review, testing"

@@ -191,7 +191,7 @@ func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in Registe
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
 	if len(in.Capabilities) == 0 {
-		return nil, apperrors.Validation("an agent must declare at least one capability")
+		return nil, apperrors.Validation("an agent must declare at least one capability").OnField("capabilities")
 	}
 	if in.MaxConcurrentTasks <= 0 {
 		in.MaxConcurrentTasks = 1

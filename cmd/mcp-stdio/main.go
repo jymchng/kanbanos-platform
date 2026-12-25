@@ -86,10 +86,10 @@ func main() {
 	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	tenantSvc := apptenant.NewService(postgres.NewTenantRepo(store), policySvc)
 	identitySvc := appidentity.NewService(postgres.NewIdentityRepo(store), policySvc)
-	hierarchySvc := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policySvc)
+	events := postgres.NewOutboxPublisher(store)
+	hierarchySvc := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policySvc, events)
 	workflowSvc := appworkflow.NewService(postgres.NewWorkflowRepo(store))
 	taskTypeSvc := apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policySvc)
-	events := postgres.NewOutboxPublisher(store)
 	taskSvc := apptask.NewService(postgres.NewTaskRepo(store), workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc, apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(postgres.NewBoardRepo(store), taskSvc, workflowSvc, policySvc)
 	agentSvc := appagent.NewService(postgres.NewAgentRepo(store), taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,

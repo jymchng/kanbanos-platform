@@ -12,14 +12,14 @@
  *
  * lib/api usage: listEntityTypes, listEntities and listWorkspaces are typed
  * helpers returning Page<T>. Entity-type upsert and entity create have no
- * typed helper in the scaffold client (which also has no generic `api`
- * export), so they go through a local rawCall() mirroring the client
- * conventions (bearer token from storage, /api/v1 base, envelope unwrap).
+ * typed helper and go through call().
  */
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { getToken, listEntities, listEntityTypes, listWorkspaces } from "@/lib/api";
+import { call, listEntities, listEntityTypes, listWorkspaces } from "@/lib/api";
 import type { EntityRecord, EntityTypeDefinition, Workspace } from "@/lib/api";
+import { errField, errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -68,29 +68,6 @@ export interface EntityTypeLocal {
   color?: string;
   is_hierarchy_bound?: boolean;
   attributes: AttributeDef[];
-}
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T; error?: { message?: string } }
-    | null;
-  if (!res.ok) throw new Error(payload?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function normAttrs(v: unknown): AttributeDef[] {
@@ -167,6 +144,7 @@ export default function EntityDesignerPage() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const { errorId, point, at } = useFieldError();
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
@@ -195,8 +173,9 @@ export default function EntityDesignerPage() {
   const saveType = async (t: EntityTypeLocal) => {
     setBusy(true);
     setError(null);
+    point(null);
     try {
-      await rawCall("POST", "/entity-types", {
+      await call("POST", "/entity-types", {
         key: t.key,
         name: t.name,
         description: t.description ?? "",
@@ -207,6 +186,7 @@ export default function EntityDesignerPage() {
       await loadList();
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -222,7 +202,7 @@ export default function EntityDesignerPage() {
         </div>
       </div>
 
-      {error ? <Banner kind="error" text={error} /> : null}
+      {error ? <Banner id={errorId} kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
@@ -267,7 +247,7 @@ export default function EntityDesignerPage() {
           {!selected ? (
             <EmptyState title="Select an entity type" description="Pick a type on the left to edit its attributes." />
           ) : (
-            <TypeEditor type={selected} busy={busy} onSave={saveType} />
+            <TypeEditor type={selected} busy={busy} onSave={saveType} at={at} />
           )}
         </Card>
       </div>
@@ -297,8 +277,9 @@ function TypeEditor(props: {
   type: EntityTypeLocal;
   busy: boolean;
   onSave: (t: EntityTypeLocal) => void | Promise<void>;
+  at: ReturnType<typeof useFieldError>["at"];
 }) {
-  const { type, onSave } = props;
+  const { type, onSave, at } = props;
   const [draft, setDraft] = useState<EntityTypeLocal>(type);
   const [dirty, setDirty] = useState(false);
 
@@ -349,7 +330,7 @@ function TypeEditor(props: {
 
       <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
         <Field label="Name">
-          <Input value={draft.name} onChange={(e) => patch({ ...draft, name: e.target.value })} />
+          <Input {...at("name")} value={draft.name} onChange={(e) => patch({ ...draft, name: e.target.value })} />
         </Field>
         <Field label="Key (immutable identifier)">
           <Input value={draft.key} disabled className="font-mono opacity-70" />
@@ -383,7 +364,7 @@ function TypeEditor(props: {
             {draft.attributes.map((a, i) => (
               <tr key={i} className="border-b border-slate-900">
                 <td className="py-1.5 pr-2">
-                  <Input className="w-36 font-mono" value={a.key} onChange={(e) => patchAttr(i, { key: e.target.value })} />
+                  <Input {...at(`attributes[${i}].key`)} className="w-36 font-mono" value={a.key} onChange={(e) => patchAttr(i, { key: e.target.value })} />
                 </td>
                 <td className="py-1.5 pr-2">
                   <Input className="w-40" value={a.label} onChange={(e) => patchAttr(i, { label: e.target.value })} />
@@ -761,7 +742,7 @@ export function CreateEntityDialog(props: {
     setError(null);
     setInvalidKey(null);
     try {
-      await rawCall("POST", "/entities", {
+      await call("POST", "/entities", {
         workspace_id: props.workspaceId,
         type_key: entityType.key,
         title: title.trim(),
@@ -770,6 +751,9 @@ export function CreateEntityDialog(props: {
       await props.onCreated(`Instance "${title.trim()}" created.`);
     } catch (e) {
       setError(errText(e));
+      const field = errField(e)?.replace(/^attributes\./, "") ?? null;
+      setInvalidKey(field);
+      if (field) focusControl(field);
     } finally {
       setBusy(false);
     }
@@ -825,7 +809,7 @@ function CreateTypeDialog(props: {
   onCreated: (key: string, msg: string) => void | Promise<void>;
 }) {
   const [key, setKey] = useState("");
-  const errorId = useId();
+  const { errorId, point, at } = useFieldError();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [hierarchyBound, setHierarchyBound] = useState(false);
@@ -839,8 +823,9 @@ function CreateTypeDialog(props: {
     }
     setBusy(true);
     setError(null);
+    point(null);
     try {
-      await rawCall("POST", "/entity-types", {
+      await call("POST", "/entity-types", {
         key: key.trim(),
         name: name.trim(),
         description: description.trim(),
@@ -850,6 +835,7 @@ function CreateTypeDialog(props: {
       await props.onCreated(key.trim(), `Entity type "${name.trim()}" created.`);
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -860,10 +846,10 @@ function CreateTypeDialog(props: {
       <div className="space-y-3">
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
+          <Input {...at("key")} value={key} onChange={(e) => setKey(e.target.value)} placeholder="risk_register_item" />
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} />
+          <Input {...at("name")} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />

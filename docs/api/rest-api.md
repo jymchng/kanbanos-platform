@@ -10,6 +10,8 @@ Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 `not_found | unauthorized | forbidden | validation_failed | conflict |
 invalid_transition | configuration_invalid | tenant_mismatch |
 concurrency_conflict | rate_limited | internal_error`.
+An error about one request field names it in `details.field` as a JSON path, such
+as `name`, `columns[2].key` or `attributes.owner`. Not every such error does yet.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see

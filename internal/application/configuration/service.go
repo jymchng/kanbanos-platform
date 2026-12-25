@@ -116,7 +116,7 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 		return nil, apperrors.Validation("document is required")
 	}
 	if existing, err := s.repo.GetDefinitionByKey(ctx, tenantID, in.Domain, in.Key); err == nil && existing != nil {
-		return nil, apperrors.Conflict("configuration %s/%s already exists", in.Domain, in.Key)
+		return nil, apperrors.Conflict("configuration %s/%s already exists", in.Domain, in.Key).OnField("key")
 	}
 	if in.ScopeType == "" {
 		in.ScopeType = dconfig.ScopeTenant

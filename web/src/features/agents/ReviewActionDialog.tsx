@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, getTaskTransitions, recordReviewVerdict, transitionTask } from "@/lib/api";
+import { errTextWithCode } from "@/lib/errors";
 import { Badge, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -16,12 +17,6 @@ export interface ReviewActionDialogProps {
   onClose: () => void;
   onDone: () => void;
   onOpenTask: (taskId: string) => void;
-}
-
-function errorText(error: unknown): string | undefined {
-  if (error instanceof ApiError) return `${error.message} (${error.code})`;
-  if (error instanceof Error) return error.message;
-  return undefined;
 }
 
 export function ReviewActionDialog({ item, action, onClose, onDone, onOpenTask }: ReviewActionDialogProps) {
@@ -77,7 +72,7 @@ export function ReviewActionDialog({ item, action, onClose, onDone, onOpenTask }
         toast({
           variant: "error",
           title: "Verdict saved, but the task did not move",
-          description: errorText(result.transitionError),
+          description: errTextWithCode(result.transitionError, "Unknown error"),
         });
       } else {
         toast({
@@ -89,7 +84,7 @@ export function ReviewActionDialog({ item, action, onClose, onDone, onOpenTask }
       onDone();
     },
     onError: (error: unknown) => {
-      toast({ variant: "error", title: "Review action failed", description: errorText(error) });
+      toast({ variant: "error", title: "Review action failed", description: errTextWithCode(error, "Unknown error") });
     },
   });
 
@@ -171,7 +166,7 @@ export function ReviewActionDialog({ item, action, onClose, onDone, onOpenTask }
             <Skeleton className="h-9 w-full" />
           ) : transitionsQuery.isError ? (
             <div className="flex items-center gap-2 rounded-md border border-red-900/60 bg-red-950/30 px-2.5 py-1.5 text-[11px] text-red-200">
-              <span className="min-w-0 flex-1">Could not load transitions: {errorText(transitionsQuery.error)}</span>
+              <span className="min-w-0 flex-1">Could not load transitions: {errTextWithCode(transitionsQuery.error, "Unknown error")}</span>
               <button
                 type="button"
                 onClick={() => void transitionsQuery.refetch()}

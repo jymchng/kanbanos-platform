@@ -12,6 +12,7 @@ import {
   type BoardImportConflict,
   type BoardImportResult,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -81,10 +82,6 @@ export function presetSummary(config?: Record<string, unknown>): string {
 /** History timestamps are validated on read, but render defensively anyway. */
 function historyTime(timestamp: string): string {
   return formatDateTime(timestamp) || "unknown time";
-}
-
-function errorText(error: unknown): string {
-  return error instanceof ApiError || error instanceof Error ? error.message : "Unexpected error";
 }
 
 function browserStorage(): TemplatePreferenceStorage | null {
@@ -627,7 +624,7 @@ export function BoardTemplateGallery({
                     ) : preview.isError ? (
                       <ErrorState
                         title="Template could not be validated"
-                        description={errorText(preview.error)}
+                        description={errText(preview.error, "Unexpected error")}
                         onRetry={() => void preview.refetch()}
                       />
                     ) : (
@@ -663,7 +660,7 @@ export function BoardTemplateGallery({
 
                   {apply.isError ? (
                     <p role="alert" className="text-xs text-red-400">
-                      {errorText(apply.error)}
+                      {errText(apply.error, "Unexpected error")}
                     </p>
                   ) : null}
 

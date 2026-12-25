@@ -17,6 +17,7 @@ import {
   type CycleBurndown,
   type CycleTask,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
 import { BurndownChart, VelocityChart } from "./CycleCharts";
 
@@ -25,10 +26,6 @@ export interface CyclePanelProps {
   cards: Card[];
   /** Called after an assignment or roll-forward so the board can refresh. */
   onChanged?: () => void;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -60,7 +57,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
         current && list.some((cycle) => cycle.id === current) ? current : (list[0]?.id ?? ""),
       );
     } catch (error) {
-      setError(errorText(error));
+      setError(errText(error));
     }
   }, [boardId]);
 
@@ -68,7 +65,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
     try {
       setVelocity(await getBoardVelocity(boardId));
     } catch (error) {
-      setError(errorText(error));
+      setError(errText(error));
     }
   }, [boardId]);
 
@@ -101,7 +98,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
         setCycleTasks(nextTasks);
       })
       .catch((error) => {
-        if (alive) setError(errorText(error));
+        if (alive) setError(errText(error));
       });
     return () => {
       alive = false;
@@ -115,7 +112,7 @@ export function CyclePanel({ boardId, cards, onChanged }: CyclePanelProps) {
     try {
       await action();
     } catch (error) {
-      setError(errorText(error));
+      setError(errText(error));
     } finally {
       setBusy(false);
     }

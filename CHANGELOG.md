@@ -34,6 +34,17 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- The workflow, board, entity and agent administration pages show the server's
+  reason when it refuses a change; before, they showed only `Request failed
+  (409)`. Errors about one field name it in `details.field`, and the forms mark
+  and focus that field (card #385).
+- Moving a hierarchy node publishes `hierarchy.node.moved` with the old and new
+  parent, and the hierarchy page and open boards refresh on it. The event list
+  in the documentation names only events that are published: `task.started`,
+  `board.created`, `board.updated`, `hierarchy.node.created`,
+  `hierarchy.node.updated`, `entity.created`, `entity.updated`,
+  `entity.archived`, `configuration.published` and `automation.executed` never
+  were, and are gone from it (card #385).
 - Hierarchy: moving a node takes its whole subtree along and orders it after its
   new siblings, or at the given `position`; before, every move failed with an
   internal error. Two moves at the same time cannot form a loop, and nothing

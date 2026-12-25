@@ -120,23 +120,36 @@ session, so behind a transaction-pooling proxy only the poll remains.
 
 ## Event vocabulary
 
-Fixed constants in `domain/event/models.go` (extend there, never inline):
+Fixed constants in `domain/event/models.go` (extend there, never inline). Each
+name is published by the code; a test compares this list with the constants and
+with the places that publish.
 
 ```
-task.created task.updated task.assigned task.claimed task.started
-task.completed task.transitioned task.archived
+task.created task.updated task.assigned task.claimed task.completed
+task.transitioned task.reverted task.archived task.cancelled task.restored
+task.reopened task.triaged task.post_action task.link.created
 task.review.requested task.review.verdict task.handoff.created
-board.created board.updated
-hierarchy.node.created hierarchy.node.updated hierarchy.node.moved
-entity.created entity.updated entity.archived
 comment.created comment.resolved comment.unresolved
-approval.requested agent.presence
-attachment.created
-configuration.published
+attachment.created attachment.deleted
+approval.requested notification.created
+hierarchy.node.moved
+agent.presence
 agent.execution.started agent.execution.progress
 agent.execution.completed agent.execution.failed
-automation.executed notification.created
 ```
+
+`hierarchy.node.moved` is stored in the transaction that moves the node, or puts
+it at another place under the same parent. The aggregate is the node, the event
+carries its workspace, and the payload is:
+
+```json
+{"old_parent_id": "<node id>", "new_parent_id": "<node id>"}
+```
+
+`null` is the top of the tree. Events reach webhooks, agent subscriptions and
+WebSocket clients of the whole tenant, whatever their workspace, so the payload
+holds ids and no names or paths. An old parent in another workspace is left out;
+the new parent is always in the node's workspace.
 
 Payloads are small JSON maps (ids, keys, states); consumers needing detail
 fetch the aggregate.
@@ -264,7 +277,7 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
    chain. It counts as a failure for the rule's alerts.
 5. A `Run` record is created (`automation_runs`), actions execute
    (`add_tag`, `remove_tag`, `create_comment`, `send_notification`,
-   `change_status`, `assign_user`), and the run is finalized with `automation.executed` event.
+   `change_status`, `assign_user`), and the run is finalized.
    The worker and the API's retry and replay share one executor
    (`internal/application/automation/executor.go`). It acts as the identity in
    the context: the caller for a retry or replay, the system in the worker. An

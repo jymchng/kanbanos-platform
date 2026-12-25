@@ -1,7 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
-  ApiError,
   createBoard,
   listTaskTypes,
   listWorkflows,
@@ -10,6 +9,7 @@ import {
   type CreateBoardInput,
   type WorkflowDefinition,
 } from "@/lib/api";
+import { errField, errText } from "@/lib/errors";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
@@ -40,17 +40,15 @@ function slugifyKey(name: string): string {
   return /^[a-z]/.test(slug) ? slug : `b_${slug}`.slice(0, 64);
 }
 
-/** Attach a server validation message to the form field it talks about. */
-function fieldFromServerMessage(message: string): FieldKey {
-  const m = message.toLowerCase();
-  if (m.startsWith("workspace_id")) return "general";
-  if (m.startsWith("key") || m.includes("board key")) return "key";
-  if (m.startsWith("name")) return "name";
-  if (m.startsWith("workflow_key") || m.startsWith("workflow")) return "workflow";
-  if (m.includes("column")) return "columns";
-  if (m.includes("default_view") || m.includes("allowed_views")) return "views";
-  return "general";
-}
+/** The form field for a request field that the server names, by its path. */
+const FORM_FIELD: Record<string, FieldKey> = {
+  key: "key",
+  name: "name",
+  workflow_key: "workflow",
+  columns: "columns",
+  default_view: "views",
+  allowed_views: "views",
+};
 
 function Field(props: { label: string; error?: string; hint?: string; children: React.ReactNode }) {
   const id = useId();
@@ -207,11 +205,8 @@ export function CreateBoardDialog({ workspaceId, onClose, onCreated }: CreateBoa
       const board = await createBoard(input);
       onCreated(board);
     } catch (err) {
-      if (err instanceof ApiError) {
-        setErrors({ [fieldFromServerMessage(err.message)]: err.message });
-      } else {
-        setErrors({ general: err instanceof Error ? err.message : "Failed to create the board." });
-      }
+      const field = FORM_FIELD[errField(err)?.split("[")[0] ?? ""] ?? "general";
+      setErrors({ [field]: errText(err, "Failed to create the board.") });
     } finally {
       setBusy(false);
     }

@@ -9,24 +9,25 @@
  *
  * lib/api usage: typed helpers where available (listWorkspaces,
  * searchHierarchy, listNodeTypes, listHierarchyChildren,
- * getHierarchyAncestors, getHierarchyDescendants). The scaffold client has
- * no generic `api` export, so endpoints without typed helpers (node
- * create/move/archive, entity-by-node listing) go through a local rawCall()
- * that mirrors the client conventions (bearer token from storage, /api/v1
- * base, {data} envelope unwrapping).
+ * getHierarchyAncestors, getHierarchyDescendants). Endpoints without
+ * typed helpers (node create/move/archive, entity-by-node listing) go through
+ * call().
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   getHierarchyAncestors,
   getHierarchyDescendants,
-  getToken,
+  call,
   listHierarchyChildren,
   listNodeTypes,
   listWorkspaces,
   searchHierarchy,
 } from "@/lib/api";
 import type { EntityRecord, HierarchyNode, Workspace } from "@/lib/api";
+import { errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
+import { wsClient } from "@/lib/ws";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -46,30 +47,6 @@ interface TypeSummary {
   is_container: boolean;
   is_board: boolean;
   color?: string;
-}
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T & { error?: { message?: string } } }
-    | null;
-  // Errors are wrapped like any other payload: {data: {error: {...}}}.
-  if (!res.ok) throw new Error(payload?.data?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function isArchived(node: HierarchyNode): boolean {
@@ -219,6 +196,23 @@ export default function HierarchyPage() {
 
   useEffect(() => {
     if (workspaceId) void loadWorkspace(workspaceId);
+  }, [workspaceId, loadWorkspace]);
+
+  // Someone may move a node while the tree is on screen. The page owns the
+  // tab's subscription while it is mounted.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    wsClient.subscribe(["project"]);
+    const off = wsClient.onEvent((event) => {
+      if (event.type !== "hierarchy.node.moved" || event.workspace_id !== workspaceId) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => void loadWorkspace(workspaceId), 200);
+    });
+    return () => {
+      off();
+      clearTimeout(timer);
+      wsClient.unsubscribe();
+    };
   }, [workspaceId, loadWorkspace]);
 
   // Derived structure: parent -> child ids, roots.
@@ -421,7 +415,7 @@ export default function HierarchyPage() {
             const ws = archiveNode.workspace_id;
             setArchiveNode(null);
             try {
-              await rawCall("DELETE", `/hierarchy-nodes/${id}`);
+              await call("DELETE", `/hierarchy-nodes/${id}`);
               setNotice("Node archived.");
               await loadWorkspace(ws);
             } catch (e) {
@@ -585,7 +579,7 @@ function NodeDetail(props: {
       const [anc, desc, ents] = await Promise.all([
         getHierarchyAncestors(node.id).catch(() => [] as HierarchyNode[]),
         getHierarchyDescendants(node.id).catch(() => [] as HierarchyNode[]),
-        rawCall<EntityRecord[]>(
+        call<EntityRecord[]>(
           "GET",
           `/entities?workspace_id=${encodeURIComponent(node.workspace_id)}&node_id=${encodeURIComponent(node.id)}&limit=100`,
         ).catch(() => [] as EntityRecord[]),
@@ -723,6 +717,7 @@ function CreateChildDialog(props: {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [metadata, setMetadata] = useState("");
+  const { errorId, point, at } = useFieldError();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -742,8 +737,9 @@ function CreateChildDialog(props: {
     }
     setBusy(true);
     setError(null);
+    point(null);
     try {
-      await rawCall("POST", "/hierarchy-nodes", {
+      await call("POST", "/hierarchy-nodes", {
         workspace_id: props.parent.workspace_id,
         schema_id: props.parent.schema_id,
         node_type_key: typeKey,
@@ -755,6 +751,7 @@ function CreateChildDialog(props: {
       await props.onCreated(`Child node "${name.trim()}" created.`);
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -763,7 +760,7 @@ function CreateChildDialog(props: {
   return (
     <Dialog open onClose={props.onClose} title={`Create child of "${props.parent.name}"`}>
       <div className="space-y-3">
-        {error ? <Banner kind="error" text={error} /> : null}
+        {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Node type">
           <Select value={typeKey} onChange={(e) => setTypeKey(e.target.value)}>
             {typeKeys.map((k) => (
@@ -775,13 +772,13 @@ function CreateChildDialog(props: {
           </Select>
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Platform Team" />
+          <Input {...at("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Platform Team" />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
         </Field>
         <Field label="Metadata (JSON, optional)">
-          <Textarea rows={3} value={metadata} onChange={(e) => setMetadata(e.target.value)} placeholder='{"owner": "alice"}' />
+          <Textarea {...at("metadata")} rows={3} value={metadata} onChange={(e) => setMetadata(e.target.value)} placeholder='{"owner": "alice"}' />
         </Field>
         <DialogActions onClose={props.onClose} busy={busy} confirmLabel="Create" onConfirm={() => void submit()} />
       </div>
@@ -827,7 +824,7 @@ function MoveNodeDialog(props: {
     setBusy(true);
     setError(null);
     try {
-      await rawCall("POST", `/hierarchy-nodes/${props.node.id}/move`, {
+      await call("POST", `/hierarchy-nodes/${props.node.id}/move`, {
         new_parent_id: toRoot ? null : targetId,
       });
       const parent = toRoot ? undefined : results.find((n) => n.id === targetId);
