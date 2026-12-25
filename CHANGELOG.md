@@ -50,6 +50,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   public page size. Beyond that it reports `truncated`, and `total`, the new
   per-column `card_count` and WIP usage cover every card. The web board says
   when older cards are not shown.
+- Retrying or replaying an automation run now performs `change_status` and
+  `create_comment`; both were skipped and reported as completed. The worker and
+  the API share one executor, and a retry or replay acts with the caller's own
+  permissions on the card. Actions that are unsupported (`update_entity`,
+  `assign_user`, `assign_agent`, `create_task`, `trigger_webhook`,
+  `start_agent_execution`, `request_approval`, `move_entity`) or lack required
+  config now fail the run with the reason instead of doing nothing (card #280).
 
 ### Security
 

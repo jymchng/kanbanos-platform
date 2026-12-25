@@ -575,6 +575,23 @@ error and timestamps) and the run's started/finished times. `POST
 run, and `/replay` re-executes all of them: it is a dry run unless
 `?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
 and `kind`, and action side effects reuse the original run's idempotency keys.
+Retries and replays perform actions exactly as the worker does, but as the
+caller: besides `configure` on the tenant, the caller needs the permission for
+each action on the card (`transition`, including the workflow's transition
+rules, `comment`, or `edit` for tags). An action they may not perform fails.
+
+Supported actions and their config (every other action type is accepted in a
+rule but fails when it runs):
+
+| Action | Config | Effect |
+|---|---|---|
+| `change_status` | `transition_key` (required), `note` | Applies the transition |
+| `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
+
+An action that is unsupported, lacks required config or has no card to act on
+is recorded as `failed` with the reason, and so is the run.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.
