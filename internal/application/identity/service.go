@@ -112,7 +112,7 @@ func (s *Service) RegisterUser(ctx context.Context, tenantID string, in Register
 		return nil, err
 	}
 	if !usernamePattern.MatchString(in.Username) {
-		return nil, apperrors.Validation("username must match %s", usernamePattern.String())
+		return nil, apperrors.Validation("username must match %s", usernamePattern.String()).OnField("username")
 	}
 	if len(in.Password) < 8 {
 		return nil, apperrors.Validation("password must be at least 8 characters")
@@ -160,7 +160,7 @@ func (s *Service) CreateAgentIdentity(ctx context.Context, tenantID string, in R
 		return nil, err
 	}
 	if !usernamePattern.MatchString(in.Username) {
-		return nil, apperrors.Validation("username must match %s", usernamePattern.String())
+		return nil, apperrors.Validation("username must match %s", usernamePattern.String()).OnField("username")
 	}
 	now := clock.Now()
 	idn := &didentity.Identity{

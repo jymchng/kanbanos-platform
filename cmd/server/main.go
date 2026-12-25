@@ -185,7 +185,7 @@ func main() {
 		return idn.Email, nil
 	}
 	configSvc := appconfig.NewService(configRepo, policySvc)
-	hierarchySvc := apphierarchy.NewService(hierarchyRepo, policySvc)
+	hierarchySvc := apphierarchy.NewService(hierarchyRepo, policySvc, events)
 	workflowSvc := appworkflow.NewService(workflowRepo)
 	taskTypeSvc := apptask.NewTaskTypeService(taskTypeRepo, policySvc)
 	taskSvc := apptask.NewService(taskRepo, workflowSvc, taskTypeSvc, policySvc, events, store, identitySvc,

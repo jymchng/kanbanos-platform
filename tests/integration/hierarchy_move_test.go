@@ -13,6 +13,7 @@ import (
 
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	devent "github.com/kanbanos/platform/internal/domain/event"
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
@@ -37,7 +38,7 @@ func newNodeTree(t *testing.T) *nodeTree {
 	policy := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	repo := postgres.NewHierarchyRepo(store)
 	n := &nodeTree{ctx: seededCtx(ctx, id.NewID(), appctx.ActorSystem), store: store, repo: repo, policy: policy,
-		svc: apphierarchy.NewService(repo, policy), workspace: id.NewID(), schema: id.NewID()}
+		svc: apphierarchy.NewService(repo, policy, postgres.NewOutboxPublisher(store)), workspace: id.NewID(), schema: id.NewID()}
 	n.exec(t, `INSERT INTO workspaces (id, tenant_id, slug, name) VALUES ($1::uuid,$2,$1::text,'Node tree')`, n.workspace, seedTenantID)
 	t.Cleanup(func() {
 		clean := context.Background()
@@ -367,4 +368,51 @@ func TestHierarchyRepositoryStatements(t *testing.T) {
 			t.Errorf("%s with a failing statement: %v, want another error", name, err)
 		}
 	}
+}
+
+// The move and its event are committed together, or not at all.
+func TestNodeMoveAndItsEventAreOneTransaction(t *testing.T) {
+	n := newNodeTree(t)
+	root := n.root(t)
+	from, to := n.child(t, root), n.child(t, root)
+	node := n.child(t, from)
+	t.Cleanup(func() {
+		_, _ = n.store.Exec(context.Background(), `DELETE FROM domain_events WHERE workspace_id=$1`, n.workspace)
+	})
+	events := func() (payloads []string) {
+		rows, err := n.store.Query(n.ctx, `SELECT payload::text FROM domain_events
+			WHERE type='hierarchy.node.moved' AND aggregate_id=$1 AND workspace_id=$2 ORDER BY seq`, node, n.workspace)
+		if err == nil {
+			payloads, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return payloads
+	}
+
+	failing := apphierarchy.NewService(n.repo, n.policy, afterPublish{postgres.NewOutboxPublisher(n.store)})
+	if _, err := failing.MoveNode(n.ctx, seedTenantID, node, apphierarchy.MoveInput{NewParentID: &to}); err == nil {
+		t.Fatal("the move succeeded without its event")
+	}
+	if got := events(); len(got) != 0 || fmt.Sprint(n.children(t, from)) != fmt.Sprint([]string{node}) {
+		t.Errorf("after a failure: events = %v, children of the old parent = %v", got, n.children(t, from))
+	}
+	if _, err := n.move(node, to, nil); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf(`{"new_parent_id": %q, "old_parent_id": %q}`, to, from)
+	if got := events(); len(got) != 1 || got[0] != want {
+		t.Errorf("events = %v, want %s", got, want)
+	}
+}
+
+// afterPublish stores the event and then fails.
+type afterPublish struct{ next *postgres.OutboxPublisher }
+
+func (p afterPublish) Publish(ctx context.Context, evt devent.Event) error {
+	if err := p.next.Publish(ctx, evt); err != nil {
+		return err
+	}
+	return apperrors.Internal("stopped after the event")
 }

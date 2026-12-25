@@ -159,7 +159,7 @@ func newHierarchyFixture() (*fakeHierarchyRepo, *apphierarchy.Service) {
 		cp := n
 		repo.nodes[n.ID] = &cp
 	}
-	return repo, apphierarchy.NewService(repo, policytest.New(nil))
+	return repo, apphierarchy.NewService(repo, policytest.New(nil), &recordedEvents{})
 }
 
 // The hierarchy package computes node paths internally (splitPath,

@@ -14,6 +14,8 @@ concurrency_conflict | rate_limited | unavailable | internal_error`.
 `Retry-After` and send the request again. For `internal_error` the message says
 nothing about the cause; the server log has the full error under the
 `X-Request-ID` of the response.
+An error about one request field names it in `details.field` as a JSON path, such
+as `name`, `columns[2].key` or `attributes.owner`. Not every such error does yet.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see

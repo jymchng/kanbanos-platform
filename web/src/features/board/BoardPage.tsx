@@ -307,7 +307,8 @@ export default function BoardPage() {
     wsClient.subscribe(["board", "task", "all"], boardId ? [boardId] : []);
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const off = wsClient.onEvent((event: DomainEvent) => {
-      if (!event.type.startsWith("task.") && !event.type.startsWith("board.")) return;
+      // A moved node can change who may see the board and its cards.
+      if (!event.type.startsWith("task.") && event.type !== "hierarchy.node.moved") return;
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       flushTimer = setTimeout(() => {
         flushTimer = undefined;

@@ -176,10 +176,10 @@ describe("board filters", () => {
     expect(requests.map((request) => request.filters)).toEqual([filters]);
   });
 
-  it("refreshes the found cards on a live update", async () => {
+  it.each(["task.updated", "hierarchy.node.moved"])("refreshes the found cards on %s", async (type) => {
     await openBoard(large(), "&q=login");
     await requests[0].answer(snapshot(["old login"], {}));
-    act(() => live.emit({ type: "task.updated" }));
+    act(() => live.emit({ type }));
     await tick(250);
     expect(shows("old login")).toBe(true);
     await requests[1].answer(snapshot(["old login renamed"], {}));

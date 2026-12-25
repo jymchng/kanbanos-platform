@@ -94,7 +94,7 @@ func TestHierarchyWriteAuthorization(t *testing.T) {
 			repo := &recordingHierarchyRepo{fakeHierarchyRepo: base}
 			svc := apphierarchy.NewService(repo, policytest.New(map[string]string{
 				"p1": "f1", "p2": "f1", "b1": "p1", "b2": "p1", "f2": "p2", "g3": "p2",
-			}))
+			}), &recordedEvents{})
 			for _, who := range tc.denied {
 				if err := tc.write(svc, policytest.Context(who)); !apperrors.Is(err, apperrors.CodeForbidden) {
 					t.Errorf("%s: err = %v, want forbidden", who, err)
@@ -118,7 +118,7 @@ func TestHierarchyWriteAuthorization(t *testing.T) {
 func TestSyncSchemaRunsAsPublicationHook(t *testing.T) {
 	base, _ := newHierarchyFixture()
 	repo := &recordingHierarchyRepo{fakeHierarchyRepo: base}
-	svc := apphierarchy.NewService(repo, policytest.New(nil))
+	svc := apphierarchy.NewService(repo, policytest.New(nil), &recordedEvents{})
 	if err := svc.SyncSchema(context.Background(), "t1", "schema1", json.RawMessage(`{"name":"S","node_types":[]}`)); err != nil || repo.writes != 1 {
 		t.Fatalf("SyncSchema: err = %v, writes = %d", err, repo.writes)
 	}

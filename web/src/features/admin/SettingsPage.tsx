@@ -23,6 +23,7 @@ import { ThemePreferenceField } from "@/features/shell/ThemeToggle";
 import { formatDateTime, formatNumber } from "@/lib/format";
 import { normalizeLocale, setLocale, useLocale } from "@/lib/locale";
 import type { Identity, Membership } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import {
   Badge,
   Button,
@@ -126,12 +127,6 @@ function tenantTexts(tenant: TenantLocal, config: TenantConfig = tenant.config ?
     Timezone: config.timezone ?? "",
     ...Object.fromEntries(Object.entries(config.features ?? {}).map(([key, on]) => [`Feature ${key}`, on ? "on" : "off"])),
   };
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function Banner({ kind, text, id }: { kind: "error" | "notice"; text: string; id?: string }) {

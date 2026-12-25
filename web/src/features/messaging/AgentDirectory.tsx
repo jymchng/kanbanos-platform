@@ -1,4 +1,5 @@
 import type { AgentEndpoint } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { Badge, Button, EmptyState, ErrorState, SkeletonList } from "@/components/ui";
 import { formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import type { ComposeTarget } from "./messagingHelpers";
@@ -12,11 +13,6 @@ export interface AgentDirectoryProps {
   onWithdraw: (endpoint: AgentEndpoint) => void;
   withdrawingId?: string | null;
   ownIdentityId?: string;
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return error ? String(error) : "";
 }
 
 /** Live endpoints (agents and people who publish an address) in this tenant. */
@@ -40,7 +36,7 @@ export function AgentDirectory({
   if (error) {
     return (
       <div className="p-3">
-        <ErrorState title="Could not load agents" description={errorText(error)} onRetry={onRetry} retryLabel="Retry" />
+        <ErrorState title="Could not load agents" description={errText(error, "")} onRetry={onRetry} retryLabel="Retry" />
       </div>
     );
   }

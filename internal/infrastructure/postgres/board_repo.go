@@ -73,7 +73,7 @@ func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinit
 		b.DefaultView, jsonArray(mustJSON(b.AllowedViews)), jsonArray(mustJSON(b.CardFields)),
 		b.CreatedBy, b.CreatedAt, b.UpdatedAt)
 	if uniqueViolation(err) {
-		return apperrors.Conflict("board key already exists in this workspace")
+		return apperrors.Conflict("board key already exists in this workspace").OnField("key")
 	}
 	return wrapQuery(err, "create board")
 }

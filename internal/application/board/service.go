@@ -173,11 +173,11 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 		}
 	}
 	if in.WorkflowKey == "" {
-		return nil, apperrors.Validation("workflow_key is required")
+		return nil, apperrors.Validation("workflow_key is required").OnField("workflow_key")
 	}
 	wf, err := s.workflows.GetPublished(ctx, idn.TenantID, in.WorkflowKey)
 	if err != nil {
-		return nil, apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey)
+		return nil, apperrors.ConfigurationInvalid("workflow %q is not published", in.WorkflowKey).OnField("workflow_key")
 	}
 	if err := validateColumns(wf, in.Columns); err != nil {
 		return nil, err
@@ -194,7 +194,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dboard.BoardDefi
 	// Surface the duplicate-key rule as a validation error before the
 	// database unique constraint turns it into an opaque conflict.
 	if _, err := s.repo.GetDefinitionByKey(ctx, idn.TenantID, in.WorkspaceID, in.Key); err == nil {
-		return nil, apperrors.Conflict("board key %q already exists in this workspace", in.Key)
+		return nil, apperrors.Conflict("board key %q already exists in this workspace", in.Key).OnField("key")
 	} else if !apperrors.Is(err, apperrors.CodeNotFound) {
 		return nil, err
 	}
@@ -237,22 +237,23 @@ func validateColumns(wf *dworkflow.Definition, columns []dboard.Column) error {
 	columnKeys := map[string]bool{}
 	covered := map[string]bool{}
 	for i, c := range columns {
-		if err := validate.StableKey(fmt.Sprintf("columns[%d].key", i), c.Key); err != nil {
+		path := fmt.Sprintf("columns[%d]", i)
+		if err := validate.StableKey(path+".key", c.Key); err != nil {
 			return err
 		}
 		if columnKeys[c.Key] {
-			return apperrors.Validation("column key %q is duplicated", c.Key)
+			return apperrors.Validation("column key %q is duplicated", c.Key).OnField(path + ".key")
 		}
 		columnKeys[c.Key] = true
 		if len(c.StateKeys) == 0 {
-			return apperrors.Validation("column %q must reference at least one workflow state", c.Key)
+			return apperrors.Validation("column %q must reference at least one workflow state", c.Key).OnField(path + ".state_keys")
 		}
 		for _, sk := range c.StateKeys {
 			if !states[sk] {
-				return apperrors.ConfigurationInvalid("column %q references unknown workflow state %q", c.Key, sk)
+				return apperrors.ConfigurationInvalid("column %q references unknown workflow state %q", c.Key, sk).OnField(path + ".state_keys")
 			}
 			if covered[sk] {
-				return apperrors.ConfigurationInvalid("workflow state %q is mapped to more than one column", sk)
+				return apperrors.ConfigurationInvalid("workflow state %q is mapped to more than one column", sk).OnField(path + ".state_keys")
 			}
 			covered[sk] = true
 		}
@@ -266,15 +267,15 @@ func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error
 	allowedSet := map[dboard.ViewType]bool{}
 	for i, v := range allowed {
 		if !v.Known() {
-			return apperrors.Validation("allowed_views[%d] is not a supported view type (got %q)", i, v)
+			return apperrors.Validation("allowed_views[%d] is not a supported view type (got %q)", i, v).OnField("allowed_views")
 		}
 		allowedSet[v] = true
 	}
 	if !defaultView.Known() {
-		return apperrors.Validation("default_view is not a supported view type (got %q)", defaultView)
+		return apperrors.Validation("default_view is not a supported view type (got %q)", defaultView).OnField("default_view")
 	}
 	if !allowedSet[defaultView] {
-		return apperrors.Validation("default_view %q must be included in allowed_views", defaultView)
+		return apperrors.Validation("default_view %q must be included in allowed_views", defaultView).OnField("default_view")
 	}
 	return nil
 }
@@ -434,13 +435,13 @@ func (s *Service) validateUpdate(ctx context.Context, b, current *dboard.BoardDe
 			return err
 		}
 		if used {
-			return apperrors.Conflict("the board has cards, which keep workflow %q, so its workflow cannot change", current.WorkflowKey)
+			return apperrors.Conflict("the board has cards, which keep workflow %q, so its workflow cannot change", current.WorkflowKey).OnField("workflow_key")
 		}
 	}
 	if changed("workflow_key") || changed("columns") {
 		wf, err := s.workflows.GetPublished(ctx, current.TenantID, b.WorkflowKey)
 		if err != nil {
-			return apperrors.ConfigurationInvalid("workflow %q is not published", b.WorkflowKey)
+			return apperrors.ConfigurationInvalid("workflow %q is not published", b.WorkflowKey).OnField("workflow_key")
 		}
 		if err := validateColumns(wf, b.Columns); err != nil {
 			return err

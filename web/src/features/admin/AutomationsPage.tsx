@@ -49,6 +49,7 @@ import type {
   RoutingSimulation,
   RoutingWarning,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import {
   AutomationRunFilters,
   EMPTY_RUN_FILTERS,
@@ -158,12 +159,6 @@ function unwrap<T>(res: unknown): T {
     return (res as { data: T }).data;
   }
   return res as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function jsonOrEmpty(v: unknown): string {

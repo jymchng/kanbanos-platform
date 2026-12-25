@@ -60,6 +60,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   details, create, inbox, activity, analytics and the worker, can seed a board
   with 50,000 cards, and checks a budget of database pages per request with
   `make perf-budget` (card #398).
+### Fixed
+
+- The workflow, board, entity and agent administration pages show the server's
+  reason when it refuses a change; before, they showed only `Request failed
+  (409)`. Errors about one field name it in `details.field`, and the forms mark
+  and focus that field (card #385).
+- Moving a hierarchy node publishes `hierarchy.node.moved` with the old and new
+  parent, and the hierarchy page and open boards refresh on it. The event list
+  in the documentation names only events that are published: `task.started`,
+  `board.created`, `board.updated`, `hierarchy.node.created`,
+  `hierarchy.node.updated`, `entity.created`, `entity.updated`,
+  `entity.archived`, `configuration.published` and `automation.executed` never
+  were, and are gone from it (card #385).
 
 ## [1.1.0] - 2026-12-25
 

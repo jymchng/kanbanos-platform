@@ -123,7 +123,7 @@ func (s *Service) CreateDraft(ctx context.Context, tenantID, actor string, in Cr
 	}
 	if existing, err := s.repo.GetDefinitionByKey(ctx, tenantID, in.Domain, in.Key); err == nil && existing != nil {
 		if _, err := s.repo.LatestVersion(ctx, tenantID, existing.ID); err == nil {
-			return nil, apperrors.Conflict("configuration %s/%s already exists", in.Domain, in.Key)
+			return nil, apperrors.Conflict("configuration %s/%s already exists", in.Domain, in.Key).OnField("key")
 		} else if !apperrors.Is(err, apperrors.CodeNotFound) {
 			return nil, err
 		}

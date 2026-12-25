@@ -10,13 +10,13 @@
  *
  * lib/api usage: listConfigs, getConfigEffective and publishConfig are typed
  * helpers. Draft update, versions, validate and create have no typed helper
- * in the scaffold client (which also has no generic `api` export), so they
- * go through a local rawCall() mirroring the client conventions (bearer
- * token from storage, /api/v1 base, {data} envelope unwrapping).
+ * and go through call().
  */
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { getConfigEffective, getToken, listConfigs, listWorkspaces, publishConfig } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { call, getConfigEffective, listConfigs, listWorkspaces, publishConfig } from "@/lib/api";
 import type { ConfigDefinition, ConfigVersion, Workspace } from "@/lib/api";
+import { errText } from "@/lib/errors";
+import { useFieldError } from "@/lib/useFieldError";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -63,30 +63,6 @@ interface ValidationIssue {
   path: string;
   code: string;
   message: string;
-}
-
-/** Raw REST call mirroring the scaffold client conventions (see file header). */
-async function rawCall<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers.Authorization = `Bearer ${token}`;
-  const res = await fetch(`/api/v1${path}`, {
-    method,
-    headers,
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-  });
-  const payload = (await res.json().catch(() => null)) as
-    | { data?: T & { error?: { message?: string } } }
-    | null;
-  // Errors are wrapped like any other payload: {data: {error: {...}}}.
-  if (!res.ok) throw new Error(payload?.data?.error?.message ?? `Request failed (${res.status})`);
-  return (payload !== null && payload.data !== undefined ? payload.data : payload) as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function asDocument(v: unknown): SchemaDocument {
@@ -178,7 +154,7 @@ export default function HierarchyDesignerPage() {
     setError(null);
     setIssues(null);
     try {
-      const vs = await rawCall<ConfigVersion[]>("GET", `/configurations/${id}/versions`);
+      const vs = await call<ConfigVersion[]>("GET", `/configurations/${id}/versions`);
       const sorted = [...(Array.isArray(vs) ? vs : [])].sort((a, b) => b.version - a.version);
       setVersions(sorted);
       const d = asDocument(sorted[0]?.document);
@@ -206,7 +182,7 @@ export default function HierarchyDesignerPage() {
     setBusy(true);
     setError(null);
     try {
-      await rawCall("PUT", `/configurations/${selectedId}/draft`, {
+      await call("PUT", `/configurations/${selectedId}/draft`, {
         document: doc,
         change_summary: changeSummary || "draft update from designer",
       });
@@ -241,7 +217,7 @@ export default function HierarchyDesignerPage() {
     setBusy(true);
     setError(null);
     try {
-      const res = await rawCall<{ issues: ValidationIssue[]; valid: boolean }>(
+      const res = await call<{ issues: ValidationIssue[]; valid: boolean }>(
         "GET",
         `/configurations/${selectedId}/validate`,
       );
@@ -714,7 +690,7 @@ function CreateSchemaDialog(props: {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [workspaceId, setWorkspaceId] = useState("");
   const [key, setKey] = useState("");
-  const errorId = useId();
+  const { errorId, point, at } = useFieldError();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [busy, setBusy] = useState(false);
@@ -742,6 +718,7 @@ function CreateSchemaDialog(props: {
     }
     setBusy(true);
     setError(null);
+    point(null);
     try {
       const document: SchemaDocument = {
         name: name.trim(),
@@ -749,7 +726,7 @@ function CreateSchemaDialog(props: {
         node_types: [{ key: "root", label: "Root", is_container: true, is_board: false }],
         relationships: [],
       };
-      const res = await rawCall<{ id: string }>("POST", "/configurations", {
+      const res = await call<{ id: string }>("POST", "/configurations", {
         domain: "hierarchy_schema",
         key: key.trim(),
         name: name.trim(),
@@ -761,6 +738,7 @@ function CreateSchemaDialog(props: {
       await props.onCreated(res.id, `Schema "${name.trim()}" created as draft.`);
     } catch (e) {
       setError(errText(e));
+      point(e);
     } finally {
       setBusy(false);
     }
@@ -771,10 +749,10 @@ function CreateSchemaDialog(props: {
       <div className="space-y-3">
         {error ? <Banner id={errorId} kind="error" text={error} /> : null}
         <Field label="Key (stable identifier)">
-          <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="engineering_org" />
+          <Input {...at("key")} value={key} onChange={(e) => setKey(e.target.value)} placeholder="engineering_org" />
         </Field>
         <Field label="Name">
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Organization" />
+          <Input {...at("name")} value={name} onChange={(e) => setName(e.target.value)} placeholder="Engineering Organization" />
         </Field>
         <Field label="Description">
           <Textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} />
