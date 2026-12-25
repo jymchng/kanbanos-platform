@@ -796,7 +796,7 @@ export interface EntityAttribute {
   type: string;
   required?: boolean;
   default_value?: unknown;
-  options?: string[];
+  options?: { value: string; label: string; color?: string }[];
   placeholder?: string;
   description?: string;
   section?: string;

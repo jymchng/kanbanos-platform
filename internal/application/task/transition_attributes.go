@@ -17,7 +17,7 @@ import (
 //
 //   - a value equal to the stored one is not a change and is ignored, so a
 //     client may send a whole form back;
-//   - a field the transition requires needs no more than the transition itself;
+//   - a field the transition asks for needs no more than the transition itself;
 //   - any other field needs the edit permission on the task, as in Update.
 //
 // Only changed fields are validated, because the others keep their values.
@@ -43,7 +43,7 @@ func (g *transitionGate) mergeAttributes(tr *dworkflow.Transition, submitted map
 			delete(changed, key)
 			continue
 		}
-		if !slices.Contains(tr.RequiredFields, key) {
+		if !asksFor(tr, key) {
 			needEdit = append(needEdit, key)
 		}
 	}
@@ -54,7 +54,7 @@ func (g *transitionGate) mergeAttributes(tr *dworkflow.Transition, submitted map
 		if dec := g.permission(dpolicy.ActionEdit); !dec.Allowed {
 			slices.Sort(needEdit)
 			return nil, apperrors.Forbidden(
-				"forbidden: transition %q does not require attributes %s, so changing them needs the edit permission: %s",
+				"forbidden: transition %q does not ask for attributes %s, so changing them needs the edit permission: %s",
 				tr.Key, strings.Join(needEdit, ", "), dec.Reason,
 			).WithDetails(map[string]any{"transition_key": tr.Key, "attributes": needEdit, "reason": dec.Reason})
 		}
@@ -68,9 +68,32 @@ func (g *transitionGate) mergeAttributes(tr *dworkflow.Transition, submitted map
 	return json.Marshal(merged)
 }
 
-// validateChanged checks changed attributes against the task type. A required
-// field the type does not declare has no definition to check and is accepted:
-// the workflow asks for it and no other operation could set it.
+// asksFor reports whether the workflow itself wants the caller to provide the
+// field: it is in required_fields, or a guard of this transition only checks
+// that it is present. A guard that checks the value outweighs a presence guard,
+// because a caller must not be able to set the value that is being checked.
+func asksFor(tr *dworkflow.Transition, field string) bool {
+	if slices.Contains(tr.RequiredFields, field) {
+		return true
+	}
+	asked := false
+	for _, guard := range tr.Guards {
+		if guard.Field != field {
+			continue
+		}
+		switch guard.Type {
+		case dworkflow.GuardFieldEquals, dworkflow.GuardFieldNotEquals:
+			return false
+		case dworkflow.GuardFieldExists, dworkflow.GuardFieldNotEmpty:
+			asked = true
+		}
+	}
+	return asked
+}
+
+// validateChanged checks changed attributes against the task type. A field the
+// transition asks for but the type does not declare has no definition to check
+// and is accepted: no other operation could set it.
 func (g *transitionGate) validateChanged(tr *dworkflow.Transition, changed map[string]any) error {
 	tt, err := g.s.types.Get(g.ctx, g.task.TenantID, g.task.TypeKey)
 	if err != nil {
@@ -86,7 +109,7 @@ func (g *transitionGate) validateChanged(tr *dworkflow.Transition, changed map[s
 	}
 	check := map[string]any{}
 	for key, value := range changed {
-		if declared[key] || !slices.Contains(tr.RequiredFields, key) {
+		if declared[key] || !asksFor(tr, key) {
 			check[key] = value
 		}
 	}

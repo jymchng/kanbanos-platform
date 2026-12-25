@@ -20,16 +20,28 @@ import (
 func newAttributeFixture() (*ruleFixture, *passthroughTx) {
 	tr := finish()
 	tr.RequiredFields = []string{"pr_url", "sign_off"}
+	tr.Guards = []dworkflow.Guard{
+		{Type: dworkflow.GuardFieldExists, Field: "legacy"},
+		{Type: dworkflow.GuardFieldNotEmpty, Field: "labels"},
+		{Type: dworkflow.GuardFieldNotEmpty, Field: "demo"}, // the type does not declare it
+		{Type: dworkflow.GuardFieldEquals, Field: "points", Config: json.RawMessage(`3`)},
+		{Type: dworkflow.GuardFieldNotEquals, Field: "summary", Config: json.RawMessage(`"tbd"`)},
+		// Asking for the field and checking its value: the check wins.
+		{Type: dworkflow.GuardFieldExists, Field: "verdict"},
+		{Type: dworkflow.GuardFieldEquals, Field: "verdict", Config: json.RawMessage(`"pass"`)},
+	}
 	f := newRuleFixture("backlog", tr)
 	f.repo.task.TypeKey = "task"
 	// legacy is stored with a value its type no longer accepts.
-	f.repo.task.Attributes = json.RawMessage(`{"sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text"}`)
+	f.repo.task.Attributes = json.RawMessage(`{"sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text","demo":"d","verdict":"pass"}`)
 	types := &fakeTaskTypes{types: map[string]*dtask.TaskType{"task": {Key: "task", AttributeSchema: []dentity.AttributeDefinition{
 		{Key: "summary", Type: dentity.TypeText, Required: true}, // the stored card does not have it
 		{Key: "pr_url", Type: dentity.TypeURL},
 		{Key: "points", Type: dentity.TypeInteger},
 		{Key: "labels", Type: dentity.TypeMultiSel},
 		{Key: "legacy", Type: dentity.TypeInteger},
+		{Key: "verdict", Type: dentity.TypeText},
+		{Key: "notes", Type: dentity.TypeText},
 	}}}}
 	tx := &passthroughTx{}
 	f.svc = apptask.NewService(f.repo, f.wf, types, apppolicy.NewService(f.policy), &fakeEvents{}, tx, nil)
@@ -37,7 +49,7 @@ func newAttributeFixture() (*ruleFixture, *passthroughTx) {
 }
 
 func TestTransitionAttributes(t *testing.T) {
-	const stored = `{"sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text"}`
+	const stored = `{"sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text","demo":"d","verdict":"pass"}`
 	for _, tc := range []struct {
 		name, who, submitted string
 		code                 apperrors.Code // empty: the transition succeeds
@@ -45,18 +57,27 @@ func TestTransitionAttributes(t *testing.T) {
 		want                 string // attributes after success
 	}{
 		{name: "a required field needs only transition", who: "member", submitted: `{"pr_url":"https://x/1"}`,
-			want: `{"pr_url":"https://x/1","sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text"}`},
-		{name: "another field needs edit", who: "member", submitted: `{"pr_url":"https://x/1","points":5}`,
-			code: apperrors.CodeForbidden, message: `does not require attributes points, so changing them needs the edit permission`},
-		{name: "a new field needs edit", who: "member", submitted: `{"pr_url":"https://x/1","summary":"s"}`,
+			want: `{"pr_url":"https://x/1","sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text","demo":"d","verdict":"pass"}`},
+		{name: "a field_equals field needs edit", who: "member", submitted: `{"pr_url":"https://x/1","points":5}`,
+			code: apperrors.CodeForbidden, message: `does not ask for attributes points, so changing them needs the edit permission`},
+		{name: "another field needs edit", who: "member", submitted: `{"pr_url":"https://x/1","notes":"n"}`,
+			code: apperrors.CodeForbidden, message: "attributes notes"},
+		{name: "an editor may change another field", who: "editor", submitted: `{"pr_url":"https://x/1","notes":"n"}`,
+			want: `{"pr_url":"https://x/1","sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text","demo":"d","verdict":"pass","notes":"n"}`},
+		{name: "fields of presence guards need only transition", who: "member",
+			submitted: `{"pr_url":"https://x/1","legacy":7,"labels":["c"],"demo":"e"}`,
+			want:      `{"pr_url":"https://x/1","sign_off":"alice","points":3,"labels":["c"],"legacy":7,"demo":"e","verdict":"pass"}`},
+		{name: "wrong type in a presence guard field", who: "member", submitted: `{"pr_url":"https://x/1","labels":"c"}`,
+			code: apperrors.CodeValidation, message: "attributes.labels"},
+		{name: "a field_not_equals field needs edit", who: "member", submitted: `{"pr_url":"https://x/1","summary":"done"}`,
 			code: apperrors.CodeForbidden, message: "attributes summary"},
-		{name: "an editor may change another field", who: "editor", submitted: `{"pr_url":"https://x/1","points":5}`,
-			want: `{"pr_url":"https://x/1","sign_off":"alice","points":5,"labels":["a","b"],"legacy":"text"}`},
+		{name: "a value guard outweighs a presence guard", who: "member", submitted: `{"pr_url":"https://x/1","verdict":"fail"}`,
+			code: apperrors.CodeForbidden, message: "attributes verdict"},
 		{name: "unchanged fields need nothing, even invalid ones", who: "member",
 			submitted: `{"pr_url":"https://x/1","points":3,"labels":["a","b"],"legacy":"text"}`,
-			want:      `{"pr_url":"https://x/1","sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text"}`},
+			want:      `{"pr_url":"https://x/1","sign_off":"alice","points":3,"labels":["a","b"],"legacy":"text","demo":"d","verdict":"pass"}`},
 		{name: "a required field the type does not declare", who: "member", submitted: `{"pr_url":"https://x/1","sign_off":"bob"}`,
-			want: `{"pr_url":"https://x/1","sign_off":"bob","points":3,"labels":["a","b"],"legacy":"text"}`},
+			want: `{"pr_url":"https://x/1","sign_off":"bob","points":3,"labels":["a","b"],"legacy":"text","demo":"d","verdict":"pass"}`},
 		{name: "wrong type in a required field", who: "member", submitted: `{"pr_url":7}`,
 			code: apperrors.CodeValidation, message: "attributes.pr_url does not match declared type url"},
 		{name: "wrong type in another field", who: "editor", submitted: `{"pr_url":"https://x/1","points":"many"}`,

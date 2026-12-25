@@ -158,7 +158,7 @@ func BuildPrompts() []Prompt {
 						"2. get_available_transitions: confirm the next allowed transition.\n"+
 						"3. claim_task with the current version (concurrency-safe claim).\n"+
 						"4. add_execution_progress as you work so humans can follow along.\n"+
-						"5. Record results in attributes (e.g. pr_url): pass the transition's required_fields as attributes to transition_task, which merges them. update_task replaces all attributes, so include the ones to keep.\n"+
+						"5. Record results in attributes (e.g. pr_url): pass the transition's required_fields and the fields of its field_exists and field_not_empty guards as attributes to transition_task, which merges them. update_task replaces all attributes, so include the ones to keep.\n"+
 						"6. complete_task (or transition_task for intermediate states).\n"+
 						"7. complete_agent_execution with output references.\n"+
 						"If a guard blocks a transition, fix the underlying issue (e.g. add the missing attribute) rather than bypassing the workflow.", args["task_id"])),

@@ -367,7 +367,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "transition_task",
-			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Send missing required_fields in attributes. On failure, error data has the code and details (e.g. missing_fields).",
+			Description: "Move a task through a workflow transition (e.g. start implementation, submit for review). Send missing required_fields, and the fields of field_exists and field_not_empty guards, in attributes. On failure, error data has the code and details (e.g. missing_fields).",
 			StrictArgs:  true,
 			InputSchema: schema(map[string]any{
 				"task_id":              strProp("task id"),
@@ -375,7 +375,7 @@ func BuildTools(d ToolDeps) []Tool {
 				"note":                 strProp("optional transition note"),
 				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
 				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
-				"attributes":           map[string]any{"type": "object", "description": "custom attributes to set with the move, merged into the existing ones; fields outside the transition's required_fields need edit permission"},
+				"attributes":           map[string]any{"type": "object", "description": "custom attributes to set with the move, merged into the existing ones; fields other than the transition's required_fields and the fields of its field_exists and field_not_empty guards need edit permission"},
 				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link)",
 					"items": map[string]any{"type": "object", "additionalProperties": true}},
 			}, "task_id", "transition_key"),

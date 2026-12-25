@@ -70,9 +70,11 @@ Error semantics for `transition_task`:
 - `forbidden` -- caller's roles do not grant the `transition` action, or the
   transition's `required_permissions` or `rules` deny the caller (details
   carry `reason` and `matched_rules`). Also when `attributes` changes a field
-  outside the transition's `required_fields` and the caller lacks `edit`
-  (details list the `attributes`). A field that only a guard inspects counts
-  as outside. A value equal to the stored one is not a change.
+  the transition does not ask for and the caller lacks `edit` (details list
+  the `attributes`). A transition asks for its `required_fields` and for the
+  fields of its `field_exists` and `field_not_empty` guards. The field of a
+  `field_equals` or `field_not_equals` guard needs `edit` unless
+  `required_fields` lists it. A value equal to the stored one is not a change.
 
 ## G. Tasks
 

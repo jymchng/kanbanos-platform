@@ -64,10 +64,9 @@ Behavior guaranteed by the backend:
 
 The seeded `software_dev` workflow guards `submit_review` with
 `field_exists pr_url`. The agent works, then records the artifact with the
-transition itself. Only a guard asks for `pr_url` here, so setting it needs the
-`edit` permission, which the seeded agent roles do not have. List such a field
-in the transition's `required_fields` to let everyone who may execute the
-transition fill it in.
+transition itself. The transition asks for `pr_url`, so setting it needs only
+the `transition` permission. Any other attribute would need `edit`, which the
+seeded agent roles do not have.
 
 ```json
 --> {"jsonrpc":"2.0","id":5,"method":"tools/call",

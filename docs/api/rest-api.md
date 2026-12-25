@@ -362,8 +362,11 @@ Send `"attributes": {"pr_url": "..."}` with the call and it succeeds, returning
 the updated task (state `review`) and appending history. `attributes` are merged
 into the card's existing ones. Each one that changes a stored value must match
 the task type's schema (`400 validation_failed`) and, unless the transition
-lists it in `required_fields`, needs the `edit` permission (`403 forbidden`).
-Fields that only a guard inspects need `edit` too.
+asks for it, needs the `edit` permission (`403 forbidden`). A transition asks
+for its `required_fields` and for the fields of its `field_exists` and
+`field_not_empty` guards. The field of a `field_equals` or `field_not_equals`
+guard on the same transition always needs `edit`, unless it is also in
+`required_fields`: the guard is there to check that value.
 
 Relationship types: `parent_child, blocks, depends_on, related_to,
 duplicates, clones, caused_by, implements, tests, references`. Lineage and
