@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -174,6 +175,36 @@ func TestStaleScanIsBoundedPerRule(t *testing.T) {
 	}
 }
 
+// Cards that a condition skips do not hold back the cards behind them, and the
+// number of queries grows only with the order of magnitude of what is skipped.
+func TestStaleConditionsDoNotBlockLaterCards(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	var tasks []dautomation.StaleTask
+	for i := range 1300 {
+		state := "backlog"
+		if i >= 1150 {
+			state = "ready"
+		}
+		tasks = append(tasks, staleTask(fmt.Sprintf("task-%04d", i), state, now.Add(-48*time.Hour)))
+	}
+	def := staleDef("stale", true, "24h")
+	def.Conditions = []dautomation.Condition{{Type: "state_in", Value: json.RawMessage(`["ready"]`)}}
+	svc, repo, exec := newStaleService([]dautomation.Definition{def}, tasks)
+	for scan, want := range []int{100, 50, 0} {
+		repo.staleLimits = nil
+		fired, err := svc.ScanStale(context.Background(), now)
+		if err != nil || fired != want {
+			t.Errorf("scan %d fired %d cards, %v, want %d", scan+1, fired, err, want)
+		}
+		if want := []int{100, 1000, 10000}; !slices.Equal(repo.staleLimits, want) {
+			t.Errorf("scan %d asked for %v cards, want %v", scan+1, repo.staleLimits, want)
+		}
+		if scan == 0 && exec.lastEvt.AggregateID != "task-1249" {
+			t.Errorf("the 100th card is %s, want task-1249", exec.lastEvt.AggregateID)
+		}
+	}
+}
+
 // A preview records and lists at most 100 cards and says that it was cut off.
 func TestStaleDryRunIsBounded(t *testing.T) {
 	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
@@ -190,6 +221,20 @@ func TestStaleDryRunIsBounded(t *testing.T) {
 		if len(preview.Matches) != 100 || len(repo.runOrder) != 100 || preview.Truncated != truncated {
 			t.Errorf("%d cards: %d matches, %d runs, truncated = %v; want 100, 100, %v",
 				cards, len(preview.Matches), len(repo.runOrder), preview.Truncated, truncated)
+		}
+		if preview.Total != cards || preview.Pending != cards {
+			t.Errorf("total = %d, pending = %d, want %d", preview.Total, preview.Pending, cards)
+		}
+		// Cards that were handled count, but are listed last.
+		if _, err := svc.ScanStale(context.Background(), now); err != nil {
+			t.Fatal(err)
+		}
+		preview, err = svc.DryRunStale(context.Background(), "t1", "auto-stale", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if preview.Total != cards || preview.Pending != cards-100 || preview.Matches[0].AlreadyFired == truncated {
+			t.Errorf("after a scan: total = %d, pending = %d, first = %+v", preview.Total, preview.Pending, preview.Matches[0])
 		}
 	}
 }

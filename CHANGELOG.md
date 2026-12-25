@@ -37,6 +37,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).
+- A new hierarchy node takes the workspace of its parent when the request names
+  none, instead of being refused, and the error for another workspace says what
+  is expected. `scripts/misplaced-nodes.sql` lists nodes from earlier versions
+  that are in another workspace than their parent; it only reads (card #372).
+- Saving tenant settings or a board definition no longer silently replaces what
+  someone else saved meanwhile. `PUT /tenants/{id}` and `PUT /boards/{id}` accept
+  an optional `expected_version` and answer 409 with the current version when it
+  is out of date; clients that send none keep working. The settings page and the
+  board designer keep your input, show what changed, and let you load it or save
+  again. Tenants, workspaces and boards now return a `version` (migration
+  000046). [Concurrent updates](docs/api/concurrent-updates.md) lists how every
+  update in REST and MCP behaves (card #356).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is
@@ -45,6 +57,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at-least-once, with an unchanged delivery id. An event that keeps
   losing its database connection is set aside for a while instead of blocking
   the others. Stop old workers before starting new ones (card #272).
+- Clicking a card or a link in the dependency graph works with a mouse and a
+  pen: the canvas took the pointer on press, so the click never reached the
+  card. It now takes it once the pointer has moved, so a drag that starts on a
+  card still pans and does not open it. A drag no longer selects text, which
+  could stop the next drag, a one-finger drag pans instead of scrolling the
+  page, and links are easier to hit (card #382).
 - The dependency graph is a named group with the number of cards and links, no
   longer an image, so assistive technology may not skip the cards and links in
   it. A link that gets keyboard focus has a visible mark and moves into view
@@ -78,6 +96,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   nothing behind. An import that replaces a board now also stores its type,
   workflow, owner node and views; a board with cards keeps its workflow, and an
   import with another one is refused with `409` (card #325).
+- Administration pages (automations, workflow, hierarchy, entity types, agents,
+  feature flags, settings) offer an action only to people the server allows it.
+  Others can read as before and see which permission is needed. When roles
+  cannot be loaded, the actions stay and the server decides. Deleting an
+  automation rule that someone changed in the meantime warns first;
+  `DELETE /automations/{id}` accepts `expected_version` (card #375).
+- Automations page: enabling, disabling or saving the routing of a rule no
+  longer drops its condition groups, `debounce` and `stop_on_action_error`, and
+  the routing card can no longer save one rule's definition over another.
+  Updating a rule checks its conditions as creating one does (card #339).
 - "Create board" is offered only to people the server lets create one in that
   workspace: a role held in another workspace no longer counts. The archive note
   in the board's bulk bar follows the same rule. `workspace_id` of a node or
@@ -134,8 +162,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   after it; the worker logs its ID. A threshold or board ID that is not valid is
   refused when the rule is saved; a rule that already has one shows the problem
   and can only be saved as disabled. `POST /automations/{id}/dry-run` lists and
-  records at most 100 cards, oldest first, and the new field `truncated` says
-  that more match.
+  records at most 100 cards, those not handled yet first; the new fields `total`,
+  `pending` and `truncated` say how many match, how many of them are not handled
+  yet and whether the list is cut off. The automations page has a button for it.
+- The scan of stale rules asks the database only for cards that a rule has not
+  handled yet, with one query per rule instead of one per card. Conditions that
+  skip old cards do not hold back the ones behind them (card #355).
 - Hierarchy: moving a node (`POST /hierarchy-nodes/{id}/move`) works again; it
   failed with `500` while rewriting the paths below the node.
 - Repositories: upserts of agent profiles, agent presence, reviews, tag

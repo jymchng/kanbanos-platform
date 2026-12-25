@@ -307,6 +307,11 @@ var ErrInvalidThreshold = errors.New("stale threshold must be positive")
 // StaleTask is the task projection the stale scanner evaluates. EnteredAt is
 // the moment the card entered StateKey, so a re-entry is a new aging period.
 type StaleTask struct {
+	// TriggerEvent identifies the rule's run for this card and stay in the state.
+	TriggerEvent string `json:"-"`
+	// AlreadyFired says that this run exists. Only a preview lists such cards.
+	AlreadyFired bool `json:"-"`
+
 	ID          string    `json:"id"`
 	TenantID    string    `json:"tenant_id"`
 	BoardID     string    `json:"board_id,omitempty"`

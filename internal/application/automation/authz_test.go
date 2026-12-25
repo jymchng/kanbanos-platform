@@ -41,7 +41,7 @@ func TestAutomationWritesNeedConfigure(t *testing.T) {
 			_, err := s.Update(ctx, "t1", "a1", in)
 			return err
 		},
-		"Delete": func(s *appautomation.Service, ctx context.Context) error { return s.Delete(ctx, "t1", "a1") },
+		"Delete": func(s *appautomation.Service, ctx context.Context) error { return s.Delete(ctx, "t1", "a1", 0) },
 	} {
 		t.Run(name, func(t *testing.T) {
 			repo := &writeCountingRepo{fakeAutoRepo: &fakeAutoRepo{enabled: []dautomation.Definition{{ID: "a1", TenantID: "t1", Key: "auto"}}}}
