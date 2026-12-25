@@ -22,6 +22,7 @@ import (
 
 // Repository abstracts notification persistence.
 type Repository interface {
+	// CreateNotification does nothing when the id is already stored.
 	CreateNotification(ctx context.Context, n *dnotification.Notification) error
 	ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
 	ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error)
@@ -34,6 +35,10 @@ type Repository interface {
 	UpsertRule(ctx context.Context, r *dnotification.Rule) error
 	DeleteRule(ctx context.Context, tenantID, ruleID string) error
 	ListRules(ctx context.Context, tenantID, ownerID string) ([]dnotification.Rule, error)
+
+	// ListDueReminders returns the reminders not yet in an inbox for open
+	// cards of all tenants that are due from now until the given time.
+	ListDueReminders(ctx context.Context, now, until time.Time) ([]dnotification.DueReminder, error)
 
 	WebhookRepository
 	EmailRepository
@@ -135,48 +140,64 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 			continue
 		}
 		seen[recipient] = true
-		// A mute or snooze on the task/thread suppresses every notification
-		// type for that resource until it expires or is undone.
-		muted, err := s.repo.ActiveMute(ctx, tenantID, recipient, resourceType, resourceID, clock.Now())
+		err := s.notify(ctx, message{
+			id: appid.NewID(), tenantID: tenantID, recipient: recipient,
+			eventType: eventType, notifType: notifType, title: title, body: bodyFor(eventType, evt),
+			resourceType: resourceType, resourceID: resourceID,
+		})
 		if err != nil {
-			return err
-		}
-		if muted {
-			continue
-		}
-		if !wantsEvent(ctx, s.repo, tenantID, recipient, eventType) &&
-			!wantsEvent(ctx, s.repo, tenantID, recipient, notifType) {
-			continue
-		}
-		inAppAllowed, err := preferenceAllows(ctx, s.repo, tenantID, recipient, notifType, dnotification.ChannelInApp)
-		if err != nil {
-			return err
-		}
-		body := bodyFor(eventType, evt)
-		if inAppAllowed {
-			n := &dnotification.Notification{
-				ID:           appid.NewID(),
-				TenantID:     tenantID,
-				RecipientID:  recipient,
-				Channel:      dnotification.ChannelInApp,
-				Type:         notifType,
-				Title:        title,
-				Body:         body,
-				ResourceType: resourceType,
-				ResourceID:   resourceID,
-				CreatedAt:    clock.Now(),
-			}
-			if err := s.repo.CreateNotification(ctx, n); err != nil {
-				return err
-			}
-		}
-		// The email channel has its own opt-in and preferences; a recipient
-		// who turned in-app off can still receive email and vice versa.
-		if err := s.enqueueEmail(ctx, tenantID, recipient, eventType, notifType, title, body, resourceType, resourceID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// message is one notification for one recipient. Its id identifies both the
+// inbox row and the email delivery; storing the same id again does nothing.
+type message struct {
+	id, tenantID, recipient  string
+	eventType, notifType     string
+	title, body              string
+	resourceType, resourceID string
+}
+
+// notify stores a message on the channels the recipient's mutes, rules and
+// preferences allow.
+func (s *Service) notify(ctx context.Context, m message) error {
+	// A mute or snooze on the task/thread suppresses every notification
+	// type for that resource until it expires or is undone.
+	muted, err := s.repo.ActiveMute(ctx, m.tenantID, m.recipient, m.resourceType, m.resourceID, clock.Now())
+	if err != nil || muted {
+		return err
+	}
+	if !wantsEvent(ctx, s.repo, m.tenantID, m.recipient, m.eventType) &&
+		!wantsEvent(ctx, s.repo, m.tenantID, m.recipient, m.notifType) {
+		return nil
+	}
+	inAppAllowed, err := preferenceAllows(ctx, s.repo, m.tenantID, m.recipient, m.notifType, dnotification.ChannelInApp)
+	if err != nil {
+		return err
+	}
+	if inAppAllowed {
+		n := &dnotification.Notification{
+			ID:           m.id,
+			TenantID:     m.tenantID,
+			RecipientID:  m.recipient,
+			Channel:      dnotification.ChannelInApp,
+			Type:         m.notifType,
+			Title:        m.title,
+			Body:         m.body,
+			ResourceType: m.resourceType,
+			ResourceID:   m.resourceID,
+			CreatedAt:    clock.Now(),
+		}
+		if err := s.repo.CreateNotification(ctx, n); err != nil {
+			return err
+		}
+	}
+	// The email channel has its own opt-in and preferences; a recipient
+	// who turned in-app off can still receive email and vice versa.
+	return s.enqueueEmail(ctx, m.id, m.tenantID, m.recipient, m.eventType, m.notifType, m.title, m.body, m.resourceType, m.resourceID)
 }
 
 // deriveRecipients maps an event to its recipients, the notification type
@@ -262,18 +283,12 @@ func bodyFor(eventType string, evt map[string]any) string {
 			return title
 		}
 	case "comment.created":
-		if body, ok := evt["body"].(string); ok && len(body) > 140 {
-			return body[:140]
-		} else if ok {
-			return body
+		if body, ok := evt["body"].(string); ok {
+			return storableText(body, 140)
 		}
 	}
 	b, _ := json.Marshal(evt)
-	s := string(b)
-	if len(s) > 200 {
-		s = s[:200]
-	}
-	return s
+	return storableText(string(b), 200)
 }
 
 func stringSlice(v any) []string {

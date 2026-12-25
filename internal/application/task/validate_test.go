@@ -223,6 +223,9 @@ func (f *fakeTaskRepo) List(context.Context, string, dtask.Filter, pagination.Pa
 func (f *fakeTaskRepo) ListCursor(context.Context, string, dtask.Filter, pagination.NumberCursorRequest) (pagination.CursorPage[dtask.Task], int64, error) {
 	return pagination.CursorPage[dtask.Task]{}, 0, nil
 }
+func (f *fakeTaskRepo) Count(context.Context, string, dtask.Filter) (int64, error) {
+	return 0, nil
+}
 func (f *fakeTaskRepo) CountByStates(context.Context, string, string, []string) (int, error) {
 	return 0, nil
 }
@@ -382,6 +385,7 @@ func (f *fakeTaskRepo) DeleteAttachment(_ context.Context, tenantID, attachmentI
 	}
 	return "", apperrors.NotFound("attachment not found")
 }
+func (f *fakeTaskRepo) LockStorageKey(context.Context, string) error { return nil }
 func (f *fakeTaskRepo) StorageKeyReferenced(_ context.Context, storageKey string) (bool, error) {
 	for _, a := range f.attachments {
 		if a.StorageKey == storageKey {

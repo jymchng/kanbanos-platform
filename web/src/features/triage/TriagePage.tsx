@@ -71,6 +71,8 @@ export default function TriagePage() {
       setSelected([]);
       void queryClient.invalidateQueries({ queryKey: ["triage", workspaceId] });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      // Accepted cards join their board and leave its hidden-in-triage count.
+      void queryClient.invalidateQueries({ queryKey: ["board-snapshot"] });
     },
     onError: (error: Error) => setNotice(error.message),
   });

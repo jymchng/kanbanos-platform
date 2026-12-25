@@ -53,13 +53,16 @@ type Guard struct {
 }
 
 type Transition struct {
-	Key                 string   `json:"key"`
-	FromKey             string   `json:"from"`
-	ToKey               string   `json:"to"`
-	Label               string   `json:"label"`
-	Description         string   `json:"description,omitempty"`
-	RequiredPermissions []string `json:"required_permissions,omitempty"`
-	RequiredFields      []string `json:"required_fields,omitempty"`
+	Key         string `json:"key"`
+	FromKey     string `json:"from"`
+	ToKey       string `json:"to"`
+	Label       string `json:"label"`
+	Description string `json:"description,omitempty"`
+	// Who may execute the transition: every permission in RequiredPermissions,
+	// and Rules (see EvaluateRules).
+	RequiredPermissions []string         `json:"required_permissions,omitempty"`
+	Rules               []TransitionRule `json:"rules,omitempty"`
+	RequiredFields      []string         `json:"required_fields,omitempty"`
 	// Resolution metadata a terminal transition asks for (card #175).
 	RequireResolution  bool            `json:"require_resolution,omitempty"`
 	RequireDuplicateOf bool            `json:"require_duplicate_of,omitempty"`
@@ -222,6 +225,18 @@ func EvaluateGuard(g Guard, gc GuardContext) (bool, string) {
 	default:
 		return false, "unknown guard type " + string(g.Type)
 	}
+}
+
+// SelectTransition finds the transition from state that key names, by key or
+// label; an empty key picks the first. It returns nil when there is none.
+func SelectTransition(def *Definition, state, key string) *Transition {
+	for i := range def.Document.Transitions {
+		t := &def.Document.Transitions[i]
+		if t.FromKey == state && (t.Key == key || t.Label == key || key == "") {
+			return t
+		}
+	}
+	return nil
 }
 
 // RequiresApproval reports whether leaving stateKey needs an approval: at

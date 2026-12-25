@@ -6,6 +6,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Textarea } from "@/components/ui/Textarea";
+import { Closing, closingComplete, initialClosing, ResolutionFields } from "./ResolutionFields";
 
 export interface TransitionDialogProps {
   task: Task | null;
@@ -13,7 +14,8 @@ export interface TransitionDialogProps {
   pending: boolean;
   error?: string | null;
   onClose: () => void;
-  onSubmit: (attributes: Record<string, unknown>) => void;
+  /** `closing` is set only when the transition ends in a terminal state. */
+  onSubmit: (attributes: Record<string, unknown>, closing?: Closing) => void;
 }
 
 function fieldValue(attr: EntityAttribute, raw: string): unknown {
@@ -25,10 +27,14 @@ function fieldValue(attr: EntityAttribute, raw: string): unknown {
   return raw;
 }
 
-/** Collects the attributes a workflow transition requires (or accepts). */
+/**
+ * Collects the attributes a workflow transition requires (or accepts), and the
+ * resolution as well when the transition closes the card.
+ */
 export function TransitionDialog({ task, transition, pending, error, onClose, onSubmit }: TransitionDialogProps) {
   const [values, setValues] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [closing, setClosing] = useState<Closing>({ resolution: "", duplicateOf: "" });
   const types = useQuery({ queryKey: ["task-types"], queryFn: () => listTaskTypes(), enabled: transition !== null });
 
   const required = useMemo(() => new Set(transition?.required_fields ?? []), [transition]);
@@ -50,6 +56,7 @@ export function TransitionDialog({ task, transition, pending, error, onClose, on
     }
     setValues(initial);
     setErrors({});
+    setClosing(initialClosing(transition));
   }, [transition?.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!transition) return null;
@@ -66,7 +73,8 @@ export function TransitionDialog({ task, transition, pending, error, onClose, on
       const raw = values[attr.key] ?? "";
       if (raw !== "" || required.has(attr.key)) attributes[attr.key] = fieldValue(attr, raw);
     }
-    onSubmit(attributes);
+    if (transition.to_terminal) onSubmit(attributes, closing);
+    else onSubmit(attributes);
   };
 
   return (
@@ -104,11 +112,22 @@ export function TransitionDialog({ task, transition, pending, error, onClose, on
             </label>
           );
         })}
+        {transition.to_terminal ? (
+          <div className="space-y-2">
+            <p className="text-xs font-medium text-slate-200">Resolution</p>
+            <ResolutionFields transition={transition} value={closing} onChange={setClosing} />
+          </div>
+        ) : null}
       </div>
       {error ? <p role="alert" className="mt-3 text-xs text-red-400">{error}</p> : null}
       <div className="mt-4 flex justify-end gap-2">
         <Button size="sm" variant="ghost" onClick={onClose} disabled={pending}>Cancel</Button>
-        <Button size="sm" variant="primary" onClick={submit} disabled={pending}>
+        <Button
+          size="sm"
+          variant="primary"
+          onClick={submit}
+          disabled={pending || (transition.to_terminal && !closingComplete(transition, closing))}
+        >
           {pending ? "Moving…" : "Confirm move"}
         </Button>
       </div>

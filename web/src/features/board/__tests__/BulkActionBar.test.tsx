@@ -31,4 +31,27 @@ describe("BulkActionBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
     expect(onMove).toHaveBeenCalledWith("review");
   });
+
+  it("explains when the caller's roles do not include archiving", () => {
+    const props = {
+      selectedCount: 1,
+      stateOptions: [],
+      assigneeOptions: [],
+      pending: false,
+      outcomes: [],
+      onMove: () => {},
+      onAssign: () => {},
+      onTag: () => {},
+      onArchive: () => {},
+      onCancel: () => {},
+      onClear: () => {},
+    };
+    const { rerender } = render(<BulkActionBar {...props} archiveNotGranted />);
+    const button = screen.getByRole("button", { name: "Archive" });
+    const note = screen.getByText("Your role does not include archiving");
+    expect(button.getAttribute("aria-describedby")).toBe(note.id);
+
+    rerender(<BulkActionBar {...props} />);
+    expect(screen.queryByText("Your role does not include archiving")).toBeNull();
+  });
 });

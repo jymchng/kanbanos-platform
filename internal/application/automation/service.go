@@ -206,9 +206,9 @@ func validateConditions(conds []dautomation.Condition, depth int) error {
 }
 
 // HandleEvent evaluates all enabled automations of the tenant against a
-// domain event (PRD 22). Loop protection: events emitted by an automation
-// carry "_automation" in the payload and that automation will not re-trigger
-// itself; rate limiting guards runaway loops.
+// domain event (PRD 22). Loop protection: events caused by an automation carry
+// the rule and the chain depth (devent.AutomationCause). A rule does not react
+// to its own events, and no rule runs once a chain is MaxChainDepth deep.
 func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 	defs, err := s.repo.ListEnabled(ctx, evt.TenantID)
 	if err != nil {
@@ -216,13 +216,10 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 	}
 	payload := map[string]any{}
 	_ = json.Unmarshal(evt.Payload, &payload)
+	cause := evt.AutomationCause()
 
 	for _, def := range defs {
 		if !triggerMatches(string(def.Trigger.Type), evt.Type) {
-			continue
-		}
-		// Loop protection: skip when this automation produced the event.
-		if src, ok := payload["_automation"].(string); ok && src == def.Key {
 			continue
 		}
 		// Rate limit (PRD 22.5).
@@ -238,11 +235,70 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 		if !conditionsMatch(def.Conditions, payload, evt) {
 			continue
 		}
+		if reason := loopReason(def.Key, cause); reason != "" {
+			if err := s.recordStopped(ctx, &def, evt, reason); err != nil {
+				return err
+			}
+			continue
+		}
 		if _, err := s.executeActions(ctx, &def, evt, evt.Type, false); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// MaxChainDepth is how many rule runs may follow from one event that no
+// automation caused. It bounds rules that keep triggering each other.
+const MaxChainDepth = 5
+
+// loopReason explains why rule must not react to an event with this cause, or
+// returns "" when it may.
+func loopReason(rule string, cause devent.AutomationCause) string {
+	switch {
+	case cause.Rule == rule:
+		return fmt.Sprintf("loop protection: automation %q was triggered by its own action (chain started by %q)", rule, cause.Root)
+	case cause.Depth >= MaxChainDepth:
+		return fmt.Sprintf("loop protection: automation %q was triggered by %q after %d chained runs (limit %d, chain started by %q)",
+			rule, cause.Rule, cause.Depth, MaxChainDepth, cause.Root)
+	}
+	return ""
+}
+
+// recordStopped keeps a failed run without action results, so administrators
+// see the stopped loop in the rule's run history and through its alerts.
+func (s *Service) recordStopped(ctx context.Context, def *dautomation.Definition, evt devent.Event, reason string) error {
+	slog.Warn("automation loop stopped", "tenant_id", evt.TenantID, "automation", def.Key,
+		"aggregate_id", evt.AggregateID, "reason", reason)
+	run := newRun(def, evt, evt.Type)
+	if err := s.repo.CreateRun(ctx, run); err != nil {
+		return err
+	}
+	now := time.Now().UTC()
+	run.Status, run.Error, run.FinishedAt = "failed", reason, &now
+	if err := s.repo.FinishRun(ctx, run); err != nil {
+		return err
+	}
+	s.noteOutcome(ctx, def, run)
+	return nil
+}
+
+func newRun(def *dautomation.Definition, evt devent.Event, triggerEvent string) *dautomation.Run {
+	run := &dautomation.Run{
+		ID:           appid.NewID(),
+		TenantID:     evt.TenantID,
+		AutomationID: def.ID,
+		TriggerEvent: triggerEvent,
+		TriggerType:  string(def.Trigger.Type),
+		Status:       "running",
+		Kind:         "run",
+		ActorID:      evt.ActorID,
+		StartedAt:    time.Now().UTC(),
+	}
+	if evt.AggregateType == "task" {
+		run.TaskID = evt.AggregateID
+	}
+	return run
 }
 
 // plannedAction pairs an action with its position in the definition, so a
@@ -290,22 +346,8 @@ func (s *Service) executePlan(
 	originRunID string,
 	plans []plannedAction,
 ) (*dautomation.Run, error) {
-	run := &dautomation.Run{
-		ID:           appid.NewID(),
-		TenantID:     evt.TenantID,
-		AutomationID: def.ID,
-		TriggerEvent: triggerEvent,
-		TriggerType:  string(def.Trigger.Type),
-		Status:       "running",
-		DryRun:       dryRun,
-		Kind:         kind,
-		OriginRunID:  originRunID,
-		ActorID:      evt.ActorID,
-		StartedAt:    time.Now().UTC(),
-	}
-	if evt.AggregateType == "task" {
-		run.TaskID = evt.AggregateID
-	}
+	run := newRun(def, evt, triggerEvent)
+	run.DryRun, run.Kind, run.OriginRunID = dryRun, kind, originRunID
 	origin := originRunID
 	if origin == "" {
 		origin = run.ID
@@ -313,6 +355,8 @@ func (s *Service) executePlan(
 	if err := s.repo.CreateRun(ctx, run); err != nil {
 		return nil, err
 	}
+	// Whatever the actions publish carries this run's place in the chain.
+	actionCtx := devent.WithAutomationCause(ctx, evt.AutomationCause().Next(def.Key))
 	failed := ""
 	for _, plan := range plans {
 		actionEvt := evt
@@ -327,7 +371,7 @@ func (s *Service) executePlan(
 			run.ActionResults = append(run.ActionResults, result)
 			continue
 		}
-		err := s.executor.Execute(ctx, def, plan.action, actionEvt)
+		err := s.executor.Execute(actionCtx, def, plan.action, actionEvt)
 		finished := time.Now().UTC()
 		result.FinishedAt = &finished
 		if err != nil {

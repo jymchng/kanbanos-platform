@@ -172,10 +172,6 @@ func main() {
 
 	dueTicker := time.NewTicker(time.Minute)
 	defer dueTicker.Stop()
-	webhookTicker := time.NewTicker(pollInterval)
-	defer webhookTicker.Stop()
-	emailTicker := time.NewTicker(pollInterval)
-	defer emailTicker.Stop()
 
 	// Publishers notify EventsChannel on commit; subscribing before the first
 	// fetch means no event can slip between a fetch and the wait after it.
@@ -183,22 +179,23 @@ func main() {
 	outboxEvents := listener.Subscribe(postgres.EventsChannel, nil)
 	defer outboxEvents.Close()
 	go listener.Run(ctx)
+	defer startDelivery(ctx, "webhook", pollInterval, notificationSvc.DeliverDueWebhooks, logger)()
+	defer startDelivery(ctx, "email", pollInterval, notificationSvc.DeliverDueEmails, logger)()
 	defer startPusher(ctx, store, agentEventRepo, listener, logger)()
 
 	(&loop{
 		batchSize:    outboxBatchSize,
 		pollInterval: pollInterval,
 		wake:         outboxEvents.C(),
-		webhookTick:  webhookTicker.C,
-		webhooks:     func(ctx context.Context) { drainWebhooks(ctx, notificationSvc, logger) },
-		emailTick:    emailTicker.C,
-		emails:       func(ctx context.Context) { drainEmails(ctx, notificationSvc, logger) },
 		dueTick:      dueTicker.C,
 		gcTick:       gcTick,
 		gc:           gcRun,
 		dueScan: func(ctx context.Context) {
 			scanCtx, scanSpan := tracer.Start(ctx, "worker.due_date_scan", observability.SpanKindInternal)
-			runDueDateScan(scanCtx, store, notificationSvc, logger)
+			if err := notificationSvc.SendDueReminders(scanCtx, clock.Now(), store.InTx); err != nil && ctx.Err() == nil {
+				logger.Error("due date scan failed", "error", err)
+				scanSpan.RecordError(err)
+			}
 			scanSpan.End()
 			staleCtx, staleSpan := tracer.Start(ctx, "worker.stale_automation_scan", observability.SpanKindInternal)
 			if fired, err := automationSvc.ScanStale(staleCtx, time.Now().UTC()); err != nil {
@@ -400,70 +397,6 @@ func envDuration(logger *slog.Logger, key string, def time.Duration) time.Durati
 		return def
 	}
 	return d
-}
-
-// drainWebhooks claims and sends due webhook deliveries outside any
-// transaction, bounded per tick so the worker stays responsive.
-func drainWebhooks(ctx context.Context, notifications *appnotification.Service, logger *slog.Logger) {
-	for i := 0; i < 5; i++ {
-		n, err := notifications.DeliverDueWebhooks(ctx, 20)
-		if err != nil {
-			if ctx.Err() == nil {
-				logger.Error("webhook delivery failed", "error", err)
-			}
-			return
-		}
-		if n == 0 {
-			return
-		}
-	}
-}
-
-// drainEmails claims and sends due email deliveries outside any transaction,
-// bounded per tick so the worker stays responsive.
-func drainEmails(ctx context.Context, notifications *appnotification.Service, logger *slog.Logger) {
-	for i := 0; i < 5; i++ {
-		n, err := notifications.DeliverDueEmails(ctx, 20)
-		if err != nil {
-			if ctx.Err() == nil {
-				logger.Error("email delivery failed", "error", err)
-			}
-			return
-		}
-		if n == 0 {
-			return
-		}
-	}
-}
-
-// runDueDateScan emits due-date-approaching notifications for tasks due
-// within 24 hours (scheduled trigger, PRD 22.2).
-func runDueDateScan(ctx context.Context, store *postgres.Store, notifications *appnotification.Service, logger *slog.Logger) {
-	rows, err := store.Query(ctx, `
-		SELECT id, tenant_id, assignee_ids, title, due_date FROM tasks
-		WHERE archived_at IS NULL AND due_date IS NOT NULL
-		  AND due_date BETWEEN now() AND now() + interval '24 hours'`)
-	if err != nil {
-		logger.Debug("due date scan skipped", "error", err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var taskID, tenantID, title string
-		var assignees []byte
-		var due time.Time
-		if err := rows.Scan(&taskID, &tenantID, &assignees, &title, &due); err != nil {
-			continue
-		}
-		var ids []string
-		_ = json.Unmarshal(assignees, &ids)
-		for _, assignee := range ids {
-			var payload = map[string]any{"assignee_ids": []any{assignee}, "title": title}
-			if err := notifications.DispatchEvent(ctx, payload, tenantID, "task.due_date_approaching", "task", taskID); err != nil {
-				logger.Debug("due notification failed", "error", err)
-			}
-		}
-	}
 }
 
 // automationEnforcer authorizes the worker's trusted automation actions.

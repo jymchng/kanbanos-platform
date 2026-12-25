@@ -1,0 +1,41 @@
+package postgres
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+)
+
+// ListDueReminders serves the worker's scan, which covers every tenant.
+// Assignees are matched to identities of the card's own tenant. The id is an
+// md5 of the card, assignee and due date in UUIDv4 form; a reminder whose id is
+// already in the inbox is left out.
+func (r *NotificationRepo) ListDueReminders(ctx context.Context, now, until time.Time) ([]dnotification.DueReminder, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT due.id::text, due.tenant_id::text, due.task_id::text, due.title, due.recipient_id::text
+		FROM (
+			SELECT overlay(overlay(
+			           md5(concat_ws(':', 'due-reminder', t.id, i.id, extract(epoch FROM t.due_date)))
+			           PLACING '4' FROM 13) PLACING '8' FROM 17)::uuid AS id,
+			       t.tenant_id, t.id AS task_id, t.title, i.id AS recipient_id, t.due_date
+			FROM tasks t
+			CROSS JOIN LATERAL (
+				SELECT DISTINCT jsonb_array_elements_text(
+					CASE WHEN jsonb_typeof(t.assignee_ids) = 'array' THEN t.assignee_ids ELSE '[]'::jsonb END) AS id
+			) assignee
+			JOIN identities i ON i.tenant_id = t.tenant_id AND i.id::text = assignee.id
+			WHERE t.due_date BETWEEN $1 AND $2
+			  AND t.archived_at IS NULL AND t.cancelled_at IS NULL
+			  AND NOT `+closedTaskExpr+`
+		) due
+		WHERE NOT EXISTS (SELECT 1 FROM notifications n WHERE n.id = due.id)
+		ORDER BY due.due_date, due.id`, now, until)
+	if err != nil {
+		return nil, wrapQuery(err, "list due reminders")
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[dnotification.DueReminder])
+	return out, wrapQuery(err, "due reminder rows")
+}

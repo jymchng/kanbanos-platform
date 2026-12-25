@@ -17,15 +17,73 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   actions that end. No role or membership data changes, and no access is added.
   See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
 
+### Fixed
+
+- Attachments: an attachment is always created from the bytes in the request.
+  The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
+  without `data_base64`), which no KanbanOS client used, now returns `400`.
+  Downloads send only PNG, JPEG, WebP and GIF inline; any other recorded type
+  is an `application/octet-stream` download. A delete or a failed upload no
+  longer removes stored bytes that another attachment uses, also when the two
+  happen at the same time.
+- The task list search and the dependency picker wait for a short pause in
+  typing (or Enter) instead of sending a request per keystroke, and keep the
+  previous results on screen, marked as updating, until the new ones arrive
+  (card #270).
+- Worker: webhook and email delivery run beside the event loop, so an endpoint
+  that hangs no longer delays events, notifications, automations and due scans.
+  Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before
+  their lease; on shutdown, deliveries in progress get 5 seconds to finish.
+  Webhooks can therefore reach one endpoint in any order: see `occurred_at`.
+- Webhooks: a delivery is recorded whatever the receiver answers. A response
+  that was not valid UTF-8, contained a NUL byte or was cut inside a character
+  at 4096 bytes could not be stored, so the delivery stayed `delivering` with
+  0 attempts and was sent again after every 2-minute lease. One delivery that
+  cannot be recorded no longer stops the rest of its batch (webhooks and email).
+- Closing a card now stores its resolution, resolved date and duplicate link;
+  before, only the response showed them. Cancelling a card records the
+  resolution `cancelled`, and reopening, restoring or reverting it to an open
+  state clears the resolution (card #269).
+- Notifications: mentions in comments longer than 140 bytes are no longer lost
+  when the preview was cut inside a non-ASCII character.
+- The card timeline (`GET /tasks/{id}/timeline` and the drawer's Timeline tab)
+  failed on every request against PostgreSQL because it compared a text column
+  with a uuid parameter. It now loads, and an integration test covers every
+  timeline source, filter and page.
+- Closing or reopening a milestone in the web app no longer erases its version,
+  description and due date, and a failed close, reopen or delete now shows an
+  error (card #220).
+- Task drawer: "Revert to …" opens its dialog at once on the Activity tab, a
+  transition opens one dialog instead of two stacked ones, and a closing
+  transition with required fields collects the fields and the resolution
+  together. Task list cells line up with their headers again (card #221).
+
 ### Security
 
 - Authorization counts only roles from memberships that cover the resource:
   tenant-wide, its workspace, its node or a node above it, its board, or the
   node that owns its board. A task or board named only by id is located first.
   A failed scope or capability lookup denies the request.
+- Archiving a card (`DELETE /tasks/{id}`) now requires the `archive` permission
+  on the card, like cancelling. The seeded `member`, `viewer` and agent roles do
+  not have it and get `403`; `tenant_admin` and `workspace_admin` do. Grant
+  `archive` to a role to let it archive. Each archive now writes a
+  `task.archived` event in the same transaction, so automations with the
+  `entity_archived` trigger also run for archived cards. The board's bulk bar
+  tells people whose roles do not include archiving.
+- Automation loop protection now works: events caused by an automation carry
+  the rule and chain depth, so rules that trigger each other stop after 5 runs
+  and a rule no longer reacts to its own action. The stop appears as a failed
+  run that names the rules. Clients cannot set these markers.
 
 ### Changed
 
+- Performance: task text search is served by indexes again. It matches title or
+  description, and migration `000045_task_description_trgm_index` adds the
+  missing description index; building it blocks card writes for about 3 s per
+  50k cards (see `docs/development/database.md`). Assignee and tag filters now
+  use their existing GIN indexes. On 45k cards a selective search drops from
+  about 320 ms to 5 ms and an assignee count from about 33 ms to 3 ms.
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
   active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the
@@ -34,9 +92,37 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Documentation refresh after the merge wave: README and COVERAGE counts,
   the testing matrix and migration range now match the current Go/Vitest
   suites, and the OpenAPI conventions describe both offset and cursor pages.
+- OpenAPI: the card lifecycle routes (reopen, revert, classification, worklogs,
+  timeline, reactions, engagement, watch and vote) are documented, and the
+  transition request, transition listing, history entries and task fields match
+  what the server accepts and returns. A Go test now compares the REST route
+  table with the spec, so a new undocumented route fails CI.
+
+- `required_permissions` on a workflow transition is now enforced. It was
+  documented and stored, but never checked. Workflows that declare it deny
+  callers who lack one of the permissions; workflows that do not are
+  unaffected.
+- Due-date reminders are now sent. The worker scanned for cards due within 24
+  hours, but `task.due_date_approaching` had no recipients. Assignees get one
+  reminder per card and due date, subject to their preferences and mutes.
 
 ### Added
 
+- API performance harness: `tests/performance` seeds a sized, deterministic
+  dataset in a database it creates and drops, and reports p50/p95/p99 latency
+  and throughput for the board snapshot, board list, filtered list, search and
+  transition endpoints. Opt-in; see `docs/development/api-performance.md`.
+- Transition rules: a workflow transition can allow or deny callers by role,
+  capability, assignee or reporter. Deny wins, and unknown rules are rejected
+  at validation. Cancel, reopen, restore and revert obey them too. A denial is
+  a `forbidden` error with a reason, and `GET /tasks/{id}/transitions` and the
+  MCP `get_available_transitions` tool report `allowed` and `denied_reason`.
+
+- Board listings say when cards are waiting in triage: `GET /tasks?board_id=...`
+  without `triage_state` reports the pending cards it left out as
+  `meta.hidden_pending_triage`, the board snapshot carries the same count, and
+  the web board shows a notice linking to the Triage Inbox. The triage default
+  itself is unchanged.
 - Task resolution: terminal workflow transitions record a resolution
   (completed, duplicate, won't do, cancelled) and, for duplicates, the original
   card. The task drawer asks before closing, shows the resolution and reciprocal
@@ -62,7 +148,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.post_action` audit event. Actions come from the transition's
   `automatic_actions` plus an optional `actions` array on
   `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
-  and the board move menu shows configured actions.
+  and the board move menu shows configured actions. Actions sent by the caller
+  are authorized like their direct equivalents: `assign` needs the `assign`
+  permission, field, tag and link actions need `edit`, `comment` and `notify`
+  need `comment`. Titles, attributes and links are validated like direct edits,
+  and a refusal happens before anything is written. Actions published in the
+  workflow still need only `transition`.
 - Milestones and release versions: a milestone belongs to a workspace, has an
   optional version and due date, and groups cards. It rolls up open vs closed
   cards, shows overdue state, and provides a release-notes view. Cards are

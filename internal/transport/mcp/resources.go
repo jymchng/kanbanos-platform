@@ -230,11 +230,16 @@ func BuildPrompts() []Prompt {
 func transitionsToMaps(transitions []apptask.AvailableTransition) []map[string]any {
 	out := []map[string]any{}
 	for _, t := range transitions {
-		out = append(out, map[string]any{
+		m := map[string]any{
 			"key": t.Key, "label": t.Label, "from": t.FromKey, "to": t.ToKey,
 			"to_terminal": t.ToTerminal, "require_resolution": t.RequireResolution,
 			"require_duplicate_of": t.RequireDuplicateOf,
-		})
+			"allowed":              t.Allowed,
+		}
+		if !t.Allowed {
+			m["denied_reason"] = t.DeniedReason
+		}
+		out = append(out, m)
 	}
 	return out
 }
