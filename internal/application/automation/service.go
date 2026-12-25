@@ -46,6 +46,9 @@ type Repository interface {
 	// ListStaleTasks returns non-archived tasks whose current workflow state
 	// began at or before cutoff, optionally scoped to a board and state keys.
 	ListStaleTasks(ctx context.Context, tenantID string, cutoff time.Time, boardID string, stateKeys []string) ([]dautomation.StaleTask, error)
+	// ListDueTasks returns the open cards due in [from, until) that the rule
+	// has not run for, in a fixed order.
+	ListDueTasks(ctx context.Context, def *dautomation.Definition, eventType string, from, until time.Time) ([]dautomation.DueTask, error)
 
 	// Failure alerting state (one row per automation, transitioned atomically
 	// so several workers cannot notify twice).

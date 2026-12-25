@@ -22,6 +22,8 @@ const (
 	TypeTaskTransitioned    = "task.transitioned"
 	TypeTaskReverted        = "task.reverted"
 	TypeTaskArchived        = "task.archived"
+	TypeTaskDueApproaching  = "task.due_date_approaching"
+	TypeTaskDueExceeded     = "task.due_date_exceeded"
 	TypeTaskCancelled       = "task.cancelled"
 	TypeTaskRestored        = "task.restored"
 	TypeTaskReopened        = "task.reopened"

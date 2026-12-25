@@ -559,6 +559,17 @@ recording runs or executing actions. A `change_status` action config is
 `{"transition_key":"..."}`, for example the transition that moves a card to
 triage.
 
+`due_date_approaching` and `due_date_exceeded` rules need no trigger config.
+Every minute the worker runs them for open cards that are due within the next
+24 hours, or whose due date passed within the last 24 hours. Cards overdue for
+longer are left alone, also when a rule is new. A rule runs once per card and
+due date, and again when the due date changes. The run is recorded before its
+actions start, so a worker that dies in between does not repeat it; use
+`/replay`. Cards held back by the conditions or by `max_runs_per_hour` are tried
+again by later scans while they are in the window. Conditions see `task_id`,
+`board_id`, `state_key`, `title`, `type_key`, `priority`, `assignee_ids`, `tags`
+and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
+
 `GET /automations/{id}/runs` accepts `status`, `trigger`, `task_id`,
 `dry_run`, `from`, `to`, `limit` and `offset`; each run carries
 `trigger_type`, `task_id`, `dry_run`, `action_results[]` (per-action outcome,

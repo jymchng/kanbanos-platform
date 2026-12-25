@@ -159,7 +159,7 @@ type InboxGroup struct {
 }
 
 // DueReminder is one assignee's reminder of one due date. ID is derived from
-// both and the card, so the same reminder always has the same id.
+// its kind, both and the card, so the same reminder always has the same id.
 type DueReminder struct {
 	ID          string
 	TenantID    string
