@@ -2394,6 +2394,39 @@ func terminalCancelledState(wf *dworkflow.Definition) *dworkflow.State {
 
 // Comments, relationships, attachments.
 
+// AssignUser adds identityID to the card's assignees and keeps the others. It
+// needs the assign permission and does nothing if the person is assigned.
+func (s *Service) AssignUser(ctx context.Context, tenantID, taskID, identityID string) error {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
+	t, err := s.repo.Get(ctx, tenantID, taskID)
+	if err != nil {
+		return err
+	}
+	if err := s.require(ctx, dpolicy.ActionAssign, taskResource(t)); err != nil {
+		return err
+	}
+	if containsString(t.AssigneeIDs, identityID) {
+		return nil
+	}
+	expectedVersion := t.Version
+	t.AssigneeIDs = append(t.AssigneeIDs, identityID)
+	t.Version++
+	t.UpdatedAt = clock.Now()
+	return s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.Update(tx, t, expectedVersion); err != nil {
+			return err
+		}
+		if err := s.publishUpdated(tx, idn, t, []string{"assignee_ids"}); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": []string{identityID}})))
+	})
+}
+
 // AddSystemComment writes an automation's comment on a card, authored by the
 // system. It needs the comment permission of whoever the automation runs as.
 // marker starts the comment and identifies it: a card that already has a

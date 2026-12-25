@@ -233,7 +233,7 @@ func main() {
 
 	// Retries and replays run through the same executor as the worker, but as
 	// the caller: taskSvc and tagSvc check the caller's permissions.
-	executor := appautomation.NewExecutor(taskSvc, tagSvc, notificationSvc)
+	executor := appautomation.NewExecutor(taskSvc, tagSvc, notificationSvc, identitySvc)
 	automationSvc = appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc)
 
 	go listener.Run(ctx)

@@ -155,7 +155,7 @@ Every operation that changes a task's state applies the rules:
 | transition (REST, MCP), agent completion | the transition itself |
 | cancel, reopen, restore | the transitions configured between the two states; one that admits the caller is enough. If none is configured, the operation's own permission (`archive`, `restore`) decides, as before |
 | revert | the same; if none joins the two states, one of the transitions leading into the target state must admit the caller |
-| automation `change_status` | not checked: automations run as the system actor, and creating one needs the tenant-wide `configure` permission |
+| automation `change_status` | not checked in the worker: automations run as the system actor, and creating one needs the tenant-wide `configure` permission. Checked for the caller when a run is retried or replayed through the API |
 
 A caller with the `assign` permission can become an assignee, so an `assignee`
 rule expresses responsibility; use `role` or `required_permissions` for
