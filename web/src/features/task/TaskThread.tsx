@@ -18,7 +18,7 @@ import { Textarea } from "@/components/ui/Textarea";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
 import { useToast } from "@/components/feedback/Toast";
-import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import { recordCommentRender } from "@/lib/renderStats";
 import { useScreenshotUploads } from "./AttachmentUploader";
 import {
@@ -408,7 +408,7 @@ function CommentRowInner({
               onClick={() => onToggleExpand(comment.id)}
               className="text-[11px] text-slate-500 hover:text-slate-300"
             >
-              Show {hiddenReplies} {hiddenReplies === 1 ? "reply" : "replies"}
+              Show {formatNumber(hiddenReplies)} {hiddenReplies === 1 ? "reply" : "replies"}
             </button>
           ) : null}
         </div>

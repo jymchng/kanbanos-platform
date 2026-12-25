@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -235,7 +235,7 @@ export default function TaskListPage() {
     <div className="mx-auto max-w-6xl space-y-4 px-4 py-6 md:px-6">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
         <h1 className="truncate text-sm font-bold uppercase tracking-[0.12em] text-slate-200">{terms.task}s</h1>
-        <Badge variant="slate">{tasksQuery.data?.total ?? 0}</Badge>
+        <Badge variant="slate">{formatNumber(tasksQuery.data?.total ?? 0)}</Badge>
         <div className="ml-auto grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           <Input
             value={search}
@@ -476,7 +476,7 @@ export default function TaskListPage() {
             {groupBy !== "none" ? (
               <TableRow className="hover:bg-transparent">
                 <TableCell colSpan={7} className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
-                  {group.label} · {group.tasks.length}
+                  {group.label} · {formatNumber(group.tasks.length)}
                 </TableCell>
               </TableRow>
             ) : null}

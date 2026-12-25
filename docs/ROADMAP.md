@@ -94,7 +94,7 @@ These are the Partial areas documented in
 | Views/search (26) | Partial | Saved views and board/list/calendar rendering with switching are wired; see COVERAGE 26 for what remains. |
 | Performance (33) | Partial | Pooling and indexes exist; no benchmarks or load harness. |
 | MCP rate limiting (29) | Done | Per-identity/session token bucket around `tools/call` on stdio and HTTP; `MCP_RATE_LIMIT_ENABLED/RPS/BURST`; structured `rate_limited` errors with retry hints. |
-| Terminology/localization (3) | Partial | Map stored and served; no locale plumbing beyond that. |
+| Terminology/localization (3) | Partial | Map stored and served; the tenant locale drives web date and number formatting. No string translation, and the tenant timezone is not applied. |
 | Acceptance scenarios (36) | Implemented (partial) | Automated suite exists, but PRD scenarios A-H remain manual. |
 
 The full section-by-section verdict is in COVERAGE.md.
@@ -117,7 +117,7 @@ and each would need design review before implementation.
 - **UI completions.** A component test runner for the web app, plus the
   remaining view/search polish tracked in COVERAGE 26.
 - **Terminology plumbing.** Make the tenant terminology map drive labels
-  throughout the UI and locale-aware formatting.
+  throughout the UI, translate UI strings and apply the tenant timezone.
 - **Row-level security as defense in depth.** The database notes describe RLS
   as viable without schema changes; today isolation is application-level.
 - **Benchmarks and automated acceptance scenarios.** Fill `tests/performance`

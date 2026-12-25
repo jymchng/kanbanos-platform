@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
+import { formatNumber, formatTime } from "@/lib/format";
 import {
   ActionHistoryEntry,
   HistoryConflictFilter,
@@ -84,7 +85,7 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
   return (
     <details data-tour="undo-redo" className="border-b border-slate-800 bg-slate-950/60 px-3 py-1.5 md:px-4">
       <summary className="cursor-pointer font-mono text-[10px] uppercase tracking-label text-slate-500">
-        History ({filtered.length}/{entries.length}) · ⌘Z / Ctrl Z
+        History ({formatNumber(filtered.length)}/{formatNumber(entries.length)}) · ⌘Z / Ctrl Z
       </summary>
 
       <div className="mt-2 flex flex-wrap items-end gap-2">
@@ -151,7 +152,7 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
               className="flex flex-wrap items-baseline gap-2 rounded px-1 py-0.5 text-[11px] outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
             >
               <time className="font-mono text-slate-500" dateTime={new Date(entry.at).toISOString()}>
-                {new Date(entry.at).toLocaleTimeString()}
+                {formatTime(entry.at)}
               </time>
               <span className="min-w-0 flex-1 truncate text-slate-300">{entry.label}</span>
               {entry.cards.map((card) => (
@@ -168,7 +169,7 @@ export function ActionHistoryPanel({ entries, onClear, onRemove, onOpenCard }: A
               ))}
               {entry.conflicts > 0 ? (
                 <span className={cn("rounded border border-amber-800 bg-amber-950/30 px-1 text-[10px] text-amber-300")}>
-                  {entry.conflicts} conflict{entry.conflicts === 1 ? "" : "s"}
+                  {formatNumber(entry.conflicts)} conflict{entry.conflicts === 1 ? "" : "s"}
                 </span>
               ) : null}
               {confirmRemoveId === entry.id ? (

@@ -20,6 +20,7 @@ import { ErrorState } from "@/components/ui/ErrorState";
 import { Input } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import {
   emptyTriageDraft,
   toggleAll,
@@ -33,12 +34,6 @@ import {
 interface Decision {
   action: TriageAction;
   taskIds: string[];
-}
-
-function formatDate(iso?: string): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : date.toLocaleString();
 }
 
 export default function TriagePage() {
@@ -102,7 +97,7 @@ export default function TriagePage() {
     <div className="mx-auto max-w-5xl space-y-4 px-4 py-6 md:px-6">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Triage inbox</h1>
-        <Badge variant="slate">{inbox.data?.total ?? 0}</Badge>
+        <Badge variant="slate">{formatNumber(inbox.data?.total ?? 0)}</Badge>
         <p className="text-xs text-slate-500">
           New cards wait here. Boards do not show them until they are accepted or assigned.
         </p>
@@ -123,7 +118,7 @@ export default function TriagePage() {
             onChange={() => setSelected(toggleAll(selected, cardIds))}
           />
           <span role="status" aria-live="polite" aria-atomic="true">
-            {selected.length > 0 ? `${selected.length} selected` : "Select all"}
+            {selected.length > 0 ? `${formatNumber(selected.length)} selected` : "Select all"}
           </span>
         </label>
         <div className="ml-auto flex flex-wrap gap-1.5">
@@ -172,8 +167,8 @@ export default function TriagePage() {
                   {card.priority ? <Badge variant={priorityVariant(card.priority)}>{card.priority}</Badge> : null}
                 </div>
                 <p className="mt-0.5 truncate text-[11px] text-slate-500">
-                  {card.state_key} · created {formatDate(card.created_at)}
-                  {card.assignee_ids?.length ? ` · ${card.assignee_ids.length} assignee(s)` : " · unassigned"}
+                  {card.state_key} · created {formatDateTime(card.created_at)}
+                  {card.assignee_ids?.length ? ` · ${formatNumber(card.assignee_ids.length)} assignee(s)` : " · unassigned"}
                 </p>
               </div>
               <div className="flex flex-wrap gap-1">
@@ -198,7 +193,7 @@ export default function TriagePage() {
       <Dialog
         open={decision !== null}
         onClose={() => setDecision(null)}
-        title={decision ? `${triageActionLabel(decision.action)} ${decision.taskIds.length} card${decision.taskIds.length === 1 ? "" : "s"}` : "Triage"}
+        title={decision ? `${triageActionLabel(decision.action)} ${formatNumber(decision.taskIds.length)} card${decision.taskIds.length === 1 ? "" : "s"}` : "Triage"}
         widthClassName="max-w-lg"
       >
         {decision ? (

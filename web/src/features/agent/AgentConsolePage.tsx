@@ -39,6 +39,7 @@ import {
   TableRow,
   Textarea,
 } from "@/components/ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -364,7 +365,7 @@ export default function AgentConsolePage() {
         {/* discover work */}
         <Card className="min-w-0 p-4">
           <h2 className="mb-2 text-sm font-semibold text-slate-100">
-            Discover work ({tasks.length})
+            Discover work ({formatNumber(tasks.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -467,7 +468,7 @@ export default function AgentConsolePage() {
           {/* executions */}
           <Card className="min-w-0 p-4">
             <h2 className="mb-2 text-sm font-semibold text-slate-100">
-              My executions ({executions.length})
+              My executions ({formatNumber(executions.length)})
             </h2>
             {executions.length === 0 ? (
               <p className="text-sm text-slate-500">No executions recorded yet.</p>
@@ -487,7 +488,7 @@ export default function AgentConsolePage() {
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[11px] text-slate-500">
                         <span>task {shortId(x.task_id)}</span>
-                        <span>{x.started_at ? String(x.started_at).slice(0, 19).replace("T", " ") : "-"}</span>
+                        <span>{formatDateTime(x.started_at) || "-"}</span>
                       </div>
                     </li>
                   ))}
@@ -512,7 +513,7 @@ export default function AgentConsolePage() {
                             <Badge className={executionBadge(x.status)}>{x.status}</Badge>
                           </TableCell>
                           <TableCell className="whitespace-nowrap text-xs text-slate-500">
-                            {x.started_at ? String(x.started_at).slice(0, 19).replace("T", " ") : "-"}
+                            {formatDateTime(x.started_at) || "-"}
                           </TableCell>
                           <TableCell className="text-right">
                             <Button size="sm" variant="ghost" onClick={() => setOpenExec(x)}>Detail</Button>
@@ -657,12 +658,12 @@ function ExecutionDrawer(props: {
           <span className="font-mono text-xs text-slate-500">task {shortId(x.task_id)}</span>
           {x.started_at ? (
             <span className="text-xs text-slate-500">
-              started {String(x.started_at).slice(0, 19).replace("T", " ")}
+              started {formatDateTime(x.started_at)}
             </span>
           ) : null}
           {x.finished_at ? (
             <span className="text-xs text-slate-500">
-              finished {String(x.finished_at).slice(0, 19).replace("T", " ")}
+              finished {formatDateTime(x.finished_at)}
             </span>
           ) : null}
         </div>

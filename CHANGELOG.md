@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- The web app writes dates, times, relative times, durations and numbers in the
+  tenant's configured locale, falling back to the browser's locale when it is
+  missing or invalid. Admins can change the locale in settings and see it apply
+  without a reload. Timestamps in the designers, automations, hierarchy and agent
+  console, which were raw UTC text, now show in the browser's time zone like the
+  rest of the app. UI text is not translated.
 - Performance: the review queue index now includes `requested_at`, so the
   `(tenant_id, reviewer_id, status)` filter and its ordering are served by one
   index instead of filtering and then sorting.

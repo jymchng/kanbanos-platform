@@ -17,6 +17,7 @@ import {
 import type { BoardDefinition } from "@/lib/api";
 import { wsClient } from "@/lib/ws";
 import { useTerminology } from "@/lib/terminology";
+import { useTenantLocaleSync } from "@/lib/tenantLocale";
 import { useFeatureFlag } from "@/lib/featureFlags";
 import { currentTextDirection, drawerEnterOffset } from "./drawerMotion";
 import { rememberWorkspaceId } from "@/lib/workspace";
@@ -59,6 +60,7 @@ import { OfflineBanner } from "./OfflineBanner";
 import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
 import { snapshotKey } from "@/features/board/useRescheduleCard";
 import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
+import { formatNumber } from "@/lib/format";
 
 interface NavEntry {
   to: string;
@@ -120,7 +122,7 @@ function NavSection({
         <span className="font-mono text-[10px] uppercase tracking-label text-slate-500">{title}</span>
         <span aria-hidden className="h-px flex-1 bg-slate-800" />
         {typeof count === "number" ? (
-          <span className="font-mono text-[10px] tabular-nums text-slate-600">{count}</span>
+          <span className="font-mono text-[10px] tabular-nums text-slate-600">{formatNumber(count)}</span>
         ) : null}
         {action}
       </div>
@@ -146,6 +148,7 @@ export default function AppShell() {
   const routeAnnouncement = useRouteAnnouncement(location.pathname);
   const queryClient = useQueryClient();
   const terms = useTerminology();
+  const localeEpoch = useTenantLocaleSync();
   const workspaceId = params.workspaceId ?? null;
 
   const identity = getSessionIdentity();
@@ -706,7 +709,7 @@ export default function AppShell() {
 
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none" onClick={closeMenus}>
           <ErrorBoundary>
-            <Outlet />
+            <Outlet key={localeEpoch} />
           </ErrorBoundary>
         </main>
       </div>

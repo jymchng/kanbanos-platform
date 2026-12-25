@@ -5,6 +5,7 @@ import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 import { usePanelFocus } from "@/lib/usePanelFocus";
 import { useEscapeKey } from "@/lib/useEscapeKey";
+import { formatNumber, formatPercent, formatUnit } from "@/lib/format";
 import { BoardFilters, UNASSIGNED, countActiveFilters, emptyFilters, toggleValue } from "./boardFilters";
 import { BOARD_VIEW_LABELS, BoardViewMode } from "./boardViews";
 import { AssigneePicker } from "./AssigneePicker";
@@ -228,7 +229,7 @@ export function BoardToolbar({
           >
             Filters
             {activeCount > 0 ? (
-              <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{activeCount}</span>
+              <span className="rounded-full bg-indigo-600 px-1.5 text-[10px] text-white">{formatNumber(activeCount)}</span>
             ) : null}
           </Button>
           {viewsMenu}
@@ -308,7 +309,7 @@ export function BoardToolbar({
                 >
                   {AGING_WARN_OPTIONS.map((hours) => (
                     <option key={hours} value={hours}>
-                      {hours}h
+                      {formatUnit(hours, "hour")}
                     </option>
                   ))}
                 </Select>
@@ -323,7 +324,7 @@ export function BoardToolbar({
                 >
                   {WIP_WARN_OPTIONS.map((ratio) => (
                     <option key={ratio} value={Math.round(ratio * 100)}>
-                      {Math.round(ratio * 100)}%
+                      {formatPercent(Math.round(ratio * 100))}
                     </option>
                   ))}
                 </Select>

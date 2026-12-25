@@ -3,7 +3,8 @@
  *
  * Terminology editor (internal -> display labels for task/board/project/
  * team/workspace/assignee/status) saved via PUT /tenants/{id} with
- * config.terminology (tenant id from getMe). Members management: human
+ * config.terminology (tenant id from getMe). Formatting locale: saved the same
+ * way as config.locale and applied without a reload. Members management: human
  * identities (GET /identities?type=human), create user
  * (POST /identities), memberships editor (list/grant/revoke) and
  * credential list with revoke. API keys: create an api_key credential for
@@ -19,6 +20,8 @@ import { useCallback, useEffect, useId, useState } from "react";
 import { api, getMe, listIdentities, listMemberships, revokeMembership } from "@/lib/api";
 import { requestTour } from "@/features/shell/useTour";
 import { ThemePreferenceField } from "@/features/shell/ThemeToggle";
+import { formatDateTime, formatNumber } from "@/lib/format";
+import { normalizeLocale, setLocale, useLocale } from "@/lib/locale";
 import type { Identity, Membership } from "@/lib/api";
 import {
   Badge,
@@ -126,6 +129,7 @@ function Field(props: { label: string; children: React.ReactNode; hint?: string 
 export default function SettingsPage() {
   const [tenant, setTenant] = useState<TenantLocal | null>(null);
   const [terminology, setTerminology] = useState<Record<string, string>>({});
+  const [localeDraft, setLocaleDraft] = useState("");
   const [members, setMembers] = useState<Identity[]>([]);
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -150,6 +154,7 @@ export default function SettingsPage() {
       const t = unwrap<TenantLocal>(await api.get(`/tenants/${tenantId}`));
       setTenant(t);
       setTerminology({ ...(t?.config?.terminology ?? {}) });
+      setLocaleDraft(t?.config?.locale ?? "");
       const humans = unwrap<Identity[]>((await listIdentities({ type: "human" })) as unknown) ?? [];
       setMembers(humans);
       setSelectedMemberId((cur) => (cur && humans.some((h) => h.id === cur) ? cur : humans[0]?.id ?? null));
@@ -164,8 +169,9 @@ export default function SettingsPage() {
     void loadTenantAndMembers();
   }, [loadTenantAndMembers]);
 
-  const saveTerminology = async () => {
+  const saveConfig = async (change: Partial<TenantConfig>, message: string) => {
     if (!tenant) return;
+    const config = { ...(tenant.config ?? {}), ...change };
     setBusy(true);
     setError(null);
     try {
@@ -173,18 +179,27 @@ export default function SettingsPage() {
         name: tenant.name,
         slug: tenant.slug,
         description: tenant.description ?? "",
-        config: {
-          ...(tenant.config ?? {}),
-          terminology,
-        },
+        config,
       });
-      setNotice("Terminology saved. Display labels update across the app.");
+      // The PUT replaces the whole config: the next save must start from this one.
+      setTenant({ ...tenant, config });
+      if ("locale" in change) setLocale(config.locale);
+      setNotice(message);
     } catch (e) {
       setError(errText(e));
     } finally {
       setBusy(false);
     }
   };
+
+  const saveTerminology = () =>
+    saveConfig({ terminology }, "Terminology saved. Display labels update across the app.");
+
+  const saveLocale = () =>
+    saveConfig(
+      { locale: normalizeLocale(localeDraft) ?? "" },
+      "Formatting locale saved. Dates and numbers update across the app.",
+    );
 
   return (
     <div className="space-y-4 px-4 py-6 md:px-6">
@@ -227,6 +242,10 @@ export default function SettingsPage() {
           />
         </div>
       )}
+
+      {tenant && !loading ? (
+        <LocaleCard value={localeDraft} onChange={setLocaleDraft} onSave={saveLocale} busy={busy} />
+      ) : null}
 
       <Card className="flex flex-wrap items-center gap-3 p-4">
         <div className="min-w-0">
@@ -313,6 +332,62 @@ function TerminologyCard(props: {
   );
 }
 
+// ---------------------------------------------------------------- formatting locale
+
+const LOCALE_SUGGESTIONS = ["en-US", "en-GB", "de-DE", "fr-FR", "es-ES", "pt-BR", "ja-JP", "zh-CN"];
+
+function LocaleCard(props: {
+  value: string;
+  onChange: (value: string) => void;
+  onSave: () => void | Promise<void>;
+  busy: boolean;
+}) {
+  const active = useLocale();
+  const listId = useId();
+  const errorId = useId();
+  const [sampleTime] = useState(() => new Date());
+  const invalid = props.value.trim() !== "" && normalizeLocale(props.value) === null;
+  return (
+    <Card className="p-4">
+      <h2 className="mb-1 text-sm font-semibold text-slate-100">Formatting locale</h2>
+      <p className="mb-3 text-xs text-slate-500">
+        How dates, times and numbers are written for everyone in this tenant. Text is not translated. Leave it
+        empty to follow each person&apos;s browser.
+      </p>
+      <div className="flex flex-wrap items-end gap-3">
+        <Field label="Locale">
+          <Input
+            className="w-48 font-mono"
+            list={listId}
+            value={props.value}
+            placeholder="browser default"
+            aria-invalid={invalid ? true : undefined}
+            aria-describedby={invalid ? errorId : undefined}
+            onChange={(e) => props.onChange(e.target.value)}
+          />
+        </Field>
+        <datalist id={listId}>
+          {LOCALE_SUGGESTIONS.map((tag) => (
+            <option key={tag} value={tag} />
+          ))}
+        </datalist>
+        <Button onClick={props.onSave} disabled={props.busy || invalid}>Save locale</Button>
+        <p className="text-xs text-slate-400" data-testid="locale-sample">
+          In use ({active ?? "browser default"}):{" "}
+          <span className="font-mono text-slate-200">
+            {formatDateTime(sampleTime)} · {formatNumber(1234567.89)}
+          </span>
+        </p>
+      </div>
+      {invalid ? (
+        <p id={errorId} role="alert" className="mt-2 text-xs text-red-300">
+          Not a locale this browser knows. Use a tag such as en-GB or de-DE.
+        </p>
+      ) : null}
+    </Card>
+  );
+}
+
 // ---------------------------------------------------------------- members
 
 function MembersCard(props: {
@@ -325,7 +400,7 @@ function MembersCard(props: {
     <Card className="p-4">
       <div className="mb-2 flex items-center gap-2">
         <h2 className="text-sm font-semibold text-slate-100">
-          Members <span className="ml-1 font-mono text-[10px] uppercase tracking-label text-slate-500">{props.members.length}</span>
+          Members <span className="ml-1 font-mono text-[10px] uppercase tracking-label text-slate-500">{formatNumber(props.members.length)}</span>
         </h2>
         <Button size="sm" variant="secondary" className="ml-auto" onClick={props.onCreateUser}>
           Create user

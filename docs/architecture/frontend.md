@@ -50,8 +50,28 @@ Tenant config carries a terminology map (`task`, `board`, `project`,
 `assignee`, `status`). On login the app reads the effective `naming`
 configuration and caches overrides in `localStorage`; the settings page can
 edit the tenant map through `PUT /tenants/{id}`. `useTerminology()` resolves
-labels throughout the shell and board. Locale-aware formatting is still a
-documented gap (COVERAGE 3).
+labels throughout the shell and board. UI strings are not
+translated (COVERAGE 3).
+
+## Locale-aware formatting
+
+Dates, times, relative times, durations, counts and percentages shown to people
+go through `src/lib/format.ts`, which wraps cached `Intl` formatters. The locale
+is the tenant's `config.locale` (`src/lib/locale.ts`): read from
+`GET /tenants/{id}` at login and once per shell load, cached in `localStorage`,
+and editable in settings. A missing, malformed or unknown tag falls back to the
+browser's locale.
+
+- Saving a locale in settings applies in that tab without a reload. Other open
+  tabs and other people pick it up on their next page load.
+- Leave machine-readable values alone: `dateTime` attributes, inputs, API
+  payloads. Card numbers, versions, sequence numbers and row ordinals are
+  identifiers and stay unformatted too.
+- Use `formatDay` for calendar days (`YYYY-MM-DD`) so they do not shift with the
+  time zone. Everything else is shown in the browser's time zone; the tenant
+  `timezone` is not applied.
+- `src/lib/formatGuard.test.ts` fails on `toLocale*String` or `Intl` use outside
+  the helper.
 
 ## Dynamic forms
 

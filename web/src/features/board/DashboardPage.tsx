@@ -14,24 +14,7 @@ import { EmptyState } from "@/components/ui/EmptyState";
 import { CardContent } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { AnalyticsPanel } from "@/features/analytics/AnalyticsPanel";
-
-function formatWhen(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleString();
-}
-
-function formatRelative(iso?: string | null): string {
-  if (!iso) return "";
-  const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return "";
-  const diffSeconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
-  if (diffSeconds < 60) return "just now";
-  if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)}m ago`;
-  if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)}h ago`;
-  return `${Math.floor(diffSeconds / 86400)}d ago`;
-}
+import { formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 
 function Counter({ label, value, note }: { label: string; value: number | string; note: string }) {
   return (
@@ -124,20 +107,20 @@ export default function DashboardPage() {
       </header>
 
       <div className="mt-5 grid gap-3 sm:grid-cols-3">
-        <Counter label="Boards" value={boardsQuery.data?.total ?? 0} note="Open board trays in this workspace." />
+        <Counter label="Boards" value={formatNumber(boardsQuery.data?.total ?? 0)} note="Open board trays in this workspace." />
         <Counter
           label="My open tasks"
-          value={myTasksQuery.data?.total ?? 0}
+          value={formatNumber(myTasksQuery.data?.total ?? 0)}
           note="Cards assigned to you, wherever they sit."
         />
-        <Counter label="Cards on boards" value={totalCards} note="Every card filed across the boards." />
+        <Counter label="Cards on boards" value={formatNumber(totalCards)} note="Every card filed across the boards." />
       </div>
 
       <section className="mt-8">
         <div className="flex items-baseline gap-3 border-b border-slate-800 pb-2">
           <h2 className="font-mono text-[11px] font-bold uppercase tracking-label text-slate-400">Boards</h2>
           <span className="h-px flex-1 bg-slate-800" />
-          <span className="font-mono text-[10px] tabular-nums text-slate-500">{boards.length}</span>
+          <span className="font-mono text-[10px] tabular-nums text-slate-500">{formatNumber(boards.length)}</span>
         </div>
         {boardsQuery.isLoading ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -174,8 +157,8 @@ export default function DashboardPage() {
                         <p className="mt-0.5 line-clamp-1 text-xs text-slate-500">{board.description}</p>
                       ) : null}
                       <div className="mt-3 flex items-center justify-between font-mono text-[10px] uppercase tracking-wide text-slate-500">
-                        <span>{snapshot ? `${snapshot.columns.length} columns` : "…"}</span>
-                        <span>{snapshot ? `${snapshot.total} cards` : ""}</span>
+                        <span>{snapshot ? `${formatNumber(snapshot.columns.length)} columns` : "…"}</span>
+                        <span>{snapshot ? `${formatNumber(snapshot.total)} cards` : ""}</span>
                       </div>
                       {snapshot ? (
                         <div className="mt-2 flex flex-wrap gap-1">
@@ -184,12 +167,12 @@ export default function DashboardPage() {
                               key={column.column.key}
                               className="border border-slate-800 bg-slate-950 px-1.5 py-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-500"
                             >
-                              {column.column.label} · {column.cards.length}
+                              {column.column.label} · {formatNumber(column.cards.length)}
                             </span>
                           ))}
                           {snapshot.columns.length > 5 ? (
                             <span className="px-1 py-0.5 font-mono text-[10px] text-slate-500">
-                              +{snapshot.columns.length - 5}
+                              +{formatNumber(snapshot.columns.length - 5)}
                             </span>
                           ) : null}
                         </div>
@@ -235,7 +218,7 @@ export default function DashboardPage() {
                       </span>
                     </p>
                     <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-500">
-                      {formatWhen(event.at)}
+                      {formatDateTime(event.at)}
                     </p>
                   </div>
                   <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-slate-400">

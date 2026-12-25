@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import type { BulkRedoOutcome, BulkUndoOutcome, BulkUndoStep } from "./bulkActions";
 import type { BulkUndoOffer } from "./useBulkUndo";
 import type { RedoOffer } from "./useRedoWindow";
@@ -41,7 +42,7 @@ export function BulkUndoToast({
       {offer ? (
         <>
           <p className="text-xs text-slate-200">
-            Bulk action applied to {offer.steps.length} card{offer.steps.length === 1 ? "" : "s"}.
+            Bulk action applied to {formatNumber(offer.steps.length)} card{offer.steps.length === 1 ? "" : "s"}.
           </p>
           <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wide text-slate-500">
             Undo is available briefly
@@ -58,7 +59,7 @@ export function BulkUndoToast({
       ) : (
         <>
           <p className={cn("font-mono text-[10px] uppercase tracking-wide", failed > 0 ? "text-amber-300" : "text-emerald-300")}>
-            {succeeded} undone{failed > 0 ? ` · ${failed} failed` : ""}
+            {formatNumber(succeeded)} undone{failed > 0 ? ` · ${formatNumber(failed)} failed` : ""}
           </p>
           <ul aria-label="Undo results" className="mt-1 max-h-28 overflow-y-auto">
             {outcomes.map((outcome) => (

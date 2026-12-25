@@ -40,6 +40,7 @@ import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
+import { formatNumber } from "@/lib/format";
 import { BoardCard, KeyboardMoveDirection } from "./BoardCard";
 import { BulkActionBar } from "./BulkActionBar";
 import { ActionHistoryPanel } from "./ActionHistoryPanel";
@@ -795,7 +796,7 @@ export default function BoardPage() {
       const failed = outcomes.filter((outcome) => !outcome.ok).length;
       showToast(
         failed === 0 ? "success" : "error",
-        `Redo: ${outcomes.length - failed} reapplied${failed ? ` · ${failed} failed` : ""}`,
+        `Redo: ${formatNumber(outcomes.length - failed)} reapplied${failed ? ` · ${formatNumber(failed)} failed` : ""}`,
       );
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
@@ -820,7 +821,7 @@ export default function BoardPage() {
       const succeeded = outcomes.length - failed;
       showToast(
         failed === 0 ? "success" : "error",
-        `Undo: ${succeeded} restored${failed ? ` · ${failed} failed` : ""}`,
+        `Undo: ${formatNumber(succeeded)} restored${failed ? ` · ${formatNumber(failed)} failed` : ""}`,
       );
       const restored = new Set(outcomes.filter((outcome) => outcome.ok).map((outcome) => outcome.cardId));
       const redoable = steps.filter((step) => restored.has(step.cardId));
@@ -853,7 +854,7 @@ export default function BoardPage() {
     if (!undoOffer) return;
     pushHistory(
       "bulk",
-      `Bulk action · ${undoOffer.steps.length} card${undoOffer.steps.length === 1 ? "" : "s"}`,
+      `Bulk action · ${formatNumber(undoOffer.steps.length)} card${undoOffer.steps.length === 1 ? "" : "s"}`,
       undoOffer.steps.map((step) => ({ id: step.cardId, number: step.number, title: step.title })),
     );
   }, [undoOffer, pushHistory]);
@@ -905,7 +906,7 @@ export default function BoardPage() {
       const succeeded = outcomes.length - failed.length;
       showToast(
         failed.length === 0 ? "success" : "error",
-        `${succeeded} of ${outcomes.length} cards updated${failed.length ? ` · ${failed.length} failed` : ""}`,
+        `${formatNumber(succeeded)} of ${formatNumber(outcomes.length)} cards updated${failed.length ? ` · ${formatNumber(failed.length)} failed` : ""}`,
       );
       // Only the cards that actually succeeded get an undo step.
       const undoCards = outcomes.flatMap((outcome) => (outcome.undo ? [outcome.undo] : []));

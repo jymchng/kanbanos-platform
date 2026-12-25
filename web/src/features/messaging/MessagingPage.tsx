@@ -48,6 +48,7 @@ import {
   useWithdrawAgentEndpoint,
 } from "./useMessaging";
 import { Dialog } from "@/components/ui/Dialog";
+import { formatNumber } from "@/lib/format";
 
 type Panel = "inbox" | "agents" | "topics";
 
@@ -145,7 +146,7 @@ export default function MessagingPage() {
       description:
         receipt.duplicate
           ? "The idempotency key matched an earlier message; nothing new was sent."
-          : `${receipt.recipients} recipient(s)${receipt.skipped ? `, ${receipt.skipped} skipped (mailbox full)` : ""}.`,
+          : `${formatNumber(receipt.recipients)} recipient(s)${receipt.skipped ? `, ${formatNumber(receipt.skipped)} skipped (mailbox full)` : ""}.`,
       variant: "success",
     });
     return true;
@@ -202,7 +203,7 @@ export default function MessagingPage() {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="text-lg font-bold leading-6 tracking-tight text-slate-100">Messages</h1>
-              <Badge variant={unread > 0 ? "indigo" : "slate"}>{unread} unread</Badge>
+              <Badge variant={unread > 0 ? "indigo" : "slate"}>{formatNumber(unread)} unread</Badge>
             </div>
             <p className="mt-0.5 font-mono text-[10px] uppercase tracking-label text-slate-500">
               Agent relay · {identity?.display_name ?? "this identity"}

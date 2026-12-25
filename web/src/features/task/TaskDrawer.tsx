@@ -43,7 +43,7 @@ import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
-import { formatDate, formatDateTime, formatRelative, initialsOf, shortId } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatRelative, initialsOf, shortId } from "@/lib/format";
 import { recordRecentTask } from "@/lib/recentTasks";
 const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
 import { TaskDependencies } from "./TaskDependencies";
@@ -446,13 +446,13 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const isSaving = saveMutation.isPending || transitionMutation.isPending;
 
   const threadCount = comments.length
-    ? ` (${comments.length}${commentsQuery.hasNextPage ? "+" : ""})`
+    ? ` (${formatNumber(comments.length)}${commentsQuery.hasNextPage ? "+" : ""})`
     : "";
   const activityCount =
     history.length + comments.length
-      ? ` (${history.length + comments.length}${historyQuery.hasNextPage || commentsQuery.hasNextPage ? "+" : ""})`
+      ? ` (${formatNumber(history.length + comments.length)}${historyQuery.hasNextPage || commentsQuery.hasNextPage ? "+" : ""})`
       : "";
-  const handoffCount = handoffs.length ? ` (${handoffs.length})` : "";
+  const handoffCount = handoffs.length ? ` (${formatNumber(handoffs.length)})` : "";
   const tabItems = [
     { key: "details", label: "Details" },
     { key: "handoffs", label: `Handoffs${handoffCount}` },
@@ -502,7 +502,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   disabled={watchMutation.isPending}
                   onClick={() => watchMutation.mutate(engagement.watching)}
                 >
-                  {engagement.watching ? "Watching" : "Watch"} · {engagement.watcher_ids.length}
+                  {engagement.watching ? "Watching" : "Watch"} · {formatNumber(engagement.watcher_ids.length)}
                 </Button>
                 <Button
                   size="sm"
@@ -510,7 +510,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   disabled={voteMutation.isPending}
                   onClick={() => voteMutation.mutate(engagement.voted)}
                 >
-                  {engagement.voted ? "Voted" : "Vote"} · {engagement.vote_count}
+                  {engagement.voted ? "Voted" : "Vote"} · {formatNumber(engagement.vote_count)}
                 </Button>
               </>
             ) : null}
@@ -616,11 +616,11 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 <Fact label="Creator" value={task.creator_id ? nameOf(task.creator_id) : "None"} />
                 <Fact
                   label="Estimate"
-                  value={task.estimate_minutes ? `${task.estimate_minutes} min` : "Not set"}
+                  value={task.estimate_minutes ? `${formatNumber(task.estimate_minutes)} min` : "Not set"}
                 />
                 <Fact
                   label="Actual"
-                  value={task.actual_minutes ? `${task.actual_minutes} min` : "Not set"}
+                  value={task.actual_minutes ? `${formatNumber(task.actual_minutes)} min` : "Not set"}
                 />
                 <Fact label="Created" value={formatDateTime(task.created_at)} />
                 <Fact label="Updated" value={formatDateTime(task.updated_at)} />
@@ -883,8 +883,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   </p>
                   {task.reviews && task.reviews.total > 0 ? (
                     <span className="text-[10px] text-slate-500">
-                      {task.reviews.approved} approved · {task.reviews.pending} pending ·{" "}
-                      {task.reviews.changes_requested} changes requested
+                      {formatNumber(task.reviews.approved)} approved · {formatNumber(task.reviews.pending)} pending ·{" "}
+                      {formatNumber(task.reviews.changes_requested)} changes requested
                     </span>
                   ) : null}
                 </div>

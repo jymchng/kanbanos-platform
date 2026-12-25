@@ -1,5 +1,5 @@
 import type { Card as CardData, ColumnWithCards } from "@/lib/api";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -123,7 +123,7 @@ export function BoardListView({
               <h2 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
                 {column.column.label}
               </h2>
-              <Badge variant="slate">{column.cards.length}</Badge>
+              <Badge variant="slate">{formatNumber(column.cards.length)}</Badge>
               {column.wip_limit !== null && column.wip_limit !== undefined ? (
                 <span
                   className={cn(
@@ -133,7 +133,7 @@ export function BoardListView({
                       : "border-slate-700 bg-slate-800 text-slate-400",
                   )}
                 >
-                  WIP {column.wip_usage}/{column.wip_limit}
+                  WIP {formatNumber(column.wip_usage)}/{formatNumber(column.wip_limit)}
                 </span>
               ) : null}
             </header>

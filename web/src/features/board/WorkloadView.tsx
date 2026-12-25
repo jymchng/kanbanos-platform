@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import {
   DEFAULT_ASSIGNEE_CAPACITY,
   UNASSIGNED_WORKLOAD,
@@ -49,7 +50,7 @@ function WorkloadRowView({
           {formatPoints(row.points)} / {formatPoints(row.capacity)} pts
         </span>
         <span className="font-mono text-[10px] uppercase tracking-wide text-slate-500">
-          {row.openCards} open
+          {formatNumber(row.openCards)} open
         </span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded bg-slate-800" aria-hidden="true">
@@ -121,14 +122,14 @@ export function WorkloadView({
     <div className="flex min-h-0 flex-1 flex-col p-4">
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <p className="font-mono text-[10px] uppercase tracking-label text-slate-500">
-          {rows.length} assignee{rows.length === 1 ? "" : "s"} · {formatPoints(totalPoints)} points
+          {formatNumber(rows.length)} assignee{rows.length === 1 ? "" : "s"} · {formatPoints(totalPoints)} points
         </p>
         {overloaded > 0 ? (
           <span
             role="status"
             className="rounded border border-red-800 bg-red-950/30 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-red-300"
           >
-            {overloaded} over capacity
+            {formatNumber(overloaded)} over capacity
           </span>
         ) : (
           <span className="font-mono text-[10px] uppercase tracking-wide text-slate-600">within capacity</span>
