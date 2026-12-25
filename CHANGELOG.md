@@ -38,6 +38,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the database is busy or the worker stops, is sent by a later run instead of
   being lost, and does not hold up the digests of other automations. The worker
   logs the failure with the automation's id (card #371).
+- Creating or importing a configuration, and changing a published one, work
+  again. Each failed with `400` because the new version was stored without its
+  tenant (card #344).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is
@@ -46,6 +49,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   at-least-once, with an unchanged delivery id. An event that keeps
   losing its database connection is set aside for a while instead of blocking
   the others. Stop old workers before starting new ones (card #272).
+- The dependency graph is a named group with the number of cards and links, no
+  longer an image, so assistive technology may not skip the cards and links in
+  it. A link that gets keyboard focus has a visible mark and moves into view
+  (card #368).
+- Cards open from the triage inbox and from the cycle panel: the title is a link
+  to the card drawer, as in the task list. When the drawer closes, both lists
+  are read again and focus returns to the title, or to the next card if the card
+  left the list. In the dependency graph the focused card has a visible ring and
+  moves into view, the arrow keys pan, `+`, `-` and `0` zoom and reset, and
+  focus returns to the card when its drawer closes (card #347).
 - Task list rows open from the keyboard: the card title is a link with a visible
   focus ring that also opens in a new tab, and focus returns to the row when the
   drawer closes. Version rows in the hierarchy and workflow designers open from
@@ -69,6 +82,33 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   nothing behind. An import that replaces a board now also stores its type,
   workflow, owner node and views; a board with cards keeps its workflow, and an
   import with another one is refused with `409` (card #325).
+- "Create board" is offered only to people the server lets create one in that
+  workspace: a role held in another workspace no longer counts. The archive note
+  in the board's bulk bar follows the same rule. `workspace_id` of a node or
+  board membership in the API is now the workspace that node or board is in
+  (card #291).
+- Automations page: enabling, disabling or saving the routing of a rule no
+  longer drops its condition groups, `debounce` and `stop_on_action_error`, and
+  the routing card can no longer save one rule's definition over another.
+  Updating a rule checks its conditions as creating one does (card #339).
+- Hierarchy: moving a node takes its whole subtree along and orders it after its
+  new siblings, or at the given `position`; before, every move failed with an
+  internal error. Two moves at the same time cannot form a loop, and nothing
+  moves below an archived node. Roles on the old and new parent apply at once.
+  The hierarchy page keeps its open branches after a change and its tree when a
+  reload fails, and it and the hierarchy designer show the server's reason when a
+  change is refused. `GET /hierarchy-nodes/{id}/descendants` no longer includes the
+  node itself, and the node search takes `%` and `_` literally (card #341).
+- Retrying and replaying the run of a `task_stale` rule works; it always
+  answered with a conflict. Replaying a replay no longer posts its comment
+  twice, `remove_tag` succeeds when the card no longer has the tag, a caller that
+  disconnects no longer leaves a run in `running`, and a retry is refused when
+  the rule has another type of action at that position. A run ends after 10
+  minutes, and a retry or replay left behind by a killed server blocks others
+  for at most an hour. Includes migration 000050 (card #332).
+- Attachments: uploading a file that stays locked for more than 5 seconds
+  returns `409` instead of `500`, and garbage collection ends its run after 3
+  storage timeouts in a row (card #332).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
@@ -85,6 +125,28 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `404`. Migration 51 moves alert states that were stored under another tenant
   back to the tenant of their automation, keeps their failure counters and
   clears their snooze.
+- **Stale rules without `state_keys` now fire.** A `task_stale` automation whose
+  trigger config leaves `state_keys` out matched no card at all; it now matches
+  cards in every open state, in the scan and in the dry run. Existing enabled
+  rules of this kind start to act on the next scan after the upgrade: review or
+  disable them first. An empty list means the same and no longer includes cards
+  in a terminal state; name such a state to match it. One rule acts on at most
+  100 cards per scan (one scan a minute), oldest first, and reaches the rest in
+  the next scans. `max_runs_per_hour` now applies to these rules too, and dry
+  runs no longer count towards it for any rule.
+- Stale rules: one rule or card that fails no longer stops the scan for the rules
+  after it; the worker logs its ID. A threshold or board ID that is not valid is
+  refused when the rule is saved; a rule that already has one shows the problem
+  and can only be saved as disabled. `POST /automations/{id}/dry-run` lists and
+  records at most 100 cards, oldest first, and the new field `truncated` says
+  that more match.
+- Hierarchy: moving a node (`POST /hierarchy-nodes/{id}/move`) works again; it
+  failed with `500` while rewriting the paths below the node.
+- Repositories: upserts of agent profiles, agent presence, reviews, tag
+  bindings, workflow definitions and card classifications, and socket push
+  leases check the tenant in the SQL statement. A card for a workspace that the tenant does not have
+  returns `400`. An integration test runs every repository method that takes a
+  tenant with the ids of another one.
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.
@@ -192,6 +254,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Workspace, board and node ids in requests must belong to the caller's tenant
+  for views, tags, entity and task types, entities, hierarchy nodes,
+  automations, configurations, memberships and agent subscriptions. Unknown and
+  foreign ids get the same answer. Existing rows are not changed;
+  `scripts/foreign-references.sql` lists them (card #344).
 - Card moves are authorized at both ends: `edit` where the card is, `create` on
   the new board or parent. A card created on a node and a board needs `create` on
   both, and a board's owner node needs `configure`. Board imports leave out an
@@ -263,6 +330,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- MCP: every tool rejects arguments it does not know with `validation_failed`
+  and names them. They were ignored before, except by `transition_task`. Tool
+  schemas say so with `additionalProperties: false`, and `tools/list` returns
+  the tools sorted by name.
+- REST and MCP: database and other internal failures no longer show their text to
+  callers. They answer `internal_error` with a plain message, and the server
+  logs the full error with the request id. MCP returns that id as
+  `data.request_id` and accepts `X-Request-ID` over HTTP.
+- Completing a cancelled or archived card is refused with `invalid_transition`.
+  A cancelled card could be reopened by it before.
+- Malformed ids answer `validation_failed` in more places instead of
+  `internal_error` or `not_found`. A database failure during an update or delete
+  is no longer reported as `not_found` or `conflict`.
+- The web transition dialog offers Yes and No for boolean fields. It was a text
+  box in which anything but `true` counted as no.
 - Performance: task text search is served by indexes again. It matches title or
   description, and migration `000045_task_description_trgm_index` adds the
   missing description index; building it blocks card writes for about 3 s per
@@ -356,6 +438,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Automation rules can be edited and deleted on the Automations page. Edit fills
+  the create form, keeps the parts it cannot show, and shows why a rule cannot
+  run next to the field concerned. `PUT /automations/{id}` accepts
+  `expected_version` and answers `409 concurrency_conflict` instead of
+  overwriting a newer version. Deleting asks first, because the run history goes
+  too. Both need the tenant-wide `configure` permission. Includes migration
+  000048 (card #339).
 - Automation action `assign_user` adds a person (`identity_id`) to a card's
   assignees, with the usual history and `task.assigned` event (card #294).
 - API performance harness: `tests/performance` seeds a sized, deterministic

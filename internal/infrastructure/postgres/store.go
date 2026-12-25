@@ -188,7 +188,7 @@ func (s *Store) FetchBatch(ctx context.Context, limit int) ([]devent.Event, erro
 		evt.WorkspaceID = workspaceID
 		out = append(out, evt)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "fetch events")
 }
 
 // MarkPublished marks a batch as dispatched.
@@ -222,7 +222,7 @@ func (s *Store) ReplaySince(ctx context.Context, tenantID string, sinceSeq int64
 		evt.WorkspaceID = workspaceID
 		out = append(out, evt)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "replay event row")
 }
 
 // Helpers shared by repositories.
@@ -322,8 +322,8 @@ func errNotFound(what string) error {
 }
 
 // wrapQuery turns a database error into an application error. A duplicate key
-// and an id that is not a UUID are the caller's mistake; what a foreign key
-// violation means depends on the statement, so repositories check that.
+// and an id that is not a UUID are the caller's mistake. A foreign key violation
+// is not expected: requireReferences checks the ids of a request first.
 func wrapQuery(err error, what string) error {
 	if err == nil {
 		return nil
@@ -355,30 +355,11 @@ func uniqueViolation(err error) bool {
 	return false
 }
 
-// foreignKeyViolation detects a reference to a row that does not exist.
-func foreignKeyViolation(err error) bool {
-	var pgErr *pgconn.PgError
-	return asPgError(err, &pgErr) && pgErr.Code == "23503"
-}
-
 // invalidUUID detects text that PostgreSQL could not read as a UUID. Other
 // unreadable values share the SQLSTATE but can be our own mistake.
 func invalidUUID(err error) bool {
 	var pgErr *pgconn.PgError
 	return asPgError(err, &pgErr) && pgErr.Code == "22P02" && pgErr.Routine == "string_to_uuid"
-}
-
-// requireWorkspace rejects a workspace that the tenant does not have.
-func (s *Store) requireWorkspace(ctx context.Context, tenantID, workspaceID string) error {
-	var ok bool
-	if err := s.db(ctx).QueryRow(ctx,
-		`SELECT EXISTS (SELECT 1 FROM workspaces WHERE tenant_id=$1 AND id=$2)`, tenantID, workspaceID).Scan(&ok); err != nil {
-		return wrapQuery(err, "check workspace")
-	}
-	if !ok {
-		return apperrors.Validation("workspace_id does not reference a workspace in this tenant")
-	}
-	return nil
 }
 
 func asPgError(err error, target **pgconn.PgError) bool {

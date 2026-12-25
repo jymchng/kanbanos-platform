@@ -45,5 +45,5 @@ func (r *AnalyticsRepo) TaskEvents(ctx context.Context, tenantID string, until t
 		event.Payload = json.RawMessage(payload)
 		events = append(events, event)
 	}
-	return events, rows.Err()
+	return events, wrapQuery(rows.Err(), "analytics task events")
 }

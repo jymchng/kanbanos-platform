@@ -58,7 +58,7 @@ func (r *BoardRepo) HasCards(ctx context.Context, tenantID, boardID string) (boo
 }
 
 func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {
-	if err := r.store.requireWorkspace(ctx, b.TenantID, b.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, b.TenantID, &b.WorkspaceID); err != nil {
 		return err
 	}
 	db := r.store.db(ctx)
@@ -120,7 +120,7 @@ func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID s
 		}
 		out = append(out, *b)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list boards")
 }
 
 func (r *BoardRepo) UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {
@@ -150,15 +150,15 @@ func (r *BoardRepo) ArchiveDefinition(ctx context.Context, tenantID, boardID str
 }
 
 func (r *BoardRepo) CreateView(ctx context.Context, v *dboard.SavedView) error {
+	if err := r.store.requireReferences(ctx, v.TenantID, reference{aBoard, "board_id", v.BoardID}); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO board_views (id, tenant_id, board_id, owner_id, name, view_type, config, sharing, shared_with, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		v.ID, v.TenantID, interfaceOrNil(v.BoardID), v.OwnerID, v.Name, v.ViewType, jsonOrObject(v.Config),
 		v.Sharing, jsonArray(mustJSON(v.SharedWith)), v.CreatedAt, v.UpdatedAt)
-	if foreignKeyViolation(err) {
-		return apperrors.Validation("board_id does not reference a board")
-	}
 	return wrapQuery(err, "create view")
 }
 

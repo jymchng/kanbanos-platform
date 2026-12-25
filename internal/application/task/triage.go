@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"log/slog"
 	"strings"
 	"unicode/utf8"
 
@@ -88,7 +89,10 @@ func (s *Service) Triage(ctx context.Context, tenantID string, in TriageInput) (
 		if err != nil {
 			result.Task = nil
 			result.Code = string(apperrors.CodeOf(err))
-			result.Error = err.Error()
+			result.Error = apperrors.PublicMessage(err)
+			if apperrors.CodeOf(err) == apperrors.CodeInternal {
+				slog.Error("triage failed for a card", "request_id", appctx.RequestIDFrom(ctx), "task_id", taskID, "error", err)
+			}
 			batch.Failed++
 		} else {
 			batch.Succeeded++

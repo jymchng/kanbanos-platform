@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import AutomationsPage, { CreateAutomationDialog } from "../AutomationsPage";
@@ -8,6 +9,8 @@ const mocks = vi.hoisted(() => ({
   getRoutingRuleSchema: vi.fn(),
   getAutomationCatalog: vi.fn(),
   listAutomations: vi.fn(),
+  getMe: vi.fn().mockResolvedValue({ memberships: [] }),
+  listRoles: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -65,7 +68,11 @@ describe("automation types", () => {
       trigger: { type: "scheduled" }, actions: [{ type: "create_task" }],
       problems: ['trigger type "scheduled" is not supported', 'actions[0]: action type "create_task" is not supported'],
     }]);
-    render(<MemoryRouter><AutomationsPage /></MemoryRouter>);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter><AutomationsPage /></MemoryRouter>
+      </QueryClientProvider>,
+    );
     expect(await screen.findByText("This rule cannot run as configured")).toBeTruthy();
     expect(screen.getByText('trigger type "scheduled" is not supported')).toBeTruthy();
     expect(screen.getByText("cannot run")).toBeTruthy();

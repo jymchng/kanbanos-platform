@@ -38,6 +38,9 @@ func scanEntityType(row pgxRow) (*dentity.EntityTypeDefinition, error) {
 }
 
 func (r *EntityRepo) UpsertType(ctx context.Context, t *dentity.EntityTypeDefinition) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO entity_type_definitions (id, tenant_id, workspace_id, key, name, description, icon, color,
@@ -80,7 +83,7 @@ func (r *EntityRepo) ListTypes(ctx context.Context, tenantID string, page pagina
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list entity types")
 }
 
 const entityCols = `id, tenant_id, workspace_id, type_key, hierarchy_node_id, title, status, attributes, created_by, created_at, updated_at, archived_at`
@@ -101,6 +104,12 @@ func scanEntity(row pgxRow) (*dentity.Entity, error) {
 }
 
 func (r *EntityRepo) CreateEntity(ctx context.Context, e *dentity.Entity) error {
+	// The service has compared the workspace with the node's.
+	if e.HierarchyNodeID == nil {
+		if err := r.store.requireWorkspace(ctx, e.TenantID, &e.WorkspaceID); err != nil {
+			return err
+		}
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO entities (id, tenant_id, workspace_id, type_key, hierarchy_node_id, title, status, attributes, created_by, created_at, updated_at)
@@ -124,7 +133,7 @@ func (r *EntityRepo) UpdateEntity(ctx context.Context, e *dentity.Entity) error 
                 UPDATE entities SET title=$3, status=$4, attributes=$5, updated_at=$6
                 WHERE tenant_id=$1 AND id=$2`,
 		e.TenantID, e.ID, e.Title, e.Status, jsonOrObject(e.Attributes), e.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("entity")
 	}
 	return wrapQuery(err, "update entity")
@@ -133,7 +142,7 @@ func (r *EntityRepo) UpdateEntity(ctx context.Context, e *dentity.Entity) error 
 func (r *EntityRepo) ArchiveEntity(ctx context.Context, tenantID, entityID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE entities SET archived_at=$3, updated_at=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, entityID, at)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("entity")
 	}
 	return wrapQuery(err, "archive entity")
@@ -142,7 +151,7 @@ func (r *EntityRepo) ArchiveEntity(ctx context.Context, tenantID, entityID strin
 func (r *EntityRepo) RestoreEntity(ctx context.Context, tenantID, entityID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE entities SET archived_at=NULL, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, entityID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("entity")
 	}
 	return wrapQuery(err, "restore entity")
@@ -195,7 +204,7 @@ func (r *EntityRepo) ListEntities(ctx context.Context, tenantID string, f appent
 		}
 		out = append(out, *e)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list entities")
 }
 
 func (r *EntityRepo) CreateRelationship(ctx context.Context, rel *dentity.RelationshipInstance) error {
@@ -225,7 +234,7 @@ func (r *EntityRepo) ListRelationships(ctx context.Context, tenantID, entityID s
 		rel.Metadata = rawOrNull(meta)
 		out = append(out, rel)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "entity relationship row")
 }
 
 func (r *EntityRepo) GetRelationship(ctx context.Context, tenantID, relID string) (*dentity.RelationshipInstance, error) {
@@ -245,7 +254,7 @@ func (r *EntityRepo) GetRelationship(ctx context.Context, tenantID, relID string
 func (r *EntityRepo) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM entity_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("entity relationship")
 	}
 	return wrapQuery(err, "delete entity relationship")

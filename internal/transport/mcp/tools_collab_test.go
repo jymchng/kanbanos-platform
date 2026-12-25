@@ -78,7 +78,12 @@ func TestInboxCountsUsesTheAuthenticatedIdentity(t *testing.T) {
 	callerID, tenantID := id.NewID(), id.NewID()
 	ctx := appctx.WithIdentity(context.Background(), appctx.IdentityContext{ID: callerID, TenantID: tenantID})
 
+	// Naming somebody else is refused, not ignored.
 	resp := srv.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_inbox_counts","arguments":{"recipient_id":"someone-else"}}}`))
+	if resp.Error == nil || repo.recipient != "" {
+		t.Errorf("recipient_id was accepted: %+v, read for %q", resp.Result, repo.recipient)
+	}
+	resp = srv.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_inbox_counts","arguments":{}}}`))
 	if resp.Error != nil {
 		t.Fatalf("get_inbox_counts: %+v", resp.Error)
 	}

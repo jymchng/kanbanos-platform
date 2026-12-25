@@ -21,6 +21,7 @@ export interface TransitionDialogProps {
 
 const NUMERIC_TYPES = new Set(["number", "integer", "decimal", "currency", "rating"]);
 
+const YES_NO = [{ value: "true", label: "Yes" }, { value: "false", label: "No" }];
 const PEOPLE_TYPES = new Set(["user_reference", "agent_reference"]);
 /** Types the server stores as a list. */
 const LIST_TYPES = new Set(["multi_select", "entity_reference", ...PEOPLE_TYPES]);
@@ -138,6 +139,7 @@ export function TransitionDialog({ task, transition, pending, error, onClose, on
           const value = edits[attr.key] ?? storedInput(attr);
           const set = (next: FieldInput) => setEdits({ ...edits, [attr.key]: next });
           // A list has several controls, which one label cannot name.
+          const options = attr.type === "boolean" ? YES_NO : attr.options ?? [];
           const isList = LIST_TYPES.has(attr.type);
           const Wrapper = isList ? "div" : "label";
           return (
@@ -154,10 +156,10 @@ export function TransitionDialog({ task, transition, pending, error, onClose, on
               </span>
               {isList ? (
                 <ListField attr={attr} value={Array.isArray(value) ? value : []} onChange={set} />
-              ) : attr.options && attr.options.length > 0 ? (
+              ) : options.length > 0 ? (
                 <Select value={String(value)} onChange={(e) => set(e.target.value)}>
                   <option value="">Select…</option>
-                  {attr.options.map((option) => (
+                  {options.map((option) => (
                     <option key={option.value} value={option.value}>{option.label || option.value}</option>
                   ))}
                 </Select>

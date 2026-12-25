@@ -11,7 +11,9 @@ Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 invalid_transition | configuration_invalid | tenant_mismatch |
 concurrency_conflict | rate_limited | unavailable | internal_error`.
 `unavailable` (`503`) means the database was too busy: wait for the seconds in
-`Retry-After` and send the request again.
+`Retry-After` and send the request again. For `internal_error` the message says
+nothing about the cause; the server log has the full error under the
+`X-Request-ID` of the response.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see
@@ -567,7 +569,7 @@ GET      /automations/{id}/runs
 GET      /automations/{id}/runs/{runId}
 POST     /automations/{id}/runs/{runId}/retry    # failed actions only
 POST     /automations/{id}/runs/{runId}/replay   # dry-run by default; ?dry_run=false executes
-POST     /automations/{id}/dry-run   # stale rules: preview matches, no runs/actions
+POST     /automations/{id}/dry-run   # stale rules: preview matches, no actions
 POST     /automations/routing-warnings   # advisory conflict analysis (never blocks saves)
 GET      /automations/{id}/alert-state
 GET      /automations/{id}/alerts
@@ -599,9 +601,13 @@ GET      /search?q=&workspace_id=
 
 A `task_stale` automation's trigger config is
 `{"threshold":"72h","board_id":"...","state_keys":["ready"]}` (board and
-states optional). The worker scans every minute; a rule fires once per card
-and state entry, and `POST /automations/{id}/dry-run` previews matches without
-executing actions (each match is recorded in the run history as a dry run). A
+states optional; without states, cards in every open state match). The worker
+scans every minute; a rule fires once per card and state entry, on at most 100
+cards per scan, oldest first, and stops at `max_runs_per_hour`, for which dry
+runs do not count. A threshold or board ID that is not valid is refused when the
+rule is saved. `POST /automations/{id}/dry-run` previews the oldest 100 matches
+without executing actions (each listed match is recorded in the run history as a
+dry run); `truncated` says that more cards match. A
 `change_status` action config is `{"transition_key":"..."}`, for example the
 transition that moves a card to triage.
 
@@ -622,8 +628,23 @@ and `due_date`. A rule with a `workspace_id` sees only that workspace's cards.
 error and timestamps) and the run's started/finished times. `POST
 /automations/{id}/runs/{runId}/retry` re-executes only the failed actions of a
 run, and `/replay` re-executes all of them: it is a dry run unless
-`?dry_run=false` is passed explicitly. Both child runs carry `origin_run_id`
-and `kind`, and action side effects reuse the original run's idempotency keys.
+`?dry_run=false` is passed explicitly. Both child runs carry `kind` and
+`origin_run_id`, which is always the first run, also when a retry or replay is
+itself repeated. Action side effects reuse the first run's idempotency keys. A
+retry returns `400` when the rule now has an action of another type, or none, at
+the position of a failed one. A replay performs all of the rule's current
+actions, also those that succeeded before, except that a `create_comment` action
+is skipped when an earlier run already commented for an action at its position.
+If the caller disconnects, the actions that did not finish are recorded as
+failed and can be retried; this does not count as a failure for the rule's
+alerts. With `stop_on_action_error` a run ends at its first failed action, also
+after a disconnect: the actions behind it are not recorded and a retry does not
+perform them, only a replay does.
+
+One retry or replay of the same first run executes at a time, others get `409`.
+A run may take 10 minutes; what is left then fails. A retry or replay whose
+server was killed stays `running`; the next retry or replay marks it as failed
+once it is an hour old.
 Retries and replays perform actions exactly as the worker does, but as the
 caller: besides `configure` on the tenant, the caller needs the permission for
 each action on the card (`transition`, including the workflow's transition
@@ -647,7 +668,7 @@ list that saving a rule is checked against and that the web form offers.
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
 | `assign_user` | `identity_id` (required) | Adds that active person to the assignees and keeps the others |
 | `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
-| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
 | `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on
@@ -659,6 +680,14 @@ not an ID, or a card action after a trigger that is not about a card. Every rule
 carries `problems[]`, which says why it cannot run and is empty when it can.
 Rules saved before this check stay readable and deletable, and can be saved with
 `enabled: false`.
+
+`PUT /automations/{id}` replaces the whole rule except its key and workspace:
+send back the parts you do not change (an omitted `execution_policy` is kept).
+Send the `version` you last read as `expected_version`; if the rule has changed
+since, nothing is saved and the answer is `409 concurrency_conflict`.
+Without it the last write wins. `DELETE /automations/{id}` also deletes the
+rule's runs, alert state and history, and routing audit; disable a rule to keep
+them.
 
 An automation's `execution_policy` may set `alert_channels`
 (`in_app`/`email`/`webhook`), `alert_after_failures`, `alert_cooldown` (e.g.

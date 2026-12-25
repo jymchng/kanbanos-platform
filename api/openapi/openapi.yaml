@@ -1576,7 +1576,7 @@ paths:
 
   /api/v1/agent/tasks/{taskId}/complete:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    post: {tags: [agents], summary: Complete claimed work, description: "Moves the task to a completed state with the checks of an ordinary transition. It never cancels a card. The execution record is closed separately.", requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Note recorded in the workflow history."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Mandatory when the transition has require_resolution."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task; mandatory when resolution is duplicate."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "No transition to a completed state, a required field or guard is not satisfied (invalid_transition), or the resolution is missing or invalid (validation_failed).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [agents], summary: Complete claimed work, description: "Moves the task to a completed state with the checks of an ordinary transition. It never cancels a card, and refuses a cancelled or archived one. The execution record is closed separately.", requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Note recorded in the workflow history."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Mandatory when the transition has require_resolution."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task; mandatory when resolution is duplicate."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "The card is cancelled or archived, there is no transition to a completed state, a required field or guard is not satisfied (invalid_transition), or the resolution is missing or invalid (validation_failed).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/agent/tasks/{taskId}/comments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -1924,8 +1924,8 @@ paths:
   /api/v1/automations/{id}:
     parameters: [{$ref: '#/components/parameters/id'}]
     get: {tags: [automations], summary: Get automation, responses: {'200': {description: "The automation definition.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    put: {tags: [automations], summary: Update automation, description: "Checked like creation. A stored rule that already cannot run may still be saved with enabled false.", requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, enabled: {type: boolean}, trigger: {type: object, additionalProperties: true}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}}, actions: {type: array, items: {type: object, additionalProperties: true}}, execution_policy: {type: object, additionalProperties: true}}}}}}, responses: {'200': {description: "Updated automation.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
-    delete: {tags: [automations], summary: Delete automation, responses: {'204': {description: "Automation deleted."}, '404': {$ref: '#/components/responses/NotFound'}}}
+    put: {tags: [automations], summary: Update automation, description: "Checked like creation. A stored rule that already cannot run may still be saved with enabled false. Replaces the whole definition except key and workspace_id, so send back the parts you do not change; an omitted execution_policy is kept. With expected_version, a rule that changed since that read is not overwritten.", requestBody: {content: {application/json: {schema: {type: object, properties: {name: {type: string}, description: {type: string}, enabled: {type: boolean}, trigger: {type: object, additionalProperties: true}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}}, actions: {type: array, items: {type: object, additionalProperties: true}}, execution_policy: {type: object, additionalProperties: true}, expected_version: {type: integer, description: "Version the caller last read. When the stored version differs, nothing is saved and the answer is 409 concurrency_conflict. Omit to save regardless."}}}}}}, responses: {'200': {description: "Updated automation.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/AutomationDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "The rule is no longer at expected_version; read it again and retry.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}, example: {data: {error: {code: concurrency_conflict, message: "automation was modified concurrently (expected version 2, current version 3)", details: {expected_version: 2, current_version: 3, timestamp: "2026-12-21T10:12:40Z"}}}}}}}}}
+    delete: {tags: [automations], summary: Delete automation, description: "Also deletes the rule's runs, alert state and history, and routing audit.", responses: {'200': {description: "Automation deleted.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {deleted: {type: boolean}}}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/automations/{id}/runs:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -1946,7 +1946,7 @@ paths:
     post:
       tags: [automations]
       summary: Retry the failed actions of a run
-      description: "Executes only the actions that failed, as a new run linked by origin_run_id, and returns it when it has finished; check its status, because a retry that fails again is still a 200. Returns 400 for a dry run, for a run without failed actions and for a run of another automation, and 409 while another retry or replay of the run is in progress. Requires the configure permission on automations in the tenant."
+      description: "Executes only the actions that failed, as a new run linked by origin_run_id, and returns it when it has finished; check its status, because a retry that fails again is still a 200. Returns 400 for a dry run, for a run without failed actions, when the rule no longer has the same type of action at the position of a failed one, and for a run of another automation, and 409 while another retry or replay of the run is in progress. Requires the configure permission on automations in the tenant."
       responses:
         '200': {description: "The new run.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationRun'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -1974,7 +1974,7 @@ paths:
     post:
       tags: [automations]
       summary: Preview a stale-card automation
-      description: "Lists the cards a task_stale automation matches now, without executing its actions. Each match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
+      description: "Lists the cards a task_stale automation matches now, at most 100, without executing its actions. Each listed match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
       responses:
         '200': {description: "The matching cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationStalePreview'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -2097,6 +2097,7 @@ paths:
         '200': {description: "The alert state with the mute.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
     delete:
       tags: [automations]
       summary: Unmute the alerts of an automation
@@ -2104,6 +2105,7 @@ paths:
       responses:
         '200': {description: "The alert state without a mute.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationAlertState'}}}}}}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/NotFound'}
 
   /api/v1/automations/{id}/test-alert:
     parameters: [{$ref: '#/components/parameters/id'}]
@@ -2338,7 +2340,7 @@ components:
               required: [code, message]
               properties:
                 code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, unavailable, internal_error], description: "Stable machine-readable error code."}
-                message: {type: string, description: "Human-readable summary safe to surface in UIs."}
+                message: {type: string, description: "Human-readable summary safe to surface in UIs. For internal_error it says nothing about the cause; the server log has it under the X-Request-ID of the response."}
                 details: {type: object, nullable: true, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
 
     PageMeta:
@@ -2381,7 +2383,7 @@ components:
       type: object
       description: Role grant binding an identity to a resource scope used by RBAC/ABAC evaluation.
       required: [id, tenant_id, identity_id, resource_type, resource_id]
-      properties: {id: {type: string, format: uuid, description: "Membership identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Workspace context when granted below tenant level."}, identity_id: {type: string, format: uuid, description: "Granted identity."}, resource_type: {type: string, enum: [tenant, workspace, hierarchy_node, board], description: "Scope kind."}, resource_id: {type: string, format: uuid, description: "Scoped resource id."}, role_keys: {type: array, items: {type: string}, description: "Roles granted in this scope, e.g. member or agent_worker."}, created_at: {type: string, format: date-time, description: "Grant timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Membership identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Workspace the scope lies in. For a node or board it is read from the node or board; null when the node no longer exists."}, identity_id: {type: string, format: uuid, description: "Granted identity."}, resource_type: {type: string, enum: [tenant, workspace, hierarchy_node, board], description: "Scope kind."}, resource_id: {type: string, format: uuid, description: "Scoped resource id."}, role_keys: {type: array, items: {type: string}, description: "Roles granted in this scope, e.g. member or agent_worker."}, created_at: {type: string, format: date-time, description: "Grant timestamp."}}
 
     ConfigDefinition:
       type: object
@@ -3120,7 +3122,7 @@ components:
       type: object
       description: Trigger/condition/action automation executed by the worker from the domain event outbox.
       required: [id, tenant_id, key, name, trigger]
-      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, problems: {type: array, items: {type: string}, description: "Why the rule cannot run; empty when it can."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, problems: {type: array, items: {type: string}, description: "Why the rule cannot run; empty when it can."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, version: {type: integer, description: "Raised by every update; send it back as expected_version."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     AutomationRun:
       type: object
@@ -3138,7 +3140,7 @@ components:
         error: {type: string, description: "Last action error; omitted when there is none."}
         dry_run: {type: boolean}
         action_results: {type: array, nullable: true, description: "Outcome of each action; null when no action was recorded.", items: {type: object, required: [index, action_type, status, started_at], properties: {index: {type: integer, description: "Position in the automation's actions."}, action_type: {type: string}, status: {type: string, enum: [completed, failed, skipped]}, error: {type: string, description: "Omitted when empty."}, started_at: {type: string, format: date-time}, finished_at: {type: string, format: date-time}}}}
-        origin_run_id: {type: string, format: uuid, description: "Run that a retry or replay repeats; omitted otherwise."}
+        origin_run_id: {type: string, format: uuid, description: "First run, which a retry or replay repeats directly or through another retry or replay; omitted for a run that is neither."}
         kind: {type: string, enum: [run, retry, replay]}
         actor_id: {type: string, description: "Omitted when empty."}
         started_at: {type: string, format: date-time}
@@ -3267,10 +3269,11 @@ components:
     AutomationStalePreview:
       type: object
       description: "Cards a task_stale automation matches now."
-      required: [automation_id, matches]
+      required: [automation_id, matches, truncated]
       properties:
         automation_id: {type: string, format: uuid}
-        matches: {type: array, items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+        matches: {type: array, maxItems: 100, description: "Oldest first.", items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
+        truncated: {type: boolean, description: "More cards match than are listed."}
 
     AutomationStaleMatch:
       type: object

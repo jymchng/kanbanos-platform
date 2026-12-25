@@ -19,12 +19,14 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
  * Tab walk into the page behind them, which is exactly what this prevents.
  */
 export function useFocusTrap(open: boolean, panelRef: React.RefObject<HTMLElement>) {
-  const restoreRef = useRef<HTMLElement | null>(null);
+  const restoreRef = useRef<HTMLElement | SVGElement | null>(null);
 
   useEffect(() => {
     if (!open) return;
     const node = panelRef.current;
-    restoreRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // The opener can be an SVG element: a card in the dependency graph.
+    const opener = document.activeElement;
+    restoreRef.current = opener instanceof HTMLElement || opener instanceof SVGElement ? opener : null;
 
     const items = node ? focusableWithin(node) : [];
     const target =

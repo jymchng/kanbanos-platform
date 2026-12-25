@@ -84,7 +84,7 @@ func (r *IdentityRepo) ListIdentities(ctx context.Context, tenantID string, iden
 		}
 		out = append(out, *i)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list identities")
 }
 
 // ListIdentitiesByIDs resolves a bounded id set in one tenant-scoped query.
@@ -107,7 +107,7 @@ func (r *IdentityRepo) ListIdentitiesByIDs(ctx context.Context, tenantID string,
 		}
 		out = append(out, *i)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list identities by id")
 }
 
 // ListIdentitiesPage returns one keyset page of the identity directory,
@@ -170,7 +170,7 @@ func (r *IdentityRepo) UpdateIdentity(ctx context.Context, i *didentity.Identity
 		WHERE tenant_id=$1 AND id=$2`,
 		i.TenantID, i.ID, i.Username, i.DisplayName, i.Email, i.AvatarURL, i.Description, i.Status,
 		jsonOrObject(mustJSON(i.Metadata)), i.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("identity")
 	}
 	return wrapQuery(err, "update identity")
@@ -233,13 +233,13 @@ func (r *IdentityRepo) ListCredentials(ctx context.Context, tenantID, identityID
 		}
 		out = append(out, *c)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list credentials")
 }
 
 func (r *IdentityRepo) RevokeCredential(ctx context.Context, tenantID, credentialID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE credentials SET status='revoked' WHERE tenant_id=$1 AND id=$2`, tenantID, credentialID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("credential")
 	}
 	return wrapQuery(err, "revoke credential")
@@ -251,6 +251,18 @@ func (r *IdentityRepo) TouchCredential(ctx context.Context, credentialID string,
 }
 
 func (r *IdentityRepo) CreateMembership(ctx context.Context, m *didentity.Membership) error {
+	refs := []reference{{aWorkspace, "workspace_id", m.WorkspaceID}}
+	switch m.ResourceType {
+	case didentity.ResourceWorkspace:
+		refs = append(refs, reference{aWorkspace, "resource_id", m.ResourceID})
+	case didentity.ResourceHierarchyNode:
+		refs = append(refs, reference{aNode, "resource_id", m.ResourceID})
+	case didentity.ResourceBoard:
+		refs = append(refs, reference{aBoard, "resource_id", m.ResourceID})
+	}
+	if err := r.store.requireReferences(ctx, m.TenantID, refs...); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO memberships (id, tenant_id, workspace_id, identity_id, resource_type, resource_id, role_keys, created_at)
@@ -273,7 +285,16 @@ func scanMembership(row pgxRow) (*didentity.Membership, error) {
 	return &m, nil
 }
 
-const membershipCols = `id, tenant_id, workspace_id, identity_id, resource_type, resource_id, role_keys, created_at`
+// membershipWorkspace is the workspace a membership's scope lies in. A node or
+// board has its own; the stored column is optional and entered by hand. It is
+// NULL for a node that no longer exists: that membership grants nothing.
+const membershipWorkspace = `CASE memberships.resource_type
+	WHEN 'hierarchy_node' THEN (SELECT n.workspace_id FROM hierarchy_nodes n WHERE n.tenant_id=memberships.tenant_id AND n.id=memberships.resource_id)
+	WHEN 'board' THEN COALESCE((SELECT b.workspace_id FROM board_definitions b WHERE b.tenant_id=memberships.tenant_id AND b.id=memberships.resource_id), memberships.workspace_id)
+	WHEN 'workspace' THEN COALESCE(memberships.resource_id, memberships.workspace_id)
+	ELSE memberships.workspace_id END`
+
+const membershipCols = `id, tenant_id, ` + membershipWorkspace + ` AS workspace_id, identity_id, resource_type, resource_id, role_keys, created_at`
 
 func (r *IdentityRepo) GetMembership(ctx context.Context, tenantID, membershipID string) (*didentity.Membership, error) {
 	return scanMembership(r.store.db(ctx).QueryRow(ctx,
@@ -283,7 +304,7 @@ func (r *IdentityRepo) GetMembership(ctx context.Context, tenantID, membershipID
 func (r *IdentityRepo) DeleteMembership(ctx context.Context, tenantID, membershipID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM memberships WHERE tenant_id=$1 AND id=$2`, tenantID, membershipID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("membership")
 	}
 	return wrapQuery(err, "delete membership")
@@ -304,7 +325,7 @@ func (r *IdentityRepo) ListMembershipsForIdentity(ctx context.Context, tenantID,
 		}
 		out = append(out, *m)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list memberships")
 }
 
 func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, page pagination.PageRequest) ([]didentity.Membership, int64, error) {
@@ -334,7 +355,7 @@ func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID st
 		}
 		out = append(out, *m)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list tenant memberships")
 }
 
 func itoaArg(n int) string {

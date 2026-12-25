@@ -173,7 +173,12 @@ func errorStatus(code apperrors.Code) int {
 	}
 }
 
+// writeError answers with the error's code and the text meant for callers. The
+// request log gets the full text of a failure on our side.
 func writeError(w http.ResponseWriter, err error) {
+	if apperrors.CodeOf(err) == apperrors.CodeInternal {
+		noteFailure(w, err)
+	}
 	var appErr *apperrors.AppError
 	if errors.As(err, &appErr) {
 		if appErr.Code == apperrors.CodeUnauthorized {
@@ -191,7 +196,7 @@ func writeError(w http.ResponseWriter, err error) {
 		return
 	}
 	writeJSON(w, http.StatusInternalServerError, map[string]any{
-		"error": map[string]any{"code": "internal_error", "message": "internal server error"},
+		"error": map[string]any{"code": "internal_error", "message": apperrors.PublicMessage(err)},
 	})
 }
 
