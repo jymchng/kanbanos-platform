@@ -41,6 +41,13 @@ func WithQueryTracer(tracer pgx.QueryTracer) Option {
 	return func(cfg *pgxpool.Config) { cfg.ConnConfig.Tracer = tracer }
 }
 
+// ReadOnly makes PostgreSQL refuse every write on the pool's connections.
+func ReadOnly() Option {
+	return func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+}
+
 // New opens a connection pool.
 func New(ctx context.Context, databaseURL string, opts ...Option) (*Store, error) {
 	cfg, err := pgxpool.ParseConfig(databaseURL)

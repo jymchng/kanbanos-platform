@@ -5,12 +5,29 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Scoped roles now stay in their scope; some people may lose access.** A role
+  held on a workspace, node or board used to count on other nodes and boards
+  the same identity could reach. Before upgrading, run the read-only access
+  report from the new release against your current database and re-grant what
+  is still needed on the right scope:
+  `kanbanos-access-report -database "$DATABASE_URL"` (in the image:
+  `/app/kanbanos-access-report`). It lists, per identity, the resources and
+  actions that end. No role or membership data changes, and no access is added.
+  See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
+
 ### Fixed
 
 - Automations page: enabling, disabling or saving the routing of a rule no
   longer drops its condition groups, `debounce` and `stop_on_action_error`, and
   the routing card can no longer save one rule's definition over another.
   Updating a rule checks its conditions as creating one does (card #339).
+- "Create board" is offered only to people the server lets create one in that
+  workspace: a role held in another workspace no longer counts. The archive note
+  in the board's bulk bar follows the same rule. `workspace_id` of a node or
+  board membership in the API is now the workspace that node or board is in
+  (card #291).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
@@ -120,6 +137,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Authorization counts only roles from memberships that cover the resource:
+  tenant-wide, its workspace, its node or a node above it, its board, or the
+  node that owns its board. A task or board named only by id is located first.
+  A failed scope or capability lookup denies the request.
+- Transition rules of type `role` count exactly the roles that permissions
+  count, including one held on the node that owns the card's board or above it
+  and, for a card on no node or board, one held inside its workspace. Such a role
+  satisfies an `allow` rule and triggers a `deny` rule.
+- Creating a card or entity on a node of another workspace is a validation error.
 - Attachments: an attachment is always created from the bytes in the request.
   The metadata-only JSON form of `POST /tasks/{id}/attachments` (`storage_key`
   without `data_base64`), which no KanbanOS client used, now returns `400`.

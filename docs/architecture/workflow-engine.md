@@ -119,7 +119,7 @@ Both only narrow access: neither replaces the `transition` permission.
 
 | Rule type | `values` | Matches when |
 |-----------|----------|--------------|
-| `role` | role keys, any one | the caller holds the role through a membership that covers the task: its tenant, workspace, board, node or a node above it |
+| `role` | role keys, any one | the caller holds the role where it counts for the task, by the same [table](../api/authorization.md#membership-scopes) as permissions, including the node that owns its board |
 | `capability` | capability keys, any one | the caller's agent profile has the capability (people have none) |
 | `assignee` | none | the caller is among the task's assignees |
 | `reporter` | none | the caller is the task's reporter |
