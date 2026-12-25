@@ -58,6 +58,11 @@ go run ./cmd/migrate -database "$DATABASE_URL" up
 go test ./tests/integration/... -v
 ```
 
+`tests/performance` is the opt-in latency harness for the hot API paths; it
+creates and drops its own database. See
+[docs/development/api-performance.md](../docs/development/api-performance.md).
+Both packages take their database from the guard in `tests/testdb`.
+
 Every test that creates rows registers `t.Cleanup` to remove them, including
 the MCP cancel/reopen card (workflow instance/history, events, audit,
 notifications and the task itself).

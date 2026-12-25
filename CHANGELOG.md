@@ -18,6 +18,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- API performance harness: `tests/performance` seeds a sized, deterministic
+  dataset in a database it creates and drops, and reports p50/p95/p99 latency
+  and throughput for the board snapshot, board list, filtered list, search and
+  transition endpoints. Opt-in; see `docs/development/api-performance.md`.
 - Task resolution: terminal workflow transitions record a resolution
   (completed, duplicate, won't do, cancelled) and, for duplicates, the original
   card. The task drawer asks before closing, shows the resolution and reciprocal

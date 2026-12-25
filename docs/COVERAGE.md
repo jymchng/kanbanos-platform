@@ -55,7 +55,7 @@ actually does.
 | 30 | Audit and Observability | Implemented | `audit_events` with REST query surface and MCP tool-invocation/resource-access recording; JSON structured logging via slog; Prometheus `/metrics` on `METRICS_ADDR` (HTTP counts/latency, MCP tool calls and rate-limit decisions, outbox/worker counters, pgx pool, Go runtime) and OTLP/HTTP tracing from `OTEL_EXPORTER_OTLP_ENDPOINT` with resource attributes, W3C traceparent propagation and spans on HTTP, MCP tools and outbox consumption; both degrade to no-ops when unconfigured (docs/operations/observability.md). |
 | 31 | Demo Scenarios and Seed Data | Implemented | Idempotent seed of two tenants (`acme`, `helix`) with users, agents, capabilities, roles, hierarchies, workflows, boards, tasks (PRD 31.4 scenarios A and B). |
 | 32 | Deployment and Packaging | Implemented | Multi-stage non-root Dockerfile, compose stack (postgres/migrate/server/worker/web), `web/Dockerfile` (Node 20 build served by nginx with API/WebSocket proxying), make targets for build/migrate/test, and a CI web-build gate. |
-| 33 | Performance and Scaling | Partial | pgx pooling, `SKIP LOCKED` batch consumption enabling horizontal workers, GIN + trgm indexes in schema; no benchmarks or load harness (tests/performance is a placeholder). |
+| 33 | Performance and Scaling | Partial | pgx pooling, `SKIP LOCKED` batch consumption enabling horizontal workers, GIN + trgm indexes in schema; an opt-in harness (`tests/performance`) seeds a throwaway database and reports latency percentiles and throughput for board snapshot, board list, filtered list, search and transition over HTTP (docs/development/api-performance.md). Still missing: a baseline from a quiet machine, any automated latency regression gate, and measurements of claim races, outbox throughput and subtree moves. |
 | 34 | Anti-Patterns | Implemented | 34.2 (no hardcoded statuses/node/task types), 34.7 (no duplicated transport logic), 34.8 (no arbitrary code from config), 34.11 (no business logic in transport) are enforced in code and codified in AGENTS.md. |
 | 35 | Data Model and Storage Standards | Implemented | JSONB usage rules, GIN indexes on jsonb + trgm on text, materialized path for hierarchy, tenant FK discipline (docs/development/database.md). |
 | 36 | Testing and Acceptance Scenarios | Implemented (partial) | 618 top-level Go test functions across 46 packages (guards, validation, config lifecycle/merge/import, policy decisions, board authorization/validation, task schema validation, attachments, mentions, threaded comments, review summaries and guard wiring, handoff and presence services, board activity feed, agent event subscriptions, observability encoding/propagation, webhook signing/retry, automation conditions, formula parsing/evaluation, rate-limit buckets, metrics, MCP protocol); the MCP stdio end-to-end integration test (env-guarded) drives the real binary against seeded Postgres; the Vitest web suites (105 test files) cover the board, admin, shell and collaboration views and run in CI. PRD scenarios A-H remain manual/procedural. |
@@ -65,7 +65,7 @@ actually does.
 
 - **Partial (API/UI thin spots to finish next):** 3 (locale plumbing),
   19 (resource subscribe), 23 (email channel), 26 (remaining view/search
-  polish), 33 (benchmarks).
+  polish), 33 (quiet-machine baseline, regression gate, write-path benchmarks).
 - **Implemented (core), verified manually for UI:** 21 (web UI) and
   28 (frontend standards) -- the SPA exists and builds in CI; Vitest covers the
   board, but CI does not run it yet.
