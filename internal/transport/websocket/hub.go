@@ -16,6 +16,7 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/authx"
+	"github.com/kanbanos/platform/internal/shared/dbwait"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -192,7 +193,11 @@ func (h *Hub) watchCredential(ctx context.Context, c *client) {
 			c.close(websocket.ClosePolicyViolation, "token expired")
 			return
 		case <-check.C:
-			if err := h.checkCredential(ctx, c.session); err != nil {
+			checkCtx, wait := dbwait.Watch(ctx)
+			if err := h.checkCredential(checkCtx, c.session); err != nil {
+				if wait.TimedOut() {
+					continue // the database was busy, which says nothing about the credential
+				}
 				c.close(websocket.ClosePolicyViolation, "credential is no longer valid")
 				return
 			}

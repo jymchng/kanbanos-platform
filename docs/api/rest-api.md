@@ -9,7 +9,9 @@ Base path: `/api/v1`. All responses are enveloped:
 Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 `not_found | unauthorized | forbidden | validation_failed | conflict |
 invalid_transition | configuration_invalid | tenant_mismatch |
-concurrency_conflict | rate_limited | internal_error`.
+concurrency_conflict | rate_limited | unavailable | internal_error`.
+`unavailable` (`503`) means the database was too busy: wait for the seconds in
+`Retry-After` and send the request again.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see

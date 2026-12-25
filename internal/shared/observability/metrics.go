@@ -29,7 +29,7 @@ import (
 var latencyBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
 
 // DBPoolStats is the subset of database connection-pool counters exported as
-// metrics. *pgxpool.Stat satisfies it.
+// metrics. postgres.PoolStats satisfies it.
 type DBPoolStats interface {
 	TotalConns() int32
 	IdleConns() int32
@@ -38,6 +38,7 @@ type DBPoolStats interface {
 	ConstructingConns() int32
 	AcquireCount() int64
 	EmptyAcquireCount() int64
+	AcquireTimeouts() int64
 	AcquireDuration() time.Duration
 }
 
@@ -219,6 +220,9 @@ func (m *Metrics) writeDBPool(b *strings.Builder) {
 	writeHeader(b, "kanbanos_db_pool_empty_acquires_total", "counter",
 		"Connection acquisitions that found the pool empty.")
 	writeSample(b, "kanbanos_db_pool_empty_acquires_total", nil, float64(stats.EmptyAcquireCount()))
+	writeHeader(b, "kanbanos_db_pool_acquire_timeouts_total", "counter",
+		"Callers that gave up waiting for a connection because the pool stayed exhausted.")
+	writeSample(b, "kanbanos_db_pool_acquire_timeouts_total", nil, float64(stats.AcquireTimeouts()))
 	writeHeader(b, "kanbanos_db_pool_acquire_duration_seconds_total", "counter",
 		"Total time spent waiting for a pool connection, in seconds.")
 	writeSample(b, "kanbanos_db_pool_acquire_duration_seconds_total", nil, stats.AcquireDuration().Seconds())

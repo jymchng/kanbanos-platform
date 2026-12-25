@@ -23,6 +23,7 @@ const (
 	CodeConcurrencyConflict  Code = "concurrency_conflict"
 	CodeRateLimited          Code = "rate_limited"
 	CodeQuotaExceeded        Code = "quota_exceeded"
+	CodeUnavailable          Code = "unavailable"
 	CodeInternal             Code = "internal_error"
 )
 
@@ -111,6 +112,11 @@ func RateLimited(format string, args ...any) *AppError {
 
 func QuotaExceeded(format string, args ...any) *AppError {
 	return New(CodeQuotaExceeded, format, args...)
+}
+
+// Unavailable reports a temporary shortage; the same request can succeed later.
+func Unavailable(format string, args ...any) *AppError {
+	return New(CodeUnavailable, format, args...)
 }
 
 func Internal(format string, args ...any) *AppError {

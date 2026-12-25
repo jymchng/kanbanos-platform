@@ -25,6 +25,7 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	appid "github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/observability"
+	"github.com/kanbanos/platform/internal/transport/limits"
 )
 
 // JSON-RPC 2.0 wire types.
@@ -699,8 +700,11 @@ func (s *stdioSink) Available() bool           { return true }
 // StreamableHTTPHandler serves MCP over Streamable HTTP (PRD 19.2): POST for
 // JSON-RPC, GET (Accept: text/event-stream) for the server-initiated
 // notification stream, DELETE to end a session.
-func (s *Server) StreamableHTTPHandler() http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+//
+// A POST can wait for messages and a GET stays open, so the route is exempt
+// from the server's timeouts.
+func (s *Server) StreamableHTTPHandler() http.Handler {
+	return limits.Unavailable(`{"error":"the database is busy; try again (unavailable)"}`, limits.LongLived(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodPost:
 			s.handleHTTPPost(w, r)
@@ -712,7 +716,7 @@ func (s *Server) StreamableHTTPHandler() http.HandlerFunc {
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
-	}
+	}))
 }
 
 // handleHTTPPost processes one JSON-RPC request or batch.

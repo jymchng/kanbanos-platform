@@ -141,6 +141,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   removes it under the same per-file lock, so a file uploaded again during a
   run is kept. Uploads write their bytes before the database transaction, so
   slow storage no longer holds database connections that other requests need.
+- Server: clients that stall while sending a request, stop reading the answer or
+  leave a connection idle are disconnected (`HTTP_*_TIMEOUT`). Streams, long
+  polls, WebSockets, MCP and attachment transfers are exempt.
+- Server and worker: waiting for a database connection is limited
+  (`DB_ACQUIRE_TIMEOUT`, 5s and 1m). The API then answers `503` `unavailable`
+  with `Retry-After` instead of hanging, and the worker tries events and
+  deliveries again later: an event still takes effect once, and the wait does
+  not count as a failed attempt. `DB_MAX_CONNS` sets the pool size, and
+  `kanbanos_db_pool_acquire_timeouts_total` counts the waits that ended.
 - Worker: webhook and email delivery run beside the event loop, so an endpoint
   that hangs no longer delays events, notifications, automations and due scans.
   Batches are sent concurrently (8 webhooks, 4 emails at a time) and end before

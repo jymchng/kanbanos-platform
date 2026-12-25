@@ -29,7 +29,7 @@ type txKey struct{}
 
 // Store owns the pgx pool and provides the TxRunner implementation.
 type Store struct {
-	pool *pgxpool.Pool
+	pool *waitingPool
 }
 
 // Option adjusts the pool configuration before it connects.
@@ -54,7 +54,7 @@ func New(ctx context.Context, databaseURL string, opts ...Option) (*Store, error
 	if err != nil {
 		return nil, apperrors.Internal("invalid DATABASE_URL: %v", err)
 	}
-	cfg.MaxConns = 20
+	cfg.MaxConns = defaultMaxConns
 	cfg.MinConns = 2
 	cfg.MaxConnLifetime = time.Hour
 	for _, opt := range opts {
@@ -68,13 +68,15 @@ func New(ctx context.Context, databaseURL string, opts ...Option) (*Store, error
 		pool.Close()
 		return nil, apperrors.Internal("postgres ping failed: %v", err)
 	}
-	return &Store{pool: pool}, nil
+	return &Store{pool: &waitingPool{pool: pool}}, nil
 }
 
 func (s *Store) Close() { s.pool.Close() }
 
 // PoolStat exposes connection-pool counters for the metrics endpoint.
-func (s *Store) PoolStat() *pgxpool.Stat { return s.pool.Stat() }
+func (s *Store) PoolStat() PoolStats {
+	return PoolStats{Stat: s.pool.Stat(), acquireTimeouts: s.pool.timeouts.Load()}
+}
 
 // Ping reports database connectivity for the health endpoint.
 func (s *Store) Ping(ctx context.Context) error {
@@ -104,7 +106,12 @@ func (s *Store) InTx(ctx context.Context, fn func(ctx context.Context) error) er
 		// Already inside a transaction: join it.
 		return fn(ctx)
 	}
-	tx, err := s.pool.Begin(ctx)
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return wrapQuery(err, "begin transaction")
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return apperrors.Internal("begin transaction: %v", err)
 	}
@@ -151,10 +158,7 @@ func (p *OutboxPublisher) Publish(ctx context.Context, evt devent.Event) error {
                 SELECT pg_notify('`+EventsChannel+`', '') FROM inserted`,
 		evt.ID, evt.TenantID, workspaceID, evt.Type, evt.AggregateType, evt.AggregateID,
 		evt.ActorType, evt.ActorID, jsonOrObject(devent.StampAutomationCause(ctx, evt.Payload)), evt.OccurredAt)
-	if err != nil {
-		return apperrors.Internal("publish event: %v", err)
-	}
-	return nil
+	return wrapQuery(err, "publish event")
 }
 
 // OutboxBacklog counts events not yet dispatched to consumers.
@@ -326,6 +330,9 @@ func wrapQuery(err error, what string) error {
 	}
 	if err == pgx.ErrNoRows {
 		return errNotFound(what)
+	}
+	if apperrors.Is(err, apperrors.CodeUnavailable) {
+		return err
 	}
 	if uniqueViolation(err) {
 		return apperrors.Conflict("a record with the same unique values already exists")
