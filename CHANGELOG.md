@@ -34,6 +34,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Saving tenant settings or a board definition no longer silently replaces what
+  someone else saved meanwhile. `PUT /tenants/{id}` and `PUT /boards/{id}` accept
+  an optional `expected_version` and answer 409 with the current version when it
+  is out of date; clients that send none keep working. The settings page and the
+  board designer keep your input, show what changed, and let you load it or save
+  again. Tenants, workspaces and boards now return a `version` (migration
+  000046). [Concurrent updates](docs/api/concurrent-updates.md) lists how every
+  update in REST and MCP behaves (card #356).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is

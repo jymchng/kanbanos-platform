@@ -72,10 +72,14 @@ Callers only see their own tenant (any other id is `404`), and `POST /tenants`
 is reserved for the platform operator. Required permissions for this section
 and the next: [authorization](authorization.md#tenant-administration).
 
-Tenant shape: `{id, name, slug, description, status, config}` -- `config`
+`PUT /tenants/{id}` and `PUT /boards/{id}` take an optional `expected_version`,
+the `version` you read. If someone else saved since, they answer 409 and change
+nothing: see [concurrent updates](concurrent-updates.md).
+
+Tenant shape: `{id, name, slug, description, status, config, version}` -- `config`
 carries the terminology map, `locale` (a BCP 47 tag the web app formats dates
 and numbers with; stored as given, not validated) and `timezone`. Workspace: `{id, tenant_id, name, slug,
-description}`.
+description, version}`.
 
 ## Identities, credentials, memberships
 
@@ -174,7 +178,7 @@ import until the server supports them.
 Board definition (abridged): `{key, name, type_key, workflow_key, task_types,
 owner_node_id, columns:[{key, label, state_keys, position, wip_limit, color,
 collapsed_by_default}], swimlanes:{mode, field_key}, wip, default_view,
-allowed_views, card_fields}`.
+allowed_views, card_fields, version}`.
 
 **Board authorization** goes through the policy service like every other
 resource: reads (`GET /boards`, `GET /boards/{id}`, snapshot) require `view`,
@@ -372,7 +376,7 @@ Cancelled cards additionally carry `cancelled_at`, `cancelled_by`,
 `cancel_reason` and `cancelled_from_state`; see
 [cancellation](cancellation.md).
 
-**Optimistic concurrency**: every `PUT` must pass the `version` you read as
+**Optimistic concurrency**: every card `PUT` must pass the `version` you read as
 `expected_version`. Each successful `PUT` increments `version` and returns it;
 use that value for the next write. Stale writes fail:
 

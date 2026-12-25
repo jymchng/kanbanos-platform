@@ -467,6 +467,8 @@ export interface CreateTaskRelationshipInput {
 
 export interface BoardDefinition {
   id: string;
+  /** Raised by every update; send it back as expected_version. */
+  version?: number;
   tenant_id: string;
   workspace_id: string;
   key: string;
