@@ -20,10 +20,7 @@ type Tool struct {
 	// AuditArgs, when not nil, lists the only arguments kept in the audit
 	// record. Set it for tools whose input carries private content.
 	AuditArgs []string
-	// StrictArgs rejects arguments the input schema does not declare instead
-	// of ignoring them.
-	StrictArgs bool
-	Handler    func(ctx context.Context, args json.RawMessage) (any, error)
+	Handler   func(ctx context.Context, args json.RawMessage) (any, error)
 }
 
 // Resource is a read-oriented platform context exposed to agents (PRD 19.8).
@@ -40,10 +37,11 @@ type ToolRecorder interface {
 	RecordResourceAccess(ctx context.Context, tenantID, identityID, sessionID, uri string, status string) error
 }
 
-// checkArgs reports undeclared arguments of a strict tool by name, so a
-// misspelled or unsupported argument is not silently dropped.
+// checkArgs reports arguments the input schema does not declare by name, so a
+// misspelled or unsupported one is not silently dropped. It follows
+// additionalProperties, which schema() sets for every platform tool.
 func (t Tool) checkArgs(args json.RawMessage) error {
-	if !t.StrictArgs || len(args) == 0 {
+	if t.InputSchema["additionalProperties"] != false || len(args) == 0 {
 		return nil
 	}
 	var given map[string]json.RawMessage
@@ -61,10 +59,14 @@ func (t Tool) checkArgs(args json.RawMessage) error {
 		return nil
 	}
 	slices.Sort(unknown)
-	accepted := slices.Sorted(maps.Keys(declared))
-	return apperrors.Validation("unknown arguments: %s; %s accepts %s",
-		strings.Join(unknown, ", "), t.Name, strings.Join(accepted, ", "),
-	).WithDetails(map[string]any{"unknown_arguments": unknown, "accepted_arguments": accepted})
+	accepted := slices.AppendSeq([]string{}, maps.Keys(declared))
+	slices.Sort(accepted)
+	accepts := "no arguments"
+	if len(accepted) > 0 {
+		accepts = strings.Join(accepted, ", ")
+	}
+	return apperrors.Validation("unknown arguments: %s; %s accepts %s", strings.Join(unknown, ", "), t.Name, accepts).
+		WithDetails(map[string]any{"unknown_arguments": unknown, "accepted_arguments": accepted})
 }
 
 // auditInput returns the arguments to keep in the audit record.

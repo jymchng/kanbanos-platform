@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"slices"
 
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -114,7 +115,12 @@ func (s *Service) scopeForIdentity(ctx context.Context, tenantID, identityID str
 // explainable: the matched roles and rules are returned (PRD 17.4). Only roles
 // from memberships that cover the resource count.
 func (s *Service) Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision {
-	return s.decide(ctx, action, resourceType, res, false)
+	dec := s.decide(ctx, action, resourceType, res, false)
+	if dec.Err != nil && ctx.Err() == nil {
+		// The caller only gets the reason.
+		slog.Error("authorization could not be decided", "request_id", appctx.RequestIDFrom(ctx), "action", action, "error", dec.Err)
+	}
+	return dec
 }
 
 // decide implements Authorize. With pooled set it answers as releases before
@@ -128,7 +134,7 @@ func (s *Service) decide(ctx context.Context, action, resourceType string, res d
 
 	scope, err := s.scopeForIdentity(ctx, res.TenantID, idn.ID)
 	if err != nil {
-		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve scope: " + err.Error(), Err: err}
+		return dpolicy.Decision{Allowed: false, Reason: "failed to resolve scope", Err: err}
 	}
 	if len(scope.RoleKeys) == 0 && !scope.AllNodes {
 		return dpolicy.Decision{Allowed: false, Reason: "caller has no membership in this tenant"}

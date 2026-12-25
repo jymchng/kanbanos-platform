@@ -11,7 +11,9 @@ Errors use `{"data": {"error": {"code", "message", "details"}}}` with codes:
 invalid_transition | configuration_invalid | tenant_mismatch |
 concurrency_conflict | rate_limited | unavailable | internal_error`.
 `unavailable` (`503`) means the database was too busy: wait for the seconds in
-`Retry-After` and send the request again.
+`Retry-After` and send the request again. For `internal_error` the message says
+nothing about the cause; the server log has the full error under the
+`X-Request-ID` of the response.
 
 Authentication: `Authorization: Bearer <jwt>` on every endpoint except
 `GET /health` and `POST /auth/login` (see

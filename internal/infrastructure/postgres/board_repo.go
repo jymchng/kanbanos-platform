@@ -120,7 +120,7 @@ func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID s
 		}
 		out = append(out, *b)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list boards")
 }
 
 func (r *BoardRepo) UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error {

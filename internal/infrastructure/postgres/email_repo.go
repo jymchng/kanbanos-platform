@@ -66,7 +66,7 @@ func (r *NotificationRepo) ClaimEmailDeliveries(ctx context.Context, now time.Ti
 		}
 		out = append(out, d)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "email delivery row")
 }
 
 func (r *NotificationRepo) CompleteEmailDelivery(ctx context.Context, id string, result appnotification.EmailAttemptResult) error {
@@ -132,5 +132,5 @@ func (r *NotificationRepo) ListEmailDeliveries(ctx context.Context, tenantID, re
 		}
 		out = append(out, *d)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list email deliveries")
 }

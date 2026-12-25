@@ -1576,7 +1576,7 @@ paths:
 
   /api/v1/agent/tasks/{taskId}/complete:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    post: {tags: [agents], summary: Complete claimed work, description: "Moves the task to a completed state with the checks of an ordinary transition. It never cancels a card. The execution record is closed separately.", requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Note recorded in the workflow history."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Mandatory when the transition has require_resolution."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task; mandatory when resolution is duplicate."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "No transition to a completed state, a required field or guard is not satisfied (invalid_transition), or the resolution is missing or invalid (validation_failed).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [agents], summary: Complete claimed work, description: "Moves the task to a completed state with the checks of an ordinary transition. It never cancels a card, and refuses a cancelled or archived one. The execution record is closed separately.", requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Note recorded in the workflow history."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Mandatory when the transition has require_resolution."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task; mandatory when resolution is duplicate."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "The card is cancelled or archived, there is no transition to a completed state, a required field or guard is not satisfied (invalid_transition), or the resolution is missing or invalid (validation_failed).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/agent/tasks/{taskId}/comments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
@@ -2352,7 +2352,7 @@ components:
               required: [code, message]
               properties:
                 code: {type: string, enum: [not_found, unauthorized, forbidden, validation_failed, conflict, invalid_transition, configuration_invalid, concurrency_conflict, rate_limited, quota_exceeded, unavailable, internal_error], description: "Stable machine-readable error code."}
-                message: {type: string, description: "Human-readable summary safe to surface in UIs."}
+                message: {type: string, description: "Human-readable summary safe to surface in UIs. For internal_error it says nothing about the cause; the server log has it under the X-Request-ID of the response."}
                 details: {type: object, nullable: true, additionalProperties: true, description: "Optional structured context such as field errors, expected/actual version or allowed transitions."}
 
     PageMeta:

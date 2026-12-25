@@ -90,7 +90,7 @@ func (r *AgentRepo) ListProfiles(ctx context.Context, tenantID string, status *d
 		}
 		out = append(out, *p)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list agent profiles")
 }
 
 // IncrementActiveTasks atomically enforces the concurrency limit (PRD 18.7).
@@ -146,7 +146,7 @@ func (r *AgentRepo) ListCapabilities(ctx context.Context, tenantID string) ([]da
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "capability row")
 }
 
 const execCols = `id, tenant_id, agent_id, task_id, parent_id, status, input_refs, output_refs, error, token_usage, cost_info, logs, started_at, finished_at, created_at, updated_at`
@@ -208,7 +208,7 @@ func (r *AgentRepo) UpdateExecution(ctx context.Context, e *dagent.Execution) er
 		e.TenantID, e.ID, e.Status, jsonArray(mustJSON(e.InputRefs)), jsonArray(mustJSON(e.OutputRefs)),
 		e.Error, jsonOrObject(e.TokenUsage), jsonOrObject(e.CostInfo), jsonArray(mustJSON(e.Logs)),
 		timePtr(e.StartedAt), timePtr(e.FinishedAt), e.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("agent execution")
 	}
 	return wrapQuery(err, "update agent execution")
@@ -249,7 +249,7 @@ func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appag
 		}
 		out = append(out, *e)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list executions")
 }
 
 func (r *AgentRepo) CreateDelegation(ctx context.Context, d *dagent.Delegation) error {
@@ -317,7 +317,7 @@ func (r *AgentRepo) ListDelegations(ctx context.Context, tenantID string, coordi
 		}
 		out = append(out, *d)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list delegations")
 }
 
 // Handoff notes (KOS-IMP-05).
@@ -365,7 +365,7 @@ func (r *AgentRepo) ListHandoffs(ctx context.Context, tenantID, taskID string) (
 		}
 		out = append(out, *h)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list handoffs")
 }
 
 // Presence.
@@ -406,7 +406,7 @@ func (r *AgentRepo) BoardIDsForTasks(ctx context.Context, tenantID string, taskI
 		}
 		out = append(out, boardID)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "presence board id")
 }
 
 func (r *AgentRepo) InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error {
@@ -462,7 +462,7 @@ func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSin
 		}
 		out = append(out, *p)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list agent presence")
 }
 
 var _ = json.Marshal

@@ -67,7 +67,7 @@ func (r *TaskVersionRepo) ListVersions(ctx context.Context, tenantID, taskID str
 		}
 		out = append(out, *entry)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "task version row")
 }
 
 // versionPayload is the subset of an event payload the timeline understands.

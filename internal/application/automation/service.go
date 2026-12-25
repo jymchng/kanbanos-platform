@@ -401,8 +401,11 @@ func (s *Service) executePlan(
 		result.FinishedAt = &finished
 		if err != nil {
 			result.Status = "failed"
-			result.Error = err.Error()
-			failed = err.Error()
+			result.Error = apperrors.PublicMessage(err)
+			failed = result.Error
+			if apperrors.CodeOf(err) == apperrors.CodeInternal {
+				slog.Error("automation action failed", "tenant_id", def.TenantID, "automation", def.Key, "run_id", run.ID, "error", err)
+			}
 			run.ActionResults = append(run.ActionResults, result)
 			if def.Policy.StopOnActionError {
 				break
