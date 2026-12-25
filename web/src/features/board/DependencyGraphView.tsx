@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { listIdentities, type Card, type TaskDependency } from "@/lib/api";
@@ -103,6 +111,23 @@ interface ViewTransform {
   x: number;
   y: number;
   scale: number;
+}
+
+const HOME_VIEW: ViewTransform = { x: 32, y: 32, scale: 1 };
+const PAN_STEP = 60;
+/** Arrow keys move the view, so the drawing moves the other way. */
+const PAN_KEYS: Record<string, { x: number; y: number }> = {
+  ArrowLeft: { x: PAN_STEP, y: 0 },
+  ArrowRight: { x: -PAN_STEP, y: 0 },
+  ArrowUp: { x: 0, y: PAN_STEP },
+  ArrowDown: { x: 0, y: -PAN_STEP },
+};
+
+/** The smallest shift that puts `start..start + size` inside `0..space`. */
+function shiftIntoView(start: number, size: number, space: number): number {
+  const margin = 16;
+  if (start < margin || size + 2 * margin > space) return margin - start;
+  return Math.min(0, space - margin - (start + size));
 }
 
 const MIN_SCALE = 0.25;
@@ -391,6 +416,7 @@ export function DependencyGraphView({
   const [view, setView] = useState<ViewTransform>(initialSnapshot.view);
   const drag = useRef<{ pointerId: number; x: number; y: number; startX: number; startY: number } | null>(null);
   const viewportRef = useRef<HTMLDivElement | null>(null);
+  const hintId = useId();
   const [viewportSize, setViewportSize] = useState({ width: 800, height: 420 });
   const minimapDrag = useRef(false);
   useEffect(() => {
@@ -497,6 +523,30 @@ export function DependencyGraphView({
     setView((current) => ({ ...current, scale: clampScale(current.scale * factor) }));
   };
 
+  const handleGraphKey = (event: ReactKeyboardEvent) => {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const pan = PAN_KEYS[event.key];
+    if (pan) setView((current) => ({ ...current, x: current.x + pan.x, y: current.y + pan.y }));
+    else if (event.key === "+" || event.key === "=") zoom(1.25);
+    else if (event.key === "-") zoom(0.8);
+    else if (event.key === "0") setView(HOME_VIEW);
+    else return;
+    event.preventDefault();
+  };
+
+  // Tab reaches cards outside the canvas. A press must not move the card away
+  // from under the pointer; `drag` is set before the press gives focus.
+  const showNode = (node: { x: number; y: number }) => {
+    if (drag.current) return;
+    const width = viewportRef.current?.clientWidth || viewportSize.width;
+    const height = viewportRef.current?.clientHeight || viewportSize.height;
+    setView((current) => ({
+      ...current,
+      x: current.x + shiftIntoView(current.x + node.x * current.scale, GRAPH_NODE_WIDTH * current.scale, width),
+      y: current.y + shiftIntoView(current.y + node.y * current.scale, GRAPH_NODE_HEIGHT * current.scale, height),
+    }));
+  };
+
   if (graph.nodes.length === 0) {
     return (
       <div className="flex h-full items-center justify-center p-6">
@@ -541,7 +591,7 @@ export function DependencyGraphView({
           <Button size="sm" variant="outline" aria-label="Zoom in" onClick={() => zoom(1.25)}>
             +
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setView({ x: 32, y: 32, scale: 1 })}>
+          <Button size="sm" variant="ghost" onClick={() => setView(HOME_VIEW)}>
             Reset
           </Button>
           <Button size="sm" variant="outline" onClick={downloadSVG}>
@@ -1010,6 +1060,11 @@ export function DependencyGraphView({
       ) : (
         <div
           ref={viewportRef}
+          role="group"
+          tabIndex={0}
+          aria-label="Dependency graph canvas"
+          aria-describedby={hintId}
+          onKeyDown={handleGraphKey}
           className="relative min-h-[420px] flex-1 cursor-grab overflow-hidden rounded-md border border-slate-800 bg-slate-950 active:cursor-grabbing"
           onPointerDown={(event) => {
             if (event.button !== 0) return;
@@ -1098,7 +1153,8 @@ export function DependencyGraphView({
                     tabIndex={0}
                     aria-label={graphNodeLabel(node)}
                     opacity={filterResult.dimmedNodeIds.has(node.id) ? 0.25 : 1}
-                    className="cursor-pointer outline-none"
+                    className="group cursor-pointer outline-none focus-visible:opacity-100"
+                    onFocus={() => showNode(node)}
                     onClick={() => {
                       setSelectedEdgeId(null);
                       setSelectedId(node.id);
@@ -1112,6 +1168,18 @@ export function DependencyGraphView({
                       onOpenCard?.(node.id);
                     }}
                   >
+                    <rect
+                      data-focus-ring
+                      x={-5}
+                      y={-5}
+                      width={GRAPH_NODE_WIDTH + 10}
+                      height={GRAPH_NODE_HEIGHT + 10}
+                      rx={12}
+                      fill="none"
+                      stroke={GRAPH_NODE_STROKES.selected}
+                      strokeWidth={3}
+                      className="pointer-events-none opacity-0 group-focus-visible:opacity-100"
+                    />
                     <rect
                       width={GRAPH_NODE_WIDTH}
                       height={GRAPH_NODE_HEIGHT}
@@ -1223,7 +1291,9 @@ export function DependencyGraphView({
             {item.label}
           </span>
         ))}
-        <span className="ml-auto">Click a card to open it · drag to pan · wheel to zoom</span>
+        <span id={hintId} className="ml-auto">
+          Click a card or press Enter to open it · drag or arrow keys pan · wheel or + and − zoom · 0 resets
+        </span>
       </div>
     </div>
   );

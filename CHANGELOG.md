@@ -7,6 +7,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- Cards open from the triage inbox and from the cycle panel: the title is a link
+  to the card drawer, as in the task list. When the drawer closes, both lists
+  are read again and focus returns to the title, or to the next card if the card
+  left the list. In the dependency graph the focused card has a visible ring and
+  moves into view, the arrow keys pan, `+`, `-` and `0` zoom and reset, and
+  focus returns to the card when its drawer closes (card #347).
 - Task list rows open from the keyboard: the card title is a link with a visible
   focus ring that also opens in a new tab, and focus returns to the row when the
   drawer closes. Version rows in the hierarchy and workflow designers open from

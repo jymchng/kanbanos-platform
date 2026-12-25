@@ -1177,6 +1177,8 @@ export default function BoardPage() {
         onChanged={() => {
           void snapshotQuery.refetch();
         }}
+        openTaskId={drawerTaskId}
+        onOpenCard={openDrawer}
       />
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
