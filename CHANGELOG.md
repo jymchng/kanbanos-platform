@@ -17,6 +17,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   actions that end. No role or membership data changes, and no access is added.
   See [authorization](docs/api/authorization.md#checking-access-before-an-upgrade).
 
+- **Moving a card, and giving a board an owner node, now need permission at the
+  destination.** Tenant-wide roles, including all seeded accounts, keep what they
+  have inside a workspace. The access report does not list these changes. Who
+  loses what:
+  - Holders of `create` or `edit` on only a workspace, node or board can no longer
+    move a card to a board, or put it under a parent card, where they lack
+    `create`, or create one there by also naming a place of their own.
+  - A role with `edit` but not `create` (no seeded role is like that) can no longer
+    move cards at all.
+  - Holders of `configure` on only a node or board can no longer make an unrelated
+    node the owner of a board, by creating or importing it.
+  - Nobody, whatever the role, can put a card on a board of another workspace, own
+    a board with a node of another workspace, or move or create a node under a
+    parent in another workspace. Existing data that does so is left as it is.
+
 ### Fixed
 
 - The task list search and the dependency picker wait for a short pause in
@@ -133,6 +148,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Security
 
+- Card moves are authorized at both ends: `edit` where the card is, `create` on
+  the new board or parent. A card created on a node and a board needs `create` on
+  both, and a board's owner node needs `configure`. Board imports leave out an
+  owner node that is not in the target workspace (card #319).
 - Authorization counts only roles from memberships that cover the resource:
   tenant-wide, its workspace, its node or a node above it, its board, or the
   node that owns its board. A task or board named only by id is located first.

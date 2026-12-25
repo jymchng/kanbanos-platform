@@ -179,6 +179,10 @@ the policy reason in `details`.
 `name`, a published `workflow_key`, columns that project known workflow
 states, and `default_view`/`allowed_views`. A duplicate key in the workspace
 returns `409 conflict`.
+An `owner_node_id` must be a node of the same workspace on which the caller has
+`configure`. An import follows the same rule, but leaves out an owner node that
+the target workspace does not have and says so in the action's `reason`; a
+replaced board then keeps its owner.
 
 Saved views (`board_views`): `{id, tenant_id, board_id, owner_id, name,
 view_type, config, sharing, shared_with, created_at, updated_at}`. `GET /views`

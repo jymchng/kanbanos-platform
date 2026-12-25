@@ -1247,6 +1247,17 @@ func (r *TaskRepo) BoardWorkspace(ctx context.Context, tenantID, boardID string)
 	return workspaceID, nil
 }
 
+// BoardOwnerNode returns the hierarchy node that owns a board, or nil.
+func (r *TaskRepo) BoardOwnerNode(ctx context.Context, tenantID, boardID string) (*string, error) {
+	var owner *string
+	if err := r.store.db(ctx).QueryRow(ctx,
+		`SELECT owner_node_id::text FROM board_definitions WHERE tenant_id=$1 AND id=$2`,
+		tenantID, boardID).Scan(&owner); err != nil {
+		return nil, wrapQuery(err, "board owner node")
+	}
+	return owner, nil
+}
+
 // NodeWorkspace returns the workspace a hierarchy node is in.
 func (r *TaskRepo) NodeWorkspace(ctx context.Context, tenantID, nodeID string) (string, error) {
 	return nodeWorkspace(ctx, r.store.db(ctx), tenantID, nodeID)
