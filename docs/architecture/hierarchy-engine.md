@@ -74,26 +74,37 @@ Trade-offs accepted:
 
 `Service.MoveNode` (PRD 9.7):
 
+Everything below runs in **one transaction** that holds the tenant's hierarchy
+lock (`InTreeTx`, a transaction-scoped advisory lock). Creating a node takes the
+same lock, so a new child is never stored below an outdated path.
+
 1. Load the node; reject moves of archived nodes.
-2. Resolve the new parent (or root). **Cycle prevention**: the new parent's
-   path must not contain the moving node's path (`strings.Contains(newParent.Path, node.Path)`),
-   i.e. a node can never move under its own descendant. Root moves check
-   the node type is allowed at root level per the schema.
+2. Resolve the new parent (or root), which must be active and in the same
+   workspace; the caller needs `move` on both. **Cycle prevention**: the moving
+   node's id must not be a segment of the new parent's path, i.e. a node can
+   never move under its own descendant. Because this is checked under the lock,
+   two moves at the same time cannot form a loop either. Root moves check the
+   node type is allowed at root level per the schema.
 3. Compute `newPath = newParent.Path + nodeID + "/"` and the depth delta.
-4. `MoveSubtree` runs in **one transaction**: update the moved row
-   (parent_id, path, depth) and rewrite every descendant row with
-   `path = newPath || suffix(oldPath)` and `depth += delta`, using the
-   path-prefix index to find the subtree.
-5. No-op detection: if path and depth are unchanged the move returns
-   immediately (`MovedNodeIDs: 0`).
-6. Result carries the new path/depth for the caller; an audit event and
-   `hierarchy.node.moved` event are emitted.
+4. `MoveSubtree` updates the moved row (parent_id, path, depth) and rewrites
+   every descendant row, archived ones included, with
+   `path = newPath || suffix(oldPath)` and `depth += delta`. It finds them with
+   the path-prefix index, or a table scan when the subtree is a large part of
+   the table.
+5. The node takes the requested `position`, or the place after its last sibling.
+   With the same parent, a `position` only reorders; without one nothing changes
+   (`moved_node_ids: 0`).
+6. The result carries the new path and depth; the REST handler records an audit
+   event.
+
+Roles held on a node, and boards a node owns, are resolved from these paths on
+every request, so permissions follow a move at once.
 
 ## Traversal operations
 
 - `children` (parent_id, ordered by position), `ancestors` (split own path,
-  root-to-parent), `descendants` (path prefix), `search` (name ILIKE within
-  workspace, optional subtree scope).
+  root-to-parent), `descendants` (path prefix, without the node itself),
+  `search` (name contains the text, `%` and `_` literally, within a workspace).
 - Cross-node typed relationships live in `hierarchy_node_relationships`
   (`from_node_id, to_node_id, rel_type, metadata`) -- independent of the
   tree edges, so e.g. a Dataset can "reference" an Experiment from another

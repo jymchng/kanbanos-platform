@@ -16,6 +16,8 @@ import (
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/shared/authx"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	"github.com/kanbanos/platform/internal/shared/dbwait"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -109,6 +111,9 @@ var upgrader = websocket.Upgrader{
 func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	session, err := h.authenticate(r)
 	if err != nil {
+		if apperrors.CodeOf(err) == apperrors.CodeInternal {
+			h.logger.Error("websocket authentication failed", "request_id", appctx.RequestIDFrom(r.Context()), "error", err)
+		}
 		writeWSError(w, http.StatusUnauthorized, err)
 		return
 	}
@@ -192,7 +197,11 @@ func (h *Hub) watchCredential(ctx context.Context, c *client) {
 			c.close(websocket.ClosePolicyViolation, "token expired")
 			return
 		case <-check.C:
-			if err := h.checkCredential(ctx, c.session); err != nil {
+			checkCtx, wait := dbwait.Watch(ctx)
+			if err := h.checkCredential(checkCtx, c.session); err != nil {
+				if wait.TimedOut() {
+					continue // the database was busy, which says nothing about the credential
+				}
 				c.close(websocket.ClosePolicyViolation, "credential is no longer valid")
 				return
 			}
@@ -293,5 +302,5 @@ func (h *Hub) Presence(tenantID string) []string {
 
 func writeWSError(w http.ResponseWriter, status int, err error) {
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": apperrors.PublicMessage(err)})
 }

@@ -59,7 +59,7 @@ func (r *TaskRepo) ListWatcherIDs(ctx context.Context, tenantID, taskID string) 
 		}
 		out = append(out, identityID)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list task watchers")
 }
 
 // Engagement reads one identity's watch/vote flags plus the aggregate counts.

@@ -54,22 +54,24 @@ func TestSendAgentMessageKeepsTheBodyOutOfTheAuditTrail(t *testing.T) {
 		return srv.HandleJSONRPC(ctx, []byte(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"send_agent_message","arguments":`+arguments+`}}`))
 	}
 
-	resp := call(`{"to_identity_id":"` + recipient + `","kind":"request","body":{"text":"private"},"sender_id":"private-forged"}`)
+	if resp := call(`{"to_identity_id":"` + recipient + `","kind":"request","body":"x","sender_id":"private-forged"}`); resp.Error == nil || repo.last.SenderID != "" {
+		t.Errorf("a forged sender was accepted: %+v", repo.last)
+	}
+	resp := call(`{"to_identity_id":"` + recipient + `","kind":"request","body":{"text":"private"}}`)
 	if resp.Error != nil {
 		t.Fatalf("send: %+v", resp.Error)
 	}
 	if repo.last.SenderID != sender || repo.last.IdentityID != recipient || string(repo.last.Body) != `{"text":"private"}` {
 		t.Errorf("sent %+v", repo.last)
 	}
-	// A different spelling reaches the service too, and a rejected message is
-	// audited as well.
+	// Rejected messages are audited as well, also with a different spelling.
 	call(`{"to_identity_id":"` + recipient + `","kind":"request","Body":"private"}`)
 	if resp := call(`{"kind":"request","body":"private"}`); resp.Error == nil {
 		t.Error("a message without a recipient must fail")
 	}
 	call(`["private"]`)
-	if len(audit.inputs) != 4 || !strings.Contains(audit.inputs[0], recipient) {
-		t.Fatalf("audited %q, want four calls with their addressing", audit.inputs)
+	if len(audit.inputs) != 5 || !strings.Contains(audit.inputs[0], recipient) {
+		t.Fatalf("audited %q, want five calls with their addressing", audit.inputs)
 	}
 	for _, input := range audit.inputs {
 		if strings.Contains(input, "private") {

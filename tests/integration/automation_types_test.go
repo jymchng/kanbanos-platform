@@ -121,6 +121,97 @@ func TestAutomationTypes(t *testing.T) {
 		}
 	})
 
+	t.Run("a stale edit is refused", func(t *testing.T) {
+		const actions = `[{"type":"add_tag","config":{"tag_key":"bug"}}]`
+		ruleID := storeRule(t, "workflow_transition", actions)
+		type saved struct {
+			Data struct {
+				Name    string `json:"name"`
+				Version int    `json:"version"`
+			} `json:"data"`
+		}
+		read := func(raw string) (out saved) {
+			if err := json.Unmarshal([]byte(raw), &out); err != nil {
+				t.Fatal(err)
+			}
+			return out
+		}
+		put := func(name string, expected int, conditions, policy any) (int, string) {
+			raw, _ := json.Marshal(map[string]any{"name": name, "enabled": true, "conditions": conditions,
+				"trigger": map[string]string{"type": "workflow_transition"}, "actions": json.RawMessage(actions),
+				"execution_policy": policy, "expected_version": expected})
+			return call(t, http.MethodPut, "/"+ruleID, string(raw))
+		}
+		_, body := call(t, http.MethodGet, "/"+ruleID, "")
+		opened := read(body).Data.Version
+
+		code, body := put("First", opened, []any{}, map[string]any{})
+		if code != http.StatusOK {
+			t.Fatalf("first edit = %d %s", code, body)
+		}
+		first := read(body).Data.Version
+		routing := map[string]any{"alert_fallback_recipients": []string{bob}}
+		for name, policy := range map[string]any{"plain": map[string]any{}, "routing": routing} {
+			if code, body := put("Second", opened, []any{}, policy); code != http.StatusConflict || !strings.Contains(body, "concurrency_conflict") || !strings.Contains(body, `"current_version":2`) {
+				t.Errorf("%s: stale edit = %d %s, want 409 concurrency_conflict", name, code, body)
+			}
+		}
+		if got := scalar[int](ctx, t, store, `SELECT count(*)::int FROM automation_routing_audit WHERE automation_id=$1`, ruleID); got != 0 {
+			t.Errorf("a refused edit left %d routing audit entries", got)
+		}
+		if code, body := put("Third", first, []any{map[string]string{"type": "field"}}, routing); code != http.StatusBadRequest || !strings.Contains(body, "field name") {
+			t.Errorf("a condition without a field = %d %s, want 400", code, body)
+		}
+		// The response of an edit carries the version the next one needs.
+		if code, body := put("Third", first, []any{}, routing); code != http.StatusOK || read(body).Data.Name != "Third" {
+			t.Errorf("edit from the latest state = %d %s", code, body)
+		}
+		if got := scalar[int](ctx, t, store, `SELECT count(*)::int FROM automation_routing_audit WHERE automation_id=$1`, ruleID); got != 1 {
+			t.Errorf("routing audit entries = %d, want 1", got)
+		}
+		if code, body := put("Unchecked", 0, []any{}, routing); code != http.StatusOK || read(body).Data.Version != first+2 {
+			t.Errorf("edit without a version = %d %s, want 200 at version %d", code, body, first+2)
+		}
+	})
+
+	t.Run("two simultaneous edits", func(t *testing.T) {
+		ruleID := storeRule(t, "workflow_transition", `[{"type":"add_tag","config":{"tag_key":"bug"}}]`)
+		codes := make(chan int, 8)
+		for range cap(codes) {
+			go func() {
+				req, _ := http.NewRequestWithContext(ctx, http.MethodPut, url+"/api/v1/automations/"+ruleID, strings.NewReader(
+					`{"name":"x","trigger":{"type":"workflow_transition"},"actions":[{"type":"add_tag","config":{"tag_key":"bug"}}],"expected_version":1}`))
+				req.Header.Set("Authorization", "Bearer "+token)
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					codes <- 0
+					return
+				}
+				resp.Body.Close()
+				codes <- resp.StatusCode
+			}()
+		}
+		got := map[int]int{}
+		for range cap(codes) {
+			got[<-codes]++
+		}
+		if got[http.StatusOK] != 1 || got[http.StatusConflict] != cap(codes)-1 {
+			t.Errorf("statuses = %v, want one 200 and the rest 409", got)
+		}
+	})
+
+	t.Run("deleting a rule deletes its history", func(t *testing.T) {
+		ruleID := storeRule(t, "workflow_transition", `[{"type":"add_tag","config":{"tag_key":"bug"}}]`)
+		mustExec(ctx, t, store, `INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status) VALUES ($1,$2,$3,'x','completed')`,
+			id.NewID(), seedTenantID, ruleID)
+		if code, body := call(t, http.MethodDelete, "/"+ruleID, ""); code != http.StatusOK {
+			t.Fatalf("delete = %d %s", code, body)
+		}
+		if got := countRuns(ctx, t, store, "completed", ruleID); got != 0 {
+			t.Errorf("runs left = %d, want 0", got)
+		}
+	})
+
 	t.Run("catalog", func(t *testing.T) {
 		code, body := call(t, http.MethodGet, "/catalog", "")
 		if code != http.StatusOK || !strings.Contains(body, `"assign_user"`) || strings.Contains(body, `"create_task"`) || strings.Contains(body, `"scheduled"`) {

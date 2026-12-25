@@ -37,7 +37,7 @@ func scanProfile(row pgxRow) (*dagent.Profile, error) {
 
 func (r *AgentRepo) UpsertProfile(ctx context.Context, p *dagent.Profile) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
                 INSERT INTO agent_profiles (id, tenant_id, provider, model, runtime, capabilities, supported_tools, endpoint,
                         status, max_concurrent_tasks, max_concurrent_executions, max_active_delegations, active_tasks, metadata, created_at, updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
@@ -46,11 +46,15 @@ func (r *AgentRepo) UpsertProfile(ctx context.Context, p *dagent.Profile) error 
                         capabilities=EXCLUDED.capabilities, supported_tools=EXCLUDED.supported_tools, endpoint=EXCLUDED.endpoint,
                         status=EXCLUDED.status, max_concurrent_tasks=EXCLUDED.max_concurrent_tasks,
                         max_concurrent_executions=EXCLUDED.max_concurrent_executions,
-                        max_active_delegations=EXCLUDED.max_active_delegations, metadata=EXCLUDED.metadata, updated_at=now()`,
+                        max_active_delegations=EXCLUDED.max_active_delegations, metadata=EXCLUDED.metadata, updated_at=now()
+                WHERE agent_profiles.tenant_id=EXCLUDED.tenant_id`,
 		p.ID, p.TenantID, p.Provider, p.Model, p.Runtime, jsonArray(mustJSON(p.Capabilities)),
 		jsonArray(mustJSON(p.SupportedTools)), p.Endpoint, p.Status,
 		p.MaxConcurrentTasks, p.MaxConcurrentExecutions, p.MaxActiveDelegations, p.ActiveTasks,
 		jsonOrObject(p.Metadata), p.CreatedAt, p.UpdatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("agent profile")
+	}
 	return wrapQuery(err, "upsert agent profile")
 }
 
@@ -86,7 +90,7 @@ func (r *AgentRepo) ListProfiles(ctx context.Context, tenantID string, status *d
 		}
 		out = append(out, *p)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list agent profiles")
 }
 
 // IncrementActiveTasks atomically enforces the concurrency limit (PRD 18.7).
@@ -142,7 +146,7 @@ func (r *AgentRepo) ListCapabilities(ctx context.Context, tenantID string) ([]da
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "capability row")
 }
 
 const execCols = `id, tenant_id, agent_id, task_id, parent_id, status, input_refs, output_refs, error, token_usage, cost_info, logs, started_at, finished_at, created_at, updated_at`
@@ -204,7 +208,7 @@ func (r *AgentRepo) UpdateExecution(ctx context.Context, e *dagent.Execution) er
 		e.TenantID, e.ID, e.Status, jsonArray(mustJSON(e.InputRefs)), jsonArray(mustJSON(e.OutputRefs)),
 		e.Error, jsonOrObject(e.TokenUsage), jsonOrObject(e.CostInfo), jsonArray(mustJSON(e.Logs)),
 		timePtr(e.StartedAt), timePtr(e.FinishedAt), e.UpdatedAt)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("agent execution")
 	}
 	return wrapQuery(err, "update agent execution")
@@ -245,7 +249,7 @@ func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appag
 		}
 		out = append(out, *e)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list executions")
 }
 
 func (r *AgentRepo) CreateDelegation(ctx context.Context, d *dagent.Delegation) error {
@@ -313,7 +317,7 @@ func (r *AgentRepo) ListDelegations(ctx context.Context, tenantID string, coordi
 		}
 		out = append(out, *d)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list delegations")
 }
 
 // Handoff notes (KOS-IMP-05).
@@ -361,21 +365,25 @@ func (r *AgentRepo) ListHandoffs(ctx context.Context, tenantID, taskID string) (
 		}
 		out = append(out, *h)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list handoffs")
 }
 
 // Presence.
 
 func (r *AgentRepo) UpsertPresence(ctx context.Context, p *dagent.Presence) error {
-	_, err := r.store.db(ctx).Exec(ctx, `
+	ct, err := r.store.db(ctx).Exec(ctx, `
                 INSERT INTO agent_presence (agent_id, tenant_id, status, active_task_count, task_ids, metadata, last_seen_at, created_at, updated_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$8)
                 ON CONFLICT (agent_id) DO UPDATE SET
                         status=EXCLUDED.status, active_task_count=EXCLUDED.active_task_count,
                         task_ids=EXCLUDED.task_ids, metadata=EXCLUDED.metadata,
-                        last_seen_at=EXCLUDED.last_seen_at, updated_at=EXCLUDED.updated_at`,
+                        last_seen_at=EXCLUDED.last_seen_at, updated_at=EXCLUDED.updated_at
+                WHERE agent_presence.tenant_id=EXCLUDED.tenant_id`,
 		p.AgentID, p.TenantID, p.Status, p.ActiveTaskCount, jsonArray(mustJSON(p.TaskIDs)),
 		jsonOrObject(p.Metadata), p.LastSeenAt, p.UpdatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("agent profile")
+	}
 	return wrapQuery(err, "upsert agent presence")
 }
 
@@ -398,7 +406,7 @@ func (r *AgentRepo) BoardIDsForTasks(ctx context.Context, tenantID string, taskI
 		}
 		out = append(out, boardID)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "presence board id")
 }
 
 func (r *AgentRepo) InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error {
@@ -454,7 +462,7 @@ func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSin
 		}
 		out = append(out, *p)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list agent presence")
 }
 
 var _ = json.Marshal

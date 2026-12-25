@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	"github.com/kanbanos/platform/internal/shared/dbwait"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // ConsumeNext claims an unpublished event, runs handler and marks the event
@@ -22,13 +24,19 @@ import (
 // Within the handler, statements fail on their own as they would outside a
 // transaction: one that fails is undone and the handler may go on. Nested InTx
 // calls stay atomic. A deadlock is different, because running the event again is
-// likely to succeed: it fails the whole event.
+// likely to succeed: it fails the whole event. So does a handler that asked for
+// another connection and got none in time (an unavailable error).
 //
 // Only the oldest unpublished event of an aggregate can be claimed, so a card's
 // events are handled in order. No worker waits for another: while that event is
 // locked or skipped, the card's later ones are passed over.
 func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(context.Context, devent.Event)) (*devent.Event, error) {
-	tx, err := s.pool.Begin(ctx)
+	conn, err := s.pool.Acquire(ctx)
+	if err != nil {
+		return nil, wrapQuery(err, "begin event")
+	}
+	defer conn.Release()
+	tx, err := conn.Begin(ctx)
 	if err != nil {
 		return nil, wrapQuery(err, "begin event")
 	}
@@ -64,9 +72,13 @@ func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(cont
 		return &evt, wrapQuery(err, "begin event handling")
 	}
 	var deadlock error
+	ctx, wait := dbwait.Watch(ctx)
 	handler(context.WithValue(ctx, txKey{}, &eventTx{tx: tx, deadlock: &deadlock}), evt)
 	if deadlock != nil {
 		return &evt, wrapQuery(deadlock, "handle event")
+	}
+	if wait.TimedOut() {
+		return &evt, apperrors.Unavailable("no database connection to handle the event")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE domain_events SET published_at=now() WHERE seq=$1`, evt.Seq); err != nil {
 		return &evt, wrapQuery(err, "mark event published")

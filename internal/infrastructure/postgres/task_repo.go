@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -128,9 +129,13 @@ func (r *TaskRepo) Create(ctx context.Context, t *dtask.Task) error {
 	// Atomic per-workspace number assignment.
 	var number int64
 	if err := db.QueryRow(ctx, `
-                INSERT INTO workspace_sequences (workspace_id, next_number) VALUES ($1, 2)
+                INSERT INTO workspace_sequences (workspace_id, next_number)
+                SELECT id, 2 FROM workspaces WHERE tenant_id=$1 AND id=$2
                 ON CONFLICT (workspace_id) DO UPDATE SET next_number = workspace_sequences.next_number + 1
-                RETURNING next_number - 1`, t.WorkspaceID).Scan(&number); err != nil {
+                RETURNING next_number - 1`, t.TenantID, t.WorkspaceID).Scan(&number); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return apperrors.Validation("workspace_id does not reference a workspace in this tenant")
+		}
 		return wrapQuery(err, "allocate task number")
 	}
 	t.Number = number
@@ -188,7 +193,7 @@ func (r *TaskRepo) Update(ctx context.Context, t *dtask.Task, expectedVersion in
 func (r *TaskRepo) Archive(ctx context.Context, tenantID, taskID string, at time.Time) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE tasks SET archived_at=$3, updated_at=$3 WHERE tenant_id=$1 AND id=$2`, tenantID, taskID, at)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("task")
 	}
 	return wrapQuery(err, "archive task")
@@ -197,7 +202,7 @@ func (r *TaskRepo) Archive(ctx context.Context, tenantID, taskID string, at time
 func (r *TaskRepo) Restore(ctx context.Context, tenantID, taskID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `UPDATE tasks SET archived_at=NULL, updated_at=now() WHERE tenant_id=$1 AND id=$2`, tenantID, taskID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("task")
 	}
 	return wrapQuery(err, "restore task")
@@ -544,7 +549,7 @@ func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args
 		}
 		out = append(out, *t)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list tasks")
 }
 
 // listApproximate returns a page and a total that is exact when the page is
@@ -802,7 +807,7 @@ func (r *TaskRepo) countCommentsForTasks(ctx context.Context, tenantID string, t
 		}
 		out[taskID] = s
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "task comment stats row")
 
 }
 
@@ -827,7 +832,7 @@ func (r *TaskRepo) StateEnteredAt(ctx context.Context, tenantID string, taskIDs 
 		}
 		out[taskID] = at
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "state entered at")
 }
 
 func (r *TaskRepo) CountByStates(ctx context.Context, tenantID, boardID string, stateKeys []string) (int, error) {
@@ -857,7 +862,7 @@ func (r *TaskRepo) SubtaskStates(ctx context.Context, tenantID, parentID string)
 		}
 		out[k] = n
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "subtask state row")
 }
 
 // ClaimAtomic claims a task only when it is unclaimed and at the expected
@@ -904,7 +909,7 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 		}
 		out = append(out, rel)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "task relationship row")
 }
 
 // ListBoardDependencies returns relationship edges whose two task ends both
@@ -936,7 +941,7 @@ func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID 
 		}
 		out = append(out, rel)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "board dependency row")
 }
 
 func (r *TaskRepo) GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error) {
@@ -962,7 +967,7 @@ func (r *TaskRepo) LockTaskTree(ctx context.Context, tenantID string) error {
 func (r *TaskRepo) DeleteRelationship(ctx context.Context, tenantID, relID string) error {
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `DELETE FROM task_relationships WHERE tenant_id=$1 AND id=$2`, tenantID, relID)
-	if ct.RowsAffected() == 0 {
+	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("task relationship")
 	}
 	return wrapQuery(err, "delete task relationship")
@@ -1026,7 +1031,7 @@ func (r *TaskRepo) ListComments(ctx context.Context, tenantID, taskID string) ([
 		}
 		out = append(out, *c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list comments")
 }
 
 // ListCommentPage returns one keyset page of the discussion. Pages are cut on
@@ -1186,7 +1191,7 @@ func (r *TaskRepo) ListAttachments(ctx context.Context, tenantID, taskID string)
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "attachment row")
 }
 
 // Review workflow persistence (KOS-IMP-04).
@@ -1208,16 +1213,20 @@ func scanReview(row pgxRow) (*dtask.ReviewRequest, error) {
 // reopens it (pending, cleared verdict); a verdict decides it.
 func (r *TaskRepo) SaveReview(ctx context.Context, rr *dtask.ReviewRequest) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
                 INSERT INTO task_reviews (id, tenant_id, task_id, requested_by, reviewer_id, reviewer_type,
                         status, verdict, summary, note, requested_at, decided_at)
                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                 ON CONFLICT (task_id, reviewer_id) DO UPDATE SET
                         requested_by=EXCLUDED.requested_by, reviewer_type=EXCLUDED.reviewer_type,
                         status=EXCLUDED.status, verdict=EXCLUDED.verdict, summary=EXCLUDED.summary,
-                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at`,
+                        note=EXCLUDED.note, requested_at=EXCLUDED.requested_at, decided_at=EXCLUDED.decided_at
+                WHERE task_reviews.tenant_id=EXCLUDED.tenant_id`,
 		rr.ID, rr.TenantID, rr.TaskID, rr.RequestedBy, rr.ReviewerID, rr.ReviewerType,
 		rr.Status, rr.Verdict, rr.Summary, rr.Note, rr.RequestedAt, timePtr(rr.DecidedAt))
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("task")
+	}
 	return wrapQuery(err, "save task review")
 }
 
@@ -1244,7 +1253,7 @@ func (r *TaskRepo) ListReviews(ctx context.Context, tenantID, taskID string) ([]
 		}
 		out = append(out, *rr)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list task reviews")
 }
 
 func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
@@ -1278,7 +1287,7 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 		item.DecidedAt = decidedAt
 		out = append(out, item)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "review queue row")
 }
 
 // BoardWorkspace returns the workspace that owns a board. Card templates (and
@@ -1416,7 +1425,7 @@ func (r *TaskRepo) ReferencedStorageKeys(ctx context.Context) ([]string, error) 
 		}
 		out = append(out, key)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "referenced storage key row")
 }
 
 // TaskTypeRepo implements application/task.TaskTypeRepository.
@@ -1427,6 +1436,9 @@ type TaskTypeRepo struct {
 func NewTaskTypeRepo(store *Store) *TaskTypeRepo { return &TaskTypeRepo{store: store} }
 
 func (r *TaskTypeRepo) Upsert(ctx context.Context, t *dtask.TaskType) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO task_type_definitions (id, tenant_id, workspace_id, key, name, description, icon, color, workflow_key,
@@ -1503,7 +1515,7 @@ func (r *TaskTypeRepo) List(ctx context.Context, tenantID string, workspaceID *s
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list task types")
 }
 
 const cardTemplateCols = `id, tenant_id, workspace_id, board_id, name, description, type_key, priority,
@@ -1533,7 +1545,7 @@ func templateNameTaken() error {
 }
 
 func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
-	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, &t.WorkspaceID); err != nil {
 		return err
 	}
 	_, err := r.store.db(ctx).Exec(ctx, `
@@ -1648,7 +1660,7 @@ func (r *TaskRepo) ListReactions(ctx context.Context, tenantID, taskID string) (
 		}
 		out = append(out, rr)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "reaction row")
 }
 
 // Timeline unions the card's subsystems into one normalized event stream.
@@ -1734,5 +1746,5 @@ func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtas
 		entry.Meta = json.RawMessage(meta)
 		out = append(out, entry)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "timeline row")
 }

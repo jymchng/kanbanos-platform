@@ -44,10 +44,13 @@ func (r *TagRepo) ListCategories(ctx context.Context, tenantID string) ([]dtag.C
 		}
 		out = append(out, c)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "tag category row")
 }
 
 func (r *TagRepo) UpsertTag(ctx context.Context, t *dtag.Tag) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO tags (id, tenant_id, workspace_id, key, name, description, color, icon, category_key, parent_key, created_at)
@@ -106,7 +109,7 @@ func (r *TagRepo) ListTags(ctx context.Context, tenantID string, categoryKey str
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list tags")
 }
 
 func (r *TagRepo) SearchTags(ctx context.Context, tenantID, query string, page pagination.PageRequest) ([]dtag.Tag, int64, error) {
@@ -131,16 +134,20 @@ func (r *TagRepo) SearchTags(ctx context.Context, tenantID, query string, page p
 		}
 		out = append(out, *t)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "search tags")
 }
 
 func (r *TagRepo) Bind(ctx context.Context, b *dtag.Binding) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
 		INSERT INTO tag_bindings (id, tenant_id, tag_key, target_type, target_id, created_by, created_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7)
-		ON CONFLICT (tag_key, target_type, target_id) DO NOTHING`,
+		ON CONFLICT (tag_key, target_type, target_id) DO UPDATE SET tag_key=EXCLUDED.tag_key
+		WHERE tag_bindings.tenant_id=EXCLUDED.tenant_id`,
 		b.ID, b.TenantID, b.TagKey, b.TargetType, b.TargetID, b.CreatedBy, b.CreatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return errNotFound("tag target")
+	}
 	return wrapQuery(err, "bind tag")
 }
 
@@ -149,10 +156,13 @@ func (r *TagRepo) Unbind(ctx context.Context, tenantID, tagKey, targetType, targ
 	ct, err := db.Exec(ctx, `
 		DELETE FROM tag_bindings WHERE tenant_id=$1 AND tag_key=$2 AND target_type=$3 AND target_id=$4`,
 		tenantID, tagKey, targetType, targetID)
+	if err != nil {
+		return wrapQuery(err, "unbind tag")
+	}
 	if ct.RowsAffected() == 0 {
 		return errNotFound("tag binding")
 	}
-	return wrapQuery(err, "unbind tag")
+	return nil
 }
 
 func (r *TagRepo) ListBindingsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]dtag.Binding, error) {
@@ -171,7 +181,7 @@ func (r *TagRepo) ListBindingsForTarget(ctx context.Context, tenantID, targetTyp
 		}
 		out = append(out, b)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "binding row")
 }
 
 func (r *TagRepo) ListBindingsForTag(ctx context.Context, tenantID, tagKey string, page pagination.PageRequest) ([]dtag.Binding, int64, error) {
@@ -196,7 +206,7 @@ func (r *TagRepo) ListBindingsForTag(ctx context.Context, tenantID, tagKey strin
 		}
 		out = append(out, b)
 	}
-	return out, total, rows.Err()
+	return out, total, wrapQuery(rows.Err(), "list bindings for tag")
 }
 
 // TargetResource implements tag.Repository. The attributes match the ones the
