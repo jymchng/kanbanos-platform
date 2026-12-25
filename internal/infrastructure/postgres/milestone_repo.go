@@ -48,14 +48,21 @@ func scanMilestone(row pgxRow) (*dtask.Milestone, error) {
 	return &m, nil
 }
 
+func milestoneNameTaken() error {
+	return apperrors.Conflict("a milestone with that name already exists in the workspace")
+}
+
 func (r *TaskRepo) CreateMilestone(ctx context.Context, m *dtask.Milestone) error {
+	if err := r.store.requireWorkspace(ctx, m.TenantID, m.WorkspaceID); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
 		INSERT INTO milestones (id, tenant_id, workspace_id, name, version, description, due_date, closed_at, created_by, created_at, updated_at)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
 		m.ID, m.TenantID, m.WorkspaceID, m.Name, m.Version, m.Description, timePtr(m.DueDate), timePtr(m.ClosedAt),
 		m.CreatedBy, m.CreatedAt, m.UpdatedAt)
 	if uniqueViolation(err) {
-		return apperrors.Conflict("a milestone with that name already exists in the workspace")
+		return milestoneNameTaken()
 	}
 	return wrapQuery(err, "create milestone")
 }
@@ -85,7 +92,7 @@ func (r *TaskRepo) ListMilestones(ctx context.Context, tenantID, workspaceID str
 		}
 		out = append(out, *m)
 	}
-	return out, rows.Err()
+	return out, wrapQuery(rows.Err(), "list milestones")
 }
 
 func (r *TaskRepo) UpdateMilestone(ctx context.Context, m *dtask.Milestone) error {
@@ -93,6 +100,9 @@ func (r *TaskRepo) UpdateMilestone(ctx context.Context, m *dtask.Milestone) erro
 		UPDATE milestones SET name=$3, version=$4, description=$5, due_date=$6, closed_at=$7, updated_at=$8
 		WHERE tenant_id=$1 AND id=$2`,
 		m.TenantID, m.ID, m.Name, m.Version, m.Description, timePtr(m.DueDate), timePtr(m.ClosedAt), m.UpdatedAt)
+	if uniqueViolation(err) {
+		return milestoneNameTaken()
+	}
 	if err != nil {
 		return wrapQuery(err, "update milestone")
 	}
@@ -126,15 +136,17 @@ func (r *TaskRepo) AssignMilestone(ctx context.Context, tenantID, milestoneID, t
 	return nil
 }
 
-func (r *TaskRepo) UnassignMilestone(ctx context.Context, tenantID, taskID string) error {
+// UnassignMilestone clears the card's milestone only if it is milestoneID.
+func (r *TaskRepo) UnassignMilestone(ctx context.Context, tenantID, milestoneID, taskID string) error {
 	ct, err := r.store.db(ctx).Exec(ctx,
-		`UPDATE tasks SET milestone_id=NULL, version=version+1, updated_at=now() WHERE tenant_id=$1 AND id=$2`,
-		tenantID, taskID)
+		`UPDATE tasks SET milestone_id=NULL, version=version+1, updated_at=now()
+		 WHERE tenant_id=$1 AND id=$2 AND milestone_id=$3`,
+		tenantID, taskID, milestoneID)
 	if err != nil {
 		return wrapQuery(err, "unassign milestone")
 	}
 	if ct.RowsAffected() == 0 {
-		return apperrors.NotFound("task %q not found", taskID)
+		return apperrors.NotFound("task %q is not in milestone %q", taskID, milestoneID)
 	}
 	return nil
 }
