@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ApiError, recordReviewVerdict, ReviewVerdict } from "@/lib/api";
+import { recordReviewVerdict, ReviewVerdict } from "@/lib/api";
 import { errTextWithCode } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

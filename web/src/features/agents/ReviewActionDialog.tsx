@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, getTaskTransitions, recordReviewVerdict, transitionTask } from "@/lib/api";
+import { getTaskTransitions, recordReviewVerdict, transitionTask } from "@/lib/api";
 import { errTextWithCode } from "@/lib/errors";
 import { Badge, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

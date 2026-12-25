@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useState } from "react";
-import { ApiError, TaskHandoff } from "@/lib/api";
+import { TaskHandoff } from "@/lib/api";
 import { errTextWithCode } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";

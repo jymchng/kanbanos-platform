@@ -100,7 +100,8 @@ it("follows a node that someone else moves in this workspace", async () => {
   await waitFor(() => expect(row("Node right")).toBeTruthy(), { timeout: 5000 });
   expect(subscribe).toHaveBeenLastCalledWith(["project"]);
   toggle("Node right");
-  toggle("Node inner");
+  toggle("Node left");
+  expect(row("Node moving")).toBeTruthy();
   stored = after;
   vi.mocked(api.searchHierarchy).mockClear();
 
@@ -110,6 +111,8 @@ it("follows a node that someone else moves in this workspace", async () => {
   expect(api.searchHierarchy).not.toHaveBeenCalled();
 
   deliver({ type: "hierarchy.node.moved", workspace_id: "w1", aggregate_id: "moving" });
-  await waitFor(() => expect(row("Node inner")!.closest("li")!.contains(row("Node moving")!)).toBe(true), { timeout: 5000 });
+  await waitFor(() => expect(row("Node moving")).toBeUndefined(), { timeout: 5000 });
+  toggle("Node inner");
+  expect(row("Node inner")!.closest("li")!.contains(row("Node moving")!)).toBe(true);
   vi.restoreAllMocks();
 });

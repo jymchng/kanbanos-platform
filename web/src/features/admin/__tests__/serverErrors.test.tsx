@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,6 +38,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const open = (Page: React.ComponentType) =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter><Page /></MemoryRouter>
+    </QueryClientProvider>,
+  );
+
 const type = (label: string | RegExp, value: string) =>
   fireEvent.change(within(screen.getByRole("dialog")).getByLabelText(label), { target: { value } });
 
@@ -54,10 +62,10 @@ describe("a refused save shows the server's reason at the field it names", () =>
     ["hierarchy schema", HierarchyDesignerPage, "New schema", "Create", "Key (stable identifier)", "Name", "key"],
     ["entity type", EntityDesignerPage, "New entity type", "Create", "Key (stable identifier)", "Name", "key"],
     ["agent", AgentsAdminPage, "Register agent", "Register", "Username", "Display name", "username"],
-  ])("%s", async (_name, Page, open, submit, first, second, field) => {
+  ])("%s", async (_name, Page, opener, submit, first, second, field) => {
     refusal = { message: `that ${field} already exists`, field };
-    render(<MemoryRouter><Page /></MemoryRouter>);
-    fireEvent.click(await screen.findByRole("button", { name: open }));
+    open(Page);
+    fireEvent.click(await screen.findByRole("button", { name: opener }));
     type(first, "taken");
     type(second, "Taken");
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: submit }));
@@ -66,7 +74,7 @@ describe("a refused save shows the server's reason at the field it names", () =>
 
   it("board", async () => {
     refusal = { message: "columns[0].key must be a lowercase snake_case key", field: "columns[0].key" };
-    render(<MemoryRouter><BoardDesignerPage /></MemoryRouter>);
+    open(BoardDesignerPage);
     const save = await screen.findByRole("button", { name: "Save board" });
     fireEvent.click(save);
     await expectPointedAt(() => screen.getByDisplayValue("todo"), refusal.message);
@@ -74,7 +82,7 @@ describe("a refused save shows the server's reason at the field it names", () =>
 
   it("attribute of an entity type", async () => {
     refusal = { message: "attributes[0].key must be a lowercase snake_case key", field: "attributes[0].key" };
-    render(<MemoryRouter><EntityDesignerPage /></MemoryRouter>);
+    open(EntityDesignerPage);
     fireEvent.click(await screen.findByRole("button", { name: "Save (upsert)" }));
     await expectPointedAt(() => screen.getByDisplayValue("owner"), refusal.message);
   });
@@ -82,7 +90,7 @@ describe("a refused save shows the server's reason at the field it names", () =>
 
 it("shows a reason about no field without pointing anywhere", async () => {
   refusal = { message: "forbidden: configure is not allowed" };
-  render(<MemoryRouter><WorkflowDesignerPage /></MemoryRouter>);
+  open(WorkflowDesignerPage);
   fireEvent.click(await screen.findByRole("button", { name: "New workflow" }));
   type("Key (stable identifier)", "flow");
   type("Name", "Flow");

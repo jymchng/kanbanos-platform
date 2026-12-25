@@ -6,7 +6,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  ApiError,
   getSessionIdentity,
   importBoardConfig,
   type BoardImportConflict,

@@ -51,7 +51,7 @@ describe("AgentsAdminPage agent list", () => {
     // The page's role/capability catalogue goes through a raw fetch.
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => ({ ok: true, json: async () => ({ data: [] }) })),
+      vi.fn(async () => new Response(JSON.stringify({ data: [] }))),
     );
   });
 
@@ -134,13 +134,11 @@ describe("AgentsAdminPage agent list", () => {
   it("lets the capability catalogue shrink under 200% text", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async (url: string) => ({
-        ok: true,
-        json: async () =>
-          String(url).includes("/agent/capabilities")
-            ? { data: [{ key: "backend-development", name: "Backend Development", description: "Implements services." }] }
-            : { data: [] },
-      })),
+      vi.fn(async (url: string) => new Response(JSON.stringify(
+        String(url).includes("/agent/capabilities")
+          ? { data: [{ key: "backend-development", name: "Backend Development", description: "Implements services." }] }
+          : { data: [] },
+      ))),
     );
     render(<AgentsAdminPage />);
 
