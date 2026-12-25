@@ -132,17 +132,27 @@ type Definition struct {
 	Actions     []Action        `json:"actions"`
 	Policy      ExecutionPolicy `json:"execution_policy,omitempty"`
 	// Version starts at 1 and is raised by every update.
-	Version   int       `json:"version"`
-	CreatedBy string    `json:"created_by"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Version   int    `json:"version"`
+	CreatedBy string `json:"created_by"`
+	// UpdatedBy is who last saved the rule; empty for rules last saved before
+	// this was recorded.
+	UpdatedBy string `json:"updated_by,omitempty"`
+	// ScheduledFrom is when the rule was enabled or its trigger last changed. A
+	// scheduled rule does not run for due times up to then.
+	ScheduledFrom time.Time `json:"-"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 // Run is one execution of an automation (auditable, PRD 22.5).
 type Run struct {
-	ID            string         `json:"id"`
-	TenantID      string         `json:"tenant_id"`
-	AutomationID  string         `json:"automation_id"`
+	ID           string `json:"id"`
+	TenantID     string `json:"tenant_id"`
+	AutomationID string `json:"automation_id"`
+	// AutomationKey and SavedBy are the rule's key and who had last saved it when
+	// the run started. Runs from before this was recorded have neither.
+	AutomationKey string         `json:"automation_key,omitempty"`
+	SavedBy       string         `json:"saved_by,omitempty"`
 	TriggerEvent  string         `json:"trigger_event"`
 	TriggerType   string         `json:"trigger_type,omitempty"`
 	TaskID        string         `json:"task_id,omitempty"`
