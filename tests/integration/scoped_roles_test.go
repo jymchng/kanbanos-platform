@@ -147,12 +147,12 @@ func TestAccessReport(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE tasks SET node_id=$2 WHERE id=$1`, ids[0], projectNode)
 	repo := postgres.NewPolicyRepo(store)
 	policy := apppolicy.NewService(repo)
-	_, lost, err := policy.AccessReport(ctx, repo)
+	changes, err := policy.AccessReport(ctx, repo)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := map[string]string{}
-	for _, l := range lost {
+	for _, l := range changes.Lost {
 		if l.Identity.ID == seedAgentID {
 			got[l.Resource.Res.ID] = strings.Join(l.Actions, ",")
 		} else if l.Identity.Name == "scout" {
@@ -168,7 +168,7 @@ func TestAccessReport(t *testing.T) {
 		}
 	}
 	atlas := seededCtx(ctx, seedAgentID, appctx.ActorAgent)
-	for _, l := range lost {
+	for _, l := range changes.Lost {
 		if l.Identity.ID == seedAgentID && l.Resource.Kind == "node" {
 			if d := policy.Authorize(atlas, "assign", l.Resource.Res.Type, l.Resource.Res); d.Allowed {
 				t.Errorf("listed as lost but allowed: %s", l.Resource.Label)

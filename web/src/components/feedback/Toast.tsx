@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { cn } from "@/components/ui/cn";
 import { RATE_LIMIT_EVENT, type RateLimitNotice } from "@/lib/rateLimit";
+import { formatUnit } from "@/lib/format";
 
 export type ToastVariant = "success" | "error" | "info";
 
@@ -78,8 +79,8 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
       pushToast({
         title: "Rate limited by the server",
         description: detail.retried
-          ? `Retrying in ${seconds}s…`
-          : `Please wait ${seconds}s before trying again.`,
+          ? `Retrying in ${formatUnit(seconds, "second")}…`
+          : `Please wait ${formatUnit(seconds, "second")} before trying again.`,
         variant: "info",
       });
     };

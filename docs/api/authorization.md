@@ -89,7 +89,9 @@ membership, the resources and actions that end. It needs no migration, and
 PostgreSQL refuses writes on its connection. It prints names, ids and card
 numbers, no card content, email addresses or credentials. It covers every
 action a role can carry, including some that no service asks for on that kind of
-resource. `handoff` is a handoff note, `view content` a board's cards and
+resource. Memberships on nodes that no
+longer exist are listed on their own: they grant nothing now, while their roles
+used to count wherever the identity had access. `handoff` is a handoff note, `view content` a board's cards and
 activity.
 
 ## Tenant administration
@@ -155,6 +157,7 @@ answer with the same `forbidden` error.
 | `POST /hierarchy-nodes/{id}/move` | `move` | the node and its new parent; for a move to the root, the tenant |
 | `POST /hierarchy-node-relationships` | `edit` on the source, `view` on the target | the nodes |
 | `PUT /agents/{id}` | `configure` | tenant; an agent sets its own `status` and `endpoint` unless it is disabled |
+| `actions` on `POST /tasks/{id}/transitions` (MCP `transition_task`) | `transition`, plus per action: `assign` for `assign`; `edit` for `set_fields`, `add_tags`, `remove_tags`, `create_link`; `comment` for `comment`, `notify` | the card; the workflow's published `automatic_actions` need only `transition` |
 
 An entity on no node can be reached from any membership in its workspace, like
 an unplaced task.

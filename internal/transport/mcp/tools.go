@@ -374,7 +374,7 @@ func BuildTools(d ToolDeps) []Tool {
 				"note":                 strProp("optional transition note"),
 				"resolution":           strProp("terminal resolution: completed, duplicate, wont_do or cancelled"),
 				"duplicate_of_task_id": strProp("original task id when the resolution is duplicate"),
-				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link)",
+				"actions": map[string]any{"type": "array", "description": "optional ordered post-transition actions (assign, set_fields, add_tags, remove_tags, comment, notify, create_link); each needs the permission of doing it directly",
 					"items": map[string]any{"type": "object", "additionalProperties": true}},
 			}, "task_id", "transition_key"),
 			Handler: func(ctx context.Context, args json.RawMessage) (any, error) {

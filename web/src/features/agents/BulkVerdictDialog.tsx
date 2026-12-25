@@ -7,6 +7,7 @@ import { Dialog } from "@/components/ui/Dialog";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import type { ReviewItem } from "./reviewHelpers";
 
 export interface BulkVerdictDialogProps {
@@ -84,7 +85,7 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
       if (result.failed.length === 0) {
         toast({
           variant: "success",
-          title: `${result.succeeded.length} verdict${result.succeeded.length === 1 ? "" : "s"} recorded`,
+          title: `${formatNumber(result.succeeded.length)} verdict${result.succeeded.length === 1 ? "" : "s"} recorded`,
           description: verdict === "approve" ? "Approved with the shared summary." : "Changes requested with the shared summary.",
         });
         onClose();
@@ -92,8 +93,8 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
       }
       toast({
         variant: "error",
-        title: `Partial failure: ${result.succeeded.length} of ${result.succeeded.length + result.failed.length} recorded`,
-        description: `${result.failed.length} task${result.failed.length === 1 ? "" : "s"} kept selected for retry. ${result.failed[0]?.error ?? ""}`,
+        title: `Partial failure: ${formatNumber(result.succeeded.length)} of ${formatNumber(result.succeeded.length + result.failed.length)} recorded`,
+        description: `${formatNumber(result.failed.length)} task${result.failed.length === 1 ? "" : "s"} kept selected for retry. ${result.failed[0]?.error ?? ""}`,
       });
     },
     onError: (error: unknown) => {
@@ -107,7 +108,7 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
   };
 
   return (
-    <Dialog open onClose={onClose} title={`Bulk verdict · ${items.length} selected`} widthClassName="max-w-lg">
+    <Dialog open onClose={onClose} title={`Bulk verdict · ${formatNumber(items.length)} selected`} widthClassName="max-w-lg">
       <div className="space-y-4">
         <div className="flex flex-wrap items-center gap-2">
           {(["approve", "request_changes"] as const).map((value) => (
@@ -177,7 +178,7 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
         {outcome && outcome.failed.length > 0 ? (
           <div className="rounded-md border border-red-900/60 bg-red-950/30 p-2.5">
             <p className="text-xs font-medium text-red-200">
-              {outcome.failed.length} failed · {outcome.succeeded.length} recorded
+              {formatNumber(outcome.failed.length)} failed · {formatNumber(outcome.succeeded.length)} recorded
             </p>
             <ul className="mt-1 space-y-1">
               {outcome.failed.map((failure) => (
@@ -208,8 +209,8 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
             {mutation.isPending
               ? "Applying…"
               : retryIds.length > 0
-                ? `Retry ${targetCount} failed`
-                : `Apply to ${targetCount}`}
+                ? `Retry ${formatNumber(targetCount)} failed`
+                : `Apply to ${formatNumber(targetCount)}`}
           </Button>
         </div>
       </div>

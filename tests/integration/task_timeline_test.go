@@ -208,6 +208,15 @@ func TestTaskTimelineOnRealDatabase(t *testing.T) {
 	})
 
 	t.Run("events come from the aggregate index", func(t *testing.T) {
+		// With a handful of events the planner may read all of the tenant's
+		// instead, depending on when autovacuum last ran.
+		const marker = "timeline-plan"
+		t.Cleanup(func() { mustExec(ctx, t, store, `DELETE FROM domain_events WHERE actor_id=$1`, marker) })
+		mustExec(ctx, t, store, `
+			INSERT INTO domain_events (id, tenant_id, type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at, published_at)
+			SELECT gen_random_uuid(), $1::uuid, 'task.updated', 'task', gen_random_uuid()::text, 'human', $2, '{}'::jsonb, now(), now()
+			FROM generate_series(1, 5000)`, seedTenantID, marker)
+		mustExec(ctx, t, store, `VACUUM ANALYZE domain_events`)
 		recorder.take()
 		list(t, seedTenantID, dtask.TimelineFilter{}, pagination.PageRequest{Limit: 50})
 		queries := recorder.take()

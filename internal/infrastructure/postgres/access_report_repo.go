@@ -29,6 +29,27 @@ func (r *PolicyRepo) ScopedIdentities(ctx context.Context) ([]policy.ReportIdent
 	})
 }
 
+// StaleMemberships lists memberships on nodes that no longer exist.
+func (r *PolicyRepo) StaleMemberships(ctx context.Context) ([]policy.StaleMembership, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT i.id::text, i.tenant_id::text, i.type, COALESCE(NULLIF(i.username, ''), i.display_name), i.status,
+			COALESCE(m.resource_id::text, ''), m.role_keys
+		FROM memberships m JOIN identities i ON i.id=m.identity_id AND i.tenant_id=m.tenant_id
+		WHERE m.resource_type='hierarchy_node'
+			AND NOT EXISTS (SELECT 1 FROM hierarchy_nodes n WHERE n.tenant_id=m.tenant_id AND n.id=m.resource_id)
+		ORDER BY i.tenant_id, 4, i.id, 6`)
+	if err != nil {
+		return nil, wrapQuery(err, "stale memberships")
+	}
+	return collect(rows, "stale membership", func(row pgx.CollectableRow) (m policy.StaleMembership, err error) {
+		var roles []byte
+		i := &m.Identity
+		err = row.Scan(&i.ID, &i.TenantID, &i.Type, &i.Name, &i.Status, &m.NodeID, &roles)
+		m.RoleKeys = scanStrings(roles)
+		return m, err
+	})
+}
+
 // RoleActions lists every permission the tenant's roles carry.
 func (r *PolicyRepo) RoleActions(ctx context.Context, tenantID string) ([]string, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `

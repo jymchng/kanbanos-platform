@@ -3,6 +3,7 @@ package automation_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -21,6 +22,7 @@ import (
 type fakeAutoRepo struct {
 	enabled            []dautomation.Definition
 	staleTasks         []dautomation.StaleTask
+	dueTasks           []dautomation.DueTask
 	runs               map[string]*dautomation.Run
 	runOrder           []string
 	runsSince          int
@@ -136,6 +138,10 @@ func (f *fakeAutoRepo) ListStaleTasks(_ context.Context, tenantID string, cutoff
 	}
 	return out, nil
 }
+func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, string, time.Time, time.Time) ([]dautomation.DueTask, error) {
+	return f.dueTasks, nil
+}
+
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
 	cp := *r
 	if f.runs == nil {
@@ -563,14 +569,17 @@ func TestAutomationNoConditionsMatchesEverything(t *testing.T) {
 func TestAutomationLoopProtection(t *testing.T) {
 	svc, repo, exec := newAutoService(autoDef("auto1", nil))
 
-	// Event produced by this automation itself must be skipped.
+	// An event produced by this automation itself must not run its actions,
+	// and the stop must be recorded.
 	if err := svc.HandleEvent(context.Background(),
 		transitionEvent(`{"_automation":"auto1"}`)); err != nil {
 		t.Fatalf("HandleEvent failed: %v", err)
 	}
-	if len(repo.runOrder) != 0 {
+	if len(exec.calls) != 0 {
 		t.Fatalf("automation must not re-trigger on its own event (loop protection)")
 	}
+	assertStopped(t, repo, `"auto1"`)
+	repo.runOrder = nil
 
 	// Event from a different automation still triggers.
 	if err := svc.HandleEvent(context.Background(),
@@ -579,6 +588,53 @@ func TestAutomationLoopProtection(t *testing.T) {
 	}
 	if len(repo.runOrder) != 1 || len(exec.calls) != 1 {
 		t.Fatalf("event from another automation must trigger normally")
+	}
+}
+
+func assertStopped(t *testing.T, repo *fakeAutoRepo, names ...string) {
+	t.Helper()
+	if len(repo.runOrder) != 1 {
+		t.Fatalf("recorded runs = %d, want 1 stopped run", len(repo.runOrder))
+	}
+	run := repo.runs[repo.runOrder[0]]
+	if run.Status != "failed" || run.FinishedAt == nil || run.ActionsRun != 0 {
+		t.Errorf("stopped run = %+v", run)
+	}
+	for _, name := range append(names, "loop protection") {
+		if !strings.Contains(run.Error, name) {
+			t.Errorf("reason %q does not contain %s", run.Error, name)
+		}
+	}
+}
+
+func TestAutomationChainStopsAtMaxDepth(t *testing.T) {
+	event := func(depth int) devent.Event {
+		return transitionEvent(fmt.Sprintf(`{"_automation":"prev","_automation_root":"root","_automation_depth":%d}`, depth))
+	}
+	svc, repo, exec := newAutoService(autoDef("auto1", nil))
+	if err := svc.HandleEvent(context.Background(), event(appautomation.MaxChainDepth-1)); err != nil {
+		t.Fatal(err)
+	}
+	if len(exec.calls) != 1 {
+		t.Fatalf("actions below the limit = %d, want 1", len(exec.calls))
+	}
+	repo.runOrder = nil
+	if err := svc.HandleEvent(context.Background(), event(appautomation.MaxChainDepth)); err != nil {
+		t.Fatal(err)
+	}
+	if len(exec.calls) != 1 {
+		t.Fatal("a rule ran beyond the limit")
+	}
+	assertStopped(t, repo, `"auto1"`, `"prev"`, `"root"`)
+
+	// A rule whose conditions do not match was never going to run.
+	svc, repo, _ = newAutoService(autoDef("auto1", []dautomation.Condition{
+		{Type: "field", Field: "to_state", Op: dautomation.OpEquals, Value: json.RawMessage(`"done"`)}}))
+	if err := svc.HandleEvent(context.Background(), event(appautomation.MaxChainDepth)); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.runOrder) != 0 {
+		t.Error("recorded a stop for a rule that does not match")
 	}
 }
 

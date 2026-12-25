@@ -11,7 +11,7 @@ import { Select } from "@/components/ui/Select";
 import { SkeletonList } from "@/components/ui/Skeleton";
 import { VirtualList } from "@/components/ui/VirtualList";
 import { cn } from "@/components/ui/cn";
-import { formatRelative, initialsOf } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import { getTask } from "@/lib/api";
 import { getPrefetchBudget } from "@/lib/prefetchBudget";
 import { useListPrefetch } from "@/lib/useListPrefetch";
@@ -374,7 +374,7 @@ export function ReviewQueue({
           onClick={() => setFilters({ ...filters, requestedFromMe: !filters.requestedFromMe })}
           title="Only items with a pending review request addressed to me"
         >
-          Requested from me ({requestedCount})
+          Requested from me ({formatNumber(requestedCount)})
         </Button>
         <div className="w-40">
           <Select
@@ -482,7 +482,7 @@ export function ReviewQueue({
       {selectedIds.size > 0 ? (
         <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md border border-indigo-700/50 bg-indigo-950/50 px-3 py-2 backdrop-blur">
           <span className="text-xs font-medium text-indigo-200" aria-live="polite">
-            {selectedIds.size} selected
+            {formatNumber(selectedIds.size)} selected
           </span>
           <Button size="sm" variant="primary" onClick={() => setDialog({ kind: "bulk" })}>
             Apply verdict… <Kbd>b</Kbd>
@@ -504,7 +504,7 @@ export function ReviewQueue({
               type="checkbox"
               checked={allVisibleSelected}
               onChange={toggleSelectAllVisible}
-              aria-label={`Select all ${filtered.length} visible review items`}
+              aria-label={`Select all ${formatNumber(filtered.length)} visible review items`}
               className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-900 text-indigo-500 focus:ring-indigo-500"
             />
             Select all visible
@@ -517,7 +517,7 @@ export function ReviewQueue({
           </span>
         ))}
         <span className="ml-auto">
-          {filtered.length} of {items.length}
+          {formatNumber(filtered.length)} of {formatNumber(items.length)}
         </span>
       </div>
 
@@ -599,7 +599,7 @@ export function ReviewQueue({
                       <span className="text-[10px] text-slate-500">by {nameOf(item.requestedBy)}</span>
                     ) : null}
                     {item.requestedAt ? (
-                      <span className="text-[10px] text-slate-500" title={item.requestedAt}>
+                      <span className="text-[10px] text-slate-500" title={formatDateTime(item.requestedAt)}>
                         requested {formatRelative(item.requestedAt)}
                       </span>
                     ) : null}

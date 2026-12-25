@@ -154,7 +154,7 @@ func (s *Service) place(ctx context.Context, action string, res dpolicy.Resource
 		ref.TaskID = res.ID
 	}
 
-	// On create the workspace is the caller's input, so a named node decides.
+	// On create the workspace is the caller's input: check it with the node.
 	unchecked := action == dpolicy.ActionCreate && ref.NodeID != ""
 	onNode, inWorkspace := scope.holds("hierarchy_node"), scope.holds("workspace")
 	var lookup bool
@@ -175,7 +175,11 @@ func (s *Service) place(ctx context.Context, action string, res dpolicy.Resource
 	if err != nil {
 		return Placement{}, err
 	}
-	if at.WorkspaceID != "" && !unchecked {
+	switch {
+	case at.WorkspaceID == "" || unchecked && found.WorkspaceID == at.WorkspaceID:
+	case unchecked:
+		found.WorkspaceID = "" // the two disagree: no workspace role counts
+	default:
 		found.WorkspaceID = at.WorkspaceID
 	}
 	return found, nil

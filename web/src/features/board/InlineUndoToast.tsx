@@ -1,5 +1,6 @@
 import { Button } from "@/components/ui/Button";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import type { QuickEditRedoOutcome, QuickEditUndo, QuickEditUndoOutcome } from "./useQuickEditCard";
 import type { RedoOffer } from "./useRedoWindow";
 
@@ -59,8 +60,8 @@ export function InlineUndoToast({
               outcome.conflicts.length > 0 ? "text-amber-300" : "text-emerald-300",
             )}
           >
-            {outcome.reversed.length} field{outcome.reversed.length === 1 ? "" : "s"} restored
-            {outcome.conflicts.length > 0 ? ` · ${outcome.conflicts.length} conflict${outcome.conflicts.length === 1 ? "" : "s"}` : ""}
+            {formatNumber(outcome.reversed.length)} field{outcome.reversed.length === 1 ? "" : "s"} restored
+            {outcome.conflicts.length > 0 ? ` · ${formatNumber(outcome.conflicts.length)} conflict${outcome.conflicts.length === 1 ? "" : "s"}` : ""}
           </p>
           <ul aria-label="Undo results" className="mt-1 max-h-28 overflow-y-auto">
             {outcome.reversed.map((field) => (

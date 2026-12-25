@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input } from "@/components/ui";
+import { formatNumber } from "@/lib/format";
 import {
   cloneRoutingRules,
   deleteRoutingVersion,
@@ -161,7 +162,7 @@ export function RoutingVersionsPanel({ value, onChange, tenantId, rulesetKey }: 
               <span className="min-w-0 flex-1 truncate text-slate-300" title={version.name}>
                 {version.name}
               </span>
-              <span className="font-mono text-[10px] text-slate-500">{version.rules.length} rules</span>
+              <span className="font-mono text-[10px] text-slate-500">{formatNumber(version.rules.length)} rules</span>
               <Button size="sm" variant="ghost" onClick={() => setSelectedId(selectedId === version.id ? null : version.id)}>
                 Compare
               </Button>

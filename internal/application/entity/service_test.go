@@ -57,6 +57,9 @@ func (r *fakeRepo) CreateEntity(_ context.Context, e *dentity.Entity) error {
 	return nil
 }
 
+// NodeWorkspace puts every node in the workspace "" these tests create in.
+func (r *fakeRepo) NodeWorkspace(context.Context, string, string) (string, error) { return "", nil }
+
 func (r *fakeRepo) GetEntity(_ context.Context, _, entityID string) (*dentity.Entity, error) {
 	e, ok := r.entities[entityID]
 	if !ok {

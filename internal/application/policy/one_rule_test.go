@@ -64,3 +64,24 @@ func TestAuthorizationAndTransitionRulesSeeTheSameRoles(t *testing.T) {
 		})
 	}
 }
+
+// A card that names only its board, seen by a tenant-wide viewer who is a
+// member on the project node that owns the board: the transition permission and
+// a role rule must both see the member role.
+func TestTransitionRulesSeeTheRoleOnTheBoardsOwnerNode(t *testing.T) {
+	repo := scopedRepo()
+	repo.memberships["u1"] = []apppolicy.MembershipRow{
+		tenantMembership("viewer"), {ResourceType: "hierarchy_node", ResourceID: "n2", WorkspaceID: "w1", RoleKeys: []string{"member"}},
+	}
+	repo.roles["member"] = roleMember()
+	svc := apppolicy.NewService(repo)
+	board := "b2"
+	res := dpolicy.Resource{Type: "task", ID: "task-1", TenantID: "t1", BoardID: &board, AnyMembership: true, Attributes: map[string]any{"workspace_id": "w1"}}
+	if d := svc.Authorize(humanCtx("u1"), dpolicy.ActionTransition, "task", res); !d.Allowed {
+		t.Fatalf("control: the member role allows the transition: %+v", d)
+	}
+	subject, err := svc.ResolveSubject(humanCtx("u1"), res)
+	if err != nil || !slices.Equal(subject.RoleKeys, []string{"viewer", "member"}) {
+		t.Fatalf("transition rules see %v, %v, want viewer and member", subject.RoleKeys, err)
+	}
+}

@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -227,7 +228,7 @@ export default function EntityDesignerPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(240px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Types ({types.length})
+            Types ({formatNumber(types.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -253,7 +254,7 @@ export default function EntityDesignerPage() {
                     </div>
                     <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
                       <span className="font-mono">{t.key}</span>
-                      <span className="ml-auto">{t.attributes.length} attrs</span>
+                      <span className="ml-auto">{formatNumber(t.attributes.length)} attrs</span>
                     </div>
                   </button>
                 </li>
@@ -362,7 +363,7 @@ function TypeEditor(props: {
       </div>
 
       <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-400">
-        Attributes ({draft.attributes.length})
+        Attributes ({formatNumber(draft.attributes.length)})
       </h3>
       <ScrollRegion label="Attribute schema" className="overflow-x-auto">
         <table className="w-full min-w-[900px] text-sm">

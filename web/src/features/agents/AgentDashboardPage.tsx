@@ -28,7 +28,7 @@ import { SkeletonList } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { cn } from "@/components/ui/cn";
 import TaskDrawer from "@/features/task/TaskDrawer";
-import { initialsOf, shortId } from "@/lib/format";
+import { formatNumber, initialsOf, shortId } from "@/lib/format";
 import { buildReviewItems } from "./reviewHelpers";
 import { ReviewQueue } from "./ReviewQueue";
 
@@ -213,16 +213,16 @@ export default function AgentDashboardPage() {
   };
 
   const tabItems = [
-    { key: "agents", label: `Agents${agentRows.length ? ` (${agentRows.length})` : ""}` },
-    { key: "review", label: `Review queue${reviewItems.length ? ` (${reviewItems.length})` : ""}` },
+    { key: "agents", label: `Agents${agentRows.length ? ` (${formatNumber(agentRows.length)})` : ""}` },
+    { key: "review", label: `Review queue${reviewItems.length ? ` (${formatNumber(reviewItems.length)})` : ""}` },
   ];
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-6">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-base font-semibold text-slate-100">{reviewPath ? "Review queue" : "Agent operations"}</h1>
-        <Badge variant="slate">{activeAgentCount} active</Badge>
-        <Badge variant="purple">{reviewItems.length} awaiting review</Badge>
+        <Badge variant="slate">{formatNumber(activeAgentCount)} active</Badge>
+        <Badge variant="purple">{formatNumber(reviewItems.length)} awaiting review</Badge>
         <div className="ml-auto flex gap-2">
           <Button size="sm" variant="ghost" onClick={reload}>
             Reload
@@ -324,7 +324,7 @@ function AgentCard({ row, capabilityByKey, onOpenTask }: AgentCardProps) {
         <div className="flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-400">
           <span>Capacity</span>
           <span>
-            {activeTasks}/{maxTasks || "∞"} tasks · {running.length} running
+            {formatNumber(activeTasks)}/{maxTasks ? formatNumber(maxTasks) : "∞"} tasks · {formatNumber(running.length)} running
           </span>
         </div>
         <div className="mt-1 h-1.5 overflow-hidden rounded bg-slate-800">
@@ -375,13 +375,13 @@ function AgentCard({ row, capabilityByKey, onOpenTask }: AgentCardProps) {
           </ul>
         )}
         {assignedCount > currentTasks.length ? (
-          <p className="mt-1 text-[10px] text-slate-500">+{assignedCount - currentTasks.length} more assigned</p>
+          <p className="mt-1 text-[10px] text-slate-500">+{formatNumber(assignedCount - currentTasks.length)} more assigned</p>
         ) : null}
       </div>
 
       <p className="mt-3 border-t border-slate-800 pt-2 text-[10px] text-slate-500">
         {profile?.runtime ?? "runtime unknown"}
-        {profile?.max_concurrent_executions ? ` · ${profile.max_concurrent_executions} max executions` : ""}
+        {profile?.max_concurrent_executions ? ` · ${formatNumber(profile.max_concurrent_executions)} max executions` : ""}
         {identity.status && identity.status !== "active" ? ` · identity ${identity.status}` : ""}
       </p>
     </Card>

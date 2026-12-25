@@ -217,16 +217,33 @@ The worker feeds every consumed event to `automation.Service.HandleEvent`:
 
 1. Trigger match (`task.created`, `task.transitioned`, ... -- see
    [automation in COVERAGE 22](../COVERAGE.md)).
-2. **Loop protection**: if the event payload carries `_automation` equal to
-   this automation's key (set when an automation action caused the event),
-   skip -- automations cannot trigger themselves.
-3. **Rate limit**: if `execution_policy.max_runs_per_hour` is set and the
+2. **Rate limit**: if `execution_policy.max_runs_per_hour` is set and the
    run count in the last hour reached it, skip (`debounce` and
    `stop_on_action_error` are part of the policy model).
-4. Conditions (field/tag/assignee/state + and/or/not tree) must match.
+3. Conditions (field/tag/assignee/state + and/or/not tree) must match.
+4. **Loop protection**: a rule does not react to an event caused by its own
+   action, and no rule runs once 5 rule runs (`automation.MaxChainDepth`) have
+   followed from one event that no automation caused. Shorter chains, such as
+   rule A triggering rule B, are not affected. A stop is recorded as a
+   `failed` run whose `error` starts with `loop protection:` and names the
+   stopped rule, the rule that triggered it and the rule that started the
+   chain. It counts as a failure for the rule's alerts.
 5. A `Run` record is created (`automation_runs`), actions execute
-   (`add_tag`, `remove_tag`, `create_comment`, `send_notification`), and the
-   run is finalized with `automation.executed` event.
+   (`add_tag`, `remove_tag`, `create_comment`, `send_notification`,
+   `change_status`), and the run is finalized with `automation.executed` event.
+   The worker and the API's retry and replay share one executor
+   (`internal/application/automation/executor.go`). It acts as the identity in
+   the context: the caller for a retry or replay, the system in the worker. An
+   action that is unsupported or incomplete fails the run.
+
+The chain travels in the event payload: `_automation` (key of the rule that
+caused the event), `_automation_root` (rule that started the chain) and
+`_automation_depth` (rule runs so far). The outbox publisher writes these from
+the server-side context and drops every top-level payload key starting with
+`_automation` that a caller supplied, so clients can neither forge nor suppress
+them. The chain covers what an action publishes directly. An agent or webhook
+receiver that reacts to an event through the API starts a new chain, and so does
+retrying or replaying a run; use `max_runs_per_hour` to bound such cycles.
 
 Notifications dispatch (`notification.Service.DispatchEvent`) resolves
 recipients per event type (assignees on `task.assigned`, mentioned users on

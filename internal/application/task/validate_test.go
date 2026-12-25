@@ -41,6 +41,7 @@ type fakeTaskRepo struct {
 	templates              []dtask.CardTemplate
 	// Board workspace lookup for card-template validation.
 	boardWorkspaces map[string]string
+	nodeWorkspaces  map[string]string
 }
 
 func (f *fakeTaskRepo) Engagement(context.Context, string, string, string) (dtask.Engagement, error) {
@@ -215,6 +216,12 @@ func (f *fakeTaskRepo) BoardWorkspace(_ context.Context, _, boardID string) (str
 	}
 	return "", apperrors.NotFound("board %q", boardID)
 }
+func (f *fakeTaskRepo) NodeWorkspace(_ context.Context, _, nodeID string) (string, error) {
+	if workspaceID, ok := f.nodeWorkspaces[nodeID]; ok {
+		return workspaceID, nil
+	}
+	return "", apperrors.NotFound("node %q", nodeID)
+}
 func (f *fakeTaskRepo) Archive(context.Context, string, string, time.Time) error { return nil }
 func (f *fakeTaskRepo) Restore(context.Context, string, string) error            { return nil }
 func (f *fakeTaskRepo) List(context.Context, string, dtask.Filter, pagination.PageRequest) ([]dtask.Task, int64, error) {
@@ -284,6 +291,12 @@ func (f *fakeTaskRepo) GetRelationship(context.Context, string, string) (*dtask.
 }
 func (f *fakeTaskRepo) LockTaskTree(context.Context, string) error               { return nil }
 func (f *fakeTaskRepo) DeleteRelationship(context.Context, string, string) error { return nil }
+func (f *fakeTaskRepo) ListForBoard(context.Context, string, dtask.Filter, int) ([]dtask.Task, error) {
+	return nil, nil
+}
+func (f *fakeTaskRepo) CountPerState(context.Context, string, dtask.Filter) (map[string]dtask.StateCount, error) {
+	return nil, nil
+}
 func (f *fakeTaskRepo) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
@@ -385,6 +398,7 @@ func (f *fakeTaskRepo) DeleteAttachment(_ context.Context, tenantID, attachmentI
 	}
 	return "", apperrors.NotFound("attachment not found")
 }
+func (f *fakeTaskRepo) LockStorageKey(context.Context, string) error { return nil }
 func (f *fakeTaskRepo) StorageKeyReferenced(_ context.Context, storageKey string) (bool, error) {
 	for _, a := range f.attachments {
 		if a.StorageKey == storageKey {
