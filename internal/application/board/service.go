@@ -262,10 +262,6 @@ func validateColumns(wf *dworkflow.Definition, columns []dboard.Column) error {
 
 // validateViews checks the view configuration: every view must be a known
 // view type and the default view must be one of the allowed views.
-func defaultAllowedViews() []dboard.ViewType {
-	return []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
-}
-
 func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error {
 	allowedSet := map[dboard.ViewType]bool{}
 	for i, v := range allowed {
@@ -281,6 +277,11 @@ func validateViews(defaultView dboard.ViewType, allowed []dboard.ViewType) error
 		return apperrors.Validation("default_view %q must be included in allowed_views", defaultView)
 	}
 	return nil
+}
+
+// defaultAllowedViews are the views of a board that names none.
+func defaultAllowedViews() []dboard.ViewType {
+	return []dboard.ViewType{dboard.ViewKanban, dboard.ViewTable, dboard.ViewList}
 }
 
 // Get returns a board definition.

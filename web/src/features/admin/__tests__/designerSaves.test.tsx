@@ -7,6 +7,7 @@ import EntityDesignerPage from "../EntityDesignerPage";
 import HierarchyDesignerPage from "../HierarchyDesignerPage";
 import WorkflowDesignerPage from "../WorkflowDesignerPage";
 
+vi.mock("../tenantPermission", () => ({ useMayAdminister: () => true, NeedsPermission: () => null }));
 vi.mock("@/features/board/useCanCreateBoard", () => ({ useCanCreateBoard: () => ({ canCreate: true }) }));
 
 /** Serves the given data by path and records the bodies that are saved. */
