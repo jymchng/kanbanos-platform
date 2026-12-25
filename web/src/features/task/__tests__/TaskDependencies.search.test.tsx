@@ -66,6 +66,19 @@ describe("dependency picker search", () => {
     expect(requests.map((r) => r.q)).toEqual(["release"]);
   });
 
+  it("returns focus to the search field after a link is added", async () => {
+    await type("bug", 0);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await tick();
+    await requests[0].answer("First match");
+    const match = screen.getByRole("button", { name: /First match/ });
+    match.focus();
+    fireEvent.click(match);
+    await tick();
+    expect(screen.queryByRole("button", { name: /First match/ })).toBeNull();
+    expect(document.activeElement).toBe(box());
+  });
+
   it("searches at once on Enter", async () => {
     await type("bug", 0);
     fireEvent.keyDown(box(), { key: "Enter" });

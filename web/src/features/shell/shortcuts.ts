@@ -28,7 +28,10 @@ export function shortcutGroups(): ShortcutGroup[] {
     {
       context: "Board",
       shortcuts: [
-        { keys: ["Enter"], label: "Open the focused card" },
+        { keys: ["o"], label: "Open the focused card" },
+        { keys: ["Enter", "e"], label: "Edit the title of the focused card" },
+        { keys: ["p"], label: "Edit the priority of the focused card" },
+        { keys: ["d"], label: "Edit the due date of the focused card" },
         { keys: ["m"], label: "Move the focused card (menu)" },
         { keys: ["f"], label: "Toggle the filter panel" },
         { keys: ["←", "→"], label: "Move the focused card to the previous / next column" },

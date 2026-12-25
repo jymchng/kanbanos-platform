@@ -69,6 +69,18 @@ function setup() {
 describe("useMoveCard", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("marks the moved card's details stale, so opening it does not show the old state", async () => {
+    vi.mocked(transitionTask).mockResolvedValue({ ...card, state_key: "implementation", version: 4 } as unknown as Task);
+    const { client, result } = setup();
+    client.setQueryData(["task", card.id], card);
+    client.setQueryData(["task", "other"], card);
+
+    act(() => result.current.mutate(input));
+
+    await waitFor(() => expect(client.getQueryState(["task", card.id])?.isInvalidated).toBe(true));
+    expect(client.getQueryState(["task", "other"])?.isInvalidated).toBe(false);
+  });
+
   it("moves the card optimistically and reconciles the server version", async () => {
     let resolve!: (task: Task) => void;
     vi.mocked(transitionTask).mockImplementation(

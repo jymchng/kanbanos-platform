@@ -33,6 +33,7 @@ import {
 import { errTextWithCode } from "@/lib/errors";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { TaskWorklogs } from "./TaskWorklogs";
+import { TaskAssignees } from "./TaskAssignees";
 import { TaskClassification } from "./TaskClassification";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
@@ -44,7 +45,7 @@ import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
-import { formatDate, formatDateTime, formatNumber, formatRelative, initialsOf, shortId } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatRelative, shortId } from "@/lib/format";
 import { recordRecentTask } from "@/lib/recentTasks";
 const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
 import { TaskDependencies } from "./TaskDependencies";
@@ -653,27 +654,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               ) : null}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Assignees</p>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {(task.assignee_ids ?? []).length === 0 ? (
-                      <span className="text-xs text-slate-500">Unassigned</span>
-                    ) : (
-                      (task.assignee_ids ?? []).map((id) => (
-                        <span
-                          key={id}
-                          title={nameOf(id)}
-                          className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-300"
-                        >
-                          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600/40 text-[9px] font-semibold text-indigo-200">
-                            {initialsOf(nameOf(id))}
-                          </span>
-                          <span className="max-w-24 truncate">{nameOf(id)}</span>
-                        </span>
-                      ))
-                    )}
-                  </div>
-                </div>
+                <TaskAssignees key={task.id} task={task} nameOf={nameOf} />
                 <div>
                   <p className="text-[10px] uppercase tracking-wide text-slate-500">Tags</p>
                   <div className="mt-1 flex flex-wrap gap-1">

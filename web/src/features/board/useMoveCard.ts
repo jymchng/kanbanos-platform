@@ -94,6 +94,7 @@ export function useMoveCard({ boardId, onMoved, onFailed }: MoveCardOptions) {
     },
     onSettled: (_task, _error, input) => {
       void queryClient.invalidateQueries({ queryKey: key });
+      void queryClient.invalidateQueries({ queryKey: ["task", input.taskId] });
       void queryClient.invalidateQueries({ queryKey: ["task-transitions", input.taskId] });
     },
   });

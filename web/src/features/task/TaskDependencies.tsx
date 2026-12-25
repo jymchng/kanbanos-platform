@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createTaskRelationship,
@@ -118,6 +118,7 @@ export function TaskDependencies({ task }: { task: Task }) {
   const [search, setSearch] = useState("");
   const searchInput = useSearchInput(search, setSearch);
   const searchText = searchInput.text.trim();
+  const searchRef = useRef<HTMLInputElement>(null);
 
   const relsQuery = useQuery({
     queryKey: ["task-relationships", task.id],
@@ -191,6 +192,8 @@ export function TaskDependencies({ task }: { task: Task }) {
       setSearch("");
       searchInput.setText("");
       refresh();
+      // The match that was chosen is gone; keep the keyboard next to it.
+      searchRef.current?.focus();
       toast({ variant: "success", title: "Dependency added" });
     },
     onError: (error: Error) => toast({ variant: "error", title: "Could not add the dependency", description: error.message }),
@@ -267,6 +270,7 @@ export function TaskDependencies({ task }: { task: Task }) {
           ))}
         </Select>
         <Input
+          ref={searchRef}
           value={searchInput.text}
           onChange={(event) => searchInput.setText(event.target.value)}
           onKeyDown={searchInput.onKeyDown}

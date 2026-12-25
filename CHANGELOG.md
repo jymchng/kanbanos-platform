@@ -102,6 +102,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   recipients, assignees and boards are picked by name too. `GET /memberships`
   returns `resource` (name, path, archived), `GET /hierarchy/search` returns
   `path_names`, and `GET /boards` accepts `q` (card #411).
+### Fixed
+
+- Everyday tasks (card #413):
+  - An open card can be assigned: "Assign to me" and "Change assignees" in the
+    card panel. Before, a card already on its board could only be given to
+    people who had another card on that board. Assigning a card that waits in
+    triage puts it on its board.
+  - New Task has a field for each attribute its card type requires. Before, a
+    bug or an agent execution could only be created by writing JSON by hand.
+  - A card opened just after it was moved, or changed by a bulk action, undo or
+    redo on the board, shows its new state instead of the old one.
+  - An assignee is no longer shown a second time on the board card, as an agent.
+  - The shortcut sheet lists the right keys for a board card: `o` opens it,
+    `Enter` edits its title.
+  - The keyboard stays in the search field after a link to a card is added.
 
 ## [1.1.0] - 2026-12-25
 
