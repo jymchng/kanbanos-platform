@@ -30,6 +30,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   transition opens one dialog instead of two stacked ones, and a closing
   transition with required fields collects the fields and the resolution
   together. Task list cells line up with their headers again (card #221).
+- Automation loop protection now works: events caused by an automation carry
+  the rule and chain depth, so rules that trigger each other stop after 5 runs
+  and a rule no longer reacts to its own action. The stop appears as a failed
+  run that names the rules. Clients cannot set these markers.
 
 ### Security
 
