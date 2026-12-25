@@ -44,8 +44,7 @@ machine-dependent; the query counts are the regression contract.
 
 The first snapshot call issues 7 statements; warm calls issue 6. The guard
 baseline records 7. One of them, added by card #208, counts the board's pending
-cards for `hidden_pending_triage`; it is an index-only scan of
-`tasks_board_triage_idx`. The snapshot timing above predates it.
+cards for `hidden_pending_triage`, using `tasks_board_triage_idx`. The snapshot timing above predates it.
 
 `TestBoardReadPathQueryBudget` asserts these exact ceilings:
 

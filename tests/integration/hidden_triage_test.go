@@ -92,7 +92,9 @@ func TestBoardListingReportsHiddenPendingCards(t *testing.T) {
 }
 
 // TestHiddenPendingCountUsesBoardTriageIndex sizes a tenant with 20 boards of
-// 2,500 cards, 10% pending, and checks the plan of the count's exact shape.
+// 2,500 cards, 10% pending, and checks the plans
+// of the count as the plain listing and the board snapshot (which also names
+// the workspace) issue it.
 func TestHiddenPendingCountUsesBoardTriageIndex(t *testing.T) {
 	ctx, store := requireDatabase(t)
 	boardID, _ := fixtureBoard(t, ctx, store, 0)
@@ -128,19 +130,29 @@ func TestHiddenPendingCountUsesBoardTriageIndex(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close(ctx) }()
-	rows, err := conn.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM tasks
-		WHERE tenant_id=$1 AND archived_at IS NULL AND board_id=$2 AND triage_state = ANY($3)`,
-		seedTenantID, boardID, []string{"pending"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatal(err)
-	}
-	plan := strings.Join(lines, "\n")
-	t.Logf("plan:\n%s", plan)
-	if !strings.Contains(plan, "tasks_board_triage_idx") {
-		t.Errorf("plan does not use tasks_board_triage_idx:\n%s", plan)
+	for _, tc := range []struct {
+		name, where string
+		args        []any
+	}{
+		{"listing", `tenant_id=$1 AND archived_at IS NULL AND board_id=$2 AND triage_state = ANY($3)`,
+			[]any{seedTenantID, boardID, []string{"pending"}}},
+		{"snapshot", `tenant_id=$1 AND archived_at IS NULL AND workspace_id=$2 AND board_id=$3 AND triage_state = ANY($4)`,
+			[]any{seedTenantID, seedWorkspaceID, boardID, []string{"pending"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rows, err := conn.Query(ctx, `EXPLAIN (ANALYZE, BUFFERS) SELECT count(*) FROM tasks WHERE `+tc.where, tc.args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+			if err != nil {
+				t.Fatal(err)
+			}
+			plan := strings.Join(lines, "\n")
+			t.Logf("plan:\n%s", plan)
+			if !strings.Contains(plan, "tasks_board_triage_idx") {
+				t.Errorf("plan does not use tasks_board_triage_idx:\n%s", plan)
+			}
+		})
 	}
 }
