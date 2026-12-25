@@ -43,7 +43,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.post_action` audit event. Actions come from the transition's
   `automatic_actions` plus an optional `actions` array on
   `POST /tasks/{id}/transitions`; the MCP `transition_task` tool accepts them
-  and the board move menu shows configured actions.
+  and the board move menu shows configured actions. Actions sent by the caller
+  are authorized like their direct equivalents: `assign` needs the `assign`
+  permission, field, tag and link actions need `edit`, `comment` and `notify`
+  need `comment`. Titles, attributes and links are validated like direct edits,
+  and a refusal happens before anything is written. Actions published in the
+  workflow still need only `transition`.
 - Milestones and release versions: a milestone belongs to a workspace, has an
   optional version and due date, and groups cards. It rolls up open vs closed
   cards, shows overdue state, and provides a release-notes view. Cards are

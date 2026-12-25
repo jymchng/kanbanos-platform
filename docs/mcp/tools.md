@@ -60,7 +60,9 @@ Error semantics for `transition_task`:
 - `invalid_transition` -- no such transition from the current state, or a
   guard failed (details include the human-readable guard reasons, e.g.
   `required field pr_url is missing`).
-- `forbidden` -- caller's roles do not grant the `transition` action.
+- `forbidden` -- caller's roles do not grant the `transition` action, or the
+  permission that an entry in the optional `actions` needs (`assign`, `edit` or
+  `comment`). Nothing is changed; retry without that action.
 
 ## G. Tasks
 

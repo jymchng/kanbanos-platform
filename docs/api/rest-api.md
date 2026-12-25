@@ -241,7 +241,9 @@ POST /tasks   {workspace_id, template_id?, type_key, title, description, priorit
                # labels/assignees and seeds its checklist into the description
 GET|POST /card-templates?workspace_id=   GET|PUT|DELETE /card-templates/{id}
 GET|PUT|DELETE /tasks/{id}      (PUT requires expected_version)
-POST /tasks/{id}/transitions    {transition_key, note}
+POST /tasks/{id}/transitions    {transition_key, note, actions?}
+                               # each action needs the permission of its direct
+                               # equivalent, see [authorization](authorization.md)
 POST /tasks/{id}/revert         {history_id, expected_version, reason}
                                # undo one history entry's state change
 POST /tasks/{id}/cancel         {reason}   # see [cancellation](cancellation.md)
