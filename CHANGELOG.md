@@ -15,6 +15,7 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   The rule form shows the next runs, and `POST /automations/schedule-preview`
   computes them. Runs now record the rule's key and who last saved it (migration
   `000055_scheduled_automations`; card #384).
+
 ### Upgrade notes
 
 - Run the migrations before starting the new server. Migration `000053` blocks
