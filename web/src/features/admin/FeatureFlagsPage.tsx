@@ -11,8 +11,9 @@ import { deleteFeatureFlag, setFeatureFlag } from "@/lib/api";
 import type { FeatureFlag } from "@/lib/api";
 import { featureFlagsKey, useFeatureFlags } from "@/lib/featureFlags";
 import { AsyncButton, Badge, Button, Card, Input, Select, Spinner } from "@/components/ui";
+import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 
-function FlagRow({ flag }: { flag: FeatureFlag }) {
+function FlagRow({ flag, mayEdit }: { flag: FeatureFlag; mayEdit: boolean }) {
   const queryClient = useQueryClient();
   const [mode, setMode] = useState(flag.mode);
   const [percentage, setPercentage] = useState(String(flag.percentage));
@@ -68,7 +69,7 @@ function FlagRow({ flag }: { flag: FeatureFlag }) {
         </div>
       </td>
       <td className="py-2 pr-3">
-        <Select aria-label={`Mode for ${flag.key}`} value={mode} onChange={(event) => setMode(event.target.value)}>
+        <Select disabled={!mayEdit} aria-label={`Mode for ${flag.key}`} value={mode} onChange={(event) => setMode(event.target.value)}>
           <option value="default">default</option>
           <option value="off">off</option>
           <option value="on">on</option>
@@ -81,39 +82,42 @@ function FlagRow({ flag }: { flag: FeatureFlag }) {
           type="number"
           min={0}
           max={100}
-          disabled={mode !== "rollout"}
+          disabled={!mayEdit || mode !== "rollout"}
           className="w-24"
           value={percentage}
           onChange={(event) => setPercentage(event.target.value)}
         />
       </td>
-      <td className="py-2">
-        <div className="flex gap-1">
-          <AsyncButton
-            size="sm"
-            variant="secondary"
-            loading={busy}
-            loadingLabel="Saving…"
-            onClick={() => void save()}
-          >
-            Save
-          </AsyncButton>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={busy || !flag.configured}
-            onClick={() => void reset()}
-          >
-            Reset
-          </Button>
-        </div>
-      </td>
+      {mayEdit ? (
+        <td className="py-2">
+          <div className="flex gap-1">
+            <AsyncButton
+              size="sm"
+              variant="secondary"
+              loading={busy}
+              loadingLabel="Saving…"
+              onClick={() => void save()}
+            >
+              Save
+            </AsyncButton>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={busy || !flag.configured}
+              onClick={() => void reset()}
+            >
+              Reset
+            </Button>
+          </div>
+        </td>
+      ) : null}
     </tr>
   );
 }
 
 export default function FeatureFlagsPage() {
   const query = useFeatureFlags();
+  const mayEdit = useMayAdminister("configure", "feature_flag");
   const flags = query.data?.items ?? [];
 
   return (
@@ -125,6 +129,7 @@ export default function FeatureFlagsPage() {
           gets the same decision for a flag.
         </p>
       </div>
+      {mayEdit ? null : <NeedsPermission action="Changing a flag" permission="configure" />}
       {query.isError ? (
         <div className="rounded border border-red-800 bg-red-950/60 px-3 py-2 text-sm text-red-200">
           {query.error instanceof Error ? query.error.message : "Could not load flags"}
@@ -141,11 +146,11 @@ export default function FeatureFlagsPage() {
                 <th className="py-1 pr-3 font-medium">Resolved</th>
                 <th className="py-1 pr-3 font-medium">Mode</th>
                 <th className="py-1 pr-3 font-medium">Rollout %</th>
-                <th className="py-1 font-medium">Actions</th>
+                {mayEdit ? <th className="py-1 font-medium">Actions</th> : null}
               </tr>
             </thead>
             <tbody>
-              {flags.map((flag) => <FlagRow key={flag.key} flag={flag} />)}
+              {flags.map((flag) => <FlagRow key={flag.key} flag={flag} mayEdit={mayEdit} />)}
             </tbody>
           </table>
         )}

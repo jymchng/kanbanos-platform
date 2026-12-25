@@ -5,6 +5,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-25
+
+Everything merged since the 1.0.0 snapshot.
+
 ### Upgrade notes
 
 - **Scoped roles now stay in their scope; some people may lose access.** A role
@@ -32,11 +36,44 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
     a board with a node of another workspace, or move or create a node under a
     parent in another workspace. Existing data that does so is left as it is.
 
+- **Run the migrations before starting the new server and worker**, and stop old
+  workers first. Migration `000045` blocks card writes for about 3 s per 50,000
+  cards while it builds an index.
+
+- **Requests now have time limits.** Ordinary requests end after 2 minutes and
+  attachments after 15; event streams have no limit. A server without a free
+  database connection answers `503` with `Retry-After`. The variables are in
+  `.env.example` (`HTTP_*_TIMEOUT`, `HTTP_TRANSFER_TIMEOUT`,
+  `DB_ACQUIRE_TIMEOUT`).
+
+- **MCP clients must send only the arguments a tool knows.** Unknown ones were
+  ignored and now fail with `validation_failed`.
+
+- **Ids of another tenant or of nothing are refused** in requests that store
+  them. `scripts/foreign-references.sql` and `scripts/misplaced-nodes.sql` list
+  existing rows of that kind; they change nothing.
+
+- **Automation rules for stale cards without `state_keys` start to act**, on at
+  most 100 cards per rule and scan. Review them, or preview them with the dry
+  run on the automations page.
+
 ### Fixed
 
 - Creating or importing a configuration, and changing a published one, work
   again. Each failed with `400` because the new version was stored without its
   tenant (card #344).
+- A new hierarchy node takes the workspace of its parent when the request names
+  none, instead of being refused, and the error for another workspace says what
+  is expected. `scripts/misplaced-nodes.sql` lists nodes from earlier versions
+  that are in another workspace than their parent; it only reads (card #372).
+- Saving tenant settings or a board definition no longer silently replaces what
+  someone else saved meanwhile. `PUT /tenants/{id}` and `PUT /boards/{id}` accept
+  an optional `expected_version` and answer 409 with the current version when it
+  is out of date; clients that send none keep working. The settings page and the
+  board designer keep your input, show what changed, and let you load it or save
+  again. Tenants, workspaces and boards now return a `version` (migration
+  000046). [Concurrent updates](docs/api/concurrent-updates.md) lists how every
+  update in REST and MCP behaves (card #356).
 - Worker: stopping it in the middle of a batch no longer repeats events. What an
   event causes (automation actions, notifications, queued webhooks and email,
   agent event deliveries) now commits together with the mark that it is
@@ -84,6 +121,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   nothing behind. An import that replaces a board now also stores its type,
   workflow, owner node and views; a board with cards keeps its workflow, and an
   import with another one is refused with `409` (card #325).
+- Administration pages (automations, workflow, hierarchy, entity types, agents,
+  feature flags, settings) offer an action only to people the server allows it.
+  Others can read as before and see which permission is needed. When roles
+  cannot be loaded, the actions stay and the server decides. Deleting an
+  automation rule that someone changed in the meantime warns first;
+  `DELETE /automations/{id}` accepts `expected_version` (card #375).
+- Automations page: enabling, disabling or saving the routing of a rule no
+  longer drops its condition groups, `debounce` and `stop_on_action_error`, and
+  the routing card can no longer save one rule's definition over another.
+  Updating a rule checks its conditions as creating one does (card #339).
 - "Create board" is offered only to people the server lets create one in that
   workspace: a role held in another workspace no longer counts. The archive note
   in the board's bulk bar follows the same rule. `workspace_id` of a node or
@@ -140,8 +187,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   after it; the worker logs its ID. A threshold or board ID that is not valid is
   refused when the rule is saved; a rule that already has one shows the problem
   and can only be saved as disabled. `POST /automations/{id}/dry-run` lists and
-  records at most 100 cards, oldest first, and the new field `truncated` says
-  that more match.
+  records at most 100 cards, those not handled yet first; the new fields `total`,
+  `pending` and `truncated` say how many match, how many of them are not handled
+  yet and whether the list is cut off. The automations page has a button for it.
+- The scan of stale rules asks the database only for cards that a rule has not
+  handled yet, with one query per rule instead of one per card. Conditions that
+  skip old cards do not hold back the ones behind them (card #355).
 - Hierarchy: moving a node (`POST /hierarchy-nodes/{id}/move`) works again; it
   failed with `500` while rewriting the paths below the node.
 - Repositories: upserts of agent profiles, agent presence, reviews, tag

@@ -467,6 +467,8 @@ export interface CreateTaskRelationshipInput {
 
 export interface BoardDefinition {
   id: string;
+  /** Raised by every update; send it back as expected_version. */
+  version?: number;
   tenant_id: string;
   workspace_id: string;
   key: string;
@@ -2615,6 +2617,18 @@ export async function listRoles(signal?: AbortSignal): Promise<Page<Role>> {
   return list<Role>("/roles", { signal });
 }
 
+/** An enabled ABAC rule. No actions or resource type means any. */
+export interface PolicyRule {
+  key: string;
+  effect: "allow" | "deny";
+  actions?: string[] | null;
+  resource_type?: string;
+}
+
+export async function listPolicyRules(signal?: AbortSignal): Promise<Page<PolicyRule>> {
+  return list<PolicyRule>("/policies/rules", { signal, query: { limit: 200 } });
+}
+
 export interface FeatureFlag {
   key: string;
   description: string;
@@ -2939,6 +2953,30 @@ export async function simulateAutomationRouting(
     method: "POST",
     body: task,
   });
+}
+
+export interface StaleMatch {
+  task_id: string;
+  title: string;
+  state_key: string;
+  entered_at: string;
+  /** The rule has run for this stay in the state and will not run again. */
+  already_fired: boolean;
+}
+
+export interface StalePreview {
+  automation_id: string;
+  total: number;
+  /** Matching cards that the rule has not run for yet. */
+  pending: number;
+  /** At most 100 cards, pending ones first. */
+  matches: StaleMatch[];
+  truncated: boolean;
+}
+
+/** Previews a task_stale rule; its actions are not executed. */
+export async function dryRunStaleAutomation(automationId: string): Promise<StalePreview> {
+  return request<StalePreview>(`/automations/${automationId}/dry-run`, { method: "POST" });
 }
 
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */

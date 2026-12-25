@@ -49,7 +49,9 @@ terminology layer, not from engineering copy.
 Tenant config carries a terminology map (`task`, `board`, `project`,
 `assignee`, `status`). On login the app reads the effective `naming`
 configuration and caches overrides in `localStorage`; the settings page can
-edit the tenant map through `PUT /tenants/{id}`. `useTerminology()` resolves
+edit the tenant map through `PUT /tenants/{id}`. Settings and the board designer
+send the version they loaded; when someone else saved meanwhile, a dialog lists
+what changed and offers to load it or to save again. `useTerminology()` resolves
 labels throughout the shell and board. UI strings are not
 translated (COVERAGE 3).
 

@@ -204,7 +204,15 @@ func TestAutomationTypes(t *testing.T) {
 		ruleID := storeRule(t, "workflow_transition", `[{"type":"add_tag","config":{"tag_key":"bug"}}]`)
 		mustExec(ctx, t, store, `INSERT INTO automation_runs (id, tenant_id, automation_id, trigger_event, status) VALUES ($1,$2,$3,'x','completed')`,
 			id.NewID(), seedTenantID, ruleID)
-		if code, body := call(t, http.MethodDelete, "/"+ruleID, ""); code != http.StatusOK {
+		for query, want := range map[string]int{"?expected_version=x": http.StatusBadRequest, "?expected_version=2": http.StatusConflict} {
+			if code, body := call(t, http.MethodDelete, "/"+ruleID+query, ""); code != want {
+				t.Errorf("delete %s = %d %s, want %d", query, code, body, want)
+			}
+		}
+		if got := countRuns(ctx, t, store, "completed", ruleID); got != 1 {
+			t.Errorf("a refused delete left %d runs, want 1", got)
+		}
+		if code, body := call(t, http.MethodDelete, "/"+ruleID+"?expected_version=1", ""); code != http.StatusOK {
 			t.Fatalf("delete = %d %s", code, body)
 		}
 		if got := countRuns(ctx, t, store, "completed", ruleID); got != 0 {
