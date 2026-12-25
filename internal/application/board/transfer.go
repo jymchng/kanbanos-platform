@@ -133,6 +133,9 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 			}
 			boardAction.Action, boardAction.Target = dboard.TransferActionRename, key
 		case dboard.ConflictReplace:
+			if err := s.requireReplaceableWorkflow(ctx, existing, exported.WorkflowKey); err != nil {
+				return nil, err
+			}
 			boardAction.Action, boardAction.Target = dboard.TransferActionReplace, existing.Key
 			targetBoard = existing
 		case dboard.ConflictSkip:
@@ -272,32 +275,6 @@ func (s *Service) applyImport(
 	return board.ID, nil
 }
 
-const ownerLeftOut = "the owner node is not in this workspace and was left out"
-
-// importedOwner decides the owner node of an imported board. Documents travel
-// between workspaces and installations, so an owner this workspace does not have
-// is left out, with a note; a replaced board then keeps the one it has.
-func (s *Service) importedOwner(ctx context.Context, tenantID, workspaceID string, replaced *dboard.BoardDefinition, owner *string) (*string, string, error) {
-	var current *string
-	if replaced != nil {
-		current = replaced.OwnerNodeID
-	}
-	if owner == nil || current != nil && *current == *owner {
-		return owner, "", nil
-	}
-	if !id.IsValid(*owner) {
-		return current, ownerLeftOut, nil
-	}
-	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, *owner)
-	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
-		return nil, "", err
-	}
-	if err != nil || nodeWorkspace != workspaceID {
-		return current, ownerLeftOut, nil
-	}
-	return owner, "", s.requireOwnerNode(ctx, tenantID, workspaceID, *owner)
-}
-
 // importedKey accepts every key a board can have. New boards need a snake_case
 // key, but seeded and imported ones ("<key>-import-1") contain dashes, and a
 // rename could make a key longer than the 64 characters of a new one.
@@ -309,6 +286,51 @@ const (
 	maxImportedNameLen = 160 // earlier renames could exceed maxNameLen
 )
 
+// importedOwner decides the owner node of an imported board. Documents travel
+// between workspaces and installations, so an owner this workspace does not have
+// is left out, with a note. A replaced board keeps its owner, and so who can
+// open it, unless the document names another one.
+func (s *Service) importedOwner(ctx context.Context, tenantID, workspaceID string, replaced *dboard.BoardDefinition, owner *string) (*string, string, error) {
+	var current *string
+	if replaced != nil {
+		current = replaced.OwnerNodeID
+	}
+	if owner == nil || current != nil && *current == *owner {
+		return current, "", nil
+	}
+	const leftOut = "the owner node is not in this workspace and was left out"
+	if !id.IsValid(*owner) {
+		return current, leftOut, nil
+	}
+	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, *owner)
+	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, "", err
+	}
+	if err != nil || nodeWorkspace != workspaceID {
+		return current, leftOut, nil
+	}
+	return owner, "", s.requireOwnerNode(ctx, tenantID, workspaceID, *owner)
+}
+
+// requireReplaceableWorkflow refuses to give a board with cards another
+// workflow. Its columns would show the states of the new workflow, and cards
+// keep the state and workflow they have, so they would vanish from the board.
+func (s *Service) requireReplaceableWorkflow(ctx context.Context, current *dboard.BoardDefinition, workflowKey string) error {
+	if current.WorkflowKey == workflowKey {
+		return nil
+	}
+	used, err := s.repo.HasCards(ctx, current.TenantID, current.ID)
+	if err != nil {
+		return err
+	}
+	if used {
+		return apperrors.Conflict("board %q has cards and uses workflow %q, so it cannot be replaced by a board with workflow %q; import with conflict rename instead",
+			current.Key, current.WorkflowKey, workflowKey)
+	}
+	return nil
+}
+
+// validateBoardExport returns the board to import with defaults filled in.
 func (s *Service) validateBoardExport(ctx context.Context, tenantID string, in dboard.BoardExport) (dboard.BoardExport, error) {
 	if !importedKey.MatchString(in.Key) {
 		return in, apperrors.Validation("board.key must be 2-128 lowercase letters, digits, underscores or dashes and start with a letter (got %q)", in.Key)
@@ -373,7 +395,7 @@ func (s *Service) validateSavedViewExport(in dboard.SavedViewExport) (dboard.Sav
 			return in, "", apperrors.Validation("saved view %q config is not valid JSON", in.Name)
 		}
 		var object map[string]any
-		if err := json.Unmarshal(in.Config, &object); err != nil {
+		if json.Unmarshal(in.Config, &object) != nil || object == nil {
 			notes = append(notes, "the config is not a JSON object and was left out")
 			in.Config = nil
 		}

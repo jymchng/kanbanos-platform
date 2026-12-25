@@ -44,7 +44,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Every exported board can be imported again, including boards with a dash in
   the key (the demo boards and every renamed import) and boards with filters
   saved in the web app. An import is one transaction, so a failure leaves
-  nothing behind (card #325).
+  nothing behind. An import that replaces a board now also stores its type,
+  workflow, owner node and views; a board with cards keeps its workflow, and an
+  import with another one is refused with `409` (card #325).
 - The task list search and the dependency picker wait for a short pause in
   typing (or Enter) instead of sending a request per keystroke, and keep the
   previous results on screen, marked as updating, until the new ones arrive
@@ -240,8 +242,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `data.request_id` and accepts `X-Request-ID` over HTTP.
 - Completing a cancelled or archived card is refused with `invalid_transition`.
   A cancelled card could be reopened by it before.
-- Malformed ids in list requests answer `validation_failed` in more places
-  instead of `internal_error`.
+- Malformed ids answer `validation_failed` in more places instead of
+  `internal_error` or `not_found`. A database failure during an update or delete
+  is no longer reported as `not_found` or `conflict`.
 - The web transition dialog offers Yes and No for boolean fields. It was a text
   box in which anything but `true` counted as no.
 - Performance: task text search is served by indexes again. It matches title or

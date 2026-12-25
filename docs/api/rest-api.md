@@ -164,7 +164,11 @@ still has the states of its columns: keys may contain dashes, and an owner node,
 view type or view config that cannot be kept is left out or replaced and named
 in that action's `reason`.
 `conflict` is `rename` (default), `replace` or `skip`; each board/saved-view
-action is reported separately. Dry runs never write. Version 1 documents
+action is reported separately. `replace` stores the document's board settings but
+not its key, and the board keeps its owner node unless the document names another
+one in the workspace. A board with cards cannot get another `workflow_key` that
+way (`409`), because its cards would keep states the new columns do not have; use
+`rename`, or empty the board first. Dry runs never write. Version 1 documents
 (`kanbanos.board/v1` or no `format_version`) still import with a warning and
 are upgraded to v2; newer versions preview with a warning but are rejected for
 import until the server supports them.
