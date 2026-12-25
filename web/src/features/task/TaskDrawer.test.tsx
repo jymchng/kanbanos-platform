@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskComment } from "@/lib/api";
 import { ToastProvider } from "@/components/feedback/Toast";
 import TaskDrawer from "./TaskDrawer";
@@ -83,6 +83,11 @@ function renderDrawer(onClose: () => void = vi.fn()) {
 }
 
 describe("TaskDrawer data loading", () => {
+  // The first import of a tab's code can take longer than findBy waits.
+  beforeAll(async () => {
+    await Promise.all([import("./TaskThread"), import("./TaskActivity"), import("./TaskTimeline"), import("./HandoffTimeline")]);
+  }, 60_000);
+
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(getTask).mockResolvedValue(task);
