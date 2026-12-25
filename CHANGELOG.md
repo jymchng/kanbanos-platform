@@ -51,6 +51,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Changed
 
+- Performance: task text search is served by indexes again. It matches title or
+  description, and migration `000045_task_description_trgm_index` adds the
+  missing description index; building it blocks card writes for about 3 s per
+  50k cards (see `docs/development/database.md`). Assignee and tag filters now
+  use their existing GIN indexes. On 45k cards a selective search drops from
+  about 320 ms to 5 ms and an assignee count from about 33 ms to 3 ms.
 - Prefetch settings: the development-only telemetry (hits, misses, evictions,
   active keys) now updates live while the dialog is open.
 - Performance: the review queue index now includes `requested_at`, so the

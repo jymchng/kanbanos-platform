@@ -201,7 +201,20 @@ func (r *TaskRepo) Restore(ctx context.Context, tenantID, taskID string) error {
 	return wrapQuery(err, "restore task")
 }
 
-// buildTaskWhere constructs the WHERE clause and args for task filtering.
+// containsAnyArg turns values into the one-element JSON arrays that
+// `column @> ANY($n::jsonb[])` expects. On a JSON array of strings that selects
+// the same rows as `column ?| values`, but the jsonb_path_ops GIN indexes on
+// assignee_ids and tags support only the containment form.
+func containsAnyArg(values []string) []string {
+	out := make([]string, len(values))
+	for i, value := range values {
+		out[i] = string(mustJSON([]string{value}))
+	}
+	return out
+}
+
+// buildTaskWhere constructs the WHERE clause and args for task filtering. The
+// exclusions keep ?|: no index serves a negated condition.
 func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	where := `tenant_id=$1 AND archived_at IS NULL`
 	if f.IncludeCancelledArchived {
@@ -251,8 +264,8 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		where += ` AND priority = ANY($` + itoaArg(len(args)) + `)`
 	}
 	if len(f.AssigneeIDs) > 0 {
-		args = append(args, f.AssigneeIDs)
-		where += ` AND assignee_ids ?| $` + itoaArg(len(args))
+		args = append(args, containsAnyArg(f.AssigneeIDs))
+		where += ` AND assignee_ids @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
 	}
 	if f.Unassigned {
 		where += ` AND assignee_ids = '[]'::jsonb`
@@ -266,8 +279,8 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 		where += ` AND parent_id=$` + itoaArg(len(args))
 	}
 	if len(f.Tags) > 0 {
-		args = append(args, f.Tags)
-		where += ` AND tags ?| $` + itoaArg(len(args))
+		args = append(args, containsAnyArg(f.Tags))
+		where += ` AND tags @> ANY($` + itoaArg(len(args)) + `::jsonb[])`
 	}
 	if f.Search != "" {
 		args = append(args, "%"+f.Search+"%")
