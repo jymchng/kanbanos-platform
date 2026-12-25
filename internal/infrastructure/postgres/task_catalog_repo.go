@@ -42,7 +42,7 @@ func (r *TaskRepo) GetComponent(ctx context.Context, tenantID, componentID strin
 }
 
 func (r *TaskRepo) CreateComponent(ctx context.Context, component *dtask.Component) error {
-	if err := r.store.requireWorkspace(ctx, component.TenantID, component.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, component.TenantID, &component.WorkspaceID); err != nil {
 		return err
 	}
 	_, err := r.store.db(ctx).Exec(ctx, `
@@ -113,7 +113,7 @@ func versionNameTaken() error {
 }
 
 func (r *TaskRepo) CreateReleaseVersion(ctx context.Context, version *dtask.Version) error {
-	if err := r.store.requireWorkspace(ctx, version.TenantID, version.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, version.TenantID, &version.WorkspaceID); err != nil {
 		return err
 	}
 	_, err := r.store.db(ctx).Exec(ctx, `

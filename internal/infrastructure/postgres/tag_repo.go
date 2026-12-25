@@ -48,6 +48,9 @@ func (r *TagRepo) ListCategories(ctx context.Context, tenantID string) ([]dtag.C
 }
 
 func (r *TagRepo) UpsertTag(ctx context.Context, t *dtag.Tag) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO tags (id, tenant_id, workspace_id, key, name, description, color, icon, category_key, parent_key, created_at)

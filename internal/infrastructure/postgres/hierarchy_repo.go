@@ -131,6 +131,12 @@ func scanNode(row pgxRow) (*dhierarchy.Node, error) {
 }
 
 func (r *HierarchyRepo) CreateNode(ctx context.Context, n *dhierarchy.Node) error {
+	// The service has compared the workspace with the parent's.
+	if n.ParentID == nil {
+		if err := r.store.requireWorkspace(ctx, n.TenantID, &n.WorkspaceID); err != nil {
+			return err
+		}
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, parent_id, name, description, metadata, path, depth, position, created_by, created_at, updated_at)

@@ -251,6 +251,18 @@ func (r *IdentityRepo) TouchCredential(ctx context.Context, credentialID string,
 }
 
 func (r *IdentityRepo) CreateMembership(ctx context.Context, m *didentity.Membership) error {
+	refs := []reference{{aWorkspace, "workspace_id", m.WorkspaceID}}
+	switch m.ResourceType {
+	case didentity.ResourceWorkspace:
+		refs = append(refs, reference{aWorkspace, "resource_id", m.ResourceID})
+	case didentity.ResourceHierarchyNode:
+		refs = append(refs, reference{aNode, "resource_id", m.ResourceID})
+	case didentity.ResourceBoard:
+		refs = append(refs, reference{aBoard, "resource_id", m.ResourceID})
+	}
+	if err := r.store.requireReferences(ctx, m.TenantID, refs...); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
 		INSERT INTO memberships (id, tenant_id, workspace_id, identity_id, resource_type, resource_id, role_keys, created_at)

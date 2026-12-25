@@ -53,7 +53,7 @@ func milestoneNameTaken() error {
 }
 
 func (r *TaskRepo) CreateMilestone(ctx context.Context, m *dtask.Milestone) error {
-	if err := r.store.requireWorkspace(ctx, m.TenantID, m.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, m.TenantID, &m.WorkspaceID); err != nil {
 		return err
 	}
 	_, err := r.store.db(ctx).Exec(ctx, `

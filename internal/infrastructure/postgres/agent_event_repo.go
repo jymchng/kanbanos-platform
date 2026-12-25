@@ -73,6 +73,10 @@ func (r *AgentEventRepo) CreateSubscription(ctx context.Context, sub *devent.Sub
 }
 
 func (r *AgentEventRepo) insertSubscription(ctx context.Context, sub *devent.Subscription) error {
+	if err := r.store.requireReferences(ctx, sub.TenantID,
+		reference{aBoard, "board_id", sub.BoardID}, reference{aTask, "task_id", sub.TaskID}); err != nil {
+		return err
+	}
 	_, err := r.store.db(ctx).Exec(ctx, `
                 INSERT INTO agent_event_subscriptions
                         (id, tenant_id, identity_id, name, event_types, board_id, task_id, cursor, status, created_at, updated_at, expires_at)
@@ -118,6 +122,17 @@ func (r *AgentEventRepo) ListSubscriptions(ctx context.Context, tenantID, identi
 
 func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription, change appagentevents.SubscriptionChange) error {
 	return r.store.InTx(ctx, func(ctx context.Context) error {
+		// A filter that stays may name a board or task that is gone.
+		var refs []reference
+		if change.Board {
+			refs = append(refs, reference{aBoard, "board_id", sub.BoardID})
+		}
+		if change.Task {
+			refs = append(refs, reference{aTask, "task_id", sub.TaskID})
+		}
+		if err := r.store.requireReferences(ctx, sub.TenantID, refs...); err != nil {
+			return err
+		}
 		if err := r.updateSubscription(ctx, sub, change.Cursor); err != nil {
 			return err
 		}

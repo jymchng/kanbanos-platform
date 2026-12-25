@@ -1417,6 +1417,9 @@ type TaskTypeRepo struct {
 func NewTaskTypeRepo(store *Store) *TaskTypeRepo { return &TaskTypeRepo{store: store} }
 
 func (r *TaskTypeRepo) Upsert(ctx context.Context, t *dtask.TaskType) error {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+		return err
+	}
 	db := r.store.db(ctx)
 	_, err := db.Exec(ctx, `
                 INSERT INTO task_type_definitions (id, tenant_id, workspace_id, key, name, description, icon, color, workflow_key,
@@ -1523,7 +1526,7 @@ func templateNameTaken() error {
 }
 
 func (r *TaskRepo) CreateTemplate(ctx context.Context, t *dtask.CardTemplate) error {
-	if err := r.store.requireWorkspace(ctx, t.TenantID, t.WorkspaceID); err != nil {
+	if err := r.store.requireWorkspace(ctx, t.TenantID, &t.WorkspaceID); err != nil {
 		return err
 	}
 	_, err := r.store.db(ctx).Exec(ctx, `
