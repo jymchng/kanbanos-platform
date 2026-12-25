@@ -13,7 +13,13 @@ import (
 // referencing their blobs.
 type ReferenceSource interface {
 	ReferencedStorageKeys(ctx context.Context) ([]string, error)
+	// RemoveUnreferenced calls remove for one key unless it is referenced or
+	// in use, and keeps uploads of the same bytes out until remove returns.
+	RemoveUnreferenced(ctx context.Context, key string, remove func(context.Context) error) (bool, error)
 }
+
+// removeTimeout bounds how long one removal holds its key and connection.
+const removeTimeout = 10 * time.Second
 
 // GCConfig tunes garbage collection.
 type GCConfig struct {
@@ -30,12 +36,13 @@ type GCResult struct {
 	Scanned        int
 	Deleted        int
 	FreedBytes     int64
-	KeptReferenced int
+	KeptReferenced int // referenced, or in use by an upload
 	KeptRecent     int
 }
 
 // RunGC deletes stored objects that no attachment references and that are
-// older than the grace window. It keeps going after individual delete
+// older than the grace window. The listing only picks candidates: each one is
+// checked again and removed under its own lock. It keeps going after individual delete
 // failures and joins them into the returned error.
 func RunGC(ctx context.Context, store ListerDeleter, refs ReferenceSource, cfg GCConfig) (GCResult, error) {
 	var result GCResult
@@ -75,12 +82,25 @@ func RunGC(ctx context.Context, store ListerDeleter, refs ReferenceSource, cfg G
 			result.KeptRecent++
 			continue
 		}
-		if err := store.Delete(ctx, obj.Key); err != nil {
+		removed, err := removeObject(ctx, store, refs, obj.Key)
+		if err != nil {
 			errs = append(errs, fmt.Errorf("storage: gc delete %s: %w", obj.Key, err))
+			continue
+		}
+		if !removed {
+			result.KeptReferenced++
 			continue
 		}
 		result.Deleted++
 		result.FreedBytes += obj.Size
 	}
 	return result, errors.Join(errs...)
+}
+
+func removeObject(ctx context.Context, store ListerDeleter, refs ReferenceSource, key string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, removeTimeout)
+	defer cancel()
+	return refs.RemoveUnreferenced(ctx, key, func(ctx context.Context) error {
+		return store.Delete(ctx, key)
+	})
 }

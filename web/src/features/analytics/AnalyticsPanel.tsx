@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { getAnalytics } from "@/lib/api";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { ScrollRegion } from "@/components/ui/ScrollRegion";
+import { formatDay, formatNumber } from "@/lib/format";
 import { defaultRange, formatDuration } from "./analyticsHelpers";
 
 function Stat({ label, value, note }: { label: string; value: string; note: string }) {
@@ -67,7 +68,7 @@ export function AnalyticsPanel() {
       ) : report ? (
         <>
           <div className="mt-3 grid gap-2 sm:grid-cols-3">
-            <Stat label="Completed" value={String(report.summary.completed)} note="cards finished in range" />
+            <Stat label="Completed" value={formatNumber(report.summary.completed)} note="cards finished in range" />
             <Stat
               label="Avg lead"
               value={formatDuration(report.summary.average_lead_seconds)}
@@ -137,13 +138,13 @@ export function AnalyticsPanel() {
                   <tbody className="divide-y divide-slate-800">
                     {report.flow.map((point) => (
                       <tr key={point.date}>
-                        <td className="whitespace-nowrap px-3 py-1 font-mono text-[11px] text-slate-400">{point.date}</td>
+                        <td className="whitespace-nowrap px-3 py-1 font-mono text-[11px] text-slate-400">{formatDay(point.date)}</td>
                         {report.states.map((state) => (
                           <td key={state} className="px-2 py-1 text-right font-mono text-[11px] text-slate-400">
-                            {point.counts[state] ?? 0}
+                            {formatNumber(point.counts[state] ?? 0)}
                           </td>
                         ))}
-                        <td className="px-3 py-1 text-right font-mono text-[11px] text-slate-200">{point.total}</td>
+                        <td className="px-3 py-1 text-right font-mono text-[11px] text-slate-200">{formatNumber(point.total)}</td>
                       </tr>
                     ))}
                   </tbody>

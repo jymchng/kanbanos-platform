@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { Textarea } from "@/components/ui/Textarea";
+import { formatNumber } from "@/lib/format";
 
 export const REVERT_REASON_MIN = 3;
 export const REVERT_REASON_MAX = 2000;
@@ -69,7 +70,7 @@ export function RevertTaskDialog({
             id="revert-reason-help"
             className={trimmed.length > 0 && !valid ? "text-[11px] text-red-400" : "text-[11px] text-slate-500"}
           >
-            {trimmed.length}/{REVERT_REASON_MAX} · at least {REVERT_REASON_MIN} characters
+            {formatNumber(trimmed.length)}/{formatNumber(REVERT_REASON_MAX)} · at least {formatNumber(REVERT_REASON_MIN)} characters
           </span>
           <div className="flex gap-2">
             <Button size="sm" variant="ghost" disabled={pending} onClick={onClose}>

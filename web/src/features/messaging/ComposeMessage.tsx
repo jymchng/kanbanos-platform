@@ -2,6 +2,7 @@ import { FormEvent, useEffect, useId, useState } from "react";
 import type { AgentMessageKind } from "@/lib/api";
 import { Badge, Button, Input, Select, Textarea } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
+import { formatNumber } from "@/lib/format";
 import {
   bodyByteLength,
   isUuid,
@@ -222,7 +223,7 @@ export function ComposeMessage({
             )}
             aria-live="polite"
           >
-            {bytes.toLocaleString()} / 65,536 bytes
+            {formatNumber(bytes)} / {formatNumber(65_536)} bytes
           </span>
         </div>
         <Textarea

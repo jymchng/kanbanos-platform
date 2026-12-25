@@ -442,6 +442,42 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	return items, total, nil
 }
 
+// ListForBoard returns up to limit matching tasks, newest first, in one query.
+// It skips the public page clamp and the total: the board snapshot sets its own
+// limit and derives its counts.
+func (r *TaskRepo) ListForBoard(ctx context.Context, tenantID string, f dtask.Filter, limit int) ([]dtask.Task, error) {
+	where, args := buildTaskWhere(tenantID, f)
+	items, err := r.listTaskPage(ctx, r.store.db(ctx), where, args, pagination.PageRequest{Limit: limit}, dtask.ListSort{})
+	if err != nil {
+		return nil, err
+	}
+	if err := r.attachCommentStats(ctx, tenantID, items); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+// CountPerState counts the matching tasks by workflow state.
+func (r *TaskRepo) CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error) {
+	where, args := buildTaskWhere(tenantID, f)
+	rows, err := r.store.db(ctx).Query(ctx, `SELECT state_key, count(*), count(*) FILTER (WHERE cancelled_at IS NULL)
+		FROM tasks WHERE `+where+` GROUP BY state_key`, args...)
+	if err != nil {
+		return nil, wrapQuery(err, "count tasks per state")
+	}
+	defer rows.Close()
+	out := map[string]dtask.StateCount{}
+	for rows.Next() {
+		var state string
+		var c dtask.StateCount
+		if err := rows.Scan(&state, &c.Total, &c.Active); err != nil {
+			return nil, wrapQuery(err, "count tasks per state")
+		}
+		out[state] = c
+	}
+	return out, wrapQuery(rows.Err(), "count tasks per state")
+}
+
 // listTaskPage runs the ordered LIMIT/OFFSET query for one page.
 func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args []any, page pagination.PageRequest, sort dtask.ListSort) ([]dtask.Task, error) {
 	pageArgs := make([]any, 0, len(args)+2)
@@ -1249,6 +1285,34 @@ func (r *TaskRepo) LockStorageKey(ctx context.Context, storageKey string) error 
 	_, err := r.store.db(ctx).Exec(ctx,
 		`SELECT pg_advisory_xact_lock(hashtextextended('attachment-blob:' || $1::text, 0))`, storageKey)
 	return wrapQuery(err, "lock attachment storage key")
+}
+
+// RemoveUnreferenced calls remove while it holds the lock on one stored
+// object, unless an attachment references the object or its lock is taken. It
+// does not wait for the lock: whoever holds it is using or removing the object.
+func (r *TaskRepo) RemoveUnreferenced(ctx context.Context, storageKey string, remove func(context.Context) error) (bool, error) {
+	removed := false
+	err := r.store.InTx(ctx, func(ctx context.Context) error {
+		var locked bool
+		if err := r.store.db(ctx).QueryRow(ctx,
+			`SELECT pg_try_advisory_xact_lock(hashtextextended('attachment-blob:' || $1::text, 0))`,
+			storageKey).Scan(&locked); err != nil {
+			return wrapQuery(err, "lock attachment storage key")
+		}
+		if !locked {
+			return nil
+		}
+		referenced, err := r.StorageKeyReferenced(ctx, storageKey)
+		if err != nil || referenced {
+			return err
+		}
+		if err := remove(ctx); err != nil {
+			return err
+		}
+		removed = true
+		return nil
+	})
+	return removed, err
 }
 
 // StorageUsage returns a tenant's logical attachment bytes and row count.

@@ -23,56 +23,9 @@ var outOfScopeRoutes = []string{
 	"GET /api/v1/ws", // WebSocket upgrade; see the spec's info.description
 }
 
-// undocumentedRoutes are known gaps in openapi.yaml. The list may only shrink:
-// document a new route instead of adding it here, and delete the entry when a
-// listed route becomes documented (the test fails until you do).
-var undocumentedRoutes = []string{
-	"DELETE /api/v1/automations/{id}/alert-mute",
-	"DELETE /api/v1/card-templates/{id}",
-	"DELETE /api/v1/components/{id}",
-	"DELETE /api/v1/feature-flags/{key}",
-	"DELETE /api/v1/milestones/{id}",
-	"DELETE /api/v1/milestones/{id}/tasks/{taskId}",
-	"DELETE /api/v1/versions/{id}",
-	"GET /api/v1/analytics",
-	"GET /api/v1/automations/routing-schema",
-	"GET /api/v1/automations/{id}/alert-state",
-	"GET /api/v1/automations/{id}/alerts",
-	"GET /api/v1/automations/{id}/routing-audit",
-	"GET /api/v1/automations/{id}/routing-audit/export",
-	"GET /api/v1/automations/{id}/runs/{runId}",
-	"GET /api/v1/boards/{id}/export",
-	"GET /api/v1/card-templates",
-	"GET /api/v1/card-templates/{id}",
-	"GET /api/v1/components",
-	"GET /api/v1/feature-flags",
-	"GET /api/v1/feature-flags/{key}",
-	"GET /api/v1/milestones",
-	"GET /api/v1/milestones/{id}",
-	"GET /api/v1/milestones/{id}/release-notes",
-	"GET /api/v1/triage",
-	"GET /api/v1/versions",
-	"POST /api/v1/automations/routing-warnings",
-	"POST /api/v1/automations/{id}/alert-mute",
-	"POST /api/v1/automations/{id}/dry-run",
-	"POST /api/v1/automations/{id}/runs/{runId}/replay",
-	"POST /api/v1/automations/{id}/runs/{runId}/retry",
-	"POST /api/v1/automations/{id}/simulate-routing",
-	"POST /api/v1/automations/{id}/test-alert",
-	"POST /api/v1/boards/import",
-	"POST /api/v1/card-templates",
-	"POST /api/v1/components",
-	"POST /api/v1/milestones",
-	"POST /api/v1/triage/actions",
-	"POST /api/v1/versions",
-	"PUT /api/v1/card-templates/{id}",
-	"PUT /api/v1/components/{id}",
-	"PUT /api/v1/feature-flags/{key}",
-	"PUT /api/v1/milestones/{id}",
-	"PUT /api/v1/milestones/{id}/tasks/{taskId}",
-	"PUT /api/v1/versions/{id}",
-	"PUT /api/v1/views/{id}",
-}
+// undocumentedRoutes are known gaps in openapi.yaml. The list is empty and must
+// stay so: document a new route instead of adding it here.
+var undocumentedRoutes = []string{}
 
 // muxPrefixes names the two muxes built in Server.Handler and the prefix each
 // one's patterns are relative to.

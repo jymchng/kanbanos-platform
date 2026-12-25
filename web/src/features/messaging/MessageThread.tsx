@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import type { AgentEndpoint } from "@/lib/api";
 import { Badge, Button, EmptyState } from "@/components/ui";
 import { cn } from "@/components/ui/cn";
-import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
+import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import {
   shortLabel,
   taskHref,
@@ -129,12 +129,12 @@ export function MessageThread({
               {conversation.kind === "topic" ? <Badge variant="purple">topic</Badge> : null}
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono text-[10px] uppercase tracking-label text-slate-500">
-              <span>{conversation.items.length} messages</span>
-              {conversation.unread > 0 ? <span className="text-indigo-600 dark:text-indigo-300">{conversation.unread} unread</span> : null}
+              <span>{formatNumber(conversation.items.length)} messages</span>
+              {conversation.unread > 0 ? <span className="text-indigo-600 dark:text-indigo-300">{formatNumber(conversation.unread)} unread</span> : null}
               {online.length > 0 ? (
                 <span className="flex items-center gap-1 text-emerald-600">
                   <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                  {online.length} endpoint{online.length === 1 ? "" : "s"} online
+                  {formatNumber(online.length)} endpoint{online.length === 1 ? "" : "s"} online
                 </span>
               ) : conversation.kind === "agent" ? (
                 <span>no live endpoint</span>
@@ -213,8 +213,8 @@ export function MessageThread({
                   ) : null}
                   {item.direction === "out" ? (
                     <span className="font-mono text-[10px] text-slate-500">
-                      {item.duplicate ? "duplicate receipt" : `${item.recipients ?? 0} recipient(s)`}
-                      {item.skipped ? ` · ${item.skipped} skipped` : ""}
+                      {item.duplicate ? "duplicate receipt" : `${formatNumber(item.recipients ?? 0)} recipient(s)`}
+                      {item.skipped ? ` · ${formatNumber(item.skipped)} skipped` : ""}
                     </span>
                   ) : null}
                   {item.ackedAt ? (

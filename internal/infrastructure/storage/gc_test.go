@@ -30,12 +30,35 @@ func (f *fakeGCStore) Delete(_ context.Context, key string) error {
 func (f *fakeGCStore) List(context.Context) ([]storage.ObjectInfo, error) { return f.objects, nil }
 
 type fakeRefs struct {
-	keys []string
-	err  error
+	keys   []string
+	reused string // referenced only after the listing
+	err    error
 }
 
 func (f fakeRefs) ReferencedStorageKeys(context.Context) ([]string, error) {
 	return f.keys, f.err
+}
+
+func (f fakeRefs) RemoveUnreferenced(ctx context.Context, key string, remove func(context.Context) error) (bool, error) {
+	if key == f.reused {
+		return false, nil
+	}
+	if err := remove(ctx); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func TestRunGCKeepsObjectReferencedAfterListing(t *testing.T) {
+	old := time.Now().Add(-time.Hour)
+	store := &fakeGCStore{objects: []storage.ObjectInfo{{Key: "orphan", Modified: old}, {Key: "reused", Modified: old}}}
+	res, err := storage.RunGC(context.Background(), store, fakeRefs{reused: "reused"}, storage.GCConfig{})
+	if err != nil {
+		t.Fatalf("RunGC: %v", err)
+	}
+	if res.Deleted != 1 || res.KeptReferenced != 1 || len(store.deleted) != 1 || store.deleted[0] != "orphan" {
+		t.Fatalf("result = %+v deleted = %v, want only orphan deleted", res, store.deleted)
+	}
 }
 
 func TestRunGCDeletesOnlyOldUnreferencedObjects(t *testing.T) {

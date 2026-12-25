@@ -22,6 +22,7 @@ import (
 type fakeAutoRepo struct {
 	enabled            []dautomation.Definition
 	staleTasks         []dautomation.StaleTask
+	dueTasks           []dautomation.DueTask
 	runs               map[string]*dautomation.Run
 	runOrder           []string
 	runsSince          int
@@ -137,6 +138,10 @@ func (f *fakeAutoRepo) ListStaleTasks(_ context.Context, tenantID string, cutoff
 	}
 	return out, nil
 }
+func (f *fakeAutoRepo) ListDueTasks(context.Context, *dautomation.Definition, string, time.Time, time.Time) ([]dautomation.DueTask, error) {
+	return f.dueTasks, nil
+}
+
 func (f *fakeAutoRepo) CreateRun(_ context.Context, r *dautomation.Run) error {
 	cp := *r
 	if f.runs == nil {

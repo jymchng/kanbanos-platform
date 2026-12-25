@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { VirtualList } from "@/components/ui/VirtualList";
+import { formatNumber } from "@/lib/format";
 
 // ---------------------------------------------------------------- helpers
 
@@ -220,7 +221,7 @@ export default function AgentsAdminPage() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(260px,1fr)_3fr]">
         <Card className="min-w-0 p-3">
           <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-            Agent identities ({identities.length})
+            Agent identities ({formatNumber(identities.length)})
           </h2>
           {loading ? (
             <div className="flex items-center gap-2 p-2 text-sm text-slate-400">
@@ -308,10 +309,10 @@ export default function AgentsAdminPage() {
                     <Fact label="Model" value={selectedProfile.model || "-"} />
                     <Fact label="Runtime" value={selectedProfile.runtime || "-"} />
                     <Fact label="Endpoint" value={selectedProfile.endpoint || "-"} />
-                    <Fact label="Max concurrent tasks" value={String(selectedProfile.max_concurrent_tasks ?? 0)} />
-                    <Fact label="Max concurrent executions" value={String(selectedProfile.max_concurrent_executions ?? 0)} />
-                    <Fact label="Max active delegations" value={String(selectedProfile.max_active_delegations ?? 0)} />
-                    <Fact label="Active tasks" value={String(selectedProfile.active_tasks ?? 0)} />
+                    <Fact label="Max concurrent tasks" value={formatNumber(selectedProfile.max_concurrent_tasks ?? 0)} />
+                    <Fact label="Max concurrent executions" value={formatNumber(selectedProfile.max_concurrent_executions ?? 0)} />
+                    <Fact label="Max active delegations" value={formatNumber(selectedProfile.max_active_delegations ?? 0)} />
+                    <Fact label="Active tasks" value={formatNumber(selectedProfile.active_tasks ?? 0)} />
                   </div>
                 ) : (
                   <p className="text-sm text-slate-500">

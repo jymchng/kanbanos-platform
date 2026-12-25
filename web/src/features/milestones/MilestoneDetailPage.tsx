@@ -4,7 +4,7 @@ import { getMilestoneReleaseNotes } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
 import { ErrorState } from "@/components/ui/ErrorState";
 import { SkeletonList } from "@/components/ui/Skeleton";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { MilestoneProgress } from "./MilestonesPage";
 
 function TaskList({ tasks, workspaceId }: { tasks: Array<{ id: string; number: number; title: string; state_key: string }>; workspaceId: string }) {
@@ -70,14 +70,14 @@ export default function MilestoneDetailPage() {
 
       <section aria-labelledby="release-closed">
         <h2 id="release-closed" className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-          Release notes · closed ({closed.length})
+          Release notes · closed ({formatNumber(closed.length)})
         </h2>
         <TaskList tasks={closed} workspaceId={workspaceId} />
       </section>
 
       <section aria-labelledby="release-open">
         <h2 id="release-open" className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
-          Still open ({open.length})
+          Still open ({formatNumber(open.length)})
         </h2>
         <TaskList tasks={open} workspaceId={workspaceId} />
       </section>

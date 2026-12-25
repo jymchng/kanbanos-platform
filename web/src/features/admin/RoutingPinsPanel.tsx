@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Input } from "@/components/ui";
+import { formatNumber } from "@/lib/format";
 import {
   deleteRoutingVersion,
   diffFromPinnedBaseline,
@@ -122,7 +123,7 @@ export function RoutingPinsPanel({ value, tenantId, rulesetKey }: RoutingPinsPan
       <div>
         <p className="text-xs font-semibold uppercase tracking-wide text-slate-400">Versions, pins and labels</p>
         <p className="mt-0.5 text-[11px] text-slate-500">
-          {versions.length} saved · {pinnedCount} pinned. Pinned versions never evict.
+          {formatNumber(versions.length)} saved · {formatNumber(pinnedCount)} pinned. Pinned versions never evict.
         </p>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
           <Input placeholder="version name" value={name} onChange={(e) => setName(e.target.value)} aria-label="Version name" />
@@ -152,7 +153,7 @@ export function RoutingPinsPanel({ value, tenantId, rulesetKey }: RoutingPinsPan
                     {label}
                   </Badge>
                 ))}
-                <span className="font-mono text-[10px] text-slate-500">{version.rules.length} rules</span>
+                <span className="font-mono text-[10px] text-slate-500">{formatNumber(version.rules.length)} rules</span>
                 <Button size="sm" variant="ghost" onClick={() => pin(version)}>
                   {version.pinned ? "Unpin" : "Pin"}
                 </Button>

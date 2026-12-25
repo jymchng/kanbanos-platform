@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AutomationRoutingAudit, exportRoutingAudit, listRoutingAudit } from "@/lib/api";
 import { Badge, Button, Card, Input, Spinner } from "@/components/ui";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { parseRouting, reorderRouting, routeLabel, routingDiff } from "./routingAudit";
 
 export interface RoutingCardProps {
@@ -120,7 +121,7 @@ export function RoutingCard({
     <Card className="p-4">
       <div className="mb-2 flex flex-wrap items-center gap-2">
         <h2 className="text-sm font-semibold text-slate-100">Routing: {name}</h2>
-        <Badge>{routes.length} rule(s)</Badge>
+        <Badge>{formatNumber(routes.length)} rule(s)</Badge>
         <Button size="sm" variant="ghost" className="ml-auto" onClick={() => void loadAudit()}>
           Refresh audit
         </Button>
@@ -245,7 +246,7 @@ export function RoutingCard({
               <li key={entry.id} className="rounded border border-slate-800 bg-slate-900/50 p-2">
                 <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-500">
                   <span className="font-mono uppercase tracking-wide">{entry.actor_type || "actor"} {entry.actor_id}</span>
-                  <time className="ml-auto" dateTime={entry.changed_at}>{new Date(entry.changed_at).toLocaleString()}</time>
+                  <time className="ml-auto" dateTime={entry.changed_at}>{formatDateTime(entry.changed_at)}</time>
                 </div>
                 <div className="mt-1 space-y-0.5">
                   {routingDiff(entry.before, entry.after).map((row) => (
@@ -263,7 +264,7 @@ export function RoutingCard({
         )}
 
         <div className="mt-2 flex items-center justify-end gap-2 text-[10px] text-slate-500">
-          <span>{total} entries · page {page + 1}</span>
+          <span>{formatNumber(total)} entries · page {formatNumber(page + 1)}</span>
           <Button size="sm" variant="ghost" disabled={page === 0} onClick={() => setPage((p) => p - 1)}>
             Previous
           </Button>
