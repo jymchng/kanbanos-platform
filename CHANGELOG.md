@@ -255,6 +255,23 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   what the server returns, and a Go test compares schema fields with the JSON
   tags of the structs behind them (card #273).
 
+- REST and MCP: `attributes` sent with a transition are now authorized and
+  validated. Changing a field the transition does not ask for needs the `edit`
+  permission (`403`), and a changed value must match the task type's schema
+  (`400`). Both were accepted before. A transition asks for its
+  `required_fields` and for the fields of its `field_exists` and
+  `field_not_empty` guards, but not for a field whose value a guard checks.
+  Values equal to the stored ones are ignored.
+- The web transition dialog sends only the fields that changed, and sends
+  multi-select, user, agent and entity fields as lists. Fields with options no
+  longer break the dialog.
+- Completing a card (`complete_task`, `POST /agent/tasks/{id}/complete`) accepts
+  `resolution` and `duplicate_of_task_id`, prefers a done state, and returns
+  `invalid_transition` instead of cancelling the card.
+- MCP errors carry the application error `code` and `details` in `data`;
+  unclassified errors are no longer shown verbatim. `get_available_transitions`
+  returns `required_fields` and `guards`, `transition_task` accepts `attributes`
+  and rejects unknown arguments, and `release_task` requires `expected_version`.
 - Due-date reminders are now sent. The worker scanned for cards due within 24
   hours, but `task.due_date_approaching` had no recipients. Assignees get one
   reminder per card and due date, subject to their preferences and mutes.

@@ -82,7 +82,12 @@ type GuardContext struct {
 | `agent_artifact_present` | `config` = field (optional) | that attribute set, else >= 1 artifact | `agent artifact field demo_url is required` |
 
 In addition to guards, a transition may declare `required_fields` (must be
-present to transition) and who may execute it: see the next section.
+present to transition) and who may execute it: see the next section. Anyone who
+may execute a transition may fill in what it asks for while doing so: its
+`required_fields` and the fields of its `field_exists` and `field_not_empty`
+guards. Other attributes sent with it need the `edit` permission. So does the
+field of a `field_equals` or `field_not_equals` guard, unless `required_fields`
+lists it, because otherwise the caller could set the value the guard checks.
 
 `approval_count_met` is fed by the review workflow (KOS-IMP-04): the task
 engine fills `ApprovalsDone` with the number of recorded `approve` verdicts

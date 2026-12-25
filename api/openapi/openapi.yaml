@@ -693,12 +693,12 @@ paths:
                 note: {type: string, description: "Optional note recorded in the workflow history."}
                 resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Why the card closed. Accepted only when the target state is terminal; mandatory when the transition has require_resolution, otherwise it defaults from the target state's category."}
                 duplicate_of_task_id: {type: string, format: uuid, description: "Original task. Accepted only when the target state is terminal; mandatory when resolution is duplicate or the transition has require_duplicate_of. Cannot be the task itself."}
-                attributes: {type: object, additionalProperties: true, description: "Merged key by key into the task's attributes before required fields and guards are checked, and saved only if the transition succeeds."}
+                attributes: {type: object, additionalProperties: true, description: "Merged key by key into the task's attributes before required fields and guards are checked, and saved only if the transition succeeds. A value equal to the stored one is ignored. A changed one must match the task type's schema and, unless the transition asks for it, needs the edit permission. A transition asks for its required_fields and for the fields of its field_exists and field_not_empty guards; the field of a field_equals or field_not_equals guard needs edit unless required_fields lists it."}
                 actions: {type: array, items: {$ref: '#/components/schemas/PostTransitionAction'}, description: "Ordered actions run atomically after the transition; the transition's configured automatic_actions run first."}
       responses:
         '200': {description: "Task after the transition with updated state and version.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}
         '400':
-          description: The transition is not declared from the current state, a required field is missing or a guard failed (invalid_transition), or the resolution, duplicate link or an action is invalid (validation_failed).
+          description: The transition is not declared from the current state, a required field is missing or a guard failed (invalid_transition), or the resolution, duplicate link, an attribute or an action is invalid (validation_failed).
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
@@ -1549,7 +1549,7 @@ paths:
 
   /api/v1/agent/tasks/{taskId}/complete:
     parameters: [{$ref: '#/components/parameters/taskId'}]
-    post: {tags: [agents], summary: Complete claimed work, description: Moves the task through the workflow completion transition and finishes the open execution., requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Completion summary recorded on the execution and task audit trail."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "Completion transition not available (invalid_transition).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
+    post: {tags: [agents], summary: Complete claimed work, description: "Moves the task to a completed state with the checks of an ordinary transition. It never cancels a card. The execution record is closed separately.", requestBody: {content: {application/json: {schema: {type: object, properties: {note: {type: string, description: "Note recorded in the workflow history."}, resolution: {type: string, enum: [completed, duplicate, wont_do, cancelled], description: "Mandatory when the transition has require_resolution."}, duplicate_of_task_id: {type: string, format: uuid, description: "Original task; mandatory when resolution is duplicate."}}}}}}, responses: {'200': {description: "Completed task.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {description: "No transition to a completed state, a required field or guard is not satisfied (invalid_transition), or the resolution is missing or invalid (validation_failed).", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/agent/tasks/{taskId}/comments:
     parameters: [{$ref: '#/components/parameters/taskId'}]
