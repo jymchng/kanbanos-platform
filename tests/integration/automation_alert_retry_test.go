@@ -405,3 +405,111 @@ func TestWorkerSendsQueuedAlerts(t *testing.T) {
 	runWorker(rule.ctx, t, buildWorker(rule.ctx, t))
 	waitFor(t, 20*time.Second, "the worker to send the alert", func() bool { return rule.inbox(seedAdminID) == "failed" })
 }
+
+// writingAction writes through the event's transaction, as real actions do.
+type writingAction struct {
+	store *postgres.Store
+	fails bool
+}
+
+func (a writingAction) Execute(ctx context.Context, def *dautomation.Definition, _ dautomation.Action, evt devent.Event) error {
+	if _, err := a.store.Exec(ctx, `INSERT INTO notifications (id, tenant_id, recipient_id, type, title, resource_id) VALUES ($1,$2,$3,'probe',$4,$5)`,
+		id.NewID(), def.TenantID, seedAdminID, evt.ID, def.ID); err != nil {
+		return err
+	}
+	if a.fails {
+		return errors.New("the action does not work")
+	}
+	return nil
+}
+
+// An alert that cannot be stored must neither undo what the rule did nor make
+// the worker handle the event, and so the actions, again.
+func TestAlertThatCannotBeQueuedLeavesTheEventAlone(t *testing.T) {
+	for _, tc := range []struct {
+		name, table, policy string
+		fails               bool
+		first, second       string // queued alerts after each event
+	}{
+		{"failure, queue", "automation_alert_deliveries", ``, true, "", "failed"},
+		{"failure, history", "automation_alert_history", ``, true, "", "failed"},
+		{"failure, state", "automation_alert_state", ``, true, "", "failed"},
+		{"escalation", "automation_alert_deliveries", `,"alert_escalation_after":1`, true, "", "escalated failed"},
+		{"digest", "automation_alert_deliveries", `,"alert_digest":"daily"`, true, "", "digest"},
+		{"recovery", "automation_alert_deliveries", ``, false, "", "resolved"},
+		{"recovery, state", "automation_alert_state", ``, false, "", "resolved"},
+		{"recovery with a held digest", "automation_alert_deliveries", `,"alert_digest":"daily"`, false, "", "digest resolved"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rule := newAlertRule(t, fmt.Sprintf(`{"alert_channels":["in_app"],"alert_recipients":[%q]%s}`, seedAdminID, tc.policy))
+			ctx, store := rule.ctx, rule.store
+			mustExec(ctx, t, store, `UPDATE domain_events SET published_at=now() WHERE published_at IS NULL`)
+			if !tc.fails { // an earlier failure is open, with an alert that waits for a digest
+				mustExec(ctx, t, store, `INSERT INTO automation_alert_state (id, tenant_id, automation_id, status, consecutive_failures, pending_alerts, opened_at, updated_at)
+					VALUES ($1,$2,$3,'open',1,1,now(),now())`, id.NewID(), seedTenantID, rule.id)
+			}
+			state := func() string {
+				return scalar[string](ctx, t, store, `SELECT COALESCE((SELECT concat_ws(' ', status, pending_alerts, last_notified_at, last_digest_at, escalated_at)
+					FROM automation_alert_state WHERE automation_id=$1), 'none')`, rule.id)
+			}
+			before := state()
+			policies := apppolicy.NewService(postgres.NewPolicyRepo(store))
+			rules := appautomation.NewService(postgres.NewAutomationRepo(store), policies, writingAction{store, tc.fails}).WithAlerts(rule.sending)
+			handle := func() (evt devent.Event) {
+				t.Helper()
+				evt = rule.evt
+				evt.ID, evt.AggregateID = id.NewID(), id.NewID()
+				if err := postgres.NewOutboxPublisher(store).Publish(ctx, evt); err != nil {
+					t.Fatal(err)
+				}
+				got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, evt devent.Event) {
+					if err := rules.HandleEvent(ctx, evt); err != nil {
+						t.Error(err)
+					}
+				})
+				if err != nil || got == nil || got.ID != evt.ID {
+					t.Fatalf("ConsumeNext = %v, %v", got, err)
+				}
+				if again, err := store.ConsumeNext(ctx, nil, func(context.Context, devent.Event) { t.Error("the event was handled twice") }); again != nil || err != nil {
+					t.Errorf("second ConsumeNext = %v, %v; want nothing to do", again, err)
+				}
+				return evt
+			}
+			queued := func() string {
+				return scalar[string](ctx, t, store, `SELECT COALESCE(string_agg(alert->>'kind', ' ' ORDER BY alert->>'kind'), '') FROM automation_alert_deliveries WHERE automation_id=$1`, rule.id)
+			}
+
+			mustExec(ctx, t, store, `ALTER TABLE `+tc.table+` ADD CONSTRAINT refused_alert CHECK (automation_id <> '`+rule.id+`') NOT VALID`)
+			accept := func() {
+				_, _ = store.Exec(context.Background(), `ALTER TABLE `+tc.table+` DROP CONSTRAINT IF EXISTS refused_alert`)
+			}
+			t.Cleanup(accept)
+			evt := handle()
+			accept()
+
+			if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM notifications WHERE resource_id=$1 AND title=$2`, rule.id, evt.ID); n != 1 {
+				t.Errorf("writes of the action = %d, want 1", n)
+			}
+			want := "completed"
+			if tc.fails {
+				want = "failed"
+			}
+			if got := scalar[string](ctx, t, store, `SELECT COALESCE(string_agg(status, ' '), '') FROM automation_runs WHERE automation_id=$1`, rule.id); got != want {
+				t.Errorf("runs = %q, want one that %s", got, want)
+			}
+			if got := queued(); got != tc.first {
+				t.Errorf("queued alerts = %q, want %q", got, tc.first)
+			}
+			// Nothing was claimed: a cooldown or an escalation is not used up.
+			// The failure itself is counted.
+			if after := state(); !tc.fails && after != before || strings.Contains(after, "20") {
+				t.Errorf("alert state = %q, before %q; want no claim", after, before)
+			}
+
+			handle()
+			if got := queued(); got != tc.second {
+				t.Errorf("queued alerts after the next event = %q, want %q", got, tc.second)
+			}
+		})
+	}
+}
