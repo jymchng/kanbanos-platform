@@ -48,7 +48,6 @@ BEGIN
                     ('agent_executions', 'status', '''running'''),
                     ('agent_filed_cards', 'kind', '''follow_up'''),
                     ('agent_messages', 'kind', '''event'''),
-                    ('agent_profiles', 'active_tasks', '1'),
                     ('agent_profiles', 'max_concurrent_tasks', '5'),
                     ('agent_profiles', 'capabilities', '''["fixture"]'''),
                     ('automation_alert_state', 'status', '''open'''),
@@ -74,6 +73,7 @@ BEGIN
                     ('task_reactions', 'target_type', '''task'''),
                     ('task_reviews', 'status', '''pending'''),
                     ('tasks', 'triage_state', '''accepted'''),
+                    ('tasks', 'assignee_ids', quote_literal(jsonb_build_array(owner))),
                     ('webhook_deliveries', 'status', '''delivered'''),
                     ('workflow_definitions', 'document', quote_literal(format('{"states":[{"key":"%s","is_terminal":true}]}', owner))),
                     ('workspace_sequences', 'next_number', '10')
@@ -98,7 +98,7 @@ BEGIN
     INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, parent_id, name, path, created_by)
     VALUES (gen_random_uuid(), owner::uuid, owner::uuid, owner::uuid, owner, owner::uuid, 'child', owner || '/child', owner);
     INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id, parent_id, due_date)
-    VALUES (gen_random_uuid(), owner::uuid, owner::uuid, 2, owner, 'child', owner, 1, 'open', owner, owner::uuid, now());
+    VALUES (':unassigned', owner::uuid, owner::uuid, 2, owner, 'child', owner, 1, 'open', owner, owner::uuid, now());
     -- An agent without presence.
     INSERT INTO agent_profiles (id, tenant_id) VALUES (':absent', owner::uuid);
     INSERT INTO configuration_versions (id, definition_id, tenant_id, version, status, document, created_by)

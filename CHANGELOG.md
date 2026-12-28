@@ -11,6 +11,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   counters once. It also cancels open executions of cards that the agent no
   longer holds, and all but the newest open execution of an agent for one card.
   A result sent for one of those afterwards is refused (card #475).
+- Migration `000063_cancel_unassigned_executions` cancels open executions of
+  cards that are cancelled or archived. It adds a trigger to `tasks`, which
+  blocks writes to cards for a moment (card #481).
 
 ### Added
 
@@ -33,6 +36,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   execution, so it no longer counts towards the limits. Releasing a card that the
   agent does not hold, and a result for a finished execution, are now refused
   with `conflict`; both used to lower the counter (card #475).
+- Taking an agent off a card, in any way, and cancelling or archiving the card
+  now cancel the agent's open execution for it. Before, it occupied a place
+  until the agent reported, and for good if the agent never did. A later result
+  is refused with the reason (card #481).
 
 ## [1.2.0] - 2026-12-25
 

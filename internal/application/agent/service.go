@@ -31,17 +31,10 @@ type Repository interface {
 	UpsertProfile(ctx context.Context, p *dagent.Profile) error
 	GetProfile(ctx context.Context, tenantID, agentID string) (*dagent.Profile, error)
 	ListProfiles(ctx context.Context, tenantID string, status *dagent.Status, page pagination.PageRequest) ([]dagent.Profile, int64, error)
-	// IncrementActiveTasks atomically checks the concurrency limit and
-	// increments the counter; returns false when the agent is at its limit
-	// (PRD 18.7).
-	IncrementActiveTasks(ctx context.Context, tenantID, agentID string) (bool, error)
-	// RecountActiveTasks sets the counter to the number of cards that the agent
-	// has an open execution for.
-	RecountActiveTasks(ctx context.Context, tenantID, agentID string) error
-	// LockAgent makes other claims, releases and execution results of the agent
-	// wait until the transaction ends. An identity without a profile is no error.
+	// LockAgent makes other claims of the agent wait until the transaction ends.
+	// It must be the first lock of the transaction: the card and its executions
+	// follow, and whoever changes the card never needs the agent.
 	LockAgent(ctx context.Context, tenantID, agentID string) error
-	CountRunningExecutions(ctx context.Context, tenantID, agentID string) (int, error)
 
 	UpsertCapability(ctx context.Context, tenantID string, c *dagent.Capability) error
 	ListCapabilities(ctx context.Context, tenantID string) ([]dagent.Capability, error)
@@ -53,12 +46,15 @@ type Repository interface {
 	InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error
 	ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error)
 
+	// CreateExecution is a conflict if the agent does not hold the card.
 	CreateExecution(ctx context.Context, e *dagent.Execution) error
 	GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
+	// LockExecution returns an execution that nobody else can change until the
+	// transaction ends.
+	LockExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
 	UpdateExecution(ctx context.Context, e *dagent.Execution) error
 	// OpenExecution returns the agent's newest open execution for a card, or nil.
 	OpenExecution(ctx context.Context, tenantID, agentID, taskID string) (*dagent.Execution, error)
-	CancelOpenExecutions(ctx context.Context, tenantID, agentID, taskID string) error
 	ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error)
 
 	CreateDelegation(ctx context.Context, d *dagent.Delegation) error
@@ -521,15 +517,16 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 			claimed, err = s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
 			return err
 		}
-		if ok, err := s.repo.IncrementActiveTasks(ctx, tenantID, agentID); err != nil {
+		if p, err = s.repo.GetProfile(ctx, tenantID, agentID); err != nil {
 			return err
-		} else if !ok {
+		}
+		if p.ActiveTasks >= p.MaxConcurrentTasks {
 			return apperrors.Conflict("agent %s is at its concurrent task limit (%d)", agentID, p.MaxConcurrentTasks)
 		}
 		if claimed, err = s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion); err != nil {
 			return err
 		}
-		if exec, err = s.startExecutionRecord(ctx, tenantID, agentID, taskID, nil); err != nil {
+		if exec, err = s.startExecutionRecord(ctx, p, taskID); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecStarted, "agent_execution", exec.ID,
@@ -541,47 +538,23 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 	return &ClaimResult{Task: *claimed, Execution: *exec}, nil
 }
 
-// ReleaseTask returns a claimed task and cancels its open execution.
+// ReleaseTask returns a claimed task. Its open execution ends with it, as
+// whenever the agent is taken off the card (migration 000063).
 func (s *Service) ReleaseTask(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
-	var t *dtask.Task
-	err := s.tx.InTx(ctx, func(ctx context.Context) (err error) {
-		if err = s.repo.LockAgent(ctx, tenantID, agentID); err != nil {
-			return err
-		}
-		if t, err = s.tasks.ReleaseForAgent(ctx, tenantID, taskID, agentID, expectedVersion); err != nil {
-			return err
-		}
-		if err = s.repo.CancelOpenExecutions(ctx, tenantID, agentID, taskID); err != nil {
-			return err
-		}
-		return s.repo.RecountActiveTasks(ctx, tenantID, agentID)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return t, nil
+	return s.tasks.ReleaseForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
 }
 
-func (s *Service) startExecutionRecord(ctx context.Context, tenantID, agentID, taskID string, parentID *string) (*dagent.Execution, error) {
-	// Running-execution concurrency check.
-	running, err := s.repo.CountRunningExecutions(ctx, tenantID, agentID)
-	if err != nil {
-		return nil, err
-	}
-	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
-	if err != nil {
-		return nil, err
-	}
-	if running >= p.MaxConcurrentExecutions {
-		return nil, apperrors.Conflict("agent %s is at its concurrent execution limit (%d)", agentID, p.MaxConcurrentExecutions)
+func (s *Service) startExecutionRecord(ctx context.Context, p *dagent.Profile, taskID string) (*dagent.Execution, error) {
+	// An agent has one open execution for each card it works on.
+	if p.ActiveTasks >= p.MaxConcurrentExecutions {
+		return nil, apperrors.Conflict("agent %s is at its concurrent execution limit (%d)", p.ID, p.MaxConcurrentExecutions)
 	}
 	now := clock.Now()
 	e := &dagent.Execution{
 		ID:         id.NewID(),
-		TenantID:   tenantID,
-		AgentID:    agentID,
+		TenantID:   p.TenantID,
+		AgentID:    p.ID,
 		TaskID:     taskID,
-		ParentID:   parentID,
 		Status:     dagent.ExecRunning,
 		StartedAt:  &now,
 		CreatedAt:  now,
@@ -601,15 +574,11 @@ func (s *Service) startExecutionRecord(ctx context.Context, tenantID, agentID, t
 func (s *Service) changeExecution(ctx context.Context, tenantID, executionID string, change func(e *dagent.Execution) devent.Event) (*dagent.Execution, error) {
 	var e *dagent.Execution
 	err := s.tx.InTx(ctx, func(ctx context.Context) (err error) {
-		if e, err = s.repo.GetExecution(ctx, tenantID, executionID); err != nil {
+		if e, err = s.repo.LockExecution(ctx, tenantID, executionID); err != nil {
 			return err
 		}
-		if err = s.repo.LockAgent(ctx, tenantID, e.AgentID); err != nil {
-			return err
-		}
-		// Another request may have finished it before the lock was ours.
-		if e, err = s.repo.GetExecution(ctx, tenantID, executionID); err != nil {
-			return err
+		if e.Status == dagent.ExecCancelled && e.Error != "" {
+			return apperrors.Conflict("execution %s was cancelled: %s", executionID, e.Error)
 		}
 		if e.Status != dagent.ExecRunning && e.Status != dagent.ExecQueued {
 			return apperrors.Conflict("execution %s is already finished (%s)", executionID, e.Status)
@@ -617,9 +586,6 @@ func (s *Service) changeExecution(ctx context.Context, tenantID, executionID str
 		event := change(e)
 		e.UpdatedAt = clock.Now()
 		if err = s.repo.UpdateExecution(ctx, e); err != nil {
-			return err
-		}
-		if err = s.repo.RecountActiveTasks(ctx, tenantID, e.AgentID); err != nil {
 			return err
 		}
 		return s.events.Publish(ctx, event)
