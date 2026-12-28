@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -288,7 +289,9 @@ func TestLimitedAgentEvents(t *testing.T) {
 		_, _ = r.store.Exec(context.Background(), `DELETE FROM agent_presence WHERE agent_id=$1`, seedAgentID)
 	})
 	presence, err := agents.ListActivePresence(r.as, seedTenantID, 0, nil, pagination.PageRequest{})
-	if err != nil || len(presence.Items) != 1 || !slices.Equal(presence.Items[0].TaskIDs, []string{r.own.ID}) {
+	// Agents of other tests can still be present.
+	i := slices.IndexFunc(presence.Items, func(p dagent.Presence) bool { return p.AgentID == seedAgentID })
+	if err != nil || i < 0 || !slices.Equal(presence.Items[i].TaskIDs, []string{r.own.ID}) {
 		t.Errorf("presence = %+v, %v", presence.Items, err)
 	}
 }

@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"time"
 )
 
@@ -13,6 +15,9 @@ var DeliveryQueues = []string{"email_deliveries", "webhook_deliveries", "automat
 // row next_attempt_at is when it finished. Several workers can run it at once:
 // each skips the rows that another one is deleting.
 func (r *NotificationRepo) PruneDeliveries(ctx context.Context, queue string, before time.Time, limit int) (int64, error) {
+	if !slices.Contains(DeliveryQueues, queue) {
+		return 0, fmt.Errorf("%q is not a delivery queue", queue)
+	}
 	// One ordered index range per status: a plain IN makes PostgreSQL read the
 	// whole table when nothing or only a small part of it is old.
 	ct, err := r.store.db(ctx).Exec(ctx, `
