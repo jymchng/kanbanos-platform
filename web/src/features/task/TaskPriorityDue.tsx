@@ -45,7 +45,7 @@ export function TaskPriorityDue({
 
   return (
     <form ref={formRef} onSubmit={submit} className="flex flex-wrap items-end gap-x-4 gap-y-3">
-      <label className="text-[10px] uppercase tracking-wide text-slate-500">
+      <label className="flex flex-col text-[10px] uppercase tracking-wide text-slate-500">
         Priority
         <Select className="mt-1 w-36" value={priority} onChange={(event) => setPriority(event.target.value)}>
           {PRIORITIES.includes(storedPriority) ? null : <option value={storedPriority}>{storedPriority || "None"}</option>}
@@ -56,7 +56,7 @@ export function TaskPriorityDue({
           ))}
         </Select>
       </label>
-      <label className="text-[10px] uppercase tracking-wide text-slate-500">
+      <label className="flex flex-col text-[10px] uppercase tracking-wide text-slate-500">
         Due date
         <Input type="date" className="mt-1 w-40" value={due} onChange={(event) => setDue(event.target.value)} />
       </label>

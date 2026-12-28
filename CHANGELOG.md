@@ -31,7 +31,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - After a comment is posted by keyboard, the focus is back in the comment field
   (card #484).
 - The card panel, its edit conflicts and the triage inbox show names and card
-  numbers where they showed parts of ids (card #484).
+  numbers where they showed parts of ids. So do the headings of the notification
+  list and the muted cards in its settings (card #484).
 - **Re-apply my edit** after an edit conflict sends only the change that failed.
   Before, it also sent an unsaved draft of the other text field. Saving the title
   no longer discards an unsaved description, or the other way round (card #484).
