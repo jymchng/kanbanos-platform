@@ -34,6 +34,11 @@ type memorySource struct {
 	events        map[int64]devent.Event
 	notifications []dnotification.Notification
 	reads         int
+
+	// For tenants that limit reading.
+	boards     map[string]string // of each card, by id
+	movedFrom  map[int64]string  // the old board, by event
+	placeReads int
 }
 
 func (s *memorySource) EventHead(context.Context) (int64, []int64, error) {
@@ -130,6 +135,7 @@ type fixture struct {
 	creds      *credentials
 	eventsWake chan struct{}
 	inboxWake  chan struct{}
+	limits     *limits
 	url        string
 }
 
@@ -141,8 +147,9 @@ func newFixture(t *testing.T, configure ...func(*Hub)) *fixture {
 		t: t, src: &memorySource{events: map[int64]devent.Event{}},
 		creds:      &credentials{revoked: map[string]bool{}},
 		eventsWake: make(chan struct{}, 1), inboxWake: make(chan struct{}, 1),
+		limits: &limits{boards: map[string][]string{}},
 	}
-	f.hub = NewHub(slog.New(slog.NewTextHandler(io.Discard, nil)), testSecret, f.creds, f.src)
+	f.hub = NewHub(slog.New(slog.NewTextHandler(io.Discard, nil)), testSecret, f.creds, f.src, f.limits)
 	f.hub.poll = time.Hour
 	for _, fn := range configure {
 		fn(f.hub)
@@ -219,6 +226,7 @@ func token(t *testing.T, tenant, identity, credential string, ttl time.Duration)
 type message struct {
 	Type          string                      `json:"type"`
 	Seq           int64                       `json:"seq"`
+	Removed       bool                        `json:"removed"`
 	SinceSeq      int64                       `json:"since_seq"`
 	LastSeq       int64                       `json:"last_seq"`
 	Window        int                         `json:"window"`

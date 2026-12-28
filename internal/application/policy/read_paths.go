@@ -13,18 +13,8 @@ import (
 // when a path that is not here shows something outside the caller's scope.
 var PendingReadPaths = slices.Concat(pendingMessages)
 
-// Messages about cards.
-var pendingMessages = []string{
-	"GET /inbox", "GET /inbox/counts", "GET /inbox/groups", "GET /notifications", "GET /agent/events", "GET /agent/executions",
-	"GET /agent/presence", "GET /automations/{id}/runs", "GET /automations/{id}/runs/{runId}",
-	"GET /email/deliveries", "GET /email/deliveries/{id}",
-	// Subscriptions count the pending events of cards.
-	"GET /agent/subscriptions", "GET /agent/subscriptions/{id}", "tool list_agent_subscriptions", "tool get_agent_subscription",
-	"tool list_agent_presence",
-	"tool list_inbox", "tool get_inbox_counts", "tool list_agent_events",
-	"GET /ws", "GET /inbox/stream", "GET /agent/events/stream",
-	"worker: email", "worker: digests", "worker: agent push",
-}
+// Messages about cards: all of them apply it.
+var pendingMessages []string
 
 // CheckReadPaths fails when tenants limit reading before every path applies it.
 func CheckReadPaths(tenants []string) error {

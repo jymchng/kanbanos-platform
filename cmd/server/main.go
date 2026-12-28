@@ -102,7 +102,7 @@ func loadConfig() config {
 
 // listenChannels are the PostgreSQL channels this process waits on. They all
 // share the one listener connection created in main.
-var listenChannels = []string{postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
+var listenChannels = []string{postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel, postgres.ReadScopesChannel}
 
 func main() {
 	cfg := loadConfig()
@@ -248,7 +248,18 @@ func main() {
 	go listener.Run(ctx)
 
 	// WebSocket hub: tails the event log and the notifications table.
-	hub := websocket.NewHub(logger, cfg.AuthSecret, identitySvc, store)
+	hub := websocket.NewHub(logger, cfg.AuthSecret, identitySvc, store, policySvc)
+	readScopes := listener.Subscribe(postgres.ReadScopesChannel, nil)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-readScopes.C():
+				hub.ReloadScopes()
+			}
+		}
+	}()
 	go hub.Run(ctx, listener.Subscribe(postgres.EventsChannel, nil).C(),
 		listener.Subscribe(postgres.NotificationsChannel, nil).C())
 

@@ -51,7 +51,7 @@ type Repository interface {
 	UpsertPresence(ctx context.Context, p *dagent.Presence) error
 	BoardIDsForTasks(ctx context.Context, tenantID string, taskIDs []string) ([]string, error)
 	InsertPresenceEvent(ctx context.Context, e *dagent.PresenceEvent) error
-	ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error)
+	ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dagent.Presence, int64, error)
 
 	CreateExecution(ctx context.Context, e *dagent.Execution) error
 	GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
@@ -59,7 +59,7 @@ type Repository interface {
 	// OpenExecution returns the agent's newest open execution for a card, or nil.
 	OpenExecution(ctx context.Context, tenantID, agentID, taskID string) (*dagent.Execution, error)
 	CancelOpenExecutions(ctx context.Context, tenantID, agentID, taskID string) error
-	ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error)
+	ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dagent.Execution, int64, error)
 
 	CreateDelegation(ctx context.Context, d *dagent.Delegation) error
 	GetDelegation(ctx context.Context, tenantID, delegationID string) (*dagent.Delegation, error)
@@ -412,13 +412,18 @@ func (s *Service) Heartbeat(ctx context.Context, tenantID string, in HeartbeatIn
 }
 
 // ListActivePresence lists agents seen within activeWithin (default five
-// minutes), most recently seen first.
+// minutes), most recently seen first, with the ids of the cards the caller may
+// read.
 func (s *Service) ListActivePresence(ctx context.Context, tenantID string, activeWithin time.Duration, status *dagent.Status, page pagination.PageRequest) (pagination.Page[dagent.Presence], error) {
 	if activeWithin <= 0 {
 		activeWithin = 5 * time.Minute
 	}
 	req := page.Normalize()
-	items, total, err := s.repo.ListPresence(ctx, tenantID, clock.Now().Add(-activeWithin), status, req)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[dagent.Presence]{}, err
+	}
+	items, total, err := s.repo.ListPresence(ctx, tenantID, clock.Now().Add(-activeWithin), status, scope, req)
 	if err != nil {
 		return pagination.Page[dagent.Presence]{}, err
 	}
@@ -848,7 +853,11 @@ func compactStrings(in []string) []string {
 }
 
 func (s *Service) ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) (pagination.Page[dagent.Execution], error) {
-	items, total, err := s.repo.ListExecutions(ctx, tenantID, f, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[dagent.Execution]{}, err
+	}
+	items, total, err := s.repo.ListExecutions(ctx, tenantID, f, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[dagent.Execution]{}, err
 	}

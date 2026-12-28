@@ -68,7 +68,7 @@ var exemptReadPaths = map[string][]string{
 }
 
 // coveredReadPaths apply ReadScope. Each part of the work adds a list of its own.
-var coveredReadPaths = slices.Concat(coveredCards, coveredBoards)
+var coveredReadPaths = slices.Concat(coveredCards, coveredBoards, coveredMessages)
 
 var coveredCards = []string{
 	"GET /tasks", "GET /tasks/{id}", "GET /tasks/{id}/attachments", "GET /attachments/{id}/content",
@@ -114,6 +114,9 @@ func TestReadPaths(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE tag_bindings SET target_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE audit_events SET resource_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE agent_presence SET task_ids=jsonb_build_array(tenant_id) WHERE tenant_id=$1`, tenant)
+	mustExec(ctx, t, store, `UPDATE notifications SET resource_type='task' WHERE tenant_id=$1`, tenant)
+	mustExec(ctx, t, store, `UPDATE email_deliveries SET resource_type='task' WHERE tenant_id=$1`, tenant)
+	mustExec(ctx, t, store, `UPDATE agent_event_deliveries SET aggregate_type='task' WHERE tenant_id=$1`, tenant)
 	// A message names a card only by the id its sender gave.
 	mustExec(ctx, t, store, `UPDATE agent_messages SET task_id=NULL WHERE tenant_id=$1`, tenant)
 	// Entities are not limited; the link to a node is all that would differ.

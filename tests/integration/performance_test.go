@@ -7,6 +7,7 @@ import (
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -120,15 +121,26 @@ func TestWorkerIsIdleWithoutEventsAndWakesOnPublish(t *testing.T) {
 			return scalar[int64](ctx, t, store,
 				`SELECT xact_commit FROM pg_stat_database WHERE datname=current_database()`)
 		}
-		const window = 20 * time.Second
-		before := commits()
-		time.Sleep(window)
-		tps := float64(commits()-before) / window.Seconds()
-		t.Logf("idle worker: %.2f transactions per second", tps)
-		// One outbox fetch and one webhook check per 2 s; the rest is slack for
-		// autovacuum and for this test's own queries.
-		if tps > 5 {
-			t.Errorf("idle worker causes %.2f transactions per second, want at most 5", tps)
+		// The counter covers the whole database, so autovacuum after the tests
+		// before this one adds to it. That comes in bursts, whereas a worker that
+		// is too busy is so in every window: the quietest one counts.
+		vacuums := func() int64 {
+			return scalar[int64](ctx, t, store,
+				`SELECT COALESCE(sum(autovacuum_count + autoanalyze_count), 0)::bigint FROM pg_stat_all_tables`)
+		}
+		// Per 2 s: one outbox fetch, one check of each delivery queue, and the
+		// pool's pings before them; the rest is slack for this test's own queries.
+		const window, limit = 20 * time.Second, 5
+		tps := math.Inf(1)
+		for try := 0; try < 3 && tps > limit; try++ {
+			before, vacuumed := commits(), vacuums()
+			time.Sleep(window)
+			now := float64(commits()-before) / window.Seconds()
+			t.Logf("idle worker: %.2f transactions per second, %d tables autovacuumed meanwhile", now, vacuums()-vacuumed)
+			tps = min(tps, now)
+		}
+		if tps > limit {
+			t.Errorf("idle worker causes %.2f transactions per second, want at most %d", tps, limit)
 		}
 	})
 

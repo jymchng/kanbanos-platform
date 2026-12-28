@@ -48,6 +48,9 @@ type client struct {
 	send chan []byte
 	// replay carries frames whose producer waits for the client.
 	replay chan []byte
+	// limited carries what must be checked against the owner's ReadScope first.
+	limited chan *limitedBatch
+	sight   sight
 
 	mu        sync.Mutex
 	subs      map[Subscription]bool
@@ -71,7 +74,8 @@ func newClient(conn *websocket.Conn, s session, cancel context.CancelFunc) *clie
 	return &client{
 		session: s, conn: conn, cancel: cancel,
 		send: make(chan []byte, sendQueueSize), replay: make(chan []byte),
-		subs: make(map[Subscription]bool),
+		limited: make(chan *limitedBatch, limitedQueueSize),
+		subs:    make(map[Subscription]bool),
 	}
 }
 
@@ -267,6 +271,14 @@ func (h *Hub) replay(ctx context.Context, c *client, sinceSeq int64) {
 		queryCtx, cancel := context.WithTimeout(ctx, queryTimeout)
 		events, err := h.source.ReplaySince(queryCtx, c.tenantID, sinceSeq, replayPageSize)
 		cancel()
+		var limited bool
+		if err == nil {
+			limited, err = h.limitsReading(ctx, c.tenantID)
+		}
+		var frames [][]byte
+		if limited && len(events) > 0 {
+			frames, err = h.framesFor(ctx, c, events, h.placesOf(ctx, c.tenantID, events))
+		}
 		if err != nil {
 			if ctx.Err() == nil {
 				// The client resumes from its last event when it reconnects;
@@ -276,12 +288,24 @@ func (h *Hub) replay(ctx context.Context, c *client, sinceSeq int64) {
 			}
 			return
 		}
-		for _, evt := range events {
+		for i, evt := range events {
 			sinceSeq = evt.Seq
+			if limited && frames[i] == nil {
+				continue
+			}
 			c.mu.Lock()
 			wanted := c.matches(evt) && c.delivered.add(evt.Seq)
 			c.mu.Unlock()
-			if wanted && !c.sendReplay(ctx, eventFrame(evt)) {
+			if !wanted {
+				continue
+			}
+			var frame []byte
+			if limited {
+				frame = frames[i]
+			} else {
+				frame = eventFrame(evt)
+			}
+			if !c.sendReplay(ctx, frame) {
 				return
 			}
 		}
@@ -353,9 +377,9 @@ func (c *client) sendReplay(ctx context.Context, frame []byte) bool {
 	}
 }
 
-// eventFrame encodes an event without its payload. Every subscriber in the
-// tenant receives the frame, whether or not it may view the task, so it only
-// carries ids and types; clients fetch the content through the REST API.
+// eventFrame encodes an event without its payload. Unless the tenant limits
+// reading, every subscriber in it receives the frame, so it only carries ids
+// and types; clients fetch the content through the REST API.
 func eventFrame(evt devent.Event) []byte {
 	evt.Payload = nil
 	frame, _ := json.Marshal(map[string]any{"type": "event", "seq": evt.Seq, "event": evt})

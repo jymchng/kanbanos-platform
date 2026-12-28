@@ -13,10 +13,10 @@ import (
 )
 
 // unlimitedReads are the functions and constants that select cards, boards or
-// nodes without ReadableCards, ReadableBoards or ReadableNodes, by reason. The
-// first group shrinks with policy.PendingReadPaths.
+// nodes without ReadableCards, ReadableBoards or ReadableNodes, by reason.
 var unlimitedReads = map[string][]string{
-	"pending, messages": {"AgentEventRepo.PendingPushes"},
+	"limited by readableDeliveries": {"AgentEventRepo.PendingPushes"},
+	"asked by the hub, which compares the places with the scope of each connection": {"Store.EventPlaces"},
 	"for one board or node that the service has checked, which makes all of it readable": {
 		"BoardRepo.GetDefinition", "HierarchyRepo.GetNode", "boardFeedCount", "boardFeedPage", "feedFloor",
 		"HierarchyRepo.DescendantsByPath", "TaskRepo.ListBoardDependencies",

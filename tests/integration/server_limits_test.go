@@ -69,7 +69,7 @@ func newLimitRig(t *testing.T, opts ...postgres.Option) *limitRig {
 		messages: appagentmsg.NewService(postgres.NewAgentMessageRepo(store), policies, tasks, authSecret,
 			appagentmsg.Options{Limits: noLimits}),
 	}
-	hub := websocket.NewHub(quietLogger(), authSecret, identities, store)
+	hub := websocket.NewHub(quietLogger(), authSecret, identities, store, policies)
 	r.api = httpserver.NewServer(httpserver.Config{AuthSecret: authSecret, TransferTimeout: time.Minute}, httpserver.ServerDeps{
 		Logger: quietLogger(), Tasks: tasks, Identities: identities, Policies: policies, Store: store, Hub: hub,
 		AgentEvents: r.agentEvents, AgentMessages: r.messages,

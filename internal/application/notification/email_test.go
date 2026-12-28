@@ -9,7 +9,10 @@ import (
 	"time"
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
+	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -395,5 +398,40 @@ func TestEmailDeliveryAuditIsRecipientScoped(t *testing.T) {
 	}
 	if _, err := svc.GetEmailDelivery(agentCtx("u1"), "t1", "u2", "d2"); err == nil {
 		t.Fatal("must not act for another recipient")
+	}
+}
+
+// limitedTo is a tenant that limits reading; nobody there reads everything.
+type limitedTo struct{ apppolicy.Enforcer }
+
+func (limitedTo) ReadScope(ctx context.Context, _ string) (dpolicy.ReadScope, error) {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
+		return dpolicy.ReadScope{}, errors.New("asked without the recipient")
+	}
+	return dpolicy.ReadScope{Boards: []string{idn.ID}}, nil
+}
+
+func TestEmailAboutAHiddenCardIsCancelled(t *testing.T) {
+	hidden, shown := queuedEmail("d1", 1, 3), queuedEmail("d2", 1, 3)
+	hidden.ResourceType, hidden.ResourceID = "task", "secret"
+	shown.ResourceType, shown.ResourceID = "task", "own"
+	repo := &fakeRepo{claimedEmails: []dnotification.EmailDelivery{hidden}, hidden: map[string]bool{"secret": true}}
+	sender := &fakeSender{}
+	svc := appnotification.NewService(repo, limitedTo{}, appnotification.WithEmailSender(sender))
+	deliver := func() appnotification.EmailAttemptResult {
+		t.Helper()
+		repo.completedEmails = nil
+		if _, err := svc.DeliverDueEmails(context.Background(), 10); err != nil || len(repo.completedEmails) != 1 {
+			t.Fatalf("deliver: %v, %+v", err, repo.completedEmails)
+		}
+		return repo.completedEmails[0].Result
+	}
+	if got := deliver(); got.Status != dnotification.EmailCancelled || got.Attempts != 1 || len(sender.sent) != 0 {
+		t.Errorf("hidden card: %+v, sent %d", got, len(sender.sent))
+	}
+	repo.claimedEmails[0] = shown
+	if got := deliver(); got.Status != dnotification.EmailDelivered || len(sender.sent) != 1 {
+		t.Errorf("visible card: %+v, sent %d", got, len(sender.sent))
 	}
 }

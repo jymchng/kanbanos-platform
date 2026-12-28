@@ -21,6 +21,17 @@ type Reader interface {
 	ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error)
 }
 
+// AsRecipient returns a context in which ReadScope gives what somebody other
+// than the caller may read, as of now. It is not for authorizing changes.
+func AsRecipient(ctx context.Context, tenantID, identityID string) context.Context {
+	return appctx.WithIdentity(WithRequestMemo(ctx), appctx.IdentityContext{ID: identityID, TenantID: tenantID, Type: appctx.ActorHuman})
+}
+
+// LimitsReading reports whether the tenant limits reading.
+func (s *Service) LimitsReading(ctx context.Context, tenantID string) (bool, error) {
+	return s.limited(ctx, tenantID)
+}
+
 // WithReadLimits gives the service the tenants' setting from memory. Without it
 // ReadScope asks the repository, one more query per request.
 func WithReadLimits(limits ReadLimits) Option {

@@ -25,6 +25,10 @@ func (r *sentMessages) Send(_ context.Context, p appagentmsg.SendParams) (*dmsg.
 
 type allowAll struct{}
 
+func (allowAll) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
+
 func (allowAll) Authorize(context.Context, string, string, dpolicy.Resource) dpolicy.Decision {
 	return dpolicy.Decision{Allowed: true}
 }

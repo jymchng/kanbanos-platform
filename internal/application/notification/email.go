@@ -14,6 +14,7 @@ import (
 	"time"
 
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -355,8 +356,8 @@ type EmailRepository interface {
 	CreateEmailDeliveries(ctx context.Context, deliveries []dnotification.EmailDelivery) error
 	ClaimEmailDeliveries(ctx context.Context, now time.Time, limit int) ([]dnotification.EmailDelivery, error)
 	CompleteEmailDelivery(ctx context.Context, id string, result EmailAttemptResult) error
-	GetEmailDelivery(ctx context.Context, tenantID, deliveryID string) (*dnotification.EmailDelivery, error)
-	ListEmailDeliveries(ctx context.Context, tenantID, recipientID string, page pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error)
+	GetEmailDelivery(ctx context.Context, tenantID, deliveryID string, scope dpolicy.ReadScope) (*dnotification.EmailDelivery, error)
+	ListEmailDeliveries(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error)
 }
 
 // EmailAttemptResult records the outcome of one delivery attempt.
@@ -462,6 +463,8 @@ func (s *Service) enqueueEmail(ctx context.Context, id, tenantID, recipientID, e
 		NextAttemptAt: now,
 		CreatedAt:     now,
 		UpdatedAt:     now,
+		ResourceType:  resourceType,
+		ResourceID:    resourceID,
 	}
 	return s.repo.CreateEmailDeliveries(ctx, []dnotification.EmailDelivery{d})
 }
@@ -486,18 +489,31 @@ func (s *Service) DeliverDueEmails(ctx context.Context, limit int) (int, error) 
 
 // deliverOneEmail sends one claimed delivery and records the outcome. A
 // permanent failure or an exhausted attempt budget dead-letters it; anything
-// else is retried with exponential backoff.
+// else is retried with exponential backoff. An email about something that the
+// recipient may not read (any more) is cancelled before every attempt.
 func (s *Service) deliverOneEmail(ctx context.Context, d *dnotification.EmailDelivery) error {
 	attempts := d.Attempts + 1
-	err := s.emailSender.Send(ctx, EmailMessage{
-		To: d.ToAddress, Subject: d.Subject, Text: d.TextBody, HTML: d.HTMLBody,
-	})
+	readable, err := s.mayReceive(ctx, d.TenantID, d.RecipientID, d.ResourceType, d.ResourceID)
+	if err != nil && !deliveryStopped(ctx) {
+		return err // it is due again when its lease ends
+	}
+	if err == nil && readable {
+		err = s.emailSender.Send(ctx, EmailMessage{
+			To: d.ToAddress, Subject: d.Subject, Text: d.TextBody, HTML: d.HTMLBody,
+		})
+	}
 	if err != nil && deliveryStopped(ctx) {
 		return errDeliveryStopped
 	}
 	now := clock.Now()
 	ctx, cancel := recordContext(ctx)
 	defer cancel()
+	if err == nil && !readable {
+		return s.repo.CompleteEmailDelivery(ctx, d.ID, EmailAttemptResult{
+			Status: dnotification.EmailCancelled, Attempts: d.Attempts, NextAttemptAt: now,
+			LastError: "the recipient may not read what the email is about",
+		})
+	}
 	if err == nil {
 		return s.repo.CompleteEmailDelivery(ctx, d.ID, EmailAttemptResult{
 			Status: dnotification.EmailDelivered, Attempts: attempts, NextAttemptAt: now, DeliveredAt: &now,
@@ -542,10 +558,11 @@ func (s *Service) emailBackoff(attempts int) time.Duration {
 // first. Email carries personal addresses, so the audit view is
 // recipient-scoped like the inbox.
 func (s *Service) ListEmailDeliveries(ctx context.Context, tenantID, recipientID string, page pagination.PageRequest) (pagination.Page[dnotification.EmailDelivery], error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return pagination.Page[dnotification.EmailDelivery]{}, err
 	}
-	items, total, err := s.repo.ListEmailDeliveries(ctx, tenantID, recipientID, page.Normalize())
+	items, total, err := s.repo.ListEmailDeliveries(ctx, tenantID, recipientID, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[dnotification.EmailDelivery]{}, err
 	}
@@ -554,10 +571,11 @@ func (s *Service) ListEmailDeliveries(ctx context.Context, tenantID, recipientID
 
 // GetEmailDelivery returns one of the caller's delivery records.
 func (s *Service) GetEmailDelivery(ctx context.Context, tenantID, recipientID, deliveryID string) (*dnotification.EmailDelivery, error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return nil, err
 	}
-	d, err := s.repo.GetEmailDelivery(ctx, tenantID, deliveryID)
+	d, err := s.repo.GetEmailDelivery(ctx, tenantID, deliveryID, scope)
 	if err != nil {
 		return nil, err
 	}
