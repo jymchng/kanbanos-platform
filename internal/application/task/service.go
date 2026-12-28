@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -90,7 +91,7 @@ type Repository interface {
 	ListRelationships(ctx context.Context, tenantID, taskID string) ([]dtask.TaskRelationship, error)
 	GetRelationship(ctx context.Context, tenantID, relID string) (*dtask.TaskRelationship, error)
 	DeleteRelationship(ctx context.Context, tenantID, relID string) error
-	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
+	ListBoardDependencies(ctx context.Context, tenantID, boardID string, shown []string) ([]dtask.TaskRelationship, error)
 	// LockTaskTree serializes parent changes within a tenant until the
 	// ambient transaction ends.
 	LockTaskTree(ctx context.Context, tenantID string) error
@@ -358,6 +359,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 		if err := s.events.Publish(tx, devent.New(idn.TenantID, devent.TypeTaskCreated, "task", t.ID,
 			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "type_key": t.TypeKey, "state_key": t.StateKey, "triage_state": t.TriageState}))); err != nil {
 			return err
+		}
+		if len(t.AssigneeIDs) > 0 {
+			// Rules see every assignee; whoever created the card needs no message.
+			others := slices.DeleteFunc(uniqueStrings(t.AssigneeIDs), func(who string) bool { return who == idn.ID })
+			if err := s.events.Publish(tx, devent.New(idn.TenantID, devent.TypeTaskAssigned, "task", t.ID,
+				string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": t.AssigneeIDs, "recipient_ids": others, "title": t.Title}))); err != nil {
+				return err
+			}
 		}
 		created = t
 		return nil
@@ -945,7 +954,6 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 			return nil, err
 		}
 	}
-	assigneesChanged := false
 	if in.Title != nil {
 		if err := validateTitle(*in.Title); err != nil {
 			return nil, err
@@ -963,7 +971,6 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	}
 	if in.AssigneeIDs != nil {
 		t.AssigneeIDs = *in.AssigneeIDs
-		assigneesChanged = true
 	}
 	if in.DueDate != nil {
 		t.DueDate = in.DueDate
@@ -1014,11 +1021,7 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 		if err := s.publishEdited(tx, idn, &before, t); err != nil {
 			return err
 		}
-		if assigneesChanged && len(t.AssigneeIDs) > 0 {
-			return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
-				string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": t.AssigneeIDs})))
-		}
-		return nil
+		return s.publishAssigned(tx, idn, &before, t)
 	})
 	if err != nil {
 		// The row can also move between our read and the conditional write.
@@ -1032,6 +1035,17 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 	}
 	s.noteWithoutAccess(ctx, t)
 	return t, nil
+}
+
+// publishAssigned announces the assignees that t has and before had not. The
+// others heard of it when they were assigned.
+func (s *Service) publishAssigned(ctx context.Context, idn appctx.IdentityContext, before, t *dtask.Task) error {
+	added := slices.DeleteFunc(uniqueStrings(t.AssigneeIDs), func(who string) bool { return slices.Contains(before.AssigneeIDs, who) })
+	if len(added) == 0 {
+		return nil
+	}
+	return s.events.Publish(ctx, devent.New(t.TenantID, devent.TypeTaskAssigned, "task", t.ID,
+		string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": added})))
 }
 
 // versionConflict builds the structured 409 body: the version the caller sent,
@@ -2873,8 +2887,8 @@ func (s *Service) ListRelationships(ctx context.Context, tenantID, taskID string
 
 // ListBoardDependencies returns the blocks/depends_on edges with both ends on
 // one board, for the read-only dependency graph.
-func (s *Service) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
-	return s.repo.ListBoardDependencies(ctx, tenantID, boardID)
+func (s *Service) ListBoardDependencies(ctx context.Context, tenantID, boardID string, shown []string) ([]dtask.TaskRelationship, error) {
+	return s.repo.ListBoardDependencies(ctx, tenantID, boardID, shown)
 }
 
 // LinkAsOrigin records a typed relationship from a newly filed card to the

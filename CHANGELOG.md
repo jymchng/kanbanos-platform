@@ -5,12 +5,31 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000057` builds three indexes for the board's activity feed and
+  blocks writes to comments and to the transition history meanwhile. Reads
+  continue (card #398).
+- Rules with the trigger `task_assigned` and webhooks and agent subscriptions for
+  `task.assigned` now also get cards that are created with assignees. If you have
+  a rule for `entity_created` that made up for this, remove it, or people are told
+  twice (card #483).
+- `assignee_ids` in `task.assigned` now holds only the assignees that a change
+  added. A webhook or rule that needs all of them has to read the card (card #483).
+
 ### Added
 
 - Priority and due date can be changed in the card panel (card #484).
 
 ### Changed
 
+- Large boards and workspaces read much less from the database: the task list
+  filtered by `blocked` or `min_votes` or sorted by votes, the board's activity
+  feed, and the snapshot of a board with more cards than its limit. Numbers are
+  in `docs/development/api-performance.md` (card #398).
+- A truncated board snapshot lists in `dependencies` and `links` only
+  relationships between the cards it returns. Before, it also had those of cards
+  that were left out (card #398).
 - Notifications and their emails name the card: "#12 Fix login was assigned to
   you" instead of "Task assigned to you". The text names the card as it was
   called then; notifications from before the upgrade keep their old text.
@@ -28,6 +47,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- The board's task list showed an estimated total when it was filtered only by
+  `blocked`, `voted_by`, `min_votes`, `resolution`, `duplicate_of` or a triage
+  state. These totals are exact now (card #398).
+- **Whoever is assigned to a new card is told.** Creating a card with assignees
+  now publishes `task.assigned` as well: each of them is notified, except the
+  author, rules with the trigger `task_assigned` run, and agents that subscribed
+  to it hear of it. This happens at creation, also while the card waits in
+  triage. Later changes tell only the assignees they add; before, an edit told
+  everybody on the card again (card #483).
 - After a comment is posted by keyboard, the focus is back in the comment field
   (card #484).
 - The card panel, its edit conflicts and the triage inbox show names and card

@@ -66,7 +66,11 @@ func BenchmarkHotPaths(b *testing.B) {
 	if err := conn.QueryRow(ctx, `SHOW server_version`).Scan(&pgVersion); err != nil {
 		b.Fatal(err)
 	}
-	api := startServer(b, filepath.Join(bin, "server"), dsn)
+	var env []string
+	if budget.mode != "" { // see buffersPerRequest
+		env = append(env, "DB_MAX_CONNS=1")
+	}
+	api := startServer(b, filepath.Join(bin, "server"), dsn, env...)
 	api.db = conn
 
 	// Go benchmark format configuration lines, which benchstat understands.
@@ -317,7 +321,7 @@ func startProcess(b *testing.B, bin string, env ...string) process {
 
 // startServer runs the server binary on a free loopback port until the
 // benchmark ends and returns a client signed in as the seeded tenant admin.
-func startServer(b *testing.B, bin, dsn string) *apiClient {
+func startServer(b *testing.B, bin, dsn string, env ...string) *apiClient {
 	b.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -326,7 +330,7 @@ func startServer(b *testing.B, bin, dsn string) *apiClient {
 	addr := listener.Addr().String()
 	_ = listener.Close()
 
-	server := startProcess(b, bin, "DATABASE_URL="+dsn, "HTTP_ADDR="+addr, "MCP_HTTP_ENABLED=false")
+	server := startProcess(b, bin, append(env, "DATABASE_URL="+dsn, "HTTP_ADDR="+addr, "MCP_HTTP_ENABLED=false")...)
 
 	token, err := authx.IssueToken([]byte(authSecret), map[string]any{
 		authx.ClaimSub: seedHumanID, authx.ClaimTenant: seedTenantID, authx.ClaimType: "human",
@@ -395,8 +399,10 @@ func (c *apiClient) expect(b *testing.B, r request, marker string, want int) {
 //
 // A backend adds its counts to pg_stat_database when a statement ends more than
 // a second after it last did so. So a request after a pause publishes what came
-// before it, and two such requests delimit the ones between them. One client
-// keeps the server on a single connection.
+// before it, and two such requests delimit the ones between them. That needs a
+// server with a single connection, which the budget modes start. Otherwise the
+// number is approximate: a second connection can publish a path's pages while a
+// later path is counted.
 func (c *apiClient) buffersPerRequest(b *testing.B, next func(i int) request) float64 {
 	b.Helper()
 	const requests = 6 // every search term twice, with the closing request

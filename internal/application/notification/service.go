@@ -233,6 +233,10 @@ func (s *Service) notify(ctx context.Context, m message) error {
 func deriveRecipients(eventType string, evt map[string]any) ([]string, string, string) {
 	switch eventType {
 	case "task.assigned":
+		// A new card names its audience, which leaves out who created it.
+		if audience, ok := evt["recipient_ids"]; ok {
+			return stringSlice(audience), dnotification.EventAssigned, "Task assigned to you"
+		}
 		return stringSlice(evt["assignee_ids"]), dnotification.EventAssigned, "Task assigned to you"
 	case "task.cancelled":
 		return notificationRecipients(evt), dnotification.EventCancelled, "Task cancelled"
