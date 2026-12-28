@@ -5,6 +5,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Security
+
+- The web build tools are updated together: Vite 8, Vitest 5, the React plugin 6
+  and ESLint 10. This closes the open alerts for Vite, Vitest, Tinypool,
+  launch-editor and esbuild. They affected development and tests, not the built
+  app, which looks and works as before and supports the same browsers. Building
+  the web app now needs Node 22.22.2 or later; CI also runs ESLint (card #477).
+
 ## [1.2.0] - 2026-12-25
 
 ### Upgrade notes
