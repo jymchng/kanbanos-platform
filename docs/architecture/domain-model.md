@@ -107,11 +107,8 @@ progress logs.
 ### Event / Audit (`domain/event`, `domain/audit`)
 `Event{Type, TenantID, AggregateType, AggregateID, Seq, ActorType, ActorID,
 Payload, CreatedAt}` -- vocabulary is a fixed constant list in
-`domain/event/models.go` (task.*, board.*, hierarchy.node.*, entity.*,
-comment.created/resolved/unresolved, approval.requested,
-task.review.requested/verdict, task.handoff.created, agent.presence,
-agent.execution.*, attachment.created, configuration.published,
-automation.executed, notification.created). `AuditEvent{ActorType(human|
+`domain/event/models.go`; see [Event vocabulary](event-architecture.md#event-vocabulary).
+`AuditEvent{ActorType(human|
 agent|service_account|system), Action, ResourceType, ResourceID, Before,
 After, CorrelationID, Source(rest|mcp|websocket|worker), IP}`.
 

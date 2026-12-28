@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { api, getTask, listIdentitiesByIds, updateTask } from "./api";
+import { api, getIdentity, getTask, listIdentitiesByIds, updateTask } from "./api";
 import { RATE_LIMIT_EVENT, type RateLimitNotice } from "./rateLimit";
 
 function respondWith(body: unknown) {
@@ -39,6 +39,13 @@ describe("API errors", () => {
     await listIdentitiesByIds(["a1000000-0000-4000-8000-000000000001", "a1000000-0000-4000-8000-000000000002"]);
     const url = String(fetchMock.mock.calls[0][0]);
     expect(url).toContain("ids=a1000000-0000-4000-8000-000000000001&ids=a1000000-0000-4000-8000-000000000002");
+  });
+
+  it("reads one identity out of the answer that has its memberships", async () => {
+    const identity = { id: "a1", display_name: "Atlas" };
+    vi.stubGlobal("fetch", vi.fn(async () =>
+      new Response(JSON.stringify({ data: { identity, memberships: [] } }), { status: 200 })));
+    await expect(getIdentity("a1")).resolves.toEqual(identity);
   });
 
   it("passes the abort signal to fetch and rejects with AbortError", async () => {    const controller = new AbortController();

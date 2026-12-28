@@ -141,6 +141,17 @@ PostgreSQL is the only state. The full strategy is in
   requests cannot store them; older rows are left alone. It only reads. For a row
   marked `another tenant`, correct the id or delete the row; `nowhere` means
   that the record is gone. It scans the whole tables, so run it at a quiet time.
+- `psql "$DATABASE_URL" -f scripts/incomplete-writes.sql` lists what operations
+  that failed halfway left behind before they were all or nothing. It only reads:
+
+  | `problem` | What to do |
+  |-----------|------------|
+  | configuration without a version | Create or import the key again; that takes the record over. |
+  | published configuration without effect | Save a new draft with the same document and publish it. |
+  | person who cannot sign in | Register the person under another username; the API cannot add a password to an identity. API keys can be issued for it. |
+  | agent without a profile, agent without a token | If the agent should work, issue a token, or register one under another name. An agent identity made with `POST /identities` has no profile on purpose. |
+  | tenant without a workspace | Create a workspace in it. |
+
 - Useful queries: outbox backlog
   (`SELECT count(*) FROM domain_events WHERE published_at IS NULL;`),
   automation runs by status (`SELECT status, count(*) FROM automation_runs

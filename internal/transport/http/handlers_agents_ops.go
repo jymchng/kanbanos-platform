@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -50,9 +51,9 @@ func (s *Server) handleRegisterAgent(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	result, err := s.agents.RegisterAgent(r.Context(), tenantID, in, func(identityID string) (string, error) {
+	result, err := s.agents.RegisterAgent(r.Context(), tenantID, in, func(ctx context.Context, identityID string) (string, error) {
 		// Issue a long-lived agent token credential; plaintext returned once.
-		cred, err := s.identities.CreateCredential(r.Context(), tenantID, identityID, didentityTypeAgent, "agent token", nil)
+		cred, err := s.identities.CreateCredential(ctx, tenantID, identityID, didentityTypeAgent, "agent token", nil)
 		if err != nil {
 			return "", err
 		}
@@ -494,15 +495,15 @@ func (s *Server) handleDeleteAutomation(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": true})
 }
 
-// handleDryRunAutomation previews a stale rule against the current board
-// without recording runs or executing actions.
+// handleDryRunAutomation previews what a stale or WIP limit rule reacts to
+// now, without executing actions.
 func (s *Server) handleDryRunAutomation(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {
 		writeError(w, err)
 		return
 	}
-	preview, err := s.automations.DryRunStale(r.Context(), tenantID, pathValue(r, "id"), time.Now().UTC())
+	preview, err := s.automations.DryRun(r.Context(), tenantID, pathValue(r, "id"), time.Now().UTC())
 	if err != nil {
 		writeError(w, err)
 		return

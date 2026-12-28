@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ApiError, recordReviewVerdict, ReviewVerdict } from "@/lib/api";
+import { recordReviewVerdict, ReviewVerdict } from "@/lib/api";
+import { errTextWithCode } from "@/lib/errors";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
@@ -27,12 +28,6 @@ interface BulkFailure {
 interface BulkOutcome {
   succeeded: string[];
   failed: BulkFailure[];
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof ApiError) return `${error.message} (${error.code})`;
-  if (error instanceof Error) return error.message;
-  return "Unknown error";
 }
 
 export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDialogProps) {
@@ -66,7 +61,7 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
         failed.push({
           id: targets[index].id,
           title: targets[index].title,
-          error: errorText(result.reason),
+          error: errTextWithCode(result.reason, "Unknown error"),
         });
       });
       return { succeeded, failed };
@@ -98,7 +93,7 @@ export function BulkVerdictDialog({ items, onClose, onSettled }: BulkVerdictDial
       });
     },
     onError: (error: unknown) => {
-      toast({ variant: "error", title: "Bulk verdict failed", description: errorText(error) });
+      toast({ variant: "error", title: "Bulk verdict failed", description: errTextWithCode(error, "Unknown error") });
     },
   });
 

@@ -538,7 +538,7 @@ function BoardCardComponent({
               {initialsOf(name)}
             </span>
           ))}
-          {card.agent_id ? (
+          {card.agent_id && !card.assignee_ids?.includes(card.agent_id) ? (
             <span
               title={`Agent: ${card.agent_id}`}
               className="flex h-6 w-6 items-center justify-center rounded-full border border-purple-800/60 bg-purple-500/20 text-[10px] font-semibold text-purple-300"

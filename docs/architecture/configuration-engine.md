@@ -78,8 +78,9 @@ cannot be published (error class `configuration_invalid`).
 the engine's runtime tables: hierarchy schemas -> `hierarchy_node_types` +
 `hierarchy_relationship_rules`; workflows -> `workflow_definitions`;
 task types -> `task_type_definitions`. `wireConfigurationEngine` in
-`cmd/server/main.go` registers them. Materialization is best-effort
-idempotent by key so republishing refreshes projections.
+`cmd/server/wire.go` registers them. Materialization is idempotent by key, and
+runs in the transaction that publishes the version: when it fails, the version
+stays a draft and can be published again.
 
 ## Import / export / diff
 
@@ -88,7 +89,8 @@ idempotent by key so republishing refreshes projections.
   expressed by key (`parent_key`).
 - `POST /configurations/import` re-creates definitions and their published
   versions in the target tenant, importing parents before children; existing
-  keys are skipped (response reports `created`/`skipped`).
+  keys are skipped (response reports `created`/`skipped`). An import that fails
+  creates nothing.
 - `GET /configurations/{id}/diff?from=&to=` returns field-level
   `DiffEntry`s between two versions (add/remove/change), powering audit and
   UI diffs.

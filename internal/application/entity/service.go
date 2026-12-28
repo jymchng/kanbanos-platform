@@ -340,14 +340,14 @@ func validateEntityAttributes(schema []dentity.AttributeDefinition, attributes j
 		if a.Required && a.Type != dentity.TypeFormula {
 			v, ok := attrs[a.Key]
 			if !ok || v == nil || v == "" {
-				return nil, apperrors.Validation("attributes.%s is required", a.Key)
+				return nil, apperrors.Validation("attributes.%s is required", a.Key).OnField("attributes." + a.Key)
 			}
 		}
 	}
 	for k, v := range attrs {
 		a, ok := allowed[k]
 		if !ok {
-			return nil, apperrors.Validation("attributes.%s is not defined in the type schema", k)
+			return nil, apperrors.Validation("attributes.%s is not defined in the type schema", k).OnField("attributes." + k)
 		}
 		if err := checkType(a, v); err != nil {
 			return nil, err
@@ -380,21 +380,21 @@ func checkType(a dentity.AttributeDefinition, v any) error {
 	case dentity.TypeSingleSel:
 		s, isStr := v.(string)
 		if !isStr {
-			return apperrors.Validation("attributes.%s must be a string", a.Key)
+			return apperrors.Validation("attributes.%s must be a string", a.Key).OnField("attributes." + a.Key)
 		}
 		for _, opt := range a.Options {
 			if opt.Value == s {
 				return nil
 			}
 		}
-		return apperrors.Validation("attributes.%s value %q is not one of the allowed options", a.Key, s)
+		return apperrors.Validation("attributes.%s value %q is not one of the allowed options", a.Key, s).OnField("attributes." + a.Key)
 	case dentity.TypeMultiSel, dentity.TypeUserRef, dentity.TypeAgentRef, dentity.TypeEntityRef:
 		_, ok = v.([]any)
 	case dentity.TypeFile, dentity.TypeJSON, dentity.TypeFormula:
 		ok = true
 	}
 	if !ok {
-		return apperrors.Validation("attributes.%s does not match declared type %s", a.Key, string(a.Type))
+		return apperrors.Validation("attributes.%s does not match declared type %s", a.Key, string(a.Type)).OnField("attributes." + a.Key)
 	}
 	return nil
 }

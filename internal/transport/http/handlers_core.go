@@ -79,14 +79,7 @@ func (s *Server) handleCreateTenant(w http.ResponseWriter, r *http.Request) {
 		writeError(w, err)
 		return
 	}
-	tenant, err := s.tenants.CreateTenant(r.Context(), in)
-	if err != nil {
-		writeError(w, err)
-		return
-	}
-	workspace, err := s.tenants.CreateWorkspace(r.Context(), tenant.ID, apptenant.CreateWorkspaceInput{
-		Name: "Default Workspace", Slug: "default",
-	})
+	tenant, workspace, err := s.tenants.ProvisionTenant(r.Context(), in)
 	if err != nil {
 		writeError(w, err)
 		return

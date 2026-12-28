@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
-import { Badge, Button, Input, Textarea } from "@/components/ui";
+import { Badge, Button, Textarea } from "@/components/ui";
 import { formatNumber } from "@/lib/format";
+import { NamedIdsField } from "./access/NamedIdsField";
 import {
   AlertRoute,
   applyRoutingAdd,
@@ -79,10 +80,10 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
     if (!route) {
       setError(
         template?.needs === "board"
-          ? "Enter a recipient and a board id for this template."
+          ? "Choose a recipient and a board for this template."
           : template?.needs === "assignee"
-            ? "Enter a recipient and an assignee id for this template."
-            : "Enter a recipient for this template.",
+            ? "Choose a recipient and an assignee for this template."
+            : "Choose a recipient for this template.",
       );
       return;
     }
@@ -135,9 +136,9 @@ export function RoutingRulesPanel({ value, onChange }: RoutingRulesPanelProps) {
           Build a draft rule, then append the whole draft atomically.
         </p>
         <div className="mt-2 grid gap-2 sm:grid-cols-3">
-          <Input placeholder="recipient id" value={recipient} onChange={(e) => setRecipient(e.target.value)} aria-label="Template recipient" />
-          <Input placeholder="board id (per-board)" value={boardId} onChange={(e) => setBoardId(e.target.value)} aria-label="Template board id" />
-          <Input placeholder="assignee id (per-assignee)" value={assigneeId} onChange={(e) => setAssigneeId(e.target.value)} aria-label="Template assignee id" />
+          <NamedIdsField single kind="person" label="Recipient" ariaLabel="Template recipient" value={recipient} onChange={setRecipient} />
+          <NamedIdsField single kind="board" label="Board (per board)" ariaLabel="Template board" value={boardId} onChange={setBoardId} />
+          <NamedIdsField single kind="person" label="Assignee (per assignee)" ariaLabel="Template assignee" value={assigneeId} onChange={setAssigneeId} />
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {ROUTING_TEMPLATES.map((template) => (

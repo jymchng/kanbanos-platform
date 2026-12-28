@@ -29,6 +29,8 @@ type memRepo struct {
 	writes      int
 }
 
+func (*memRepo) InTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
 func (r *memRepo) CreateIdentity(_ context.Context, i *didentity.Identity) error {
 	r.writes++
 	r.identities[i.ID] = i
@@ -471,11 +473,11 @@ func (p *profileRepo) UpsertProfile(_ context.Context, prof *dagent.Profile) err
 func TestRegisterAgent(t *testing.T) {
 	svc, repo, policy := fixture(t)
 	profiles := &profileRepo{}
-	agents := appagent.NewService(profiles, nil, nil, svc, policy, nil, nil)
+	agents := appagent.NewService(profiles, nil, nil, svc, policy, nil, repo)
 	register := func(ctx context.Context, username string) (*appagent.RegisterResult, error) {
 		return agents.RegisterAgent(ctx, tenantID,
 			appagent.RegisterInput{Username: username, DisplayName: "Bot", Capabilities: []string{"code"}},
-			func(identityID string) (string, error) {
+			func(ctx context.Context, identityID string) (string, error) {
 				res, err := svc.CreateCredential(ctx, tenantID, identityID, didentity.CredentialAgentToken, "agent token", nil)
 				if err != nil {
 					return "", err

@@ -2,7 +2,6 @@ package analytics
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -31,23 +30,23 @@ func (f *fakeRepo) TaskEvents(context.Context, string, time.Time) ([]TaskEvent, 
 	return f.events, nil
 }
 
-func event(task string, number int64, kind string, at time.Time, payload string) TaskEvent {
+func event(task string, number int64, kind string, at time.Time, state string) TaskEvent {
 	return TaskEvent{
 		TaskID: task, Number: number, Title: "Task " + task, Type: kind,
-		OccurredAt: at, Payload: json.RawMessage(payload),
+		OccurredAt: at, State: state,
 	}
 }
 
 func TestBuildReportLeadCycleAndFlow(t *testing.T) {
 	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	events := []TaskEvent{
-		event("a", 1, "task.created", day1.Add(9*time.Hour), `{"state_key":"backlog"}`),
-		event("a", 1, "task.transitioned", day1.Add(10*time.Hour), `{"from_state":"backlog","to_state":"in_progress"}`),
-		event("a", 1, "task.transitioned", day1.Add(33*time.Hour), `{"from_state":"in_progress","to_state":"review"}`),
-		event("a", 1, "task.completed", day1.Add(51*time.Hour), `{"state_key":"done"}`),
-		event("b", 2, "task.created", day1.Add(32*time.Hour), `{"state_key":"backlog"}`),
-		event("b", 2, "task.transitioned", day1.Add(33*time.Hour), `{"from_state":"backlog","to_state":"in_progress"}`),
-		event("b", 2, "task.completed", day1.Add(75*time.Hour), `{"state_key":"done"}`),
+		event("a", 1, "task.created", day1.Add(9*time.Hour), "backlog"),
+		event("a", 1, "task.transitioned", day1.Add(10*time.Hour), "in_progress"),
+		event("a", 1, "task.transitioned", day1.Add(33*time.Hour), "review"),
+		event("a", 1, "task.completed", day1.Add(51*time.Hour), "done"),
+		event("b", 2, "task.created", day1.Add(32*time.Hour), "backlog"),
+		event("b", 2, "task.transitioned", day1.Add(33*time.Hour), "in_progress"),
+		event("b", 2, "task.completed", day1.Add(75*time.Hour), "done"),
 	}
 	report := BuildReport(events, day1, day1.AddDate(0, 0, 2).Add(24*time.Hour-time.Nanosecond))
 

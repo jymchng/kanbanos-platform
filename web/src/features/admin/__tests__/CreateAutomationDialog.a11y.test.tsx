@@ -1,4 +1,6 @@
+import type { ReactNode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { describe, expect, it, vi } from "vitest";
 import { CreateAutomationDialog } from "../AutomationsPage";
 
@@ -18,12 +20,16 @@ vi.mock("@/lib/api", async (importOriginal) => {
   };
 });
 
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+);
+
 describe("CreateAutomationDialog validation accessibility", () => {
   it("announces a rejected rule and moves focus to the first empty field", async () => {
     mocks.getRoutingRuleSchema.mockResolvedValue({});
     mocks.getAutomationCatalog.mockResolvedValue({ triggers: [], actions: [] });
     mocks.post.mockRejectedValue(new Error("key already exists"));
-    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />);
+    render(<CreateAutomationDialog onClose={vi.fn()} onCreated={vi.fn()} />, { wrapper });
 
     const submit = screen.getByRole("button", { name: "Create" });
     await waitFor(() => expect((submit as HTMLButtonElement).disabled).toBe(false));

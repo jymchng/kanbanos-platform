@@ -2,6 +2,7 @@ import { Badge, Button, EmptyState, ErrorState, SkeletonList } from "@/component
 import { cn } from "@/components/ui/cn";
 import { formatDateTime, formatNumber, formatRelative, initialsOf } from "@/lib/format";
 import { previewOf, shortLabel, type Conversation } from "./messagingHelpers";
+import { errText } from "@/lib/errors";
 
 export interface ConversationListProps {
   conversations: Conversation[];
@@ -11,11 +12,6 @@ export interface ConversationListProps {
   error: unknown;
   onRetry: () => void;
   onCompose: () => void;
-}
-
-function errorText(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  return error ? String(error) : "";
 }
 
 export function ConversationList({
@@ -39,7 +35,7 @@ export function ConversationList({
       <div className="p-3">
         <ErrorState
           title="Could not read your mailbox"
-          description={errorText(error)}
+          description={errText(error, "")}
           onRetry={onRetry}
           retryLabel="Retry"
         />

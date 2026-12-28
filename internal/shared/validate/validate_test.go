@@ -1,6 +1,7 @@
 package validate_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -105,5 +106,19 @@ func TestMaxDepth(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "$.conditions") || !strings.Contains(err.Error(), "5") {
 		t.Errorf("error should mention path and limit, got: %v", err)
+	}
+}
+
+func TestErrorsNameTheField(t *testing.T) {
+	for name, err := range map[string]error{
+		"required": validate.RequiredString("name", " ", 10),
+		"too long": validate.RequiredString("name", "abc", 2),
+		"key":      validate.StableKey("name", "Not a key"),
+		"one of":   validate.OneOf("name", "c", "a", "b"),
+	} {
+		var appErr *apperrors.AppError
+		if !errors.As(err, &appErr) || appErr.Details["field"] != "name" {
+			t.Errorf("%s: %v, want details.field = name", name, err)
+		}
 	}
 }

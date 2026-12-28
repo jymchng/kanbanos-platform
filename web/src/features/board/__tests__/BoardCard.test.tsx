@@ -71,6 +71,11 @@ describe("BoardCard", () => {
     expect(cardRenderCount("b")).toBe(0);
   });
 
+  it("shows an assignee once, not again as an agent", () => {
+    render(<Harness initial={[makeCard("a", { assignee_ids: ["agent-1"], agent_id: "agent-1" })]} />);
+    expect(screen.queryByTitle(/^Agent: /)).toBeNull();
+  });
+
   it("renders assignee initials from the stable name map", () => {
     render(<Harness initial={[makeCard("a", { assignee_ids: ["agent-1", "agent-2"] })]} />);
     expect(screen.getByTitle("Ada Agent")).toBeTruthy();

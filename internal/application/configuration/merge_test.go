@@ -30,7 +30,19 @@ func newFakeConfigRepo() *fakeConfigRepo {
 	}
 }
 
+func (*fakeConfigRepo) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func (f *fakeConfigRepo) CreateDefinition(_ context.Context, def *dconfig.Definition) error {
+	for _, stored := range f.defs { // like the database
+		if stored.Domain == def.Domain && stored.Key == def.Key {
+			if len(f.versions[stored.ID]) > 0 {
+				return apperrors.Conflict("configuration key already exists in this tenant")
+			}
+			def.ID = stored.ID
+		}
+	}
 	if _, exists := f.defs[def.ID]; !exists {
 		f.defOrder = append(f.defOrder, def.ID)
 	}

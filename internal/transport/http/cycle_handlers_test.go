@@ -26,6 +26,8 @@ type cycleRepoStub struct {
 	tasks  map[string][]dcycle.Task
 }
 
+func (*cycleRepoStub) InTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
 func (r *cycleRepoStub) ListByBoard(context.Context, string, string) ([]dcycle.Cycle, error) {
 	return r.cycles, nil
 }

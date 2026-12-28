@@ -307,7 +307,8 @@ export default function BoardPage() {
     wsClient.subscribe(["board", "task", "all"], boardId ? [boardId] : []);
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     const off = wsClient.onEvent((event: DomainEvent) => {
-      if (!event.type.startsWith("task.") && !event.type.startsWith("board.")) return;
+      // A moved node can change who may see the board and its cards.
+      if (!event.type.startsWith("task.") && event.type !== "hierarchy.node.moved") return;
       if (flushTimer !== undefined) clearTimeout(flushTimer);
       flushTimer = setTimeout(() => {
         flushTimer = undefined;
@@ -808,6 +809,8 @@ export default function BoardPage() {
       );
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions"] });
     },
     onError: (error) => {
       showToast("error", error instanceof ApiError ? error.message : "Redo failed");
@@ -838,6 +841,8 @@ export default function BoardPage() {
       else redoWindow.dismiss();
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions"] });
     },
     onError: (error) => {
       showToast("error", error instanceof ApiError ? error.message : "Undo failed");
@@ -925,6 +930,8 @@ export default function BoardPage() {
       offerUndo(undoCards);
       void queryClient.invalidateQueries({ queryKey: snapshotKey(boardId) });
       void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["task"] });
+      void queryClient.invalidateQueries({ queryKey: ["task-transitions"] });
     },
     onError: (error) => {
       showToast("error", error instanceof ApiError ? error.message : "Bulk action failed");

@@ -73,7 +73,7 @@ func (r *BoardRepo) CreateDefinition(ctx context.Context, b *dboard.BoardDefinit
 		b.DefaultView, jsonArray(mustJSON(b.AllowedViews)), jsonArray(mustJSON(b.CardFields)),
 		b.CreatedBy, b.CreatedAt, b.UpdatedAt)
 	if uniqueViolation(err) {
-		return apperrors.Conflict("board key already exists in this workspace")
+		return apperrors.Conflict("board key already exists in this workspace").OnField("key")
 	}
 	return wrapQuery(err, "create board")
 }
@@ -93,13 +93,17 @@ func (r *BoardRepo) GetDefinitionByKey(ctx context.Context, tenantID, workspaceI
 		`SELECT `+boardCols+` FROM board_definitions WHERE tenant_id=$1 AND workspace_id=$2 AND key=$3`, tenantID, workspaceID, key))
 }
 
-func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error) {
+func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND archived_at IS NULL`
 	args := []any{tenantID}
 	if workspaceID != "" {
 		args = append(args, workspaceID)
 		where += ` AND workspace_id=$` + itoaArg(len(args))
+	}
+	if query != "" {
+		args = append(args, "%"+likeEscaper.Replace(query)+"%")
+		where += ` AND name ILIKE $` + itoaArg(len(args))
 	}
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM board_definitions WHERE `+where, args...).Scan(&total); err != nil {

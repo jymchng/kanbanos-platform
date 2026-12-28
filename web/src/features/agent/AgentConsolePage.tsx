@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { ApiError, api, getMe, listWorkspaces } from "@/lib/api";
 import type { AgentExecution, Identity, Task } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import {
   Badge,
   Button,
@@ -76,12 +77,6 @@ function unwrap<T>(res: unknown): T {
     return (res as { data: T }).data;
   }
   return res as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function shortId(id: string): string {

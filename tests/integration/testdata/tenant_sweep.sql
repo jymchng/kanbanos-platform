@@ -56,6 +56,8 @@ BEGIN
                     -- A retry still running, which FailAbandonedRuns ends.
                     ('automation_runs', 'status', '''running'''),
                     ('automation_runs', 'origin_run_id', quote_literal(owner)),
+                    -- A column that no argument names.
+                    ('automation_wip_over', 'column_key', '''stored'''),
                     ('board_views', 'sharing', '''private'''),
                     ('configuration_versions', 'status', '''draft'''),
                     ('cycles', 'starts_at', 'now()'),

@@ -72,6 +72,17 @@ type Membership struct {
 	ResourceID   *string   `json:"resource_id,omitempty"`
 	RoleKeys     []string  `json:"role_keys"`
 	CreatedAt    time.Time `json:"created_at"`
+	// Resource names the scope in membership lists. Nil for a tenant
+	// membership and when the resource no longer exists.
+	Resource *MembershipResource `json:"resource,omitempty"`
+}
+
+// MembershipResource says in words what a membership is on.
+type MembershipResource struct {
+	Name string `json:"name"`
+	// Path holds the names above it, from the workspace down.
+	Path     []string `json:"path"`
+	Archived bool     `json:"archived"`
 }
 
 // Resource type constants for membership scoping.

@@ -27,6 +27,11 @@ func scanCycle(row pgxRow) (*dcycle.Cycle, error) {
 	return &c, nil
 }
 
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *CycleRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
+}
+
 func (r *CycleRepo) Create(ctx context.Context, c *dcycle.Cycle) error {
 	_, err := r.store.db(ctx).Exec(ctx, `
 		INSERT INTO cycles (`+cycleCols+`)

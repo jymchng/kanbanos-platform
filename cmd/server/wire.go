@@ -42,7 +42,7 @@ func (a searchAdapters) Nodes(ctx context.Context, tenantID, workspaceID, query 
 }
 
 func (a searchAdapters) Boards(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) (pagination.Page[dboard.BoardDefinition], error) {
-	return a.boards.List(ctx, tenantID, workspaceID, page)
+	return a.boards.List(ctx, tenantID, workspaceID, "", page)
 }
 
 // mcpRecorder implements mcpserver.ToolRecorder over the MCP audit tables.

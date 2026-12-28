@@ -51,7 +51,8 @@ export interface CardMatchContext {
 
 /**
  * The server applies the same rules to boards that are not fully loaded
- * (boardCardFilterFromQuery and cardTextExpr); change both together.
+ * (boardCardFilterFromQuery and cardTextExpr); change both together. The text
+ * rules of both are tested with cardTextExamples.json.
  *
  * A card matches when every active filter group matches (AND across groups,
  * OR within a group, e.g. any of the selected tags).
@@ -88,7 +89,8 @@ export function matchesFilters(card: Card, filters: BoardFilters, context: CardM
 
   const needle = filters.text.trim().toLowerCase();
   if (!needle) return true;
-  const haystack = [
+  const names = (card.assignee_ids ?? []).map((id) => context.assigneeName?.(id) ?? id);
+  const shown = [
     card.title,
     String(card.number),
     card.type_key,
@@ -96,11 +98,10 @@ export function matchesFilters(card: Card, filters: BoardFilters, context: CardM
     card.state_key,
     card.cancelled_at ? "cancelled" : "",
     ...(card.tags ?? []),
-    ...(card.assignee_ids ?? []).map((id) => context.assigneeName?.(id) ?? id),
   ]
-    .join(" ")
-    .toLowerCase();
-  return haystack.includes(needle);
+    .filter(Boolean)
+    .join(" ");
+  return [shown, ...names].some((text) => text.toLowerCase().includes(needle));
 }
 
 export interface SavedViewConfig {

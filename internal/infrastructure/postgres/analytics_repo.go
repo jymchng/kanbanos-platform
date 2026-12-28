@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	appanalytics "github.com/kanbanos/platform/internal/application/analytics"
@@ -15,14 +14,17 @@ type AnalyticsRepo struct {
 
 func NewAnalyticsRepo(store *Store) *AnalyticsRepo { return &AnalyticsRepo{store: store} }
 
-// TaskEvents returns the task lifecycle events for a tenant up to `until`,
-// joined with the task's current number and title. The tenant+occurred_at
+// TaskEvents returns the task lifecycle events for a tenant up to `until`. Each
+// carries the state it names, and a completion the task's current number and
+// title: a report reads the whole history, so it leaves the rest behind. The tenant+occurred_at
 // index serves the range; events before the requested window are included
 // because they determine each card's state at the window start.
 func (r *AnalyticsRepo) TaskEvents(ctx context.Context, tenantID string, until time.Time) ([]appanalytics.TaskEvent, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT t.id::text, t.number, t.title, de.type, de.occurred_at,
-		       COALESCE(de.payload, '{}'::jsonb)
+		SELECT de.aggregate_id, de.type, de.occurred_at,
+		       COALESCE(de.payload->>(CASE de.type WHEN 'task.transitioned' THEN 'to_state' ELSE 'state_key' END), ''),
+		       CASE WHEN de.type = 'task.completed' THEN t.number ELSE 0 END,
+		       CASE WHEN de.type = 'task.completed' THEN t.title ELSE '' END
 		FROM domain_events de
 		JOIN tasks t ON t.id::text = de.aggregate_id
 		WHERE de.tenant_id = $1
@@ -38,11 +40,9 @@ func (r *AnalyticsRepo) TaskEvents(ctx context.Context, tenantID string, until t
 	events := []appanalytics.TaskEvent{}
 	for rows.Next() {
 		var event appanalytics.TaskEvent
-		var payload []byte
-		if err := rows.Scan(&event.TaskID, &event.Number, &event.Title, &event.Type, &event.OccurredAt, &payload); err != nil {
+		if err := rows.Scan(&event.TaskID, &event.Type, &event.OccurredAt, &event.State, &event.Number, &event.Title); err != nil {
 			return nil, err
 		}
-		event.Payload = json.RawMessage(payload)
 		events = append(events, event)
 	}
 	return events, wrapQuery(rows.Err(), "analytics task events")

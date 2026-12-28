@@ -131,7 +131,7 @@ curl -s -X POST http://localhost:8081/mcp \
                   "resources":{"subscribe":false,"listChanged":true},
                   "prompts":{"listChanged":true},
                   "logging":{}},
-  "serverInfo":{"name":"kanbanos","version":"1.1.0"},
+  "serverInfo":{"name":"kanbanos","version":"1.2.0"},
   "sessionId":"<generated>",
   "instructions":"KanbanOS is a configurable work orchestration platform. Agents discover identity, hierarchy, boards, and tasks via tools; all results respect the caller's authorization scope."}}
 ```

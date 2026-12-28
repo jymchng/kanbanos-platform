@@ -8,6 +8,7 @@ import { VirtualList } from "@/components/ui/VirtualList";
 import { formatDateTime, formatRelative, initialsOf } from "@/lib/format";
 import { useLocale } from "@/lib/locale";
 import type { TaskComment, TaskHistoryEntry, TaskReaction } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { ReactionBar } from "./ReactionBar";
 import { buildTimeline, TimelineEntry } from "./taskDetailHelpers";
 
@@ -24,10 +25,6 @@ export interface TaskActivityProps {
   reactions?: TaskReaction[];
   onToggleReaction?: (targetType: "task" | "comment", targetId: string, emoji: string) => void;
   onRevert?: (entry: TimelineEntry) => void;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Failed to load activity";
 }
 
 function dotClass(entry: TimelineEntry): string {
@@ -67,7 +64,7 @@ export function TaskActivity({
 
   if (isLoading) return <SkeletonList rows={4} />;
   if (error) {
-    return <ErrorState title="Could not load activity" description={errorMessage(error)} onRetry={onRetry} />;
+    return <ErrorState title="Could not load activity" description={errText(error, "Failed to load activity")} onRetry={onRetry} />;
   }
   if (entries.length === 0) {
     return <EmptyState title="No activity yet" description="Transitions and comments will show up here." />;
