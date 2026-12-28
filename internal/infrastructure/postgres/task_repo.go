@@ -650,7 +650,7 @@ func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args
 	pageArgs = append(pageArgs, args...)
 	pageArgs = append(pageArgs, page.Limit, page.Offset)
 	orderBy, _, _ := taskSortSQL(sort)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM `+taskSortFrom(sort)+` WHERE `+where+
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks`+taskSortJoin(sort)+` WHERE `+where+
 		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), taskQueryArgs(where, pageArgs)...)
 	if err != nil {
 		return nil, wrapQuery(err, "list tasks")
@@ -743,7 +743,7 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 		keyExpr = `CASE priority WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
 		cast = "int"
 	case dtask.SortVotes:
-		keyExpr = `COALESCE(vote_counts.votes, 0)` // joined by taskSortFrom
+		keyExpr = `COALESCE(vote_counts.votes, 0)` // joined by taskSortJoin
 		cast = "bigint"
 	default:
 		keyExpr, cast = "number", "bigint"
@@ -755,13 +755,13 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 	return keyExpr + " " + dir + ", id " + dir, keyExpr, cast
 }
 
-// taskSortFrom is the FROM clause that the ORDER BY of taskSortSQL needs. $1 is
-// the tenant.
-func taskSortFrom(sort dtask.ListSort) string {
+// taskSortJoin follows FROM tasks and adds what the ORDER BY of taskSortSQL
+// needs. $1 is the tenant.
+func taskSortJoin(sort dtask.ListSort) string {
 	if sort.Normalize().Field != dtask.SortVotes {
-		return `tasks`
+		return ``
 	}
-	return `tasks LEFT JOIN (SELECT task_id, count(*) AS votes FROM task_votes WHERE tenant_id=$1 GROUP BY task_id) vote_counts
+	return ` LEFT JOIN (SELECT task_id, count(*) AS votes FROM task_votes WHERE tenant_id=$1 GROUP BY task_id) vote_counts
 		ON vote_counts.task_id = tasks.id`
 }
 
@@ -833,7 +833,7 @@ func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filt
 	}
 	cursorArgs = append(cursorArgs, req.Limit+1)
 	orderBy, _, _ := taskSortSQL(sort)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM `+taskSortFrom(sort)+` WHERE `+cursorWhere+
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks`+taskSortJoin(sort)+` WHERE `+cursorWhere+
 		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(cursorArgs)), taskQueryArgs(where, cursorArgs)...)
 	if err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")

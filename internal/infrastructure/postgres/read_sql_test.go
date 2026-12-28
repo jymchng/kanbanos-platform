@@ -18,14 +18,14 @@ import (
 var unlimitedReads = map[string][]string{
 	"pending, messages": {"AgentEventRepo.PendingPushes"},
 	"for one board or node that the service has checked, which makes all of it readable": {
-		"BoardRepo.GetDefinition", "HierarchyRepo.GetNode", "boardFeedCount", "boardFeedPage", "feedFloor",
+		"BoardRepo.GetDefinition", "HierarchyRepo.GetNode", "boardFeedCount", "boardFeedPage", "feedFloor", "feedRowsSinceQuick",
 		"HierarchyRepo.DescendantsByPath", "TaskRepo.ListBoardDependencies",
 	},
 	"the hierarchy service leaves out the names of hidden nodes": {"HierarchyRepo.NodesByIDs"},
 	"needs a tenant-wide view role, which reads everything":      {"AnalyticsRepo.TaskEvents", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
 	"enforces a rule for changes and must count every card": {
 		"BoardRepo.HasCards", "BoardRepo.GetDefinitionByKey", "HierarchyRepo.SetNodePosition", "HierarchyRepo.CountChildren",
-		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates", "blockedTaskExpr",
+		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates", "blockedTaskExpr", "blockedTask",
 	},
 	"limited by buildTaskWhere, or checked by the task service": {
 		"TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState", "TaskRepo.listTaskPage", "TaskRepo.findTasks", "estimateTaskCount",
