@@ -318,6 +318,12 @@ transitions and presence heartbeats.
 
 ## Webhook and email delivery
 
+Automation alerts use the same queue pattern in `automation_alert_deliveries`,
+one row per recipient and channel (`DeliverDueAlerts`). Sending one only writes a
+notification, or a row for the email or webhook queue, in the transaction that
+marks it as sent, so it happens exactly once. A rule's quiet hours or mute put
+the row back for a minute without counting a try.
+
 Each channel has its own goroutine beside the outbox loop (`startDelivery` in
 `cmd/worker/loop.go`), so a receiver that hangs delays neither events nor the
 other channel. Every `WORKER_POLL_INTERVAL` it claims and sends batches until

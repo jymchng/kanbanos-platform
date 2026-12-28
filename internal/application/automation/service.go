@@ -17,6 +17,7 @@ import (
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
+	"github.com/kanbanos/platform/internal/shared/clock"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	appid "github.com/kanbanos/platform/internal/shared/id"
@@ -70,6 +71,9 @@ type Repository interface {
 	ListWIPOver(ctx context.Context, tenantID, automationID string) ([]dautomation.WIPColumn, error)
 	ReplaceWIPOver(ctx context.Context, tenantID, automationID string, over []dautomation.WIPColumn, save func(ctx context.Context) error) error
 
+	// InTx runs fn in one transaction that the repository joins through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+
 	// Failure alerting state (one row per automation, transitioned atomically
 	// so several workers cannot notify twice).
 	RecordAlertFailure(ctx context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error)
@@ -99,8 +103,10 @@ type ActionExecutor interface {
 	Execute(ctx context.Context, def *dautomation.Definition, action dautomation.Action, evt devent.Event) error
 }
 
-// AlertDispatcher delivers automation failure/recovery notices. The
-// notification service implements it for in-app, email and webhook channels.
+// AlertDispatcher queues automation failure/recovery notices in the caller's
+// transaction. The notification service implements it for in-app, email and
+// webhook channels: its DeliverDueAlerts sends them, also again after a
+// failure, and holds them back while the rule is in quiet hours or muted.
 type AlertDispatcher interface {
 	DispatchAutomationAlert(ctx context.Context, alert dautomation.Alert) error
 }
@@ -478,70 +484,119 @@ func (s *Service) executePlan(
 	return run, nil
 }
 
-// noteOutcome maintains the alert state after a real run and dispatches at most
-// one failure notice per cooldown window, plus one recovery notice.
+// noteOutcome maintains the alert state after a real run and queues at most
+// one failure notice per cooldown window, plus one recovery notice. Quiet hours
+// change nothing here: they hold back the sending.
 func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, run *dautomation.Run) {
 	if run.DryRun {
 		return
 	}
-	now := time.Now().UTC()
+	var err error
+	switch run.Status {
+	case "failed":
+		err = s.noteFailure(ctx, def, run, clock.Now())
+	case "completed":
+		err = s.noteRecovery(ctx, def, run, clock.Now())
+	}
+	if err != nil {
+		slog.Warn("automation alert not queued", "tenant_id", def.TenantID, "automation_id", def.ID, "run_id", run.ID, "error", err)
+	}
+}
+
+func (s *Service) noteFailure(ctx context.Context, def *dautomation.Definition, run *dautomation.Run, now time.Time) error {
+	state, err := s.repo.RecordAlertFailure(ctx, def.TenantID, def.ID, run.ID, now)
+	if err != nil {
+		return err
+	}
 	channels := def.Policy.AlertChannels
-	quiet := quietNow(def.Policy, now)
-	if run.Status == "failed" {
-		state, err := s.repo.RecordAlertFailure(ctx, def.TenantID, def.ID, run.ID, now)
-		if err != nil {
-			return
-		}
-		threshold := def.Policy.AlertAfterFailures
-		if threshold <= 0 {
-			threshold = 1
-		}
-		if len(channels) == 0 || state.ConsecutiveFailures < threshold {
-			return
-		}
-		muted := state.Muted(now)
-		s.maybeEscalate(ctx, def, run, state, now, muted || quiet)
+	if len(channels) == 0 || state.ConsecutiveFailures < max(def.Policy.AlertAfterFailures, 1) {
+		return nil
+	}
+	muted := state.Muted(now)
+	escalated := s.maybeEscalate(ctx, def, run, state, now, muted)
 
-		if def.Policy.AlertDigest != "" {
-			if _, err := s.repo.IncrementPendingAlert(ctx, def.ID); err != nil {
-				return
-			}
-			if !dautomation.DigestDue(state.LastDigestAt, now, def.Policy.AlertDigest) {
-				return
-			}
-			_, err := s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, def.Policy.AlertDigest), now,
-				func(ctx context.Context, count int) error {
-					return s.sendAlert(ctx, def, run, "digest", channels, muted || quiet, count, 0)
-				})
-			if err != nil { // FlushDigests tries again
-				slog.Warn("automation digest not sent", "tenant_id", def.TenantID, "automation_id", def.ID, "error", err)
-			}
-			return
+	if def.Policy.AlertDigest != "" {
+		if _, err := s.repo.IncrementPendingAlert(ctx, def.ID); err != nil {
+			return errors.Join(escalated, err)
 		}
+		// FlushDigests sends the digest after quiet hours, with all alerts that
+		// arrived until then, and tries again when it cannot be queued here.
+		if quietNow(def.Policy, now) && !muted || !dautomation.DigestDue(state.LastDigestAt, now, def.Policy.AlertDigest) {
+			return escalated
+		}
+		_, err := s.queueDigest(ctx, def, run, now, muted)
+		return errors.Join(escalated, err)
+	}
 
+	// The claim and the queued notice are stored together, so a notice that
+	// cannot be queued does not use up the cooldown.
+	err = s.repo.InTx(ctx, func(ctx context.Context) error {
 		claimed, err := s.repo.ClaimAlertNotification(ctx, def.ID, now.Add(-alertCooldown(def.Policy)), now)
 		if err != nil || !claimed {
-			return
+			return err
 		}
-		_ = s.sendAlert(ctx, def, run, "failed", channels, muted || quiet, 0, state.ConsecutiveFailures)
-		return
-	}
-	if run.Status == "completed" {
+		return s.queueAlert(ctx, def, run, "failed", channels, muted, 0, state.ConsecutiveFailures)
+	})
+	return errors.Join(escalated, err)
+}
+
+func (s *Service) noteRecovery(ctx context.Context, def *dautomation.Definition, run *dautomation.Run, now time.Time) error {
+	return s.repo.InTx(ctx, func(ctx context.Context) error {
+		if def.Policy.AlertDigest != "" && len(def.Policy.AlertChannels) > 0 {
+			if err := s.queueHeldDigest(ctx, def, now); err != nil {
+				return err
+			}
+		}
 		resolved, err := s.repo.ResolveAlert(ctx, def.ID, now)
-		if err != nil || !resolved || len(channels) == 0 {
-			return
+		if err != nil || !resolved || len(def.Policy.AlertChannels) == 0 {
+			return err
 		}
 		muted := false
 		if state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID); err == nil && state != nil {
 			muted = state.Muted(now)
 		}
-		_ = s.sendAlert(ctx, def, run, "resolved", channels, muted || quiet, 0, 0)
-	}
+		return s.queueAlert(ctx, def, run, "resolved", def.Policy.AlertChannels, muted, 0, 0)
+	})
 }
 
-// sendAlert records history first (even when suppressed), then dispatches the
-// notice unless muted or inside quiet hours.
-func (s *Service) sendAlert(
+// queueHeldDigest queues a digest that is due but not sent yet, because of
+// quiet hours or an earlier failure: resolving the alert drops the notices that
+// are still pending.
+func (s *Service) queueHeldDigest(ctx context.Context, def *dautomation.Definition, now time.Time) error {
+	state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil // the rule has never failed
+	}
+	if err != nil {
+		return err
+	}
+	if state.PendingAlerts == 0 || state.Muted(now) || !dautomation.DigestDue(state.LastDigestAt, now, def.Policy.AlertDigest) {
+		return nil
+	}
+	_, err = s.queueDigest(ctx, def, s.lastRun(ctx, def, state), now, false)
+	return err
+}
+
+func (s *Service) queueDigest(ctx context.Context, def *dautomation.Definition, run *dautomation.Run, now time.Time, suppressed bool) (bool, error) {
+	return s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, def.Policy.AlertDigest), now,
+		func(ctx context.Context, count int) error {
+			return s.queueAlert(ctx, def, run, "digest", def.Policy.AlertChannels, suppressed, count, 0)
+		})
+}
+
+// lastRun loads the last failed run, which a digest links to.
+func (s *Service) lastRun(ctx context.Context, def *dautomation.Definition, state *dautomation.AlertState) *dautomation.Run {
+	if state.LastRunID != "" {
+		if run, err := s.repo.GetRun(ctx, def.TenantID, state.LastRunID); err == nil && run != nil {
+			return run
+		}
+	}
+	return &dautomation.Run{ID: state.LastRunID}
+}
+
+// queueAlert records the notice in the history, even when a mute suppresses
+// it, and otherwise queues it. The caller's transaction keeps both or neither.
+func (s *Service) queueAlert(
 	ctx context.Context,
 	def *dautomation.Definition,
 	run *dautomation.Run,
@@ -552,6 +607,10 @@ func (s *Service) sendAlert(
 	failures int,
 ) error {
 	recipients := s.recipientsFor(ctx, def, run)
+	if kind == "escalated" {
+		recipients = append(recipients[:len(recipients):len(recipients)], def.Policy.AlertEscalationRecipients...)
+	}
+	recipients = uniqueStrings(recipients)
 	alert := alertFor(def, run, kind, channels, failures, recipients)
 	alert.Count = count
 	switch kind {
@@ -562,47 +621,46 @@ func (s *Service) sendAlert(
 		alert.Title = fmt.Sprintf("Automation %s still failing", def.Key)
 		alert.Body = fmt.Sprintf("Run %s is still unresolved after repeated failures.", run.ID)
 	}
-	recorded := s.recordAlertHistory(ctx, def, run, kind, channels, suppressed, recipients)
-	if suppressed || s.alerts == nil {
-		return recorded
+	if err := s.recordAlertHistory(ctx, def, run, kind, channels, suppressed, recipients); err != nil {
+		return err
 	}
-	return errors.Join(recorded, s.alerts.DispatchAutomationAlert(ctx, alert))
+	if suppressed || s.alerts == nil {
+		return nil
+	}
+	return s.alerts.DispatchAutomationAlert(ctx, alert)
 }
 
-// maybeEscalate sends one escalation per open alert period, adding configured
+// maybeEscalate queues one escalation per open alert period, adding configured
 // recipients and the webhook channel. It does not consume the once-per-state
-// claim while sends are suppressed, so escalation happens after quiet hours or
-// unmuting.
+// claim while muted, so escalation happens after unmuting.
 func (s *Service) maybeEscalate(
 	ctx context.Context,
 	def *dautomation.Definition,
 	run *dautomation.Run,
 	state *dautomation.AlertState,
 	now time.Time,
-	suppressed bool,
-) {
+	muted bool,
+) error {
 	after := def.Policy.AlertEscalationAfter
-	if after <= 0 || state.ConsecutiveFailures < after || suppressed || s.alerts == nil {
-		return
-	}
-	claimed, err := s.repo.ClaimEscalation(ctx, def.ID, now)
-	if err != nil || !claimed {
-		return
+	if after <= 0 || state.ConsecutiveFailures < after || muted || s.alerts == nil {
+		return nil
 	}
 	channels := append([]string{}, def.Policy.AlertChannels...)
 	if def.Policy.AlertEscalationWebhook {
 		channels = uniqueStrings(append(channels, "webhook"))
 	}
-	alert := alertFor(def, run, "escalated", channels, state.ConsecutiveFailures,
-		s.recipientsFor(ctx, def, run))
-	alert.Recipients = uniqueStrings(append(alert.Recipients, def.Policy.AlertEscalationRecipients...))
-	_ = s.recordAlertHistory(ctx, def, run, "escalated", channels, false, alert.Recipients)
-	_ = s.alerts.DispatchAutomationAlert(ctx, alert)
+	return s.repo.InTx(ctx, func(ctx context.Context) error {
+		claimed, err := s.repo.ClaimEscalation(ctx, def.ID, now)
+		if err != nil || !claimed {
+			return err
+		}
+		return s.queueAlert(ctx, def, run, "escalated", channels, false, 0, state.ConsecutiveFailures)
+	})
 }
 
-// FlushDigests sends due hourly/daily digests for alerting automations. It is
+// FlushDigests queues due hourly/daily digests for alerting automations. It is
 // called by the worker even when no new run happened, so a digest is not held
-// until the next failure. A digest that cannot be sent stays due for the next
+// until the next failure. A digest that cannot be queued stays due for the next
 // call and does not stop the others; the error names its automation.
 func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) {
 	sent := 0
@@ -626,16 +684,7 @@ func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) 
 		if !dautomation.DigestDue(state.LastDigestAt, now, digest) {
 			return nil
 		}
-		run := &dautomation.Run{ID: state.LastRunID}
-		if state.LastRunID != "" {
-			if loaded, err := s.repo.GetRun(ctx, def.TenantID, state.LastRunID); err == nil && loaded != nil {
-				run = loaded
-			}
-		}
-		claimed, err := s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, digest), now,
-			func(ctx context.Context, count int) error {
-				return s.sendAlert(ctx, def, run, "digest", def.Policy.AlertChannels, false, count, 0)
-			})
+		claimed, err := s.queueDigest(ctx, def, s.lastRun(ctx, def, &state), now, false)
 		if err != nil {
 			err = fmt.Errorf("automation %q (%s): %w", def.Key, def.ID, err)
 			if ctx.Err() != nil || apperrors.Is(err, apperrors.CodeUnavailable) {
@@ -682,7 +731,7 @@ func (s *Service) recordAlertHistory(
 ) error {
 	detail := fmt.Sprintf("automation %s %s for run %s", def.Key, kind, run.ID)
 	if suppressed {
-		detail += " (suppressed by mute or quiet hours)"
+		detail += " (suppressed by mute)"
 	}
 	return s.repo.AddAlertHistory(ctx, &dautomation.AlertHistory{
 		ID:           appid.NewID(),
@@ -793,7 +842,7 @@ func (s *Service) ListAlertHistory(
 	return pagination.NewPage(items, total, page), nil
 }
 
-// SendTestAlert dispatches a clearly labelled test notice on the configured
+// SendTestAlert queues a clearly labelled test notice on the configured
 // channels and records it in history (suppressed when snoozed).
 func (s *Service) SendTestAlert(ctx context.Context, tenantID, automationID string) (*dautomation.AlertHistory, error) {
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
@@ -821,15 +870,17 @@ func (s *Service) SendTestAlert(ctx context.Context, tenantID, automationID stri
 		Kind: "test", Channels: channels, Recipients: recipients,
 		Suppressed: muted, Detail: "labelled test alert", CreatedAt: now,
 	}
-	if !muted && s.alerts != nil {
-		_ = s.alerts.DispatchAutomationAlert(ctx, dautomation.Alert{
+	if err := s.repo.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.AddAlertHistory(ctx, entry); err != nil || muted || s.alerts == nil {
+			return err
+		}
+		return s.alerts.DispatchAutomationAlert(ctx, dautomation.Alert{
 			TenantID: tenantID, AutomationID: automationID, AutomationKey: def.Key,
 			Kind: "test", Title: fmt.Sprintf("Test alert for %s", def.Key),
 			Body: "This is a labelled test alert; no card or run was changed.",
 			Link: automationLink(def, ""), Channels: channels, Recipients: recipients,
 		})
-	}
-	if err := s.repo.AddAlertHistory(ctx, entry); err != nil {
+	}); err != nil {
 		return nil, err
 	}
 	return entry, nil

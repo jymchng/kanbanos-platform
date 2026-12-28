@@ -5,6 +5,24 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000060` adds a table for automation alerts and a small index on
+  `webhook_deliveries`, which blocks writes to that table while it is built. Run
+  it before starting the new server and worker. Alerts are now sent by the
+  worker only; the server just queues them (card #476).
+
+### Fixed
+
+- **An automation alert that cannot be sent is tried again**, up to 8 times with
+  growing pauses, for each recipient and channel separately. Before, it was lost,
+  and one recipient that failed kept the alert from the others. Alerts that were
+  given up are shown in the rule's run history with channel and reason, including
+  those that the email or webhook queue gave up (card #476).
+- **Quiet hours hold automation alerts back instead of dropping them.** Alerts,
+  escalations and digests are sent once when quiet hours end, also when the rule
+  has recovered meanwhile (card #476).
+
 ## [1.2.0] - 2026-12-25
 
 ### Upgrade notes
