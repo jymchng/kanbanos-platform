@@ -893,7 +893,7 @@ full flow.
 endpoints receive no deliveries), `POST /webhooks/{id}/test` queues a
 `webhook.test` delivery, and `GET /webhooks/deliveries` lists the durable
 delivery records (status, attempts, response, error) for auditing and
-debugging. The worker delivers each event to every active endpoint that
+debugging. Finished ones are deleted after 90 days (`DELIVERY_RETENTION`). The worker delivers each event to every active endpoint that
 subscribed to it, retries with exponential backoff, and dead-letters after
 the attempt budget. Deliveries can arrive in any order, also at one endpoint,
 and more than once: order by `occurred_at` and discard a repeated
