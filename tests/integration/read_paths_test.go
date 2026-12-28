@@ -56,7 +56,7 @@ var exemptReadPaths = map[string][]string{
 	"entities are not limited": {
 		"GET /entities", "GET /entities/{id}", "GET /entities/{id}/relationships", "GET /entity-types",
 	},
-	"changes something, see \"refused changes\"": {
+	"changes something, and a refusal says no more than \"not found\"": {
 		"tool ack_agent_event", "tool ack_agent_message", "tool add_execution_progress", "tool add_task_comment",
 		"tool cancel_task", "tool claim_task", "tool complete_agent_execution", "tool complete_task",
 		"tool create_agent_subscription", "tool create_handoff", "tool create_task", "tool create_task_relationship",
@@ -68,7 +68,7 @@ var exemptReadPaths = map[string][]string{
 }
 
 // coveredReadPaths apply ReadScope. Each part of the work adds a list of its own.
-var coveredReadPaths = slices.Concat(coveredCards, coveredMessages)
+var coveredReadPaths = slices.Concat(coveredCards, coveredBoards, coveredMessages)
 
 var coveredCards = []string{
 	"GET /tasks", "GET /tasks/{id}", "GET /tasks/{id}/attachments", "GET /attachments/{id}/content",
@@ -80,6 +80,17 @@ var coveredCards = []string{
 	"tool get_available_transitions", "tool list_task_comments", "tool list_task_relationships", "tool list_reviews",
 	"tool get_review_queue", "tool list_handoffs", "tool list_filed_cards", "resource platform://tasks/{task_id}",
 	"resource platform://tasks/{task_id}/activity",
+}
+
+var coveredBoards = []string{
+	"GET /search", "GET /tags/for-target", "tool search_everything", "GET /boards", "GET /boards/{id}", "GET /boards/{id}/activity",
+	"GET /boards/{id}/cycles", "GET /boards/{id}/export", "GET /boards/{id}/snapshot", "GET /boards/{id}/velocity",
+	"GET /cycles/{id}/burndown", "GET /cycles/{id}/tasks", "GET /hierarchy-nodes/{id}", "GET /hierarchy-nodes/{id}/ancestors",
+	"GET /hierarchy-nodes/{id}/children", "GET /hierarchy-nodes/{id}/descendants", "GET /hierarchy-nodes/{id}/relationships",
+	"GET /hierarchy/search", "GET /activity", "GET /automations", "GET /automations/{id}", "GET /memberships", "GET /card-templates",
+	"GET /card-templates/{id}", "GET /views", "tool list_boards", "tool get_board", "tool list_hierarchy_children",
+	"tool get_hierarchy_ancestors", "tool get_hierarchy_descendants", "tool get_hierarchy_node", "tool search_hierarchy",
+	"resource platform://hierarchy/{node_id}", "resource platform://boards/{board_id}",
 }
 
 // TestReadPaths compares, for every REST read, MCP tool and MCP resource, what a
@@ -187,7 +198,7 @@ func TestReadPaths(t *testing.T) {
 		}
 	}
 	for path := range class {
-		if _, ok := with[path]; !ok && !strings.HasPrefix(path, "worker: ") && path != "refused changes" {
+		if _, ok := with[path]; !ok && !strings.HasPrefix(path, "worker: ") {
 			t.Errorf("%s is classified but does not exist", path)
 		}
 	}

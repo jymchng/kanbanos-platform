@@ -3,6 +3,7 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,7 +26,7 @@ import (
 func TestCreateNodeInItsParentsWorkspaceOverREST(t *testing.T) {
 	d := newDestinations(t)
 	srv := httptest.NewServer(httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
-		Logger: quietLogger(), Hierarchy: d.nodes, Audit: appaudit.NewService(postgres.NewAuditRepo(d.store)),
+		Logger: quietLogger(), Hierarchy: d.nodes, Audit: appaudit.NewService(postgres.NewAuditRepo(d.store), policytest.AllowAll{}),
 	}).Handler())
 	defer srv.Close()
 	_, otherMember := viewerWith(d.ctx, t, d.store, "workspace", d.otherWorkspace)

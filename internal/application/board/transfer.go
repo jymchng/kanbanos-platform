@@ -20,14 +20,14 @@ import (
 // views on it. Ids, tenant/owner fields, timestamps and secret-looking config
 // values are deliberately omitted.
 func (s *Service) Export(ctx context.Context, tenantID, ownerID, boardID string) (*dboard.TransferDocument, error) {
-	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+	b, err := s.board(ctx, tenantID, boardID)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, b.ID, b.WorkspaceID)); err != nil {
 		return nil, err
 	}
-	views, err := s.repo.ListViews(ctx, tenantID, ownerID, &b.ID)
+	views, err := s.repo.ListViews(ctx, tenantID, ownerID, &b.ID, dpolicy.ReadScope{All: true})
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (s *Service) Import(ctx context.Context, tenantID, ownerID string, in Impor
 	// created/renamed boards start empty.
 	existingViews := map[string]*dboard.SavedView{}
 	if targetBoard != nil {
-		views, err := s.repo.ListViews(ctx, tenantID, ownerID, &targetBoard.ID)
+		views, err := s.repo.ListViews(ctx, tenantID, ownerID, &targetBoard.ID, dpolicy.ReadScope{All: true})
 		if err != nil {
 			return nil, err
 		}
@@ -306,7 +306,11 @@ func (s *Service) importedOwner(ctx context.Context, tenantID, workspaceID strin
 	if err != nil && !apperrors.Is(err, apperrors.CodeNotFound) {
 		return nil, "", err
 	}
-	if err != nil || nodeWorkspace != workspaceID {
+	scope, scopeErr := s.enforcer.ReadScope(ctx, tenantID)
+	if scopeErr != nil {
+		return nil, "", scopeErr
+	}
+	if err != nil || nodeWorkspace != workspaceID || !scope.Node(nodeWorkspace, *owner) {
 		return current, leftOut, nil
 	}
 	return owner, "", s.requireOwnerNode(ctx, tenantID, workspaceID, *owner)

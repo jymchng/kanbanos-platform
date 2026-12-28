@@ -73,6 +73,7 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 	}
 	switch action.Type {
 	case dautomation.ActionAddTag, dautomation.ActionRemoveTag:
+		ctx := systemUnlessCaller(ctx, evt.TenantID)
 		tagKey, err := cardAction(action, evt, "tag_key")
 		if err != nil {
 			return err

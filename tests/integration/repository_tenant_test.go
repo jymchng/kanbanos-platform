@@ -77,6 +77,7 @@ var withoutTenant = map[string]string{
 // notReached lists the methods that neither return nor store anything in the
 // sweep, with the reason; it proves nothing about them.
 var notReached = map[string]string{
+	"AgentRepo.LockAgent":         "locks the row of the agent, returns and changes nothing",
 	"HierarchyRepo.InTreeTx":      "advisory lock per tenant, runs the caller's function",
 	"TaskRepo.LockTaskTree":       "advisory lock per tenant, touches no row",
 	"PolicyRepo.LimitsReading":    "false for an unknown tenant, and for one without the setting",

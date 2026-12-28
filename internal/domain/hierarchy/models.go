@@ -96,6 +96,8 @@ type Node struct {
 	// PathNames holds the names of the nodes above it, root first. Search
 	// results only.
 	PathNames []string `json:"path_names,omitempty"`
+	// Hidden marks an ancestor that the caller may not read: only its id is set.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // NodeRelationship is a cross-hierarchy typed relationship instance (PRD 9.9):
@@ -109,6 +111,8 @@ type NodeRelationship struct {
 	Metadata   json.RawMessage `json:"metadata,omitempty"`
 	CreatedBy  string          `json:"created_by"`
 	CreatedAt  time.Time       `json:"created_at"`
+	// Hidden says that the id of a node which the caller may not read is left out.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // MoveResult reports the effect of a reparenting operation.

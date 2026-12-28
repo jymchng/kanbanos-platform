@@ -305,20 +305,23 @@ const membershipWorkspace = `CASE memberships.resource_type
 const membershipCols = `id, tenant_id, ` + membershipWorkspace + ` AS workspace_id, identity_id, resource_type, resource_id, role_keys, created_at`
 
 // membershipResource names what a membership is on, as MembershipResource. It
-// is NULL for the tenant and for a resource that no longer exists.
-const membershipResource = `CASE memberships.resource_type
+// is NULL for the tenant and for a resource that no longer exists or is outside
+// the scope. The path leaves out the names of nodes outside the scope.
+func membershipResource(scope dpolicy.ReadScope, args *[]any) string {
+	return `CASE memberships.resource_type
 	WHEN 'hierarchy_node' THEN (SELECT jsonb_build_object('name', n.name, 'archived', n.archived_at IS NOT NULL,
 			'path', jsonb_build_array(w.name) || COALESCE((SELECT jsonb_agg(a.name ORDER BY a.depth) FROM hierarchy_nodes a
 				WHERE a.tenant_id=n.tenant_id AND a.workspace_id=n.workspace_id AND a.id<>n.id
-				AND a.id = ANY(string_to_array(trim(both '/' from n.path), '/')::uuid[])), '[]'::jsonb))
+				AND a.id = ANY(string_to_array(trim(both '/' from n.path), '/')::uuid[])` + ReadableNodes(scope, "a", args) + `), '[]'::jsonb))
 		FROM hierarchy_nodes n JOIN workspaces w ON w.id=n.workspace_id
-		WHERE n.tenant_id=memberships.tenant_id AND n.id=memberships.resource_id)
+		WHERE n.tenant_id=memberships.tenant_id AND n.id=memberships.resource_id` + ReadableNodes(scope, "n", args) + `)
 	WHEN 'board' THEN (SELECT jsonb_build_object('name', b.name, 'archived', b.archived_at IS NOT NULL, 'path', jsonb_build_array(w.name))
 		FROM board_definitions b JOIN workspaces w ON w.id=b.workspace_id
-		WHERE b.tenant_id=memberships.tenant_id AND b.id=memberships.resource_id)
+		WHERE b.tenant_id=memberships.tenant_id AND b.id=memberships.resource_id` + ReadableBoards(scope, "b", args) + `)
 	WHEN 'workspace' THEN (SELECT jsonb_build_object('name', w.name, 'archived', w.status='archived', 'path', '[]'::jsonb)
 		FROM workspaces w WHERE w.tenant_id=memberships.tenant_id AND w.id=memberships.resource_id)
 	END`
+}
 
 func (r *IdentityRepo) GetMembership(ctx context.Context, tenantID, membershipID string) (*didentity.Membership, error) {
 	return scanMembership(r.store.db(ctx).QueryRow(ctx,
@@ -352,7 +355,7 @@ func (r *IdentityRepo) ListMembershipsForIdentity(ctx context.Context, tenantID,
 	return out, wrapQuery(rows.Err(), "list memberships")
 }
 
-func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, page pagination.PageRequest) ([]didentity.Membership, int64, error) {
+func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]didentity.Membership, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1`
 	args := []any{tenantID}
@@ -364,8 +367,9 @@ func (r *IdentityRepo) ListMembershipsForTenant(ctx context.Context, tenantID st
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count memberships")
 	}
+	resource := membershipResource(scope, &args)
 	args = append(args, page.Limit, page.Offset)
-	rows, err := db.Query(ctx, `SELECT `+membershipCols+`, `+membershipResource+` FROM memberships WHERE `+where+
+	rows, err := db.Query(ctx, `SELECT `+membershipCols+`, `+resource+` FROM memberships WHERE `+where+
 		` ORDER BY created_at LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list tenant memberships")

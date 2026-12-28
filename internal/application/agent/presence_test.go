@@ -6,6 +6,7 @@ import (
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
@@ -81,7 +82,7 @@ func newPresenceFixture() (*appagent.Service, *fakePresenceRepo, *fakeEvents) {
 		boards:   map[string][]string{"task-1": {"b1"}},
 	}
 	events := &fakeEvents{}
-	return appagent.NewService(repo, nil, nil, nil, nil, events, passthroughAgentTx{}), repo, events
+	return appagent.NewService(repo, nil, nil, nil, policytest.AllowAll{}, events, passthroughAgentTx{}), repo, events
 }
 
 func TestHeartbeatRecordsPresenceEventAndDomainEvent(t *testing.T) {

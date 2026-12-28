@@ -11,27 +11,7 @@ import (
 // a process refuses to start when one does. Remove an entry in the change that
 // covers it; TestReadPaths fails when an entry here is covered already, and
 // when a path that is not here shows something outside the caller's scope.
-var PendingReadPaths = slices.Concat(pendingBoards, pendingMessages)
-
-// Boards, nodes and what shows them.
-var pendingBoards = []string{
-	// Cards apply it; the searches also show boards and nodes.
-	"GET /search", "GET /tags/for-target", "tool search_everything",
-	// Boards, nodes and what sums them up.
-	"GET /boards", "GET /boards/{id}", "GET /boards/{id}/activity", "GET /boards/{id}/cycles", "GET /boards/{id}/export",
-	"GET /boards/{id}/snapshot", "GET /boards/{id}/velocity", "GET /cycles/{id}/burndown", "GET /cycles/{id}/tasks",
-	"GET /hierarchy-nodes/{id}", "GET /hierarchy-nodes/{id}/ancestors", "GET /hierarchy-nodes/{id}/children",
-	"GET /hierarchy-nodes/{id}/descendants", "GET /hierarchy-nodes/{id}/relationships", "GET /hierarchy/search",
-	"GET /activity",
-	// They name the boards and nodes of rules and roles.
-	"GET /automations", "GET /automations/{id}", "GET /memberships",
-	"GET /card-templates", "GET /card-templates/{id}", "GET /views",
-	"tool list_boards", "tool get_board", "tool list_hierarchy_children", "tool get_hierarchy_ancestors",
-	"tool get_hierarchy_descendants", "tool get_hierarchy_node", "tool search_hierarchy",
-	"resource platform://hierarchy/{node_id}", "resource platform://boards/{board_id}",
-	// A refused change of a board or node outside the scope still answers 403, not 404.
-	"refused changes",
-}
+var PendingReadPaths = slices.Concat(pendingMessages)
 
 // Messages about cards: all of them apply it.
 var pendingMessages []string

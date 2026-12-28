@@ -1904,9 +1904,11 @@ func (s *Service) ClaimForAgent(ctx context.Context, tenantID, taskID, agentID s
 	return claimed, nil
 }
 
-// ReleaseForAgent returns a claimed task to the pool (idempotent).
+// ReleaseForAgent returns a claimed task to the pool. A task that the agent does
+// not hold is a conflict.
 func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
-	if _, ok := appctx.IdentityFrom(ctx); !ok {
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
 	t, err := s.card(ctx, tenantID, taskID)
@@ -1926,7 +1928,7 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 		remaining = append(remaining, a)
 	}
 	if !found {
-		return t, nil
+		return nil, apperrors.Conflict("agent %s does not hold task %s", agentID, taskID)
 	}
 	if t.Version != expectedVersion {
 		return nil, apperrors.ConcurrencyConflict(
@@ -1940,8 +1942,18 @@ func (s *Service) ReleaseForAgent(ctx context.Context, tenantID, taskID, agentID
 	t.AssigneeIDs = remaining
 	t.Version++
 	t.UpdatedAt = clock.Now()
-	if err := s.repo.Update(ctx, t, expectedVersion); err != nil {
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
 		// Retry semantics: caller may reload and retry; surface conflict.
+		if err := s.repo.Update(tx, t, expectedVersion); err != nil {
+			return err
+		}
+		if err := s.publishUpdated(tx, idn, t, []string{"assignee_ids"}); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskReleased, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"agent_id": agentID})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return t, nil

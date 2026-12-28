@@ -13,18 +13,16 @@ import (
 )
 
 // unlimitedReads are the functions and constants that select cards, boards or
-// nodes without ReadableCards, ReadableBoards or ReadableNodes, by reason. The
-// first group shrinks with policy.PendingReadPaths.
+// nodes without ReadableCards, ReadableBoards or ReadableNodes, by reason.
 var unlimitedReads = map[string][]string{
 	"limited by readableDeliveries": {"AgentEventRepo.PendingPushes"},
 	"asked by the hub, which compares the places with the scope of each connection": {"Store.EventPlaces"},
-	"pending, boards and nodes": {
-		"boardFeedCount", "boardFeedPage", "feedFloor", "BoardRepo.GetDefinition",
-		"BoardRepo.ListDefinitions", "CycleRepo.ListTasks", "HierarchyRepo.GetNode", "HierarchyRepo.ListChildren",
-		"HierarchyRepo.DescendantsByPath", "HierarchyRepo.NodesByIDs", "HierarchyRepo.SearchNodes", "membershipResource",
-		"TaskRepo.ListBoardDependencies",
+	"for one board or node that the service has checked, which makes all of it readable": {
+		"BoardRepo.GetDefinition", "HierarchyRepo.GetNode", "boardFeedCount", "boardFeedPage", "feedFloor",
+		"HierarchyRepo.DescendantsByPath", "TaskRepo.ListBoardDependencies",
 	},
-	"needs a tenant-wide view role, which reads everything": {"AnalyticsRepo.TaskEvents", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
+	"the hierarchy service leaves out the names of hidden nodes": {"HierarchyRepo.NodesByIDs"},
+	"needs a tenant-wide view role, which reads everything":      {"AnalyticsRepo.TaskEvents", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
 	"enforces a rule for changes and must count every card": {
 		"BoardRepo.HasCards", "BoardRepo.GetDefinitionByKey", "HierarchyRepo.SetNodePosition", "HierarchyRepo.CountChildren",
 		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates", "blockedTaskExpr",

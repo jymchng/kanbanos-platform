@@ -49,12 +49,12 @@ type Repository interface {
 	GetMembership(ctx context.Context, tenantID, membershipID string) (*didentity.Membership, error)
 	DeleteMembership(ctx context.Context, tenantID, membershipID string) error
 	ListMembershipsForIdentity(ctx context.Context, tenantID, identityID string) ([]didentity.Membership, error)
-	ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, page pagination.PageRequest) ([]didentity.Membership, int64, error)
+	ListMembershipsForTenant(ctx context.Context, tenantID string, identityID *string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]didentity.Membership, int64, error)
 }
 
 // Enforcer is the authorization boundary (implemented by the policy service).
 type Enforcer interface {
-	apppolicy.Enforcer
+	apppolicy.Reader
 	// AuthorizeRoleGrant rejects unknown role keys and roles that carry
 	// permissions the caller does not hold tenant-wide.
 	AuthorizeRoleGrant(ctx context.Context, tenantID string, roleKeys []string) error
@@ -392,7 +392,11 @@ func (s *Service) ListTenantMemberships(ctx context.Context, tenantID string, id
 	if err := s.requireSelfOrAdmin(ctx, tenantID, owner, resourceMembership); err != nil {
 		return pagination.Page[didentity.Membership]{}, err
 	}
-	items, total, err := s.repo.ListMembershipsForTenant(ctx, tenantID, identityID, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID) // for the names of boards and nodes
+	if err != nil {
+		return pagination.Page[didentity.Membership]{}, err
+	}
+	items, total, err := s.repo.ListMembershipsForTenant(ctx, tenantID, identityID, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[didentity.Membership]{}, err
 	}

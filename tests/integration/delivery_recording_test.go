@@ -12,6 +12,7 @@ import (
 	"time"
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
@@ -157,7 +158,7 @@ func TestEmailFailureIsRecordedWhateverTheError(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM email_deliveries WHERE id=$1`, deliveryID)
 	})
-	svc := appnotification.NewService(repo, nil, appnotification.WithEmailSender(refusingSender{}))
+	svc := appnotification.NewService(repo, policytest.AllowAll{}, appnotification.WithEmailSender(refusingSender{}))
 	if _, err := svc.DeliverDueEmails(ctx, 20); err != nil {
 		t.Errorf("deliver: %v", err)
 	}
@@ -174,7 +175,7 @@ func (refusingSender) Send(context.Context, appnotification.EmailMessage) error 
 
 func TestMentionInLongNonASCIICommentIsStored(t *testing.T) {
 	ctx, store := requireDatabase(t)
-	svc := appnotification.NewService(postgres.NewNotificationRepo(store), nil)
+	svc := appnotification.NewService(postgres.NewNotificationRepo(store), policytest.AllowAll{})
 	for name, tail := range map[string]string{"two-byte": "é", "four-byte": "😀"} {
 		t.Run(name, func(t *testing.T) {
 			taskID := id.NewID()

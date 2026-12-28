@@ -1082,7 +1082,24 @@ func (r *AuditRepo) Append(ctx context.Context, e *daudit.Event) error {
 	return wrapQuery(err, "append audit event")
 }
 
-func (r *AuditRepo) List(ctx context.Context, tenantID string, f appaudit.Filter, page pagination.PageRequest) ([]daudit.Event, int64, error) {
+// readableAuditEvents limits audit_events to records in the scope. A type that
+// is not listed here is left out: it may name a card, board or node.
+func readableAuditEvents(scope dpolicy.ReadScope, args *[]any) string {
+	if scope.All {
+		return ""
+	}
+	const same = ` r WHERE r.tenant_id=audit_events.tenant_id AND r.id=
+		CASE WHEN pg_input_is_valid(audit_events.resource_id, 'uuid') THEN audit_events.resource_id::uuid END`
+	return ` AND CASE resource_type
+		WHEN 'task' THEN EXISTS (SELECT 1 FROM tasks` + same + ReadableCards(scope, "r", args) + `)
+		WHEN 'board' THEN EXISTS (SELECT 1 FROM board_definitions` + same + ReadableBoards(scope, "r", args) + `)
+		WHEN 'hierarchy_node' THEN EXISTS (SELECT 1 FROM hierarchy_nodes` + same + ReadableNodes(scope, "r", args) + `)
+		WHEN 'cycle' THEN EXISTS (SELECT 1 FROM cycles` + same + ` AND EXISTS (
+			SELECT 1 FROM board_definitions b WHERE b.id=r.board_id` + ReadableBoards(scope, "b", args) + `))
+		ELSE resource_type IN ('agent', 'configuration', 'identity', 'membership', 'saved_search') END`
+}
+
+func (r *AuditRepo) List(ctx context.Context, tenantID string, f appaudit.Filter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]daudit.Event, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1`
 	args := []any{tenantID}
@@ -1106,6 +1123,7 @@ func (r *AuditRepo) List(ctx context.Context, tenantID string, f appaudit.Filter
 		args = append(args, f.Source)
 		where += ` AND source=$` + itoaArg(len(args))
 	}
+	where += readableAuditEvents(scope, &args)
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM audit_events WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count audit events")

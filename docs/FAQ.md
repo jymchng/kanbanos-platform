@@ -71,7 +71,8 @@ Claims are atomic conditional updates on `version` and "unassigned", and the
 agent service checks `max_concurrent_tasks`, `max_concurrent_executions` and
 `max_active_delegations`. Task types can require capabilities, and the policy
 engine can deny claims by capability or identity type. A lost race returns
-`concurrency_conflict`; a quota or capability violation returns `forbidden`.
+`concurrency_conflict`, a reached limit `conflict` and a missing capability
+`forbidden`.
 Executions and delegations are recorded for audit.
 
 ## What is a guard?
