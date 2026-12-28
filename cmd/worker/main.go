@@ -182,6 +182,7 @@ func main() {
 	go listener.Run(ctx)
 	defer startDelivery(ctx, "webhook", pollInterval, notificationSvc.DeliverDueWebhooks, logger)()
 	defer startDelivery(ctx, "email", pollInterval, notificationSvc.DeliverDueEmails, logger)()
+	defer startDelivery(ctx, "automation alert", pollInterval, notificationSvc.DeliverDueAlerts, logger)()
 	defer startPusher(ctx, policySvc, agentEventRepo, listener, logger)()
 
 	// handleEvent writes only through ctx, the event's transaction. A consumer
@@ -243,7 +244,7 @@ func main() {
 				logger.Error("automation digest flush failed", "error", err)
 				staleSpan.RecordError(err)
 			} else if sent > 0 {
-				logger.Info("automation digests sent", "count", sent)
+				logger.Info("automation digests queued", "count", sent)
 			}
 			staleSpan.End()
 			metrics.IncDueScan()
