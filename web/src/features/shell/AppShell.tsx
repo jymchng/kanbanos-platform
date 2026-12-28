@@ -233,14 +233,7 @@ export default function AppShell() {
   useEffect(() => {
     const token = getToken();
     if (token) wsClient.connect(token);
-    const off = wsClient.onNotification(() => {
-      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    });
-    const offRemoved = wsClient.onEvent((event) => forgetRemovedCard(queryClient, event));
-    return () => {
-      off();
-      offRemoved();
-    };
+    return wsClient.onEvent((event) => forgetRemovedCard(queryClient, event));
   }, [queryClient]);
 
   useEffect(() => {
