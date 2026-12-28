@@ -67,7 +67,7 @@ func countStatements(statements []string, marker string) int {
 
 func budgetServer(t *testing.T, store *postgres.Store) http.Handler {
 	t.Helper()
-	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store))
+	policySvc := apppolicy.NewService(postgres.NewPolicyRepo(store), apppolicy.WithReadLimits(limitedTenants{})) // from memory, as in the server
 	return httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
 		Logger: quietLogger(), Store: store,
 		Boards:     appboard.NewService(postgres.NewBoardRepo(store), nil, nil, policySvc),
