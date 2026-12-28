@@ -60,6 +60,7 @@ Liveness probe.
 
 ```
 GET|POST /tenants            GET|PUT /tenants/{id}
+GET|PUT  /tenants/{id}/reading   limit reading to roles, with a preview of who loses what
 GET|POST /workspaces         GET /workspaces/{id}
 GET      /feature-flags      GET|PUT|DELETE /feature-flags/{key}
 ```
@@ -567,8 +568,7 @@ A race-lost claim returns `concurrency_conflict` (another actor claimed the
 task first), a claim beyond a concurrency limit `conflict`, and a missing
 capability `forbidden`.
 
-Claims, releases and results keep `active_tasks` equal to the number of cards
-that the agent has an open execution for:
+`active_tasks` is the number of cards that the agent has an open execution for:
 
 - Claiming a card that the agent already works on returns the running execution
   and changes nothing, whatever `expected_version` says. An agent that holds a
@@ -577,8 +577,11 @@ that the agent has an open execution for:
 - A release removes the caller from the assignees, sets the open execution to
   `cancelled` and publishes `task.updated` and `task.released`. If the caller
   does not hold the card, it is a `conflict` and nothing changes.
+- When somebody else takes the agent off the card, or the card is cancelled or
+  archived, the open execution becomes `cancelled` in the same transaction. Its
+  `error` says why. Agents that stay on the card go on.
 - Progress or a result for an execution that is finished or cancelled is a
-  `conflict`.
+  `conflict`; the message repeats why it was cancelled.
 
 Filing a card (`POST /agent/tasks`) creates an ordinary task with the calling
 agent as reporter and creator. `title` is 2-300 characters, `kind` is one of

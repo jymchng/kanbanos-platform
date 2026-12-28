@@ -60,11 +60,11 @@ func requireOwnTenant(ctx context.Context, tenantID string) error {
 }
 
 // requireConfigure authorizes a write on a tenant or on one of its workspaces.
-func (s *Service) requireConfigure(ctx context.Context, tenantID, resourceType string) error {
+func requireConfigure(ctx context.Context, enforcer apppolicy.Enforcer, tenantID, resourceType string) error {
 	if err := requireOwnTenant(ctx, tenantID); err != nil {
 		return err
 	}
-	return apppolicy.RequireTenant(ctx, s.enforcer, dpolicy.ActionConfigure, resourceType, tenantID)
+	return apppolicy.RequireTenant(ctx, enforcer, dpolicy.ActionConfigure, resourceType, tenantID)
 }
 
 // CreateTenantInput is the validated input for tenant creation.
@@ -172,7 +172,7 @@ func (s *Service) ListTenants(ctx context.Context, page pagination.PageRequest) 
 }
 
 func (s *Service) UpdateTenant(ctx context.Context, tenantID string, in CreateTenantInput) (*dtenant.Tenant, error) {
-	if err := s.requireConfigure(ctx, tenantID, "tenant"); err != nil {
+	if err := requireConfigure(ctx, s.enforcer, tenantID, "tenant"); err != nil {
 		return nil, err
 	}
 	t, err := s.repo.GetTenant(ctx, tenantID)
@@ -218,14 +218,14 @@ func tenantConflict(current *dtenant.Tenant, in CreateTenantInput) error {
 }
 
 func (s *Service) ArchiveTenant(ctx context.Context, tenantID string) error {
-	if err := s.requireConfigure(ctx, tenantID, "tenant"); err != nil {
+	if err := requireConfigure(ctx, s.enforcer, tenantID, "tenant"); err != nil {
 		return err
 	}
 	return s.repo.ArchiveTenant(ctx, tenantID, clock.Now())
 }
 
 func (s *Service) CreateWorkspace(ctx context.Context, tenantID string, in CreateWorkspaceInput) (*dtenant.Workspace, error) {
-	if err := s.requireConfigure(ctx, tenantID, "workspace"); err != nil {
+	if err := requireConfigure(ctx, s.enforcer, tenantID, "workspace"); err != nil {
 		return nil, err
 	}
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
@@ -268,7 +268,7 @@ func (s *Service) ListWorkspaces(ctx context.Context, tenantID string, page pagi
 }
 
 func (s *Service) UpdateWorkspace(ctx context.Context, tenantID, workspaceID string, in CreateWorkspaceInput) (*dtenant.Workspace, error) {
-	if err := s.requireConfigure(ctx, tenantID, "workspace"); err != nil {
+	if err := requireConfigure(ctx, s.enforcer, tenantID, "workspace"); err != nil {
 		return nil, err
 	}
 	w, err := s.repo.GetWorkspace(ctx, tenantID, workspaceID)
@@ -304,7 +304,7 @@ func workspaceConflict(current *dtenant.Workspace, in CreateWorkspaceInput) erro
 }
 
 func (s *Service) ArchiveWorkspace(ctx context.Context, tenantID, workspaceID string) error {
-	if err := s.requireConfigure(ctx, tenantID, "workspace"); err != nil {
+	if err := requireConfigure(ctx, s.enforcer, tenantID, "workspace"); err != nil {
 		return err
 	}
 	return s.repo.ArchiveWorkspace(ctx, tenantID, workspaceID, clock.Now())

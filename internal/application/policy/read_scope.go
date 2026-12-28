@@ -80,13 +80,21 @@ func (s *Service) resolveReadScope(ctx context.Context, tenantID, identityID str
 	if err != nil {
 		return dpolicy.ReadScope{}, err
 	}
+	return readScopeOf(held.Memberships, roles, func(nodeIDs []string) (nodes, boards []string, err error) {
+		return s.repo.NodesAndBoardsBelow(ctx, tenantID, nodeIDs)
+	})
+}
+
+// readScopeOf is the scope of somebody with these memberships. roles holds at
+// least the roles they name; below is asked once, and only for node memberships.
+func readScopeOf(memberships []MembershipRow, roles []dpolicy.Role, below func(nodeIDs []string) (nodes, boards []string, err error)) (dpolicy.ReadScope, error) {
 	views := func(m MembershipRow) bool {
 		return slices.ContainsFunc(roles, func(r dpolicy.Role) bool {
 			return slices.Contains(m.RoleKeys, r.Key) && hasPermission(r.Permissions, dpolicy.ActionView)
 		})
 	}
 	var out dpolicy.ReadScope
-	for _, m := range held.Memberships {
+	for _, m := range memberships {
 		if !views(m) {
 			continue
 		}
@@ -107,7 +115,7 @@ func (s *Service) resolveReadScope(ctx context.Context, tenantID, identityID str
 		}
 	}
 	if len(out.Nodes) > 0 {
-		nodes, boards, err := s.repo.NodesAndBoardsBelow(ctx, tenantID, out.Nodes)
+		nodes, boards, err := below(out.Nodes)
 		if err != nil {
 			return dpolicy.ReadScope{}, err
 		}

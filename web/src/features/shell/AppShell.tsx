@@ -65,6 +65,7 @@ import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
 import { snapshotKey } from "@/features/board/useRescheduleCard";
 import { usePrefetchOnIntent } from "@/lib/usePrefetchOnIntent";
 import { formatNumber } from "@/lib/format";
+import { forgetRemovedCard } from "@/features/realtime/removedCards";
 
 interface NavEntry {
   to: string;
@@ -232,10 +233,7 @@ export default function AppShell() {
   useEffect(() => {
     const token = getToken();
     if (token) wsClient.connect(token);
-    const off = wsClient.onNotification(() => {
-      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    });
-    return off;
+    return wsClient.onEvent((event) => forgetRemovedCard(queryClient, event));
   }, [queryClient]);
 
   useEffect(() => {

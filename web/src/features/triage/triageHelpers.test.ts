@@ -25,7 +25,7 @@ describe("triage selection", () => {
 describe("triage validation", () => {
   it("requires an assignee, an original task and a decline note", () => {
     expect(triageValidationError("assign", emptyTriageDraft)).toMatch(/assignee/i);
-    expect(triageValidationError("duplicate", emptyTriageDraft)).toMatch(/original task id/i);
+    expect(triageValidationError("duplicate", emptyTriageDraft)).toMatch(/original card/i);
     expect(triageValidationError("decline", emptyTriageDraft)).toMatch(/note/i);
     expect(triageValidationError("accept", emptyTriageDraft)).toBeNull();
     expect(

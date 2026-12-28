@@ -143,7 +143,7 @@ export function TaskDependencies({ task }: { task: Task }) {
   );
 
   const relatedIds = useMemo(
-    () => Array.from(new Set(relationships.map((rel) => otherEnd(rel, task.id)))),
+    () => Array.from(new Set(relationships.map((rel) => otherEnd(rel, task.id)).filter(Boolean))),
     [relationships, task.id],
   );
   const relatedQueries = useQueries({
@@ -153,6 +153,7 @@ export function TaskDependencies({ task }: { task: Task }) {
     })),
   });
   const titleFor = (taskId: string): string => {
+    if (!taskId) return "Hidden card";
     const index = relatedIds.indexOf(taskId);
     const related = index >= 0 ? relatedQueries[index]?.data : undefined;
     return related ? `#${related.number} ${related.title}` : taskId.slice(0, 8);

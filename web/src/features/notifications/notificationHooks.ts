@@ -1,9 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  apiBase,
   deleteNotificationPreference,
-  getToken,
   listInboxGroups,
   listNotificationMutes,
   listNotificationPreferences,
@@ -15,11 +13,12 @@ import {
   unmuteNotificationResource,
   updateNotificationPreferences,
 } from "@/lib/api";
+import { wsClient } from "@/lib/ws";
 
 /**
  * Notification queries and mutations. "Mark all" fans out over unread items
  * because the API has no bulk mark-read endpoint; the inbox follow-up adds
- * grouped reads, preferences, mutes and a live stream.
+ * grouped reads, preferences, mutes and live updates.
  */
 
 export function useNotifications(unreadOnly = false, limit = 50) {
@@ -150,132 +149,58 @@ export function useUnmuteNotificationResource() {
 
 export type NotificationStreamStatus = "connecting" | "live" | "polling" | "offline";
 
-const STREAM_RETRY_BASE_MS = 1_000;
-const STREAM_RETRY_MAX_MS = 30_000;
-const STREAM_POLL_MS = 30_000;
-const STREAM_POLL_AFTER_ATTEMPTS = 3;
-
-interface SSEFrame {
-  id?: string;
-  event?: string;
-  data?: string;
-}
-
-function parseSSEFrame(raw: string): SSEFrame {
-  const frame: SSEFrame = {};
-  for (const line of raw.split("\n")) {
-    if (!line || line.startsWith(":")) continue;
-    const colon = line.indexOf(":");
-    const field = colon === -1 ? line : line.slice(0, colon);
-    const value = colon === -1 ? "" : line.slice(colon + 1).replace(/^ /, "");
-    if (field === "id") frame.id = value;
-    else if (field === "event") frame.event = value;
-    else if (field === "data") frame.data = frame.data ? `${frame.data}\n${value}` : value;
-  }
-  return frame;
-}
+const POLL_MS = 30_000;
+// A first connection within this time needs no refresh: the lists were loaded
+// just before it.
+const FRESH_MS = 5_000;
 
 /**
- * Subscribes to GET /inbox/stream (server-sent events) and refreshes the
- * notification queries whenever one arrives. Reconnects with exponential
- * backoff, sending Last-Event-ID so nothing is missed, and after repeated
- * failures falls back to polling every 30s. The endpoint is authenticated
- * with the normal bearer token via fetch, so no token is put in the URL.
+ * Refreshes the notification queries whenever the tab's WebSocket delivers a
+ * notification. The socket does not replay notifications, so every reconnect
+ * refreshes once; while it is down the queries refresh every 30s. No request is
+ * held open: without HTTP/2 a browser allows six per host for all tabs together.
  */
 export function useNotificationStream(): NotificationStreamStatus {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<NotificationStreamStatus>("connecting");
 
   useEffect(() => {
-    let cancelled = false;
-    let controller: AbortController | null = null;
-    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    const startedAt = Date.now();
+    let wasConnected = false;
     let pollTimer: ReturnType<typeof setInterval> | null = null;
-    let attempt = 0;
-    let lastEventId: string | null = null;
 
     const refresh = () => {
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
       void queryClient.invalidateQueries({ queryKey: ["inbox-groups"] });
     };
-
     const stopPolling = () => {
-      if (pollTimer) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-      }
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = null;
     };
-
-    const startPolling = () => {
-      if (pollTimer) return;
+    const poll = () => {
+      if (navigator.onLine === false) return;
       setStatus("polling");
-      pollTimer = setInterval(refresh, STREAM_POLL_MS);
+      refresh();
     };
 
-    // Returns false when the server reported a stream error.
-    const handleFrame = (frame: SSEFrame): boolean => {
-      if (frame.id) lastEventId = frame.id;
-      if (frame.event === "notification") refresh();
-      else if (frame.event === "error") return false;
-      return true;
-    };
-
-    const connect = async () => {
-      if (cancelled) return;
-      controller = new AbortController();
-      // Keep showing "polling" while a background reconnect is attempted.
-      setStatus((current) => (current === "polling" ? current : "connecting"));
-      try {
-        const token = getToken();
-        const headers: Record<string, string> = { Accept: "text/event-stream" };
-        if (token) headers.Authorization = `Bearer ${token}`;
-        if (lastEventId) headers["Last-Event-ID"] = lastEventId;
-        const response = await fetch(`${apiBase()}/inbox/stream`, {
-          headers,
-          signal: controller.signal,
-        });
-        if (!response.ok || !response.body) {
-          throw new Error(`notification stream failed (${response.status})`);
-        }
+    const offNotification = wsClient.onNotification(refresh);
+    const offStatus = wsClient.onStatus((state) => {
+      if (state === "connected") {
         stopPolling();
-        attempt = 0;
         setStatus("live");
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let boundary = buffer.indexOf("\n\n");
-          while (boundary >= 0) {
-            const raw = buffer.slice(0, boundary);
-            buffer = buffer.slice(boundary + 2);
-            if (!handleFrame(parseSSEFrame(raw))) {
-              throw new Error("notification stream reported an error");
-            }
-            boundary = buffer.indexOf("\n\n");
-          }
-        }
-        throw new Error("notification stream closed");
-      } catch (error) {
-        if (cancelled) return;
-        if (error instanceof DOMException && error.name === "AbortError") return;
-        attempt += 1;
-        if (attempt >= STREAM_POLL_AFTER_ATTEMPTS) startPolling();
-        const delay = Math.min(STREAM_RETRY_MAX_MS, STREAM_RETRY_BASE_MS * 2 ** Math.min(attempt, 5));
-        retryTimer = setTimeout(() => {
-          retryTimer = null;
-          void connect();
-        }, delay);
+        if (wasConnected || Date.now() - startedAt > FRESH_MS) refresh();
+        wasConnected = true;
+        return;
       }
-    };
+      // Keep showing "polling" while a reconnect is attempted.
+      if (navigator.onLine === false) setStatus("offline");
+      else setStatus((current) => (current === "polling" ? current : "connecting"));
+      pollTimer ??= setInterval(poll, POLL_MS);
+    });
 
-    void connect();
     return () => {
-      cancelled = true;
-      controller?.abort();
-      if (retryTimer) clearTimeout(retryTimer);
+      offNotification();
+      offStatus();
       stopPolling();
     };
   }, [queryClient]);

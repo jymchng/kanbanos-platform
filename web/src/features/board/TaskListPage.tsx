@@ -20,6 +20,7 @@ import {
 } from "@/lib/api";
 import { useSearchInput } from "@/lib/useSearchInput";
 import { useTerminology } from "@/lib/terminology";
+import { wsClient } from "@/lib/ws";
 import TaskDrawer from "@/features/task/TaskDrawer";
 const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
@@ -93,6 +94,13 @@ export default function TaskListPage() {
   }, [deepLinkedTaskId]);
 
   useReturnFocusToTaskLink(drawerTaskId);
+
+  // Events are asked for only so that the shell hears of cards that moved out of
+  // sight (forgetRemovedCard).
+  useEffect(() => {
+    wsClient.subscribe(["all"]);
+    return () => wsClient.unsubscribe();
+  }, []);
 
   const closeDrawer = () => {
     setDrawerTaskId(null);

@@ -58,6 +58,13 @@ describe("TaskAssignees", () => {
     expect(updateTask).not.toHaveBeenCalled();
   });
 
+  it("warns about an assignee who cannot see the card", () => {
+    show();
+    expect(screen.queryByRole("status")).toBeNull();
+    show({ assignees_without_access: ["u-bob"] });
+    expect(screen.getByRole("status").textContent).toContain("Bob cannot see this card: no role covers it.");
+  });
+
   it("says what to do when someone else changed the card", async () => {
     vi.mocked(updateTask).mockRejectedValue(new ApiError("conflict", "concurrency_conflict", 409));
     show();

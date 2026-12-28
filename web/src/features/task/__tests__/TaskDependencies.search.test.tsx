@@ -11,7 +11,7 @@ vi.mock("@/lib/api", async (importOriginal) => ({
   createTaskRelationship: vi.fn(async () => ({})),
 }));
 
-import { createTaskRelationship, listTasks } from "@/lib/api";
+import { createTaskRelationship, listTaskRelationships, listTasks } from "@/lib/api";
 import { TaskDependencies } from "../TaskDependencies";
 
 const task = { id: "task-1", workspace_id: "w1", number: 1, title: "This card" } as Task;
@@ -121,4 +121,22 @@ describe("dependency picker search", () => {
     expect(screen.queryByText("First match")).toBeNull();
     expect(requests).toHaveLength(1);
   });
+});
+
+it("shows a link to a card that may not be read, without asking for that card", async () => {
+  vi.mocked(listTaskRelationships).mockResolvedValue([
+    { id: "r1", tenant_id: "t1", from_task_id: "", to_task_id: "task-1", type_key: "blocks", hidden: true, created_by: "u", created_at: "" },
+  ]);
+  const fetched = vi.fn();
+  vi.stubGlobal("fetch", fetched);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <ToastProvider>
+        <TaskDependencies task={task} />
+      </ToastProvider>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Hidden card")).toBeTruthy();
+  expect(fetched).not.toHaveBeenCalled();
+  vi.unstubAllGlobals();
 });

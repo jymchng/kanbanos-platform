@@ -11,6 +11,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   counters once. It also cancels open executions of cards that the agent no
   longer holds, and all but the newest open execution of an agent for one card.
   A result sent for one of those afterwards is refused (card #475).
+- Migration `000063_cancel_unassigned_executions` cancels open executions of
+  cards that are cancelled or archived. It adds a trigger to `tasks`, which
+  blocks writes to cards for a moment (card #481).
 - Migration `000060` adds a table for automation alerts and a small index on
   `webhook_deliveries`, which blocks writes to that table while it is built. Run
   it before starting the new server and worker. Alerts are now sent by the
@@ -25,6 +28,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- `npm run smoke` in `web/` does ten everyday tasks in a real browser against a
+  throwaway database, for a check before a release (card #413).
 - Ctrl K (Cmd K) finds every card of the workspace, not only recently opened
   ones: by number (`12` or `#12`), title, type, priority, state, tag or assignee.
   Cards that wait in triage say so. The new parameter `GET /tasks?find=` answers
@@ -36,26 +41,51 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the focus to the menu button (card #413).
 - `DELIVERY_RETENTION` sets how long finished email, webhook and automation alert
   deliveries are kept (card #480).
+- In the triage inbox, **Accept** on a card decides at once, without a dialog.
+  Accepting a selection still offers a note. The focus moves on to the next card
+  (card #413).
+- **Duplicate** in the triage inbox finds the original card by number or title;
+  before, it asked for the card's id (card #413).
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
   webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
-- Groundwork for a tenant setting that limits which cards, boards and nodes a
-  person can read to what their roles cover. Nothing changes yet: the setting
-  cannot be turned on in the API or on the web page. Cards, their lists, links
-  and changes already follow it, and so do boards, hierarchy nodes, cycles,
-  search, activity, notifications, email, agent events, automation runs and live
-  updates. Includes migrations 000056 and 000061. See
-  [limited reading](docs/architecture/policy-engine.md#limited-reading) (card #383).
+- A tenant can limit which cards, boards and nodes people and agents read to what
+  their roles cover. The setting is off by default. **Settings › Who can read
+  cards** and `GET /tenants/{id}/reading` show beforehand who would lose sight of
+  how much; the switch there and `PUT /tenants/{id}/reading` turn it on and off.
+  Both need a tenant-wide `configure` role. A card says which of its assignees
+  cannot see it (`assignees_without_access`). Something hidden answers like something that does not exist,
+  in lists, search, notifications, email, agent events and live updates. Webhooks
+  and entities are not limited. Includes migrations 000056 and 000061. See
+  [limiting who reads cards](docs/operations/limited-reading.md) (card #383).
 - `task.updated` events carry `old_board_id` when the card changed its board
   (card #383).
 
+### Changed
+
+- The card panel shows the moves above its tabs, so they are visible without
+  scrolling and from every tab. The tab "Thread" is now called "Comments"
+  (card #413).
+
 ### Fixed
 
+- The triage inbox shows card titles on phones; they were cut to their first few
+  letters (card #413).
+- The app no longer hangs when it is open in about six browser tabs. Each tab held
+  `GET /inbox/stream` open, and the agent event page also `GET
+  /agent/events/stream`; without HTTP/2 a browser allows six connections per host.
+  Notifications now arrive over the tab's WebSocket, are refreshed once after a
+  reconnect, and every 30 seconds while the socket is down. The agent event page
+  asks every 3 seconds. Both streams stay for other API clients (card #482).
 - An agent's active-task counter and executions stay right when cards are
   claimed and released, also with parallel requests. Claiming a card twice
   returns the running execution and changes nothing. A release cancels the open
   execution, so it no longer counts towards the limits. Releasing a card that the
   agent does not hold, and a result for a finished execution, are now refused
   with `conflict`; both used to lower the counter (card #475).
+- Taking an agent off a card, in any way, and cancelling or archiving the card
+  now cancel the agent's open execution for it. Before, it occupied a place
+  until the agent reported, and for good if the agent never did. A later result
+  is refused with the reason (card #481).
 - **An automation alert that cannot be sent is tried again**, up to 8 times with
   growing pauses, for each recipient and channel separately. Before, it was lost,
   and one recipient that failed kept the alert from the others. Alerts that were

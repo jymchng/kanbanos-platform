@@ -1,14 +1,14 @@
 /**
  * AgentEventsPage — live agent event stream.
  *
- * Identity-scoped subscriptions (GET/POST /agent/subscriptions) feed a live
- * Server-Sent Events connection (GET /agent/events/stream) with an automatic
- * poll fallback (GET /agent/events). Pause disconnects; resume replays from
- * the last consumed sequence. Selecting an event opens its delivery detail
+ * Identity-scoped subscriptions (GET/POST /agent/subscriptions) are polled with
+ * GET /agent/events every few seconds. The page does not hold the event stream
+ * open: a browser allows six HTTP/1.1 requests per host for all tabs together.
+ * Pause stops polling; resume continues from the last consumed sequence. Selecting an event opens its delivery detail
  * with the payload and an acknowledge action (POST /agent/events/{id}/ack).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, getToken } from "@/lib/api";
+import { api } from "@/lib/api";
 import { errText } from "@/lib/errors";
 import {
   Badge,
@@ -61,9 +61,10 @@ interface EventPage {
   has_more: boolean;
 }
 
-type StreamStatus = "idle" | "connecting" | "live" | "polling" | "paused" | "error";
+type StreamStatus = "idle" | "connecting" | "live" | "paused" | "error";
 
 const MAX_EVENTS = 200;
+const POLL_MS = 3_000;
 
 function unwrap<T>(res: unknown): T {
   if (res !== null && typeof res === "object" && "data" in (res as Record<string, unknown>)) {
@@ -99,7 +100,6 @@ function statusVariant(status: StreamStatus): "green" | "amber" | "red" | "slate
   switch (status) {
     case "live":
       return "green";
-    case "polling":
     case "connecting":
       return "amber";
     case "error":
@@ -204,101 +204,42 @@ export default function AgentEventsPage() {
     setCursor(-1);
   }, [selectedId]);
 
-  // Live stream with poll fallback.
   useEffect(() => {
     if (!selectedId || !running) {
       setStatus(running ? "idle" : "paused");
       return;
     }
-    const token = getToken();
-    if (!token) {
-      setStatus("error");
-      setError("Not signed in.");
-      return;
-    }
-    const ctrl = new AbortController();
     let stopped = false;
+    let failed = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setStatus("connecting");
 
     const poll = async () => {
-      setStatus("polling");
-      while (!stopped) {
-        try {
-          const query = new URLSearchParams({ subscription_id: selectedId, limit: "50" });
-          if (cursorRef.current >= 0) query.set("cursor", String(cursorRef.current));
-          const page = unwrap<EventPage>(await api.get(`/agent/events?${query.toString()}`));
-          if (stopped) return;
-          pushEvents(page?.events ?? []);
-          setStatus("polling");
-        } catch (e) {
-          if (stopped) return;
-          setStatus("error");
-          setError(errText(e));
-        }
-        await new Promise((resolve) => setTimeout(resolve, 3000));
-      }
-    };
-
-    const handleChunk = (chunk: string) => {
-      let eventName = "";
-      const dataLines: string[] = [];
-      for (const line of chunk.split("\n")) {
-        if (line.startsWith(":")) continue;
-        if (line.startsWith("event:")) eventName = line.slice(6).trim();
-        else if (line.startsWith("data:")) dataLines.push(line.slice(5).trim());
-      }
-      if (dataLines.length === 0) return;
-      if (eventName === "error") {
-        setStatus("error");
-        setError(dataLines.join("\n"));
-        return;
-      }
+      let more = false;
       try {
-        const delivery = JSON.parse(dataLines.join("\n")) as Delivery;
-        pushEvents([delivery]);
-      } catch {
-        // Ignore malformed frames; the next poll replays from the cursor.
-      }
-    };
-
-    const run = async () => {
-      try {
-        const query = new URLSearchParams({ subscription_id: selectedId });
+        const query = new URLSearchParams({ subscription_id: selectedId, limit: "50" });
         if (cursorRef.current >= 0) query.set("cursor", String(cursorRef.current));
-        const response = await fetch(`/api/v1/agent/events/stream?${query.toString()}`, {
-          headers: { Authorization: `Bearer ${token}` },
-          signal: ctrl.signal,
-        });
-        if (!response.ok || !response.body) {
-          throw new Error(`stream unavailable (${response.status})`);
-        }
+        const page = unwrap<EventPage>(await api.get(`/agent/events?${query.toString()}`));
+        if (stopped) return;
+        const events = page?.events ?? [];
+        pushEvents(events);
+        more = !!page?.has_more && events.length > 0;
         setStatus("live");
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        while (!stopped) {
-          const { value, done } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let boundary = buffer.indexOf("\n\n");
-          while (boundary >= 0) {
-            handleChunk(buffer.slice(0, boundary));
-            buffer = buffer.slice(boundary + 2);
-            boundary = buffer.indexOf("\n\n");
-          }
-        }
-        if (!stopped) await poll();
+        if (failed) setError(null);
+        failed = false;
       } catch (e) {
-        if (stopped || ctrl.signal.aborted) return;
+        if (stopped) return;
+        failed = true;
+        setStatus("error");
         setError(errText(e));
-        await poll();
       }
+      timer = setTimeout(() => void poll(), more ? 0 : POLL_MS);
     };
-    void run();
+    void poll();
 
     return () => {
       stopped = true;
-      ctrl.abort();
+      clearTimeout(timer);
     };
   }, [selectedId, running, pushEvents]);
 
