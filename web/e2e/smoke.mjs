@@ -20,7 +20,9 @@ function browserPath() {
   return found;
 }
 
-const title = `Smoke ${Date.now().toString(36)}`;
+const run = Date.now().toString(36);
+const title = `Smoke ${run}`;
+const other = `Second ${run}`;
 const files = mkdtempSync(path.join(tmpdir(), "kanbanos-smoke-files-"));
 const image = path.join(files, "smoke.png");
 writeFileSync(image, Buffer.from(PIXEL, "base64"));
@@ -79,6 +81,23 @@ try {
     await page.keyboard.press("Enter");
   };
 
+  // A colleague's change: nobody is notified of what they do themselves.
+  const assignToAliceAsBob = async (name) => {
+    const call = async (method, route, token, body) => {
+      const answer = await fetch(`${stack.url}/api/v1${route}`, {
+        method,
+        headers: { "Content-Type": "application/json", ...(token && { Authorization: `Bearer ${token}` }) },
+        body: body && JSON.stringify(body),
+      });
+      if (!answer.ok) throw new Error(`${method} ${route}: ${answer.status}`);
+      return (await answer.json()).data;
+    };
+    const { token } = await call("POST", "/auth/login", null, { tenant_slug: "acme", username: "bob", password: "password123" });
+    const found = await call("GET", `/tasks?workspace_id=${WORKSPACE.split("/")[2]}&find=${encodeURIComponent(name)}`, token);
+    const card = (found.items ?? found)[0];
+    await call("PUT", `/tasks/${card.id}`, token, { assignee_ids: [ALICE], expected_version: card.version });
+  };
+
   let number = 0;
   const task = async (name, steps) => {
     number += 1;
@@ -103,7 +122,19 @@ try {
   await page.evaluate((id) => localStorage.setItem(`kanbanos_tour_done:${id}`, "1"), ALICE);
   await open(BOARD);
 
+  await task("accept a card in triage", async () => {
+    await createCard(other);
+    await see("waits in triage");
+    await open(`${WORKSPACE}/triage`);
+    const accept = await page.waitForFunction((name) => {
+      const row = [...document.querySelectorAll("li")].find((item) => item.innerText.includes(name));
+      return row && [...row.querySelectorAll("button")].find((button) => button.textContent.trim() === "Accept");
+    }, {}, other);
+    await accept.asElement().click();
+    await see("accepted.");
+  });
   await task("create a card and put it on the board", async () => {
+    await open(BOARD);
     await createCard(title);
     await click("button", "Put on board");
     await page.waitForSelector(`[data-card-id][aria-label*="${title}"]`);
@@ -130,9 +161,11 @@ try {
     await see("smoke.png", "[role=dialog]");
   });
   await task("link another card", async () => {
-    await page.locator("[aria-label='Search tasks to link']").fill("footer");
-    const found = await page.waitForFunction(() =>
-      [...document.querySelectorAll("[role=dialog] button")].find((button) => button.textContent.includes("Broken link")),
+    await page.locator("[aria-label='Search tasks to link']").fill(other);
+    const found = await page.waitForFunction(
+      (name) => [...document.querySelectorAll("[role=dialog] button")].find((button) => button.textContent.includes(name)),
+      {},
+      other,
     );
     await found.asElement().click();
     await page.waitForSelector("[aria-label^='Remove dependency']");
@@ -154,23 +187,21 @@ try {
     await page.locator("input[placeholder='Search cards...']").fill(title);
     await page.waitForFunction(() => document.querySelectorAll("[data-card-id]").length === 1);
   });
-  await task("accept a card in triage", async () => {
-    await open(BOARD);
-    await createCard(`${title} triage`);
-    await see("waits in triage");
-    await open(`${WORKSPACE}/triage`);
-    const accept = await page.waitForFunction((name) => {
-      const row = [...document.querySelectorAll("li")].find((item) => item.innerText.includes(name));
-      return row && [...row.querySelectorAll("button")].find((button) => button.textContent.trim() === "Accept");
-    }, {}, `${title} triage`);
-    await accept.asElement().click();
-    await see("accepted.");
-  });
-  await task("open the notifications", async () => {
+  await task("receive a notification", async () => {
     await open(WORKSPACE);
-    await page.locator("button[aria-label^='Notifications']").click();
-    await see("Mark all read", "[role=dialog]");
-    await page.waitForFunction(() => !document.querySelector("[role=dialog] .animate-pulse"));
+    const bell = "button[aria-label^='Notifications']";
+    const unread = () => page.$eval(bell, (button) => Number(/\d+/.exec(button.getAttribute("aria-label"))?.[0] ?? 0));
+    await see("Engineering Kanban", "main");
+    const before = await unread();
+    await assignToAliceAsBob(title);
+    await page.waitForFunction(
+      (selector, count) => Number(/\d+/.exec(document.querySelector(selector).getAttribute("aria-label"))?.[0] ?? 0) > count,
+      {},
+      bell,
+      before,
+    );
+    await page.locator(bell).click();
+    await see("Task assigned to you", "[role=dialog]");
   });
 
   for (const problem of problems) console.log(`FAIL ${problem}`);

@@ -1,6 +1,6 @@
 // Starts what the everyday smoke test needs: a migrated throwaway database, the
-// server and the built web app behind one address. Nothing here talks to a
-// running deployment; the database is named by the caller.
+// server, the worker, and the built web app behind one address. Nothing here
+// talks to a running deployment; the database is named by the caller.
 import { execFileSync, spawn } from "node:child_process";
 import { createReadStream, existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import http from "node:http";
@@ -70,33 +70,37 @@ export async function startStack() {
   const dir = mkdtempSync(path.join(tmpdir(), "kanbanos-smoke-"));
   const run = (command, args, cwd = repo) => execFileSync(command, args, { cwd, stdio: ["ignore", "ignore", "inherit"] });
   let api;
+  let worker;
   let app;
   const stop = () => {
     app?.closeAllConnections();
     app?.close();
     api?.kill();
+    worker?.kill();
     rmSync(dir, { recursive: true, force: true });
   };
   try {
-    run("go", ["build", "-o", dir, "./cmd/server", "./cmd/migrate"]);
+    run("go", ["build", "-o", dir, "./cmd/server", "./cmd/worker", "./cmd/migrate"]);
     run(path.join(dir, "migrate"), ["-database", database, "up"]);
     const dist = process.env.SMOKE_DIST ? path.resolve(process.env.SMOKE_DIST) : path.join(dir, "dist");
     if (!process.env.SMOKE_DIST) run("npx", ["vite", "build", "--outDir", dist, "--logLevel", "error"], web);
 
-    const [apiPort, metricsPort] = [await freePort(), await freePort()];
-    api = spawn(path.join(dir, "server"), [], {
+    const apiPort = await freePort();
+    const options = async () => ({
       cwd: dir,
       stdio: ["ignore", "ignore", "inherit"],
       env: {
         ...process.env,
         DATABASE_URL: database,
         HTTP_ADDR: `127.0.0.1:${apiPort}`,
-        METRICS_ADDR: `127.0.0.1:${metricsPort}`,
+        METRICS_ADDR: `127.0.0.1:${await freePort()}`,
         AUTH_SECRET: "smoke-test-only-secret-0123456789abcdef",
         STORAGE_DRIVER: "local",
         STORAGE_LOCAL_DIR: path.join(dir, "attachments"),
       },
     });
+    api = spawn(path.join(dir, "server"), [], await options());
+    worker = spawn(path.join(dir, "worker"), [], await options());
     app = await serveApp(dist, apiPort);
     const url = `http://127.0.0.1:${app.address().port}`;
     for (let attempt = 0; ; attempt += 1) {

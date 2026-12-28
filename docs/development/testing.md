@@ -61,7 +61,7 @@ no database. E2E scenarios will run against
 
 One command does ten everyday tasks in Chromium against the real server: create a
 card, find it with Ctrl K, comment, attach an image, link, move, assign, filter,
-accept in triage, open the notifications. It also fails on a page error or a 5xx
+accept in triage, receive a notification. It also fails on a page error or a 5xx
 answer.
 
 ```bash
@@ -71,11 +71,10 @@ DATABASE_URL="postgres://kanbanos:kanbanos@localhost:5432/smoke?sslmode=disable"
 dropdb smoke
 ```
 
-It builds the server and the web app, applies the migrations, starts both on free
+It builds the server, the worker and the web app, applies the migrations, starts them on free
 ports and stops them at the end. It needs Go, Node 22.12 or later and Chromium or
 Chrome; set `CHROME_PATH` if it is not found. `SMOKE_DIST=dist` uses a finished web
-build. A failed task leaves a picture in the temporary directory. The worker is not
-started, so the delivery of notifications is not covered.
+build. A failed task leaves a picture in the temporary directory.
 
 Run it before a release. It is not a CI gate.
 
