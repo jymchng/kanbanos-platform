@@ -129,7 +129,7 @@ name is published by the code; a test compares this list with the constants and
 with the places that publish.
 
 ```
-task.created task.updated task.assigned task.claimed task.completed
+task.created task.updated task.assigned task.claimed task.released task.completed
 task.transitioned task.reverted task.archived task.cancelled task.restored
 task.reopened task.triaged task.post_action task.link.created
 task.review.requested task.review.verdict task.handoff.created
@@ -141,6 +141,11 @@ agent.presence
 agent.execution.started agent.execution.progress
 agent.execution.completed agent.execution.failed
 ```
+
+`task.released` is stored in the transaction in which an agent returns a card,
+together with a `task.updated` whose `changed_fields` are `["assignee_ids"]`.
+Its payload is `{"agent_id": "<identity id>"}`. The agent's open execution
+becomes `cancelled` in the same transaction, without an event of its own.
 
 `hierarchy.node.moved` is stored in the transaction that moves the node, or puts
 it at another place under the same parent. The aggregate is the node, the event

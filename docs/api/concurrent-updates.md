@@ -51,6 +51,7 @@ fields it was not sent.
 | `POST /triage/actions` | Version, optional; between read and write without it | Another triage decision |
 | `POST /agent/tasks/{id}/claim` and `/release`, MCP `claim_task`, `release_task` | Version | Another agent's claim |
 | `POST /tasks/{id}/transitions`, `/cancel`, `/reopen`, `/restore`; `POST /agent/tasks/{id}/complete`; MCP `transition_task`, `complete_task`, `cancel_task`, `reopen_task` | Between read and write | A simultaneous edit of the card |
+| `POST /agent/executions/{id}/progress`, `/complete`, `/fail`; MCP `add_execution_progress`, `complete_agent_execution`, `fail_agent_execution` | The execution must still be open; requests of one agent wait for each other | A simultaneous progress line or result of the same execution |
 | `POST /configurations/{id}/publish` | The version must still be a draft | A second publish of one draft |
 
 ### Not protected
@@ -77,7 +78,6 @@ which are card #339.
 | `PATCH /webhooks/{id}` | None | URL, events, active |
 | `POST /task-types`, `POST /entity-types`, `POST /tags` with an existing key | None | The earlier definition |
 | `POST /boards/import` with `conflict: replace` | None, but it raises the board's version, so an open designer is refused afterwards | The board definition and views it replaces |
-| `POST /agent/executions/{id}/progress`, `/complete`, `/fail`; MCP `add_execution_progress`, `complete_agent_execution`, `fail_agent_execution` | None | A simultaneous progress line or result of the same execution |
 
 ### Not needed
 
