@@ -101,6 +101,7 @@ func (s *Service) PreviewReading(ctx context.Context, src SnapshotSource, tenant
 			out.SeesAll++
 			continue
 		}
+		scope = scope.Indexed()
 		hiddenCard := func(c CountAt) bool { return !scope.Card(c.Workspace, c.Node, c.Board) }
 		loss := ReadingLoss{
 			IdentityID: p.ID, Name: p.Name, Type: p.Type,

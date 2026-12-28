@@ -29,7 +29,7 @@ running it on a pull request, not by running the checks locally.
 |--------|--------------|---------------|--------------|
 | `go` | `Build, vet and test` | **Yes (required)** | gofmt check, `go vet`, `go build`, unit tests with coverage, Postgres 16 service, migrations, MCP stdio integration tests. Uploads logs/coverage on failure. |
 | `race` | `Race detector (subset)` | No | `go test -race ./internal/...` (concurrency-sensitive, DB-free packages). |
-| `web` | `Web build` | **Yes (required)** | Node 22, npm cache, `npm ci`, `npm run typecheck`, `npm run build`; uploads `web/dist`. |
+| `web` | `Web build` | **Yes (required)** | Node 22, npm cache, `npm ci`, `npm run typecheck`, `npm run lint` (errors fail, warnings do not), `npm run build` with the bundle budget, `npm test`; uploads `web/dist`. |
 | `docker` | `Docker image` | No | `docker build` of the repository Dockerfile (no push) to prove the image still builds. |
 | `lint` | `golangci-lint` | No | golangci-lint v2 against a migrated copy of the v1 config; advisory until the baseline is clean. |
 | `govulncheck` | `govulncheck` | No | Known-vulnerability scan of the Go module graph and reachable code. |

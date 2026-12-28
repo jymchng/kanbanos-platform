@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"time"
 
@@ -400,7 +401,53 @@ func (r *AutomationRepo) ListRuns(
 		}
 		out = append(out, *run)
 	}
-	return out, total, wrapQuery(rows.Err(), "list automation runs")
+	if err := rows.Err(); err != nil {
+		return nil, 0, wrapQuery(err, "list automation runs")
+	}
+	rows.Close()
+	return out, total, r.addUndeliveredAlerts(ctx, tenantID, out)
+}
+
+// privateParts matches email addresses, which only the recipient may see, and
+// the quoted URL of a webhook, which only administrators may see. Everybody who
+// can open the rule sees its runs.
+var privateParts = regexp.MustCompile(`((?:Get|Post) )"[^"]*"|[^\s<>"]+@[^\s<>"]+`)
+
+// addUndeliveredAlerts tells each run which of its alerts were given up. An
+// email or webhook alert has left the alert queue when its own queue gives up.
+func (r *AutomationRepo) addUndeliveredAlerts(ctx context.Context, tenantID string, runs []dautomation.Run) error {
+	if len(runs) == 0 {
+		return nil
+	}
+	ids := make([]string, len(runs))
+	byID := map[string]*dautomation.Run{}
+	for i := range runs {
+		ids[i] = runs[i].ID
+		byID[runs[i].ID] = &runs[i]
+	}
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT d.run_id, d.alert->>'kind', d.channel, COALESCE(w.endpoint_id::text, d.recipient),
+		       COALESCE(e.last_error, w.last_error || CASE WHEN w.response_status > 0 THEN ' (' || w.response_status || ')' ELSE '' END, d.last_error)
+		FROM automation_alert_deliveries d
+		LEFT JOIN email_deliveries e ON e.id = d.id AND e.status = 'dead_letter'
+		LEFT JOIN webhook_deliveries w ON w.event_id = d.id::text AND w.status = 'dead_letter'
+		WHERE d.tenant_id = $1 AND d.run_id = ANY($2::uuid[])
+		  AND (d.status = 'dead_letter' OR e.id IS NOT NULL OR w.id IS NOT NULL)
+		ORDER BY d.created_at, d.id, w.id`, tenantID, ids)
+	if err != nil {
+		return wrapQuery(err, "undelivered automation alerts")
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var runID string
+		var alert dautomation.UndeliveredAlert
+		if err := rows.Scan(&runID, &alert.Kind, &alert.Channel, &alert.Recipient, &alert.Reason); err != nil {
+			return wrapQuery(err, "undelivered automation alert row")
+		}
+		alert.Reason = privateParts.ReplaceAllString(alert.Reason, "$1(hidden)")
+		byID[runID].UndeliveredAlerts = append(byID[runID].UndeliveredAlerts, alert)
+	}
+	return wrapQuery(rows.Err(), "undelivered automation alert row")
 }
 
 const runCols = `id, tenant_id, automation_id, trigger_event, trigger_type, task_id, status, actions_run,
@@ -429,8 +476,13 @@ func scanRun(row pgxRow) (*dautomation.Run, error) {
 
 func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string, scope dpolicy.ReadScope) (*dautomation.Run, error) {
 	args := []any{tenantID, runID}
-	return scanRun(r.store.db(ctx).QueryRow(ctx,
+	run, err := scanRun(r.store.db(ctx).QueryRow(ctx,
 		`SELECT `+runCols+` FROM automation_runs WHERE tenant_id=$1 AND id=$2`+readableTaskRef(scope, "automation_runs", &args), args...))
+	if err != nil {
+		return nil, err
+	}
+	runs := []dautomation.Run{*run}
+	return &runs[0], r.addUndeliveredAlerts(ctx, tenantID, runs)
 }
 
 func scanAlertState(row pgxRow) (*dautomation.AlertState, error) {
@@ -586,6 +638,11 @@ func (r *AutomationRepo) ListAlertHistory(
 		out = append(out, entry)
 	}
 	return out, total, wrapQuery(rows.Err(), "automation alert history row")
+}
+
+// InTx runs fn in one transaction that the repository joins through ctx.
+func (r *AutomationRepo) InTx(ctx context.Context, fn func(ctx context.Context) error) error {
+	return r.store.InTx(ctx, fn)
 }
 
 // IncrementPendingAlert adds one batched alert and returns the pending count.

@@ -10,7 +10,6 @@ import (
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
-	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
@@ -434,20 +433,5 @@ func TestEmailAboutAHiddenCardIsCancelled(t *testing.T) {
 	repo.claimedEmails[0] = shown
 	if got := deliver(); got.Status != dnotification.EmailDelivered || len(sender.sent) != 1 {
 		t.Errorf("visible card: %+v, sent %d", got, len(sender.sent))
-	}
-}
-
-func TestAlertNamesTheRunOnlyToReadersOfItsCard(t *testing.T) {
-	repo := &fakeRepo{hidden: map[string]bool{"secret": true}}
-	svc := appnotification.NewService(repo, limitedTo{})
-	for _, card := range []string{"secret", "own", ""} {
-		repo.created = nil
-		if err := svc.DispatchAutomationAlert(context.Background(), dautomation.Alert{TenantID: "t1", TaskID: card, Title: "Rule failed",
-			Body: "Run r1 failed.", Link: "/automations?run=r1", RuleLink: "/automations", Channels: []string{"in_app"}, Recipients: []string{"u1"}}); err != nil || len(repo.created) != 1 {
-			t.Fatalf("card %q: %v, %+v", card, err, repo.created)
-		}
-		if got := repo.created[0].Body; (got == "/automations") != (card == "secret") {
-			t.Errorf("card %q: %q", card, got)
-		}
 	}
 }

@@ -49,6 +49,7 @@ type Repository interface {
 
 	WebhookRepository
 	EmailRepository
+	AlertRepository
 
 	ListPreferences(ctx context.Context, tenantID, ownerID string) ([]dnotification.Preference, error)
 	UpsertPreference(ctx context.Context, tenantID, ownerID string, p *dnotification.Preference) error

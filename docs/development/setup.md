@@ -106,12 +106,13 @@ curl -s -X POST http://localhost:8080/api/v1/auth/login \
 
 ## Web dev server
 
-The React + TypeScript SPA lives in `web/` (Vite, Node 20):
+The React + TypeScript SPA lives in `web/` (Vite, Node 22.22.2 or later):
 
 ```bash
 make web-install    # npm install
 make web-dev        # Vite on :5173, proxying /api (and WebSocket) to :8080
-make web-build      # tsc + vite build (the CI Web build gate)
+make web-build      # tsc + vite build (part of the CI Web build gate)
+cd web && npm run lint && npm test   # the rest of that gate
 ```
 
 Run the API server first; the Vite proxy in `web/vite.config.ts` forwards

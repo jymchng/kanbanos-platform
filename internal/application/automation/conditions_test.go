@@ -78,6 +78,10 @@ func (f *fakeAutoRepo) ReplaceWIPOver(ctx context.Context, _, _ string, over []d
 	return save(ctx)
 }
 
+func (f *fakeAutoRepo) InTx(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+
 func (f *fakeAutoRepo) CreateDefinition(context.Context, *dautomation.Definition) error { return nil }
 func (f *fakeAutoRepo) GetDefinition(_ context.Context, _, id string) (*dautomation.Definition, error) {
 	f.getDefinitionCalls++

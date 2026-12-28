@@ -171,6 +171,18 @@ type Run struct {
 	ActorID     string     `json:"actor_id,omitempty"`
 	StartedAt   time.Time  `json:"started_at"`
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`
+	// UndeliveredAlerts lists the notices about the run that were given up.
+	UndeliveredAlerts []UndeliveredAlert `json:"undelivered_alerts,omitempty"`
+}
+
+// UndeliveredAlert is a notice that did not arrive, although it was tried as
+// often as its channel allows.
+type UndeliveredAlert struct {
+	Kind    string `json:"kind"`
+	Channel string `json:"channel"`
+	// Recipient is an identity, or the endpoint of a webhook.
+	Recipient string `json:"recipient,omitempty"`
+	Reason    string `json:"reason"`
 }
 
 // ActionResult is the audited outcome of one action inside a run.
@@ -233,11 +245,34 @@ type Alert struct {
 	Title               string   `json:"title"`
 	Body                string   `json:"body"`
 	Link                string   `json:"link"`
-	RuleLink            string   `json:"-"` // for who may not read the card of the run
+	RuleLink            string   `json:"rule_link,omitempty"` // for who may not read the card of the run; webhooks do not get it
 	Channels            []string `json:"channels"`
 	Recipients          []string `json:"recipients"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`
 	Count               int      `json:"count,omitempty"`
+}
+
+// AlertDelivery is one alert on its way to one recipient on one channel.
+type AlertDelivery struct {
+	ID        string
+	Alert     Alert
+	Channel   string
+	Recipient string // empty for the webhook channel, which has subscribers
+	// Attempts counts the failed tries before this one.
+	Attempts    int
+	MaxAttempts int
+	// NextAttemptAt is when the delivery is due. After a claim it is the end of
+	// the lease, which tells apart the workers that claimed it one after another.
+	NextAttemptAt time.Time
+	// Quiet and MutedUntil are the rule's current settings.
+	Quiet      *QuietHours
+	MutedUntil *time.Time
+}
+
+// Held reports whether the rule does not send now. A test alert is always sent.
+func (d AlertDelivery) Held(now time.Time) bool {
+	return d.Alert.Kind != "test" &&
+		(d.Quiet != nil && d.Quiet.Contains(now) || d.MutedUntil != nil && d.MutedUntil.After(now))
 }
 
 // AlertHistory is one audited alert delivery attempt (or suppression).
