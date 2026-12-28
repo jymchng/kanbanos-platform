@@ -29,6 +29,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   15: with 200,000 cards and 1,000,000 events its figures are kept up to date
   as cards change, instead of being worked out from every event on each request.
   The numbers are the same (card #486).
+- The web app runs on React 19. The start page downloads 22 KiB more (gzip, 24 %),
+  because React itself grew by that much (card #485).
+- The web app is checked with TypeScript 6. `web/tsconfig.json` has
+  no `baseUrl` any more and names the Node types; the `@/` paths work as before
+  (card #485).
 
 ### Fixed
 
