@@ -101,18 +101,35 @@ func TestLimitedCards(t *testing.T) {
 		}
 	}
 
+	// A read that lost its caller shows no card; the platform's own work says so.
+	nobody := context.Background()
+	page, err := d.tasks.List(nobody, seedTenantID, filter, pagination.PageRequest{})
+	wantCode(t, err, apperrors.CodeUnauthorized)
+	cursor, total, err := d.tasks.ListCursor(nobody, seedTenantID, filter, pagination.NumberCursorRequest{})
+	wantCode(t, err, apperrors.CodeUnauthorized)
+	states, err := d.tasks.CountPerState(nobody, seedTenantID, filter)
+	wantCode(t, err, apperrors.CodeUnauthorized)
+	card, err := d.tasks.Get(nobody, seedTenantID, own.ID)
+	wantCode(t, err, apperrors.CodeUnauthorized)
+	if page.Total+total != 0 || len(page.Items)+len(cursor.Items)+len(states) != 0 || card != nil {
+		t.Errorf("without an identity: %+v, %+v of %d, %v, %+v", page, cursor, total, states, card)
+	}
+	if page, err := d.tasks.List(platform, seedTenantID, filter, pagination.PageRequest{}); err != nil || page.Total != 2 {
+		t.Errorf("system actor: list = %d, %v, want 2", page.Total, err)
+	}
+
 	// Agents see the cards they filed only while these are in their scope.
 	policy := apppolicy.NewService(postgres.NewPolicyRepo(d.store))
 	agents := appagent.NewService(postgres.NewAgentRepo(d.store), nil, nil, nil, policy, nil, nil)
 	mustExec(d.ctx, t, d.store, `DELETE FROM agent_filed_cards WHERE agent_id=$1`, seedAgentID)
 	mustExec(d.ctx, t, d.store, `INSERT INTO agent_filed_cards (id, tenant_id, agent_id, task_id, kind) VALUES ($1,$2,$3,$4,'follow_up')`,
 		id.NewID(), seedTenantID, seedAgentID, hidden.ID)
-	page, err := agents.ListFiled(agent, pagination.PageRequest{})
+	filed, err := agents.ListFiled(agent, pagination.PageRequest{})
 	scope, scopeErr := policy.ReadScope(agent, seedTenantID)
 	if err != nil || scopeErr != nil {
 		t.Fatal(err, scopeErr)
 	}
-	if want := scope.Card(seedWorkspaceID, "", d.website); (page.Total == 1) != want || (len(page.Items) == 1) != want {
-		t.Errorf("filed cards = %d of %d, in scope = %v", len(page.Items), page.Total, want)
+	if want := scope.Card(seedWorkspaceID, "", d.website); (filed.Total == 1) != want || (len(filed.Items) == 1) != want {
+		t.Errorf("filed cards = %d of %d, in scope = %v", len(filed.Items), filed.Total, want)
 	}
 }
