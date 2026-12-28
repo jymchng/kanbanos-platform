@@ -186,6 +186,12 @@ try {
     await open(BOARD);
     await page.locator("input[placeholder='Search cards...']").fill(title);
     await page.waitForFunction(() => document.querySelectorAll("[data-card-id]").length === 1);
+    // On a phone the open filter panel must leave the first card in sight.
+    await page.setViewport({ width: 390, height: 844 });
+    await page.locator("button::-p-text(Filters)").click();
+    await page.waitForSelector("#board-filter-panel");
+    await page.waitForFunction(() => document.querySelector("[data-card-id]")?.getBoundingClientRect().top < innerHeight - 100);
+    await page.setViewport({ width: 1366, height: 850 });
   });
   await task("receive a notification", async () => {
     await open(WORKSPACE);
