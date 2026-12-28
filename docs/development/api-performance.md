@@ -88,11 +88,71 @@ Run it before a release. It fails when a path reads clearly more pages per
 request (a quarter and 50 pages more) than
 [`budget.json`](../../tests/performance/budget.json) records for the shape. It
 judges pages, not times, so the result does not depend on the machine's load.
-Paths without a recorded number are listed at the end and not checked: so far
-`inbox_counts`, `inbox_groups`, `activity`, `board_activity`, `analytics`,
-`transition`, `create`, `worker_events` and the whole `large` shape. After an
-intended change, or to add these, record the new numbers with
-`KANBANOS_PERF_BUDGET=update` in place of `check` and commit the file.
+Paths without a recorded number are listed at the end and not checked; so far
+every path of both shapes has one. After an intended change record the new
+numbers with `KANBANOS_PERF_BUDGET=update` in place of `check` and commit the
+file. The default shape takes about 3 minutes, `large` about 20.
+
+PostgreSQL counts pages with a delay. On a busy machine a path can come out near
+zero and the next one too high by the same amount: repeat the run before you
+record or believe such a pair.
+
+## Large shape
+
+Recorded 2026-12-28, one client, load average 20-30 on the machine described
+below. "Before" is commit `8bb54f46` (20 requests a path), "after" is card #398
+with the `main` of that day (10 requests a path). Both runs have `dataset-md5`
+`9e2d11e835b8a6ae345b0ca3701ab585`. Compare the pages. The times of
+two runs on a shared machine differ by up to a factor of two without any change.
+
+| Path | Pages before | after | p50 ms before | after | p95 ms before | after |
+|---|---:|---:|---:|---:|---:|---:|
+| `board_snapshot` | 277,556 | 28,314 | 1,399 | 699 | 1,704 | 1,421 |
+| `board_snapshot_filtered` | 56,419 | 58,512 | 891 | 1,103 | 1,197 | 1,685 |
+| `board_snapshot_text` | 39,642 | 36,512 | 914 | 1,696 | 1,317 | 2,384 |
+| `board_list` | 451 | 434 | 83 | 94 | 100 | 197 |
+| `filtered_list` | 27,502 | 13,317 | 293 | 289 | 408 | 581 |
+| `list` | 16,116 | 16,190 | 507 | 493 | 904 | 695 |
+| `list_deep_page` | 16,090 | 16,210 | 396 | 493 | 493 | 692 |
+| `list_sort_created` | 31,749 | 30,838 | 1,198 | 1,886 | 1,702 | 2,204 |
+| `list_sort_priority` | 30,877 | 28,585 | 1,515 | 1,281 | 1,980 | 1,895 |
+| `list_sort_votes` | 430,958 | 28,370 | 4,292 | 1,485 | 6,185 | 2,014 |
+| `list_state` | 5,710 | 1,248 | 189 | 195 | 280 | 396 |
+| `list_type` | 16,027 | 20,932 | 492 | 409 | 785 | 603 |
+| `list_priority` | 16,527 | 15,215 | 592 | 410 | 718 | 607 |
+| `list_assignee` | 10,514 | 10,495 | 295 | 394 | 401 | 690 |
+| `list_unassigned` | 16,261 | 16,239 | 485 | 482 | 696 | 691 |
+| `list_tag` | 15,282 | 15,279 | 307 | 310 | 602 | 405 |
+| `list_text` | 3,459 | 3,784 | 294 | 214 | 497 | 501 |
+| `list_blocked` | 1,313,630 | 93,516 | 5,182 | 3,410 | 7,180 | 3,984 |
+| `list_resolution` | 6,844 | 6,844 | 188 | 115 | 289 | 378 |
+| `list_not_cancelled` | 16,879 | 15,659 | 510 | 383 | 697 | 496 |
+| `list_due_before` | 21,620 | 18,475 | 194 | 293 | 285 | 400 |
+| `list_voted` | 21,795 | 21,340 | 480 | 511 | 606 | 703 |
+| `list_min_votes` | 420,350 | 70,540 | 1,287 | 402 | 1,413 | 595 |
+| `list_node` | 6,259 | 6,960 | 99 | 187 | 200 | 288 |
+| `list_component` | 92,194 | 70,963 | 396 | 604 | 509 | 1,025 |
+| `list_triage` | 23 | 24 | 1.0 | 1.8 | 81 | 6.0 |
+| `task_search` | 2,741 | 2,740 | 103 | 115 | 193 | 396 |
+| `task_detail` | 35 | 36 | 5.2 | 2.1 | 94 | 74 |
+| `task_timeline` | 57 | 57 | 7.1 | 13 | 91 | 96 |
+| `task_duplicates` | 17 | 21 | 0.4 | 1.5 | 1.5 | 108 |
+| `inbox` | 580 | 685 (1) | 6.8 | 20 | 105 | 380 |
+| `inbox_counts` | 574 | 574 | 6.4 | 26 | 83 | 202 |
+| `inbox_groups` | 672 | 672 (1) | 494 | 814 | 706 | 1,215 |
+| `activity` | 5,179 | 4,964 | 190 | 175 | 275 | 278 |
+| `board_activity` | 482,976 | 15,730 | 1,194 | 611 | 1,887 | 1,599 |
+| `analytics` | 49,226 | 49,419 | 8,299 | 13,577 | 12,674 | 17,519 |
+| `transition` | 146 | 343 | 93 | 16 | 203 | 186 |
+| `create` | 112 | 101 | 86 | 105 | 295 | 499 |
+| `worker_events` | 60 | 64 | - | - | - | - |
+
+(1) Counted in a separate run on the same data, because the delay described above
+had moved pages from `inbox` to `inbox_groups`.
+
+What remains high reads every card it counts: an exact total over a workspace of
+200,000 cards costs about 15,000 pages, in every `list*` row. `analytics` spends
+its time in the server and in transferring events, not in reading pages.
 
 ## Baseline
 

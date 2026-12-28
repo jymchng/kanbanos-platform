@@ -7,6 +7,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Upgrade notes
 
+- Migration `000057` builds three indexes for the board's activity feed and
+  blocks writes to comments and to the transition history meanwhile. Reads
+  continue (card #398).
 - Migration `000059_agent_work_counters` corrects the agents' active-task
   counters once. It also cancels open executions of cards that the agent no
   longer holds, and all but the newest open execution of an agent for one card.
@@ -38,8 +41,21 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   nodes, cycles, search and activity; notifications and event streams do not yet
   (card #383).
 
+### Changed
+
+- Large boards and workspaces read much less from the database: the task list
+  filtered by `blocked` or `min_votes` or sorted by votes, the board's activity
+  feed, and the snapshot of a board with more cards than its limit. Numbers are
+  in `docs/development/api-performance.md` (card #398).
+- A truncated board snapshot lists in `dependencies` and `links` only
+  relationships between the cards it returns. Before, it also had those of cards
+  that were left out (card #398).
+
 ### Fixed
 
+- The board's task list showed an estimated total when it was filtered only by
+  `blocked`, `voted_by`, `min_votes`, `resolution`, `duplicate_of` or a triage
+  state. These totals are exact now (card #398).
 - An agent's active-task counter and executions stay right when cards are
   claimed and released, also with parallel requests. Claiming a card twice
   returns the running execution and changes nothing. A release cancels the open
