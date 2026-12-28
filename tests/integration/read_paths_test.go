@@ -67,8 +67,10 @@ var exemptReadPaths = map[string][]string{
 	},
 }
 
-// coveredReadPaths apply ReadScope.
-var coveredReadPaths = []string{
+// coveredReadPaths apply ReadScope. Each part of the work adds a list of its own.
+var coveredReadPaths = slices.Concat(coveredCards)
+
+var coveredCards = []string{
 	"GET /tasks", "GET /tasks/{id}", "GET /tasks/{id}/attachments", "GET /attachments/{id}/content",
 	"GET /tasks/{id}/comments", "GET /tasks/{id}/engagement", "GET /tasks/{id}/handoffs", "GET /tasks/{id}/history",
 	"GET /tasks/{id}/reactions", "GET /tasks/{id}/relationships", "GET /tasks/{id}/reviews", "GET /tasks/{id}/timeline",

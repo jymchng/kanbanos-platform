@@ -2,6 +2,7 @@ package policy
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -10,8 +11,11 @@ import (
 // a process refuses to start when one does. Remove an entry in the change that
 // covers it; TestReadPaths fails when an entry here is covered already, and
 // when a path that is not here shows something outside the caller's scope.
-var PendingReadPaths = []string{
-	// Cards apply it; these also show boards and nodes.
+var PendingReadPaths = slices.Concat(pendingBoards, pendingMessages)
+
+// Boards, nodes and what shows them.
+var pendingBoards = []string{
+	// Cards apply it; the searches also show boards and nodes.
 	"GET /search", "GET /tags/for-target", "tool search_everything",
 	// Boards, nodes and what sums them up.
 	"GET /boards", "GET /boards/{id}", "GET /boards/{id}/activity", "GET /boards/{id}/cycles", "GET /boards/{id}/export",
@@ -25,7 +29,12 @@ var PendingReadPaths = []string{
 	"tool list_boards", "tool get_board", "tool list_hierarchy_children", "tool get_hierarchy_ancestors",
 	"tool get_hierarchy_descendants", "tool get_hierarchy_node", "tool search_hierarchy",
 	"resource platform://hierarchy/{node_id}", "resource platform://boards/{board_id}",
-	// Messages about cards.
+	// A refused change of a board or node outside the scope still answers 403, not 404.
+	"refused changes",
+}
+
+// Messages about cards.
+var pendingMessages = []string{
 	"GET /inbox", "GET /inbox/counts", "GET /inbox/groups", "GET /notifications", "GET /agent/events", "GET /agent/executions",
 	"GET /agent/presence", "GET /automations/{id}/runs", "GET /automations/{id}/runs/{runId}",
 	"GET /email/deliveries", "GET /email/deliveries/{id}",
@@ -35,8 +44,6 @@ var PendingReadPaths = []string{
 	"tool list_inbox", "tool get_inbox_counts", "tool list_agent_events",
 	"GET /ws", "GET /inbox/stream", "GET /agent/events/stream",
 	"worker: email", "worker: digests", "worker: agent push",
-	// A refused change of a board or node outside the scope still answers 403, not 404.
-	"refused changes",
 }
 
 // CheckReadPaths fails when tenants limit reading before every path applies it.
