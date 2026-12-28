@@ -66,3 +66,7 @@ func TestAnalyzeAutomationRoutingHandlerRequiresIdentity(t *testing.T) {
 		t.Fatalf("status = %d, want 401", rec.Code)
 	}
 }
+
+func (allowAutomationEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -318,7 +319,7 @@ func TestBoardActivityFeed(t *testing.T) {
 	srv := httptest.NewServer(httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
 		Logger: quietLogger(), Store: store,
 		Boards:   appboard.NewService(postgres.NewBoardRepo(store), nil, nil, apppolicy.NewService(postgres.NewPolicyRepo(store))),
-		Activity: appactivity.NewService(postgres.NewActivityRepo(store)),
+		Activity: appactivity.NewService(postgres.NewActivityRepo(store), policytest.AllowAll{}),
 	}).Handler())
 	defer srv.Close()
 	token, err := authx.IssueToken([]byte(authSecret), map[string]any{

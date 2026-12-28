@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -42,7 +43,7 @@ func TestCardTemplateRepoCRUDAndUniqueness(t *testing.T) {
 		t.Fatalf("round trip = %+v", got)
 	}
 
-	list, err := repo.ListTemplates(ctx, seedTenantID, seedWorkspaceID)
+	list, err := repo.ListTemplates(ctx, seedTenantID, seedWorkspaceID, dpolicy.ReadScope{All: true})
 	if err != nil {
 		t.Fatalf("list templates: %v", err)
 	}

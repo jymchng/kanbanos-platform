@@ -65,7 +65,7 @@ func (s *Service) placeAutomatedCard(ctx context.Context, card *AutomatedCard) e
 		if err != nil {
 			return err
 		}
-		tmpl, err := repo.GetTemplate(ctx, card.TenantID, in.TemplateID)
+		tmpl, err := s.template(ctx, repo, card.TenantID, in.TemplateID)
 		if apperrors.Is(err, apperrors.CodeNotFound) {
 			return apperrors.Validation("template_id does not reference a card template in this tenant")
 		}

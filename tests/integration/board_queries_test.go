@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/id"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -80,7 +81,7 @@ func TestBoardFeedPagesAreSlicesOfTheWholeFeed(t *testing.T) {
 		for _, page := range []pagination.PageRequest{
 			{Limit: 1}, {Limit: 3}, {Limit: 7, Offset: 3}, {Limit: 10, Offset: 10}, {Limit: 20, Offset: len(want) - 5}, {Limit: 200}, {Limit: 5, Offset: len(want)},
 		} {
-			entries, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, page, true)
+			entries, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, dpolicy.ReadScope{All: true}, page, true)
 			if err != nil {
 				t.Fatalf("feed: %v", err)
 			}
@@ -136,7 +137,7 @@ func TestBoardFeedReadsThroughIndexes(t *testing.T) {
 	feedFixture(ctx, t, store, boardID, tasks[0], time.Now(), true)
 	crowdEvents(ctx, t, store)
 	recorder.take()
-	if _, _, err := postgres.NewActivityRepo(store).BoardFeed(ctx, seedTenantID, boardID, pagination.PageRequest{Limit: 20}, true); err != nil {
+	if _, _, err := postgres.NewActivityRepo(store).BoardFeed(ctx, seedTenantID, boardID, dpolicy.ReadScope{All: true}, pagination.PageRequest{Limit: 20}, true); err != nil {
 		t.Fatal(err)
 	}
 	queries := recorder.take()
