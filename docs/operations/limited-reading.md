@@ -43,6 +43,8 @@ hidden. The audit trail records both.
   below its assignees, and the API names them in `assignees_without_access`.
 - A link to a hidden card or node stays visible as a link to something hidden.
 - Limits on work in progress, open subtasks and blockers count hidden cards too.
+- The number of cards an agent works on (`active_tasks`) counts hidden cards too,
+  because it tells whether the agent is free. It names none of them.
 
 **It does not limit** webhooks, which get every event of the tenant; entities and
 their relationships; text people wrote, such as a comment that quotes the title of
