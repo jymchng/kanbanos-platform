@@ -6,6 +6,7 @@ import (
 	"time"
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -182,6 +183,18 @@ func (r *fakeRepo) ListWebhookDeliveries(_ context.Context, _, endpointID string
 type fakeEmailCompletion struct {
 	ID     string
 	Result appnotification.EmailAttemptResult
+}
+
+func (*fakeRepo) CreateAlertDeliveries(context.Context, []dautomation.AlertDelivery) error {
+	return nil
+}
+
+func (*fakeRepo) ClaimAlertDeliveries(context.Context, time.Time, int) ([]dautomation.AlertDelivery, error) {
+	return nil, nil
+}
+
+func (*fakeRepo) CompleteAlertDelivery(context.Context, *dautomation.AlertDelivery, appnotification.AlertResult) (bool, error) {
+	return true, nil
 }
 
 func (r *fakeRepo) CreateEmailDeliveries(_ context.Context, deliveries []dnotification.EmailDelivery) error {
