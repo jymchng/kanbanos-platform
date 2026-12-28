@@ -13,6 +13,7 @@ import (
 	appautomation "github.com/kanbanos/platform/internal/application/automation"
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
@@ -267,7 +268,7 @@ func TestTwoWorkersSendEachAlertOnce(t *testing.T) {
 		rule.run()
 	}
 	_, second := requireDatabase(t)
-	other := appnotification.NewService(postgres.NewNotificationRepo(second), nil)
+	other := appnotification.NewService(postgres.NewNotificationRepo(second), policytest.AllowAll{})
 	var wg sync.WaitGroup
 	for _, worker := range []*appnotification.Service{rule.sending, other, rule.sending, other} {
 		wg.Go(func() {
