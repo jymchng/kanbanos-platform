@@ -165,7 +165,9 @@ other clients of the API.
 
 ## When notifications are produced
 
-- `task.assigned` when a task's assignees change;
+- `task.assigned` for each new assignee of a card, also of a card that is created
+  with assignees and still waits in triage. Whoever creates a card for themselves
+  gets none, and those who were assigned before are not told again;
 - `comment.mentioned` when a comment mentions an identity;
 - `approval.requested` when a task enters a state whose outgoing
   transitions require the `approve` permission or an approval-count guard -
