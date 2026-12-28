@@ -18,7 +18,7 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
  * back to the opener when it closes. Modals that only set aria-modal still let
  * Tab walk into the page behind them, which is exactly what this prevents.
  */
-export function useFocusTrap(open: boolean, panelRef: React.RefObject<HTMLElement>) {
+export function useFocusTrap(open: boolean, panelRef: React.RefObject<HTMLElement | null>) {
   const restoreRef = useRef<HTMLElement | SVGElement | null>(null);
 
   useEffect(() => {

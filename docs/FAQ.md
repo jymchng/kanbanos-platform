@@ -116,7 +116,7 @@ updates.
 
 ## Is there a web UI?
 
-Yes: a React 18 + TypeScript app under `web/` (Vite, strict TypeScript, Tailwind, Reading Room design). It covers config-driven navigation, the board with drag-and-drop, keyboard moves, filters and saved views, a calendar view, the task list and task detail drawer with threaded comments, the notification center, the agent dashboard and review queue, designers, admin and settings. [COVERAGE.md](COVERAGE.md) row 21 lists what is wired. Manual UI checklists live in `web/docs/`. The backend never serves HTML; the UI is a separate SPA talking to `/api/v1`.
+Yes: a React 19 + TypeScript app under `web/` (Vite, strict TypeScript, Tailwind, Reading Room design). It covers config-driven navigation, the board with drag-and-drop, keyboard moves, filters and saved views, a calendar view, the task list and task detail drawer with threaded comments, the notification center, the agent dashboard and review queue, designers, admin and settings. [COVERAGE.md](COVERAGE.md) row 21 lists what is wired. Manual UI checklists live in `web/docs/`. The backend never serves HTML; the UI is a separate SPA talking to `/api/v1`.
 
 ## What MCP capabilities exist?
 

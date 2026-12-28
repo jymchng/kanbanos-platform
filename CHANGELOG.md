@@ -5,6 +5,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Changed
+
+- The web app runs on React 19. The start page downloads 22 KiB more (gzip, 24 %),
+  because React itself grew by that much (card #485).
+
 ## [1.3.0] - 2026-12-28
 
 ### Upgrade notes
