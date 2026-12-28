@@ -151,6 +151,13 @@ The manual test checklist for all of this is
 - **Notification center** (`features/notifications/`): header bell with
   unread count over the WebSocket notification stream, an inbox page with
   filters and mark-read/mark-all-read, and deep links into the task drawer.
+  Notifications arrive over the tab's one WebSocket (`useNotificationStream`).
+  It refreshes the lists once after a reconnect, because the socket does not
+  replay notifications, and every 30 seconds while the socket is down.
+- **No long HTTP requests:** the web app must not keep a request open, such as
+  `GET /inbox/stream`. Without HTTP/2 a browser allows six connections per host
+  for all tabs together, so the seventh request waits for good. Use the
+  WebSocket, or poll like the agent event page does.
 - **Agent dashboard and review queue** (`features/agents/`): presence,
   capabilities, capacity and current tasks per agent; pending reviews with
   approve / request-changes dialogs driven by real workflow transitions.

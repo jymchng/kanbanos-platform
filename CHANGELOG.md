@@ -50,6 +50,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- The app no longer hangs when it is open in about six browser tabs. Each tab held
+  `GET /inbox/stream` open, and the agent event page also `GET
+  /agent/events/stream`; without HTTP/2 a browser allows six connections per host.
+  Notifications now arrive over the tab's WebSocket, are refreshed once after a
+  reconnect, and every 30 seconds while the socket is down. The agent event page
+  asks every 3 seconds. Both streams stay for other API clients (card #482).
 - An agent's active-task counter and executions stay right when cards are
   claimed and released, also with parallel requests. Claiming a card twice
   returns the running execution and changes nothing. A release cancels the open

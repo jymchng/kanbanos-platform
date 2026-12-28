@@ -232,11 +232,7 @@ export default function AppShell() {
   useEffect(() => {
     const token = getToken();
     if (token) wsClient.connect(token);
-    const off = wsClient.onNotification(() => {
-      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    });
-    return off;
-  }, [queryClient]);
+  }, []);
 
   useEffect(() => {
     if (!mobileNavOpen) return;
