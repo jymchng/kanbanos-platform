@@ -12,6 +12,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   it before starting the new server and worker. Alerts are now sent by the
   worker only; the server just queues them (card #476).
 
+### Added
+
+- Groundwork for a tenant setting that limits which cards, boards and nodes a
+  person can read to what their roles cover. Nothing changes yet and the setting
+  cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
+  `tenants.limit_reading` is set by hand. Includes migration 000056. See
+  [limited reading](docs/architecture/policy-engine.md#limited-reading). Cards,
+  their lists, links and changes already follow it; boards, nodes, notifications
+  and event streams do not yet (card #383).
+
 ### Fixed
 
 - **An automation alert that cannot be sent is tried again**, up to 8 times with

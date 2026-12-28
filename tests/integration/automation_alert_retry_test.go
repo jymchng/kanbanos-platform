@@ -164,7 +164,7 @@ func TestAlertThatCannotBeSentIsSentLater(t *testing.T) {
 	rule := newAlertRule(t, policy)
 	endpoint := alertEndpoint(rule.ctx, t, rule.store)
 	webhooks := func() int {
-		return scalar[int](rule.ctx, t, rule.store, `SELECT count(*)::int FROM webhook_deliveries WHERE endpoint_id=$1`, endpoint)
+		return scalar[int](rule.ctx, t, rule.store, `SELECT count(*)::int FROM webhook_deliveries WHERE endpoint_id=$1 AND payload->>'aggregate_id'=$2`, endpoint, rule.id)
 	}
 	start := time.Now()
 	set := setClock(t, start)

@@ -410,3 +410,5 @@ func TestCompleteTaskRefusesClosedCards(t *testing.T) {
 		})
 	}
 }
+
+func (*rulePolicyRepo) LimitsReading(context.Context, string) (bool, error) { return false, nil }
