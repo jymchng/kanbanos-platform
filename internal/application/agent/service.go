@@ -35,7 +35,12 @@ type Repository interface {
 	// increments the counter; returns false when the agent is at its limit
 	// (PRD 18.7).
 	IncrementActiveTasks(ctx context.Context, tenantID, agentID string) (bool, error)
-	DecrementActiveTasks(ctx context.Context, tenantID, agentID string) error
+	// RecountActiveTasks sets the counter to the number of cards that the agent
+	// has an open execution for.
+	RecountActiveTasks(ctx context.Context, tenantID, agentID string) error
+	// LockAgent makes other claims, releases and execution results of the agent
+	// wait until the transaction ends. An identity without a profile is no error.
+	LockAgent(ctx context.Context, tenantID, agentID string) error
 	CountRunningExecutions(ctx context.Context, tenantID, agentID string) (int, error)
 
 	UpsertCapability(ctx context.Context, tenantID string, c *dagent.Capability) error
@@ -51,6 +56,9 @@ type Repository interface {
 	CreateExecution(ctx context.Context, e *dagent.Execution) error
 	GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error)
 	UpdateExecution(ctx context.Context, e *dagent.Execution) error
+	// OpenExecution returns the agent's newest open execution for a card, or nil.
+	OpenExecution(ctx context.Context, tenantID, agentID, taskID string) (*dagent.Execution, error)
+	CancelOpenExecutions(ctx context.Context, tenantID, agentID, taskID string) error
 	ListExecutions(ctx context.Context, tenantID string, f ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error)
 
 	CreateDelegation(ctx context.Context, d *dagent.Delegation) error
@@ -482,7 +490,8 @@ type ClaimResult struct {
 
 // ClaimTask claims a task for the calling agent: capability check,
 // concurrency limit (atomic), and an atomic non-conflicting claim with an
-// execution record (PRD 18.3, 18.7).
+// execution record (PRD 18.3, 18.7). A card that the agent already works on is
+// returned with its open execution, and nothing changes.
 func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*ClaimResult, error) {
 	p, err := s.repo.GetProfile(ctx, tenantID, agentID)
 	if err != nil {
@@ -500,12 +509,22 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 	var claimed *dtask.Task
 	var exec *dagent.Execution
 	err = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.LockAgent(ctx, tenantID, agentID); err != nil {
+			return err
+		}
+		var err error
+		if exec, err = s.repo.OpenExecution(ctx, tenantID, agentID, taskID); err != nil {
+			return err
+		}
+		if exec != nil {
+			claimed, err = s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
+			return err
+		}
 		if ok, err := s.repo.IncrementActiveTasks(ctx, tenantID, agentID); err != nil {
 			return err
 		} else if !ok {
 			return apperrors.Conflict("agent %s is at its concurrent task limit (%d)", agentID, p.MaxConcurrentTasks)
 		}
-		var err error
 		if claimed, err = s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion); err != nil {
 			return err
 		}
@@ -521,14 +540,20 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 	return &ClaimResult{Task: *claimed, Execution: *exec}, nil
 }
 
-// ReleaseTask returns a claimed task and closes the execution record.
+// ReleaseTask returns a claimed task and cancels its open execution.
 func (s *Service) ReleaseTask(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
 	var t *dtask.Task
 	err := s.tx.InTx(ctx, func(ctx context.Context) (err error) {
+		if err = s.repo.LockAgent(ctx, tenantID, agentID); err != nil {
+			return err
+		}
 		if t, err = s.tasks.ReleaseForAgent(ctx, tenantID, taskID, agentID, expectedVersion); err != nil {
 			return err
 		}
-		return s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
+		if err = s.repo.CancelOpenExecutions(ctx, tenantID, agentID, taskID); err != nil {
+			return err
+		}
+		return s.repo.RecountActiveTasks(ctx, tenantID, agentID)
 	})
 	if err != nil {
 		return nil, err
@@ -570,6 +595,40 @@ func (s *Service) startExecutionRecord(ctx context.Context, tenantID, agentID, t
 	return e, nil
 }
 
+// changeExecution applies change to an open execution and publishes the event
+// it returns. A finished execution is a conflict.
+func (s *Service) changeExecution(ctx context.Context, tenantID, executionID string, change func(e *dagent.Execution) devent.Event) (*dagent.Execution, error) {
+	var e *dagent.Execution
+	err := s.tx.InTx(ctx, func(ctx context.Context) (err error) {
+		if e, err = s.repo.GetExecution(ctx, tenantID, executionID); err != nil {
+			return err
+		}
+		if err = s.repo.LockAgent(ctx, tenantID, e.AgentID); err != nil {
+			return err
+		}
+		// Another request may have finished it before the lock was ours.
+		if e, err = s.repo.GetExecution(ctx, tenantID, executionID); err != nil {
+			return err
+		}
+		if e.Status != dagent.ExecRunning && e.Status != dagent.ExecQueued {
+			return apperrors.Conflict("execution %s is already finished (%s)", executionID, e.Status)
+		}
+		event := change(e)
+		e.UpdatedAt = clock.Now()
+		if err = s.repo.UpdateExecution(ctx, e); err != nil {
+			return err
+		}
+		if err = s.repo.RecountActiveTasks(ctx, tenantID, e.AgentID); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, event)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return e, nil
+}
+
 // ProgressInput appends progress to an execution (PRD 18.5).
 type ProgressInput struct {
 	ExecutionID string `json:"execution_id"`
@@ -577,26 +636,11 @@ type ProgressInput struct {
 }
 
 func (s *Service) AddProgress(ctx context.Context, tenantID string, in ProgressInput) (*dagent.Execution, error) {
-	e, err := s.repo.GetExecution(ctx, tenantID, in.ExecutionID)
-	if err != nil {
-		return nil, err
-	}
-	if e.Status != dagent.ExecRunning && e.Status != dagent.ExecQueued {
-		return nil, apperrors.Conflict("execution %s is already finished", in.ExecutionID)
-	}
-	e.Logs = append(e.Logs, fmt.Sprintf("[%s] %s", clock.Now().UTC().Format("2006-01-02T15:04:05Z"), in.Log))
-	e.UpdatedAt = clock.Now()
-	err = s.tx.InTx(ctx, func(ctx context.Context) error {
-		if err := s.repo.UpdateExecution(ctx, e); err != nil {
-			return err
-		}
-		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecProgress, "agent_execution", e.ID,
-			"agent", e.AgentID, mustJSON(map[string]any{"log": in.Log})))
+	return s.changeExecution(ctx, tenantID, in.ExecutionID, func(e *dagent.Execution) devent.Event {
+		e.Logs = append(e.Logs, fmt.Sprintf("[%s] %s", clock.Now().UTC().Format("2006-01-02T15:04:05Z"), in.Log))
+		return devent.New(tenantID, devent.TypeAgentExecProgress, "agent_execution", e.ID,
+			"agent", e.AgentID, mustJSON(map[string]any{"log": in.Log}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	return e, nil
 }
 
 // CompleteExecutionInput closes an execution successfully.
@@ -608,34 +652,16 @@ type CompleteExecutionInput struct {
 }
 
 func (s *Service) CompleteExecution(ctx context.Context, tenantID string, in CompleteExecutionInput) (*dagent.Execution, error) {
-	e, err := s.repo.GetExecution(ctx, tenantID, in.ExecutionID)
-	if err != nil {
-		return nil, err
-	}
-	if e.Status == dagent.ExecCompleted || e.Status == dagent.ExecFailed || e.Status == dagent.ExecCancelled {
-		return nil, apperrors.Conflict("execution %s is already finished", in.ExecutionID)
-	}
-	now := clock.Now()
-	e.Status = dagent.ExecCompleted
-	e.FinishedAt = &now
-	e.OutputRefs = in.OutputRefs
-	e.TokenUsage = in.TokenUsage
-	e.CostInfo = in.CostInfo
-	e.UpdatedAt = now
-	err = s.tx.InTx(ctx, func(ctx context.Context) error {
-		if err := s.repo.UpdateExecution(ctx, e); err != nil {
-			return err
-		}
-		if err := s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID); err != nil {
-			return err
-		}
-		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecCompleted, "agent_execution", e.ID,
-			"agent", e.AgentID, mustJSON(map[string]any{"task_id": e.TaskID})))
+	return s.changeExecution(ctx, tenantID, in.ExecutionID, func(e *dagent.Execution) devent.Event {
+		now := clock.Now()
+		e.Status = dagent.ExecCompleted
+		e.FinishedAt = &now
+		e.OutputRefs = in.OutputRefs
+		e.TokenUsage = in.TokenUsage
+		e.CostInfo = in.CostInfo
+		return devent.New(tenantID, devent.TypeAgentExecCompleted, "agent_execution", e.ID,
+			"agent", e.AgentID, mustJSON(map[string]any{"task_id": e.TaskID}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	return e, nil
 }
 
 // FailExecutionInput closes an execution with an error.
@@ -645,29 +671,14 @@ type FailExecutionInput struct {
 }
 
 func (s *Service) FailExecution(ctx context.Context, tenantID string, in FailExecutionInput) (*dagent.Execution, error) {
-	e, err := s.repo.GetExecution(ctx, tenantID, in.ExecutionID)
-	if err != nil {
-		return nil, err
-	}
-	now := clock.Now()
-	e.Status = dagent.ExecFailed
-	e.FinishedAt = &now
-	e.Error = in.Error
-	e.UpdatedAt = now
-	err = s.tx.InTx(ctx, func(ctx context.Context) error {
-		if err := s.repo.UpdateExecution(ctx, e); err != nil {
-			return err
-		}
-		if err := s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID); err != nil {
-			return err
-		}
-		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecFailed, "agent_execution", e.ID,
-			"agent", e.AgentID, mustJSON(map[string]any{"error": in.Error, "task_id": e.TaskID})))
+	return s.changeExecution(ctx, tenantID, in.ExecutionID, func(e *dagent.Execution) devent.Event {
+		now := clock.Now()
+		e.Status = dagent.ExecFailed
+		e.FinishedAt = &now
+		e.Error = in.Error
+		return devent.New(tenantID, devent.TypeAgentExecFailed, "agent_execution", e.ID,
+			"agent", e.AgentID, mustJSON(map[string]any{"error": in.Error, "task_id": e.TaskID}))
 	})
-	if err != nil {
-		return nil, err
-	}
-	return e, nil
 }
 
 // DelegationInput delegates a task from a coordinator agent to another

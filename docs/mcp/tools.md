@@ -91,8 +91,8 @@ Error semantics for `transition_task`:
 | `get_task` | `task_id` | Full task: state, assignees, attributes, due date, current `version`. |
 | `create_task` | `workspace_id`, `type_key`, `title` (required); `description`, `priority`, `assignee_ids`, `node_id`, `board_id`, `attributes`, `due_date` | Create a task of a configured type; workflow/initial state come from the type config; attributes must match the type schema (`validation_failed` otherwise). |
 | `update_task` | `task_id`, `expected_version` (required); `title`, `description`, `priority`, `assignee_ids`, `attributes` | Optimistic-concurrency update. `attributes` replaces the whole object, so include the ones to keep. Stale version -> `concurrency_conflict`; reload and retry. |
-| `claim_task` | `task_id`, `expected_version` | Atomically claim an unassigned task for the authenticated agent + start an execution record. Lost race -> `concurrency_conflict`. Capability/concurrency-limit violations -> `forbidden`. |
-| `release_task` | `task_id`, `expected_version` (required) | Release a claimed task back to the pool. |
+| `claim_task` | `task_id`, `expected_version` | Atomically claim an unassigned task for the authenticated agent + start an execution record. A card the agent already works on is returned with its running execution and nothing changes. Lost race -> `concurrency_conflict`; concurrency limit reached -> `conflict`; missing capability -> `forbidden`. |
+| `release_task` | `task_id`, `expected_version` (required) | Release a claimed task back to the pool and cancel its open execution. A task the agent does not hold -> `conflict`. |
 | `complete_task` | `task_id` (required); `note`, `resolution`, `duplicate_of_task_id` | Move the task to a completed state with the same checks as `transition_task`. Never cancels a card: without a transition to a completed state it returns `invalid_transition`; use `cancel_task` to cancel. A cancelled or archived card is refused with `invalid_transition` and not reopened. |
 | `cancel_task` | `task_id`, `reason` | Cancel with a mandatory 3-2000 char reason. Stores reason/actor/time, writes a system comment + `task.cancelled` event, notifies reporter/assignees. Same service path as `POST /tasks/{id}/cancel`. |
 | `reopen_task` | `task_id`, `note` | Reopen a cancelled card with a mandatory 3-2000 char note. Returns it to the pre-cancellation (or initial) state, keeping the old reason/actor in history, and emits `task.reopened`. Same service path as `POST /tasks/{id}/reopen`. |
@@ -120,8 +120,8 @@ identical.
 | `list_agents` | -- | Registered agents with capabilities and concurrency limits (find a delegate). |
 | `get_agent` | `agent_id` | One agent profile: provider, model, capabilities, limits, status. |
 | `delegate_task` | `task_id`, `delegate_agent_id`, `note?` | Delegate to a capability-matched agent (coordinator flow); creates an auditable delegation record. Requires the `delegate` action (agent_coordinator). |
-| `complete_agent_execution` | `execution_id`, `output_refs?` | Close an execution as completed with output references (execution id from `claim_task`). |
-| `fail_agent_execution` | `execution_id`, `error` | Close an execution as failed with an error description. |
+| `complete_agent_execution` | `execution_id`, `output_refs?` | Close an execution as completed with output references (execution id from `claim_task`). A finished or cancelled execution -> `conflict`. |
+| `fail_agent_execution` | `execution_id`, `error` | Close an execution as failed with an error description. A finished or cancelled execution -> `conflict`. |
 | `add_execution_progress` | `execution_id`, `log` | Append a progress log line (observable by humans watching the board). |
 
 Notes: `delegate_agent_id` is a *target* selection, never an identity

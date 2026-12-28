@@ -17,6 +17,7 @@ const (
 	TypeTaskUpdated         = "task.updated"
 	TypeTaskAssigned        = "task.assigned"
 	TypeTaskClaimed         = "task.claimed"
+	TypeTaskReleased        = "task.released"
 	TypeTaskCompleted       = "task.completed"
 	TypeTaskTransitioned    = "task.transitioned"
 	TypeTaskReverted        = "task.reverted"

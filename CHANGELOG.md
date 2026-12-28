@@ -5,6 +5,27 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000059_agent_work_counters` corrects the agents' active-task
+  counters once. It also cancels open executions of cards that the agent no
+  longer holds, and all but the newest open execution of an agent for one card.
+  A result sent for one of those afterwards is refused (card #475).
+
+### Added
+
+- Releasing a card publishes `task.released` and `task.updated`, so boards,
+  webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
+
+### Fixed
+
+- An agent's active-task counter and executions stay right when cards are
+  claimed and released, also with parallel requests. Claiming a card twice
+  returns the running execution and changes nothing. A release cancels the open
+  execution, so it no longer counts towards the limits. Releasing a card that the
+  agent does not hold, and a result for a finished execution, are now refused
+  with `conflict`; both used to lower the counter (card #475).
+
 ## [1.2.0] - 2026-12-25
 
 ### Upgrade notes

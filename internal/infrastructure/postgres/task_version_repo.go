@@ -84,6 +84,7 @@ var fallbackFields = map[string][]string{
 	"task.transitioned": {"state_key"},
 	"task.assigned":     {"assignee_ids"},
 	"task.claimed":      {"assignee_ids"},
+	"task.released":     {"assignee_ids"},
 	"task.cancelled":    {"cancelled_at"},
 	"task.reopened":     {"state_key"},
 	"task.restored":     {"archived_at"},
