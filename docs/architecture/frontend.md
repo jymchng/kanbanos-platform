@@ -55,6 +55,24 @@ what changed and offers to load it or to save again. `useTerminology()` resolves
 labels throughout the shell and board. UI strings are not
 translated (COVERAGE 3).
 
+## Ready-made automation rules
+
+`features/admin/readyMadeRules.json` holds the rules that "New rule" offers, with
+the sentence shown for each and what it asks. To add one, or change one:
+
+1. Edit the JSON. Say in the sentence only what the server does; events for
+   created and moved cards name no board, for example, so such a rule applies to
+   every board.
+2. Run `npx vitest run readyMadeRules -u`. It writes what the web app would send
+   to `tests/integration/testdata/ready_made_rules.json`.
+3. Add a scenario to `tests/integration/ready_made_rules_test.go`. It saves each
+   rule through the API, lets the real worker run it, and checks the effect. It
+   fails for a rule without a scenario.
+
+`copyRule.ts` lists every place in a rule that depends on a board. A new setting
+that names a board, state, column, transition, card type or template belongs
+there too, or copies for another board keep the old value.
+
 ## Locale-aware formatting
 
 Dates, times, relative times, durations, counts and percentages shown to people
