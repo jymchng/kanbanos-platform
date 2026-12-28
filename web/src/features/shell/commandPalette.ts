@@ -70,3 +70,20 @@ export function groupCommands(items: CommandItem[], query: string): CommandGroup
     items: entries.sort((a, b) => b.score - a.score).map((entry) => entry.item),
   }));
 }
+
+/**
+ * Adds search results as they came. They go below commands that contain the
+ * query and above those that only match letter by letter, so Enter does not run
+ * an unrelated command. Items already listed are not repeated.
+ */
+export function addFound(groups: CommandGroup[], found: CommandItem[] = [], query: string): CommandGroup[] {
+  const listed = new Set(groups.flatMap((group) => group.items.map((item) => item.id)));
+  const items = found.filter((item) => !listed.has(item.id));
+  if (items.length === 0) return groups;
+  const needle = query.trim().toLowerCase();
+  const contains = (item: CommandItem) =>
+    [item.label, item.group, ...(item.keywords ?? [])].some((text) => text.toLowerCase().includes(needle));
+  const direct = groups.filter((group) => group.items.some(contains));
+  const loose = groups.filter((group) => !group.items.some(contains));
+  return [...direct, { name: items[0].group, items }, ...loose];
+}

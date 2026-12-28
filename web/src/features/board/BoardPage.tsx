@@ -22,6 +22,7 @@ import {
   restoreTask,
   transitionTask,
   updateTask,
+  type Task,
   WorkflowTransition,
 } from "@/lib/api";
 import { DomainEvent, wsClient } from "@/lib/ws";
@@ -37,6 +38,8 @@ import { copyText } from "@/lib/clipboard";
 const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
+import { AssignCardDialog } from "./AssignCardDialog";
+import { TaskCreatedToast } from "./TaskCreatedToast";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Toast } from "@/components/ui/Toast";
@@ -142,6 +145,8 @@ export default function BoardPage() {
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(() => drawerTaskFromParams(searchParams));
   const [draggingCardId, setDraggingCardId] = useState<string | null>(null);
   const [dragOverColumn, setDragOverColumn] = useState<string | null>(null);
+  const [assignCard, setAssignCard] = useState<CardData | null>(null);
+  const [createdTask, setCreatedTask] = useState<Task | null>(null);
   const [moveMenu, setMoveMenu] = useState<MoveMenuState | null>(null);
   const [cancelCard, setCancelCard] = useState<CardData | null>(null);
   const { toast, pushToast: showToast, dismissToast } = useToastQueue();
@@ -532,6 +537,8 @@ export default function BoardPage() {
     queryFn: ({ signal }) => listIdentitiesByIds(assigneeIds, signal),
     enabled: assigneeIds.length > 0,
     staleTime: 5 * 60_000,
+    // One more assignee must not turn every known name into an id meanwhile.
+    placeholderData: (previous) => previous,
   });
   const nameById = useMemo(() => {
     const names = new Map<string, string>();
@@ -963,6 +970,7 @@ export default function BoardPage() {
         onDragEnd={handleDragEnd}
         onKeyboardMove={handleKeyboardMove}
         onCancel={handleCancelCard}
+        onAssign={setAssignCard}
         onQuickEdit={handleQuickEdit}
         onIntentPrefetch={handleIntentPrefetch}
         agingThresholds={agingThresholds}
@@ -1362,6 +1370,10 @@ export default function BoardPage() {
         onClose={closeMoveMenu}
       />
 
+      {assignCard ? (
+        <AssignCardDialog card={assignCard} nameOf={assigneeName} onClose={() => setAssignCard(null)} />
+      ) : null}
+
       <CancelTaskDialog
         open={cancelCard !== null}
         cardLabel={cancelCard ? `#${cancelCard.number} ${cancelCard.title}` : undefined}
@@ -1386,8 +1398,18 @@ export default function BoardPage() {
             onClose={() => setCreateOpen(false)}
             workspaceId={workspaceId}
             defaultBoardId={boardId}
+            onCreated={setCreatedTask}
           />
         </Suspense>
+      ) : null}
+
+      {createdTask ? (
+        <TaskCreatedToast
+          key={createdTask.id}
+          task={createdTask}
+          workspaceId={workspaceId}
+          onDismiss={() => setCreatedTask(null)}
+        />
       ) : null}
 
       <BulkUndoToast

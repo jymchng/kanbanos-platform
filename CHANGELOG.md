@@ -5,6 +5,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Added
+
+- Ctrl K (Cmd K) finds every card of the workspace, not only recently opened
+  ones: by number (`12` or `#12`), title, type, priority, state, tag or assignee.
+  Cards that wait in triage say so. The new parameter `GET /tasks?find=` answers
+  it with one page and no total, so it stays fast on large boards (card #413).
+- After you create a card, a message offers **Open**, and **Put on board** when
+  the card waits in triage (card #413).
+- The "..." menu of a board card has **Open**, **Move** and **Assign**, also on
+  phones, where cards cannot be dragged. Closing a dialog opened from it returns
+  the focus to the menu button (card #413).
+
 ## [1.2.0] - 2026-12-25
 
 ### Upgrade notes

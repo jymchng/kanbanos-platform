@@ -12,6 +12,7 @@ import {
   setActiveWorkspace,
   setSessionIdentity,
   setToken,
+  type Task,
   Workspace,
 } from "@/lib/api";
 import type { BoardDefinition } from "@/lib/api";
@@ -38,8 +39,11 @@ const CreateTaskDialog = lazy(() =>
 );
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
-const CommandPalette = lazy(() =>
-  import("./CommandPalette").then((m) => ({ default: m.CommandPalette })),
+const TaskCreatedToast = lazy(() =>
+  import("@/features/board/TaskCreatedToast").then((m) => ({ default: m.TaskCreatedToast })),
+);
+const CardSearchPalette = lazy(() =>
+  import("./CardSearchPalette").then((m) => ({ default: m.CardSearchPalette })),
 );
 import { useCommandPaletteHotkey } from "./useCommandPaletteHotkey";
 const PrefetchSettingsDialog = lazy(() =>
@@ -161,6 +165,7 @@ export default function AppShell() {
   const [shortcutSheetOpen, setShortcutSheetOpen] = useState(false);
   const [prefetchSettingsOpen, setPrefetchSettingsOpen] = useState(false);
   const [recentTasks, setRecentTasks] = useState<RecentTask[]>([]);
+  const [createdTask, setCreatedTask] = useState<Task | null>(null);
   const [toast, setToast] = useState<{ id: number; kind: ToastKind; message: string } | null>(null);
 
   const tour = useTour();
@@ -325,6 +330,11 @@ export default function AppShell() {
     typeof navigator !== "undefined" && /Mac|iPhone|iPad|iPod/.test(navigator.platform);
   const paletteShortcut = isApplePlatform ? "⌘K" : "Ctrl K";
 
+  const openCard = useCallback(
+    (task: { id: string }) => navigate(`/workspaces/${workspaceId}/tasks?task=${task.id}`),
+    [navigate, workspaceId],
+  );
+
   const commandItems = useMemo<CommandItem[]>(() => {
     const items: CommandItem[] = [];
 
@@ -406,7 +416,7 @@ export default function AppShell() {
             queryFn: ({ signal }) => getTask(task.id, signal),
           });
         },
-        run: () => navigate(`/workspaces/${workspaceId}/tasks?task=${task.id}`),
+        run: () => openCard(task),
       });
     }
 
@@ -435,7 +445,7 @@ export default function AppShell() {
     }
 
     return items;
-  }, [workspaceId, terms.task, terms.board, isBoardRoute, boardsQuery.data, recentTasks, navigate, themePreference, cycleTheme]);
+  }, [workspaceId, terms.task, terms.board, isBoardRoute, boardsQuery.data, recentTasks, navigate, openCard, themePreference, cycleTheme]);
 
   const handleWorkspaceChange = (nextId: string) => {
     if (!nextId) return;
@@ -729,15 +739,20 @@ export default function AppShell() {
             open
             onClose={() => setCreateTaskOpen(false)}
             workspaceId={workspaceId}
-            onCreated={(task) =>
-              setToast({ id: Date.now(), kind: "success", message: `${terms.task} #${task.number} created` })
-            }
+            onCreated={setCreatedTask}
           />
         </Suspense>
       ) : null}
       {paletteOpen ? (
         <Suspense fallback={null}>
-          <CommandPalette open onClose={() => setPaletteOpen(false)} items={commandItems} />
+          <CardSearchPalette
+            open
+            onClose={() => setPaletteOpen(false)}
+            items={commandItems}
+            workspaceId={workspaceId}
+            cardsLabel={`${terms.task}s`}
+            onOpenCard={openCard}
+          />
         </Suspense>
       ) : null}
       {shortcutSheetOpen ? (
@@ -753,6 +768,16 @@ export default function AppShell() {
       {prefetchSettingsOpen ? (
         <Suspense fallback={null}>
           <PrefetchSettingsDialog open onClose={() => setPrefetchSettingsOpen(false)} />
+        </Suspense>
+      ) : null}
+      {createdTask && workspaceId ? (
+        <Suspense fallback={null}>
+          <TaskCreatedToast
+            key={createdTask.id}
+            task={createdTask}
+            workspaceId={workspaceId}
+            onDismiss={() => setCreatedTask(null)}
+          />
         </Suspense>
       ) : null}
       {toast ? (

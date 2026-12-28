@@ -297,7 +297,12 @@ GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=&
          voted_by=&min_votes=&parent_id=&resolution=&duplicate_of=
          component_id=&affects_version_id=&fix_version_id=&milestone=
-         # these four take ids: 400 if one is not a UUID; repeat for alternatives
+         &find=
+         # find=<text> is a quick lookup for pickers: number (#12 for exactly
+         # that card), title, type, priority, state, tags and assignee names,
+         # newest first, without a total and without paging.
+         # component_id, affects_version_id, fix_version_id and milestone take ids:
+         # 400 if one is not a UUID; repeat for alternatives
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states;

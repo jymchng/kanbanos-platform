@@ -5,13 +5,16 @@ import { Input } from "@/components/ui/Input";
 import { cn } from "@/components/ui/cn";
 import { useListPrefetch } from "@/lib/useListPrefetch";
 import { formatNumber } from "@/lib/format";
-import { CommandItem, groupCommands } from "./commandPalette";
+import { addFound, CommandItem, groupCommands } from "./commandPalette";
 
 export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   items: CommandItem[];
   placeholder?: string;
+  onQueryChange?: (query: string) => void;
+  /** Items found elsewhere for the current query; shown as they are, unfiltered. */
+  search?: { items: CommandItem[]; pending: boolean; failed: boolean; retry: () => void };
 }
 
 /**
@@ -23,6 +26,8 @@ export function CommandPalette({
   onClose,
   items,
   placeholder = "Search boards, tasks and actions...",
+  onQueryChange,
+  search,
 }: CommandPaletteProps) {
   const baseId = useId();
   const listId = `${baseId}-list`;
@@ -30,7 +35,8 @@ export function CommandPalette({
   const [activeIndex, setActiveIndex] = useState(0);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const groups = useMemo(() => groupCommands(items, query), [items, query]);
+  const found = search?.items;
+  const groups = useMemo(() => addFound(groupCommands(items, query), found, query), [items, query, found]);
   const visible = useMemo(() => groups.flatMap((group) => group.items), [groups]);
   const indexById = useMemo(() => new Map(visible.map((item, index) => [item.id, index])), [visible]);
   const activeItem = visible[activeIndex];
@@ -44,16 +50,25 @@ export function CommandPalette({
   useEffect(() => {
     if (!open) return;
     setQuery("");
+    onQueryChange?.("");
     setActiveIndex(0);
-  }, [open]);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     setActiveIndex(0);
   }, [query]);
 
+  // Results that arrive later must not move the user's selection to another
+  // item. The first item stays the default until the user moves.
+  const selectedId = useRef<string | undefined>(undefined);
   useEffect(() => {
-    setActiveIndex((index) => (visible.length === 0 ? 0 : Math.min(index, visible.length - 1)));
-  }, [visible.length]);
+    if (activeIndex === 0) return;
+    const kept = visible.findIndex((item) => item.id === selectedId.current);
+    setActiveIndex(kept >= 0 ? kept : Math.max(0, Math.min(activeIndex, visible.length - 1)));
+  }, [visible]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    selectedId.current = visible[activeIndex]?.id;
+  }, [visible, activeIndex]);
 
   // Keep the keyboard selection inside the scroll viewport.
   useEffect(() => {
@@ -61,6 +76,8 @@ export function CommandPalette({
     const node = listRef.current?.querySelector<HTMLElement>(`[data-command-index="${activeIndex}"]`);
     node?.scrollIntoView?.({ block: "nearest" });
   }, [activeIndex, open]);
+
+  const nothing = search ? "Nothing found" : "No matching commands";
 
   const choose = (item: CommandItem) => {
     onClose();
@@ -109,20 +126,25 @@ export function CommandPalette({
           aria-autocomplete="list"
           placeholder={placeholder}
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            onQueryChange?.(event.target.value);
+          }}
           onKeyDown={handleKeyDown}
         />
 
         {query.trim() ? (
           <p role="status" aria-live="polite" className="sr-only">
-            {visible.length === 0
-              ? "No matching commands"
-              : `${formatNumber(visible.length)} command${visible.length === 1 ? "" : "s"}`}
+            {search?.pending
+              ? "Searching"
+              : visible.length === 0
+                ? nothing
+                : `${formatNumber(visible.length)} ${search ? "result" : "command"}${visible.length === 1 ? "" : "s"}`}
           </p>
         ) : null}
 
-        {groups.length === 0 ? (
-          <p className="px-2 py-6 text-center text-xs text-slate-500">No matching commands.</p>
+        {groups.length === 0 && !search?.pending && !search?.failed ? (
+          <p className="px-2 py-6 text-center text-xs text-slate-500">{nothing}.</p>
         ) : null}
 
         <div
@@ -183,6 +205,16 @@ export function CommandPalette({
               </div>
             ))}
         </div>
+
+        {search?.pending ? <p className="px-2 text-xs text-slate-500">Searching…</p> : null}
+        {search?.failed ? (
+          <p role="alert" className="px-2 text-xs text-red-400">
+            The search failed.{" "}
+            <button type="button" className="underline underline-offset-2 hover:text-red-300" onClick={search.retry}>
+              Retry
+            </button>
+          </p>
+        ) : null}
 
         <p className="border-t border-slate-800 pt-2 font-mono text-[10px] uppercase tracking-label text-slate-600">
           ↑↓ navigate · Enter select · Esc close

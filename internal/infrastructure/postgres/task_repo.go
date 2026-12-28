@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -466,6 +468,16 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	db := r.store.db(ctx)
 	where, args := buildTaskWhere(tenantID, f)
 	page = page.Normalize()
+	if f.Find != "" {
+		items, err := r.findTasks(ctx, db, where, args, f.Find, page.Limit)
+		if err != nil {
+			return nil, 0, err
+		}
+		if err := r.attachCommentStats(ctx, tenantID, items); err != nil {
+			return nil, 0, err
+		}
+		return items, int64(len(items)), nil
+	}
 	// Board and workspace views can run on huge tables: the page is what the
 	// caller renders, so skip the full COUNT(*) when nothing narrows the
 	// query and the total is allowed to be approximate.
@@ -491,6 +503,80 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+// How many of the newest cards findTasks reads: before it asks the text index,
+// and when the text is too short for the index.
+const (
+	findNewest      = 500
+	findNewestShort = 2000
+)
+
+var (
+	cardNumberQuery = regexp.MustCompile(`^#?([0-9]{1,18})$`)
+	// A trigram index needs three letters or digits in a row; without them
+	// PostgreSQL reads the whole index.
+	indexableText = regexp.MustCompile(`[\p{L}\p{N}]{3}`)
+)
+
+// findTasks answers a picker: the card with the number asked for, then cards
+// whose text matches, newest first. Reading in number order is fast for a text
+// that many cards have and slow for a rare one, and the text index the other
+// way round. So it reads the newest cards first, and asks the index only when
+// they do not fill the page.
+func (r *TaskRepo) findTasks(ctx context.Context, db dbtx, where string, args []any, text string, limit int) ([]dtask.Task, error) {
+	out := []dtask.Task{}
+	collect := func(sql string, args []any) error {
+		rows, err := db.Query(ctx, sql, args...)
+		if err != nil {
+			return wrapQuery(err, "find tasks")
+		}
+		defer rows.Close()
+		for rows.Next() {
+			t, err := scanTask(rows)
+			if err != nil {
+				return err
+			}
+			if len(out) < limit && !slices.ContainsFunc(out, func(o dtask.Task) bool { return o.ID == t.ID }) {
+				out = append(out, *t)
+			}
+		}
+		return wrapQuery(rows.Err(), "find tasks")
+	}
+	const newestFirst = ` ORDER BY number DESC, id DESC LIMIT `
+	n, l := "$"+itoaArg(len(args)+1), "$"+itoaArg(len(args)+2)
+
+	if m := cardNumberQuery.FindStringSubmatch(text); m != nil {
+		number, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil {
+			return nil, apperrors.Validation("find: %q is not a card number", text)
+		}
+		if err := collect(`SELECT `+taskCols+` FROM tasks WHERE `+where+` AND number = `+n+newestFirst+l,
+			append(slices.Clone(args), number, limit)); err != nil {
+			return nil, err
+		}
+		if text[0] == '#' {
+			return out, nil
+		}
+	}
+	indexable := indexableText.MatchString(text)
+	newest := findNewestShort
+	if indexable {
+		newest = findNewest
+	}
+	match := strings.ReplaceAll(cardTextExpr, "$n", n)
+	textArgs := taskQueryArgs(match, append(slices.Clone(args), "%"+likeEscaper.Replace(text)+"%", limit))
+	if err := collect(`SELECT `+taskCols+` FROM (SELECT * FROM tasks WHERE `+where+newestFirst+itoaArg(newest)+`) tasks
+		WHERE `+match+newestFirst+l, textArgs); err != nil {
+		return nil, err
+	}
+	if len(out) == limit || !indexable {
+		return out, nil
+	}
+	// MATERIALIZED keeps the LIMIT away from the choice of index.
+	err := collect(`WITH matching AS MATERIALIZED (SELECT id, number FROM tasks WHERE `+where+` AND `+match+`)
+		SELECT `+taskCols+` FROM tasks WHERE id IN (SELECT id FROM matching`+newestFirst+l+`)`+newestFirst+l, textArgs)
+	return out, err
 }
 
 // ListForBoard returns up to limit matching tasks, newest first, in one query.
