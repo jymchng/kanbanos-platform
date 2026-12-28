@@ -42,6 +42,12 @@ func main() {
 	messageRetention := durationFromEnv(logger, "AGENT_MESSAGE_RETENTION", 24*time.Hour)
 	routingRetention := durationFromEnv(logger, "AUTOMATION_ROUTING_RETENTION", 90*24*time.Hour)
 
+	retainDeliveries, err := deliveryRetention(os.Getenv("DELIVERY_RETENTION"))
+	if err != nil {
+		logger.Error("invalid DELIVERY_RETENTION", "error", err)
+		os.Exit(1)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
@@ -251,6 +257,7 @@ func main() {
 			pruneAgentMessages(ctx, agentMessageRepo, messageRetention, logger)
 			pruneRoutingAudit(ctx, automationRepo, routingRetention, logger)
 			agentEventDispatcher.Prune(ctx)
+			pruneDeliveries(ctx, notificationRepo.PruneDeliveries, retainDeliveries, logger)
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
