@@ -142,6 +142,17 @@ agent.execution.started agent.execution.progress
 agent.execution.completed agent.execution.failed
 ```
 
+`task.assigned` is stored once for each change that adds assignees, in the same
+transaction. `assignee_ids` holds the added ones; a change that only removes
+somebody publishes `task.updated` alone. A card that is created with assignees
+publishes it right after `task.created`, with the card's `title` and, in
+`recipient_ids`, the assignees to notify: all but the one who created the card.
+This happens at creation although new cards wait in triage. The author has named
+the people, they may already read and claim the card, and accepting it changes
+nothing for them. All ways to create a card go through `task.Service.Create` and
+behave the same. There is no import or bulk creation of cards; if one is added, it
+has to decide whether to announce each card.
+
 `task.released` is stored in the transaction in which an agent returns a card,
 together with a `task.updated` whose `changed_fields` are `["assignee_ids"]`.
 Its payload is `{"agent_id": "<identity id>"}`. The agent's open execution

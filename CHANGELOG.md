@@ -25,6 +25,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   given up, from the run history. To keep everything, set `DELIVERY_RETENTION=0`
   before you start the new worker. Migration
   `000062` adds an index on the alert table (card #480).
+- Rules with the trigger `task_assigned` and webhooks and agent subscriptions for
+  `task.assigned` now also get cards that are created with assignees. If you have
+  a rule for `entity_created` that made up for this, remove it, or people are told
+  twice (card #483).
 
 ### Added
 
@@ -68,6 +72,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- **Whoever is assigned to a new card is told.** Creating a card with assignees
+  now publishes `task.assigned` as well: each of them is notified, except the
+  author, rules with the trigger `task_assigned` run, and agents that subscribed
+  to it hear of it. This happens at creation, also while the card waits in
+  triage. Later changes tell only the assignees they add; before, an edit told
+  everybody on the card again (card #483).
 - The triage inbox shows card titles on phones; they were cut to their first few
   letters (card #413).
 - The app no longer hangs when it is open in about six browser tabs. Each tab held
