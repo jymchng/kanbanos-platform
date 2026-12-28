@@ -111,3 +111,47 @@ func TestBoardDependenciesFeedTheGraph(t *testing.T) {
 		t.Errorf("unexpected board dependencies: %+v", rels)
 	}
 }
+
+// A board list may estimate its total, but not when a filter narrows it. Each
+// case has more matches than the page, because a short page proves the total.
+func TestBoardListTotalIsExactForEveryFilter(t *testing.T) {
+	ctx, store := requireDatabase(t)
+	board, taskIDs := fixtureBoard(t, ctx, store, 7)
+	repo := postgres.NewTaskRepo(store)
+	matches, rest := taskIDs[:3], taskIDs[3:]
+	voter := id.NewID()
+	for _, taskID := range matches {
+		if err := repo.CreateRelationship(ctx, &dtask.TaskRelationship{ID: id.NewID(), TenantID: seedTenantID,
+			FromTaskID: rest[0], ToTaskID: taskID, TypeKey: dtask.RelBlocks, CreatedBy: seedHumanID, CreatedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Vote(ctx, seedTenantID, taskID, voter); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustExec(ctx, t, store, `UPDATE tasks SET resolution='duplicate', duplicate_of_task_id=$2::uuid, triage_state='pending'
+		WHERE id = ANY($1::uuid[])`, matches, rest[0])
+
+	blocked, notBlocked := true, false
+	for name, tc := range map[string]struct {
+		f    dtask.Filter
+		want int64
+	}{
+		"blocked":     {dtask.Filter{Blocked: &blocked}, 3},
+		"not blocked": {dtask.Filter{Blocked: &notBlocked}, 4},
+		"voted by":    {dtask.Filter{VotedBy: voter}, 3},
+		"min votes":   {dtask.Filter{MinVotes: 1}, 3},
+		"resolution":  {dtask.Filter{Resolutions: []string{"duplicate"}}, 3},
+		"duplicates":  {dtask.Filter{DuplicateOf: &rest[0]}, 3},
+		"triage":      {dtask.Filter{TriageStates: []string{"pending"}}, 3},
+	} {
+		tc.f.BoardID, tc.f.ApproximateTotal = &board, true
+		items, total, err := repo.List(ctx, seedTenantID, tc.f, pagination.PageRequest{Limit: 2})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(items) != 2 || total != tc.want {
+			t.Errorf("%s: %d cards of %d, want 2 of %d", name, len(items), total, tc.want)
+		}
+	}
+}
