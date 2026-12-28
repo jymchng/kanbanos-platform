@@ -5,45 +5,63 @@ import (
 	"time"
 
 	appanalytics "github.com/kanbanos/platform/internal/application/analytics"
+	danalytics "github.com/kanbanos/platform/internal/domain/analytics"
 )
 
-// AnalyticsRepo reads the task event stream that the analytics service replays.
+// AnalyticsRepo reads card_state_changes and card_completions, which a trigger
+// on domain_events keeps up to date (migration 000065).
 type AnalyticsRepo struct {
 	store *Store
 }
 
 func NewAnalyticsRepo(store *Store) *AnalyticsRepo { return &AnalyticsRepo{store: store} }
 
-// TaskEvents returns the task lifecycle events for a tenant up to `until`. Each
-// carries the state it names, and a completion the task's current number and
-// title: a report reads the whole history, so it leaves the rest behind. The tenant+occurred_at
-// index serves the range; events before the requested window are included
-// because they determine each card's state at the window start.
-func (r *AnalyticsRepo) TaskEvents(ctx context.Context, tenantID string, until time.Time) ([]appanalytics.TaskEvent, error) {
+// StateChanges counts the changes of state up to `to` per UTC day. The day is
+// written as in card_state_changes_day_stats, which lets the planner hash.
+func (r *AnalyticsRepo) StateChanges(ctx context.Context, tenantID string, to time.Time) ([]appanalytics.StateChange, error) {
 	rows, err := r.store.db(ctx).Query(ctx, `
-		SELECT de.aggregate_id, de.type, de.occurred_at,
-		       COALESCE(de.payload->>(CASE de.type WHEN 'task.transitioned' THEN 'to_state' ELSE 'state_key' END), ''),
-		       CASE WHEN de.type = 'task.completed' THEN t.number ELSE 0 END,
-		       CASE WHEN de.type = 'task.completed' THEN t.title ELSE '' END
-		FROM domain_events de
-		JOIN tasks t ON t.id::text = de.aggregate_id
-		WHERE de.tenant_id = $1
-		  AND de.aggregate_type = 'task'
-		  AND de.occurred_at <= $2
-		  AND de.type IN ('task.created','task.transitioned','task.claimed','task.completed','task.reopened')
-		ORDER BY de.occurred_at ASC, de.seq ASC`, tenantID, until)
+		SELECT (changed_at AT TIME ZONE 'UTC')::date, COALESCE(from_state, ''), to_state, count(*)
+		FROM card_state_changes
+		WHERE tenant_id = $1 AND changed_at <= $2
+		GROUP BY (changed_at AT TIME ZONE 'UTC')::date, from_state, to_state`, tenantID, to)
 	if err != nil {
-		return nil, wrapQuery(err, "analytics task events")
+		return nil, wrapQuery(err, "analytics state changes")
 	}
 	defer rows.Close()
 
-	events := []appanalytics.TaskEvent{}
+	changes := []appanalytics.StateChange{}
 	for rows.Next() {
-		var event appanalytics.TaskEvent
-		if err := rows.Scan(&event.TaskID, &event.Type, &event.OccurredAt, &event.State, &event.Number, &event.Title); err != nil {
+		var change appanalytics.StateChange
+		if err := rows.Scan(&change.Day, &change.From, &change.To, &change.Cards); err != nil {
 			return nil, err
 		}
-		events = append(events, event)
+		changes = append(changes, change)
 	}
-	return events, wrapQuery(rows.Err(), "analytics task events")
+	return changes, wrapQuery(rows.Err(), "analytics state changes")
+}
+
+// Completions returns the cards whose last completion up to `to` lies in the
+// range and was not followed by a reopening, with their current number and title.
+func (r *AnalyticsRepo) Completions(ctx context.Context, tenantID string, from, to time.Time) ([]danalytics.CardTiming, error) {
+	rows, err := r.store.db(ctx).Query(ctx, `
+		SELECT t.id, t.number, t.title, c.created_at, CASE WHEN c.started_at <= $3 THEN c.started_at END, c.completed_at
+		FROM card_completions c
+		JOIN tasks t ON t.id = c.task_id
+		WHERE c.tenant_id = $1 AND c.completed_at BETWEEN $2 AND $3
+		  AND (c.ended_at IS NULL OR c.ended_at > $3)
+		ORDER BY c.completed_at DESC, t.number DESC`, tenantID, from, to)
+	if err != nil {
+		return nil, wrapQuery(err, "analytics completions")
+	}
+	defer rows.Close()
+
+	cards := []danalytics.CardTiming{}
+	for rows.Next() {
+		var card danalytics.CardTiming
+		if err := rows.Scan(&card.TaskID, &card.Number, &card.Title, &card.CreatedAt, &card.StartedAt, &card.CompletedAt); err != nil {
+			return nil, err
+		}
+		cards = append(cards, card)
+	}
+	return cards, wrapQuery(rows.Err(), "analytics completions")
 }

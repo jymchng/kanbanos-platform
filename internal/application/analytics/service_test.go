@@ -2,9 +2,12 @@ package analytics
 
 import (
 	"context"
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
+	danalytics "github.com/kanbanos/platform/internal/domain/analytics"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 )
 
@@ -20,64 +23,54 @@ func (denyEnforcer) Authorize(context.Context, string, string, dpolicy.Resource)
 	return dpolicy.Decision{Allowed: false, Reason: "no tenant role"}
 }
 
-type fakeRepo struct {
-	events []TaskEvent
-	calls  int
-}
+type fakeRepo struct{ calls int }
 
-func (f *fakeRepo) TaskEvents(context.Context, string, time.Time) ([]TaskEvent, error) {
+func (f *fakeRepo) StateChanges(context.Context, string, time.Time) ([]StateChange, error) {
 	f.calls++
-	return f.events, nil
+	return nil, nil
 }
 
-func event(task string, number int64, kind string, at time.Time, state string) TaskEvent {
-	return TaskEvent{
-		TaskID: task, Number: number, Title: "Task " + task, Type: kind,
-		OccurredAt: at, State: state,
-	}
+func (f *fakeRepo) Completions(context.Context, string, time.Time, time.Time) ([]danalytics.CardTiming, error) {
+	return nil, nil
 }
 
 func TestBuildReportLeadCycleAndFlow(t *testing.T) {
 	day1 := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	events := []TaskEvent{
-		event("a", 1, "task.created", day1.Add(9*time.Hour), "backlog"),
-		event("a", 1, "task.transitioned", day1.Add(10*time.Hour), "in_progress"),
-		event("a", 1, "task.transitioned", day1.Add(33*time.Hour), "review"),
-		event("a", 1, "task.completed", day1.Add(51*time.Hour), "done"),
-		event("b", 2, "task.created", day1.Add(32*time.Hour), "backlog"),
-		event("b", 2, "task.transitioned", day1.Add(33*time.Hour), "in_progress"),
-		event("b", 2, "task.completed", day1.Add(75*time.Hour), "done"),
-	}
-	report := BuildReport(events, day1, day1.AddDate(0, 0, 2).Add(24*time.Hour-time.Nanosecond))
+	day := func(n int) time.Time { return day1.AddDate(0, 0, n-1) }
+	started := day1.Add(10 * time.Hour)
+	completed := day1.Add(51 * time.Hour)
+	report := buildReport([]StateChange{
+		{Day: day(-3), To: "backlog", Cards: 2},
+		{Day: day(1), From: "backlog", To: "in_progress", Cards: 1},
+		{Day: day(3), From: "in_progress", To: "done", Cards: 1},
+		{Day: day(-1), From: "backlog", To: "review", Cards: 1},
+	}, []danalytics.CardTiming{
+		{TaskID: "a", CreatedAt: day1.Add(9 * time.Hour), StartedAt: &started, CompletedAt: &completed},
+		{TaskID: "b", CreatedAt: completed.Add(time.Second), CompletedAt: &completed}, // clocks that differ
+	}, day1, day(4).Add(-time.Nanosecond))
 
-	if len(report.Cards) != 1 || report.Cards[0].TaskID != "a" {
-		t.Fatalf("cards = %+v, want only the task completed in range", report.Cards)
+	var flow []string
+	for _, point := range report.Flow {
+		flow = append(flow, fmt.Sprint(point.Date, point.Counts, point.Total))
 	}
-	card := report.Cards[0]
-	if card.LeadSeconds == nil || *card.LeadSeconds != int64(42*time.Hour/time.Second) {
-		t.Errorf("lead = %v, want %d", card.LeadSeconds, 42*time.Hour/time.Second)
+	want := []string{
+		"2026-01-01map[in_progress:1 review:1] 2", "2026-01-02map[in_progress:1 review:1] 2", "2026-01-03map[done:1 review:1] 2",
 	}
-	if card.CycleSeconds == nil || *card.CycleSeconds != int64(41*time.Hour/time.Second) {
-		t.Errorf("cycle = %v, want %d", card.CycleSeconds, 41*time.Hour/time.Second)
+	if !slices.Equal(flow, want) {
+		t.Errorf("flow = %q, want %q", flow, want)
 	}
-	if report.Summary.Completed != 1 || report.Summary.AverageLeadSeconds != int64(42*time.Hour/time.Second) {
-		t.Errorf("summary = %+v", report.Summary)
+	if want := []string{"backlog", "done", "in_progress", "review"}; !slices.Equal(report.States, want) {
+		t.Errorf("states = %q, want %q", report.States, want)
 	}
-
-	if len(report.Flow) != 3 {
-		t.Fatalf("flow points = %d, want one per day", len(report.Flow))
+	if card := report.Cards[0]; *card.LeadSeconds != 42*3600 || *card.CycleSeconds != 41*3600 {
+		t.Errorf("lead, cycle = %d, %d, want 42 and 41 hours", *card.LeadSeconds, *card.CycleSeconds)
 	}
-	if got := report.Flow[0].Counts["in_progress"]; got != 1 {
-		t.Errorf("day 1 in_progress = %d, want 1", got)
+	if card := report.Cards[1]; *card.LeadSeconds != 0 || card.CycleSeconds != nil {
+		t.Errorf("card that never started = %+v, want lead 0 and no cycle time", card)
 	}
-	if got := report.Flow[1].Counts["review"]; got != 1 {
-		t.Errorf("day 2 review = %d, want 1", got)
-	}
-	if got := report.Flow[1].Counts["in_progress"]; got != 1 {
-		t.Errorf("day 2 in_progress = %d, want 1", got)
-	}
-	if got := report.Flow[2].Counts["done"]; got != 1 {
-		t.Errorf("day 3 done = %d, want 1", got)
+	if want := (danalytics.Summary{Completed: 2, AverageLeadSeconds: 21 * 3600, MedianLeadSeconds: 21 * 3600,
+		AverageCycleSeconds: 41 * 3600, MedianCycleSeconds: 41 * 3600}); report.Summary != want {
+		t.Errorf("summary = %+v, want %+v", report.Summary, want)
 	}
 }
 
