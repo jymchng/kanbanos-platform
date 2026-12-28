@@ -118,6 +118,9 @@ func TestReadPaths(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE notifications SET resource_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE email_deliveries SET resource_type='task' WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `UPDATE agent_event_deliveries SET aggregate_type='task' WHERE tenant_id=$1`, tenant)
+	// How many cards an agent works on is meant to include hidden ones: it tells
+	// whether the agent is free, and names no card.
+	mustExec(ctx, t, store, `UPDATE agent_executions SET status='completed' WHERE tenant_id=$1`, tenant)
 	// A message names a card only by the id its sender gave.
 	mustExec(ctx, t, store, `UPDATE agent_messages SET task_id=NULL WHERE tenant_id=$1`, tenant)
 	// Entities are not limited; the link to a node is all that would differ.

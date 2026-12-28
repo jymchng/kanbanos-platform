@@ -9,7 +9,6 @@ import (
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
-	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -40,7 +39,7 @@ func (s *Service) noteWithoutAccess(ctx context.Context, t *dtask.Task) {
 	for _, assignee := range t.AssigneeIDs {
 		scope, err := s.enforcer.ReadScope(apppolicy.AsRecipient(ctx, t.TenantID, assignee), t.TenantID)
 		if err != nil {
-			slog.Warn("could not check whether an assignee can read the card", "request_id", appctx.RequestIDFrom(ctx), "task_id", t.ID, "error", err)
+			slog.Warn("could not check whether an assignee can read the card", "task_id", t.ID, "error", err)
 			return
 		}
 		if !scope.Card(t.WorkspaceID, valueOf(t.NodeID), valueOf(t.BoardID)) {
