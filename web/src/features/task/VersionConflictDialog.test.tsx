@@ -22,6 +22,7 @@ function renderDialog(overrides: Partial<ComponentProps<typeof VersionConflictDi
   const props = {
     open: true,
     details,
+    nameOf: () => "Bob Builder",
     cardLabel: "#7 Drawer",
     onReload: vi.fn(),
     onReapply: vi.fn(),
@@ -38,7 +39,7 @@ describe("VersionConflictDialog", () => {
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByText("3")).toBeTruthy();
     expect(screen.getByText("5")).toBeTruthy();
-    expect(screen.getByText("u2")).toBeTruthy();
+    expect(screen.getByText("Bob Builder")).toBeTruthy();
     expect(screen.getByText("Mine")).toBeTruthy();
     expect(screen.getByText("Theirs")).toBeTruthy();
     expect(screen.getByText("priority")).toBeTruthy();

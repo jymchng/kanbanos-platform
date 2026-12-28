@@ -244,7 +244,7 @@ export function BoardToolbar({
           id="board-filter-panel"
           ref={filterPanelRef}
           tabIndex={-1}
-          className="space-y-3 border-b border-slate-800 bg-slate-900/50 px-4 py-3 outline-none"
+          className="max-h-[32vh] space-y-3 overflow-y-auto border-b border-slate-800 bg-slate-900/50 px-4 py-3 outline-none md:max-h-none"
         >
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <FilterGroup label="Type">

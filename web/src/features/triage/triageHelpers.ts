@@ -1,4 +1,4 @@
-import type { TriageAction, TriageBatch } from "@/lib/api";
+import type { Task, TriageAction, TriageBatch } from "@/lib/api";
 import { formatNumber } from "@/lib/format";
 
 export interface TriageDraft {
@@ -45,12 +45,13 @@ export function triageValidationError(action: TriageAction, draft: TriageDraft):
 }
 
 /** Human summary of a batch response, including per-card failures. */
-export function triageBatchSummary(batch: TriageBatch): string {
+export function triageBatchSummary(batch: TriageBatch, cards: Pick<Task, "id" | "number">[]): string {
+  const numbers = new Map(cards.map((card) => [card.id, card.number]));
   const parts = [`${formatNumber(batch.succeeded)} ${batch.succeeded === 1 ? "card" : "cards"} updated`];
   if (batch.failed > 0) parts.push(`${formatNumber(batch.failed)} failed`);
   const errors = batch.results
     .filter((result) => result.error)
-    .map((result) => `${result.task_id.slice(0, 8)}: ${result.error}`)
+    .map((result) => `${numbers.has(result.task_id) ? `#${numbers.get(result.task_id)}` : "A card"}: ${result.error}`)
     .slice(0, 3);
   return errors.length > 0 ? `${parts.join(", ")}. ${errors.join("; ")}` : parts.join(", ");
 }

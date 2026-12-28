@@ -1,3 +1,4 @@
+import { isUuidV4 } from "@/lib/uuid";
 import type { ReviewRequestRecord, Task, TaskComment, TaskHandoff, TaskHistoryEntry } from "@/lib/api";
 
 // ---------------------------------------------------------------------------
@@ -222,6 +223,8 @@ export interface IdentityReferenceSources {
   comments?: TaskComment[];
   reviews?: ReviewRequestRecord[];
   handoffs?: TaskHandoff[];
+  /** Ids of any origin; those that name no identity are left out. */
+  others?: (string | null | undefined)[];
 }
 
 /**
@@ -260,5 +263,7 @@ export function referencedIdentityIds(sources: IdentityReferenceSources): string
     add(handoff.to_identity_id);
     add(handoff.created_by);
   }
+  // The server refuses the whole list for one that is no id, such as "automation".
+  for (const id of sources.others ?? []) if (id && isUuidV4(id)) ids.add(id);
   return Array.from(ids).sort();
 }

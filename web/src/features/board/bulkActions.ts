@@ -28,6 +28,7 @@ export type BulkAction =
 /** The subset of a task an update returns that undo needs. */
 export interface BulkUpdateResult {
   version?: number;
+  assignees_without_access?: string[];
 }
 
 export interface BulkActionDeps {
@@ -58,6 +59,8 @@ export interface BulkOutcome {
   title: string;
   ok: boolean;
   error?: string;
+  /** Something to know about a card that succeeded. */
+  note?: string;
   /** Present only when the card succeeded and the action is reversible. */
   undo?: BulkUndoStep;
 }
@@ -78,7 +81,12 @@ export interface BulkUndoOutcome {
   error?: string;
 }
 
-async function apply(card: BulkCard, action: BulkAction, deps: BulkActionDeps): Promise<BulkUndoStep | undefined> {
+async function apply(
+  card: BulkCard,
+  action: BulkAction,
+  deps: BulkActionDeps,
+  notes: Map<string, string>,
+): Promise<BulkUndoStep | undefined> {
   const base = { cardId: card.id, number: card.number, title: card.title };
   switch (action.type) {
     case "move": {
@@ -92,6 +100,7 @@ async function apply(card: BulkCard, action: BulkAction, deps: BulkActionDeps): 
     }
     case "assign": {
       const updated = await deps.update(card.id, { assignee_ids: action.assigneeIds }, card.version);
+      if (updated.assignees_without_access?.length) notes.set(card.id, "assigned, but no role lets them see this card");
       return {
         kind: "assign", ...base,
         previousAssigneeIds: card.assignee_ids ?? [],
@@ -123,7 +132,8 @@ export async function runBulkAction(
   action: BulkAction,
   deps: BulkActionDeps,
 ): Promise<BulkOutcome[]> {
-  const settled = await Promise.allSettled(cards.map((card) => apply(card, action, deps)));
+  const notes = new Map<string, string>();
+  const settled = await Promise.allSettled(cards.map((card) => apply(card, action, deps, notes)));
   return settled.map((result, index) => {
     const card = cards[index];
     return {
@@ -131,6 +141,7 @@ export async function runBulkAction(
       number: card.number,
       title: card.title,
       ok: result.status === "fulfilled",
+      note: notes.get(card.id),
       error: result.status === "rejected" ? errText(result.reason, "Unknown error") : undefined,
       undo: result.status === "fulfilled" ? result.value : undefined,
     };

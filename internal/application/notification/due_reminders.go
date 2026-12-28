@@ -32,10 +32,14 @@ func (s *Service) sendDueReminders(ctx context.Context, kind, title string, from
 	var errs []error
 	for _, r := range due {
 		err := inTx(ctx, func(ctx context.Context) error {
+			card, err := s.cardName(ctx, r.TenantID, "task", r.TaskID)
+			if err != nil {
+				return err
+			}
 			return s.notify(ctx, message{
 				id: r.ID, tenantID: r.TenantID, recipient: r.RecipientID,
 				eventType: kind, notifType: kind,
-				title: title, body: r.TaskTitle,
+				title: cardTitle(kind, card, title), body: r.TaskTitle,
 				resourceType: "task", resourceID: r.TaskID,
 			})
 		})
