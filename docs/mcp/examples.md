@@ -55,8 +55,9 @@ Behavior guaranteed by the backend:
       "data":{"tool":"claim_task","code":"concurrency_conflict"}}}
 ```
 
-- Capability mismatch or concurrency-limit saturation returns
-  `forbidden` with the reason.
+- Capability mismatch returns `forbidden`, a reached concurrency limit
+  `conflict`, both with the reason.
+- Claiming the card again returns the same running execution.
 - The execution record is created in the same transaction as the claim
   (`agent.execution.started` event published atomically).
 

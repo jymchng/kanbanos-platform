@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Upgrade notes
 
+- Migration `000059_agent_work_counters` corrects the agents' active-task
+  counters once. It also cancels open executions of cards that the agent no
+  longer holds, and all but the newest open execution of an agent for one card.
+  A result sent for one of those afterwards is refused (card #475).
 - Migration `000060` adds a table for automation alerts and a small index on
   `webhook_deliveries`, which blocks writes to that table while it is built. Run
   it before starting the new server and worker. Alerts are now sent by the
@@ -14,6 +18,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- Releasing a card publishes `task.released` and `task.updated`, so boards,
+  webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
 - Groundwork for a tenant setting that limits which cards, boards and nodes a
   person can read to what their roles cover. Nothing changes yet and the setting
   cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
@@ -24,6 +30,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
+- An agent's active-task counter and executions stay right when cards are
+  claimed and released, also with parallel requests. Claiming a card twice
+  returns the running execution and changes nothing. A release cancels the open
+  execution, so it no longer counts towards the limits. Releasing a card that the
+  agent does not hold, and a result for a finished execution, are now refused
+  with `conflict`; both used to lower the counter (card #475).
 - **An automation alert that cannot be sent is tried again**, up to 8 times with
   growing pauses, for each recipient and channel separately. Before, it was lost,
   and one recipient that failed kept the alert from the others. Alerts that were
