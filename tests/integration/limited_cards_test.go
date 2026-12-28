@@ -2,6 +2,8 @@ package integration
 
 import (
 	"context"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -41,6 +43,19 @@ func TestLimitedCards(t *testing.T) {
 		cursor, total, err := d.tasks.ListCursor(as, seedTenantID, filter, pagination.NumberCursorRequest{})
 		if err != nil || total != want || int64(len(cursor.Items)) != want {
 			t.Errorf("%s: cursor = %d of %d, %v, want %d", when, len(cursor.Items), total, err, want)
+		}
+		// The quick lookup of Ctrl K, also when asked for the hidden card itself.
+		for find, found := range map[string]int64{"destination check": want, fmt.Sprintf("#%d", hidden.Number): want - 1, strconv.FormatInt(hidden.Number, 10): want - 1} {
+			page, err := d.tasks.List(as, seedTenantID, dtask.Filter{WorkspaceID: seedWorkspaceID, Find: find}, pagination.PageRequest{})
+			got := int64(0)
+			for _, card := range page.Items {
+				if card.ID == hidden.ID || find == "destination check" {
+					got++
+				}
+			}
+			if err != nil || got != found {
+				t.Errorf("%s: find %q = %d cards, %v, want %d", when, find, got, err, found)
+			}
 		}
 		states, err := d.tasks.CountPerState(as, seedTenantID, filter)
 		var sum int64

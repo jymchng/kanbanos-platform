@@ -4,11 +4,19 @@ import { cn } from "./cn";
 
 export type ToastKind = "info" | "success" | "error";
 
+export interface ToastAction {
+  label: string;
+  onClick: () => void;
+  disabled?: boolean;
+}
+
 export interface ToastProps {
   message: string;
   kind?: ToastKind;
   onDismiss: () => void;
   durationMs?: number;
+  /** Buttons after the message; the countdown pauses while one has focus. */
+  actions?: ToastAction[];
 }
 
 const kindClasses: Record<ToastKind, string> = {
@@ -18,7 +26,7 @@ const kindClasses: Record<ToastKind, string> = {
 };
 
 /** Small transient notification; errors are announced assertively. */
-export function Toast({ message, kind = "info", onDismiss, durationMs = 6000 }: ToastProps) {
+export function Toast({ message, kind = "info", onDismiss, durationMs = 6000, actions = [] }: ToastProps) {
   const dismissRef = useRef(onDismiss);
   const remainingRef = useRef(durationMs);
   const [paused, setPaused] = useState(false);
@@ -57,7 +65,24 @@ export function Toast({ message, kind = "info", onDismiss, durationMs = 6000 }: 
         kindClasses[kind],
       )}
     >
-      <span className="min-w-0 flex-1 break-words">{message}</span>
+      <div className="min-w-0 flex-1">
+        <span className="block break-words">{message}</span>
+        {actions.length > 0 ? (
+          <div className="mt-1.5 flex flex-wrap gap-2">
+            {actions.map((action) => (
+              <button
+                key={action.label}
+                type="button"
+                onClick={action.onClick}
+                disabled={action.disabled}
+                className="min-h-6 rounded border border-current px-2 py-0.5 font-medium hover:bg-white/10 disabled:opacity-60"
+              >
+                {action.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
       <button
         type="button"
         onClick={onDismiss}

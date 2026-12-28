@@ -7,8 +7,8 @@ import (
 	"time"
 )
 
-// QuietHours is a daily window during which alert sends are suppressed
-// (history still records them). Start == End means no quiet window.
+// QuietHours is a daily window during which alerts are held back and sent when
+// it ends. Start == End means no quiet window.
 type QuietHours struct {
 	Start    string `json:"start"` // HH:MM
 	End      string `json:"end"`   // HH:MM

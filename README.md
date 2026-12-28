@@ -116,7 +116,7 @@ Full details: [docs/architecture/overview.md](docs/architecture/overview.md).
 ## Quickstart
 
 Prerequisites: Go (per `go.mod`: 1.25), Docker with Compose, PostgreSQL 16
-(local runs), Node 20 (web UI development and the compose web image).
+(local runs), Node 22.22.2 or later (web UI development and the compose web image).
 
 ### Option A: Docker Compose
 

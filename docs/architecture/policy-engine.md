@@ -170,8 +170,8 @@ administrator should know before turning it on, see
 - **Email** is checked before every attempt to send, as the recipient. When the
   recipient may no longer read what it is about, it becomes `cancelled`.
 - **Automation alerts and digests** are about a rule, so all its recipients get
-  them. Those who may not read the card of the run get the title and a link to
-  the rules, but no run.
+  them. Those who may not read the card of the run when the alert is sent, which
+  can be hours after the run, get the title and a link to the rule, but no run.
 - **The WebSocket** checks every event and notification for each connection; see
   [event architecture](event-architecture.md#limited-reading-on-the-socket).
 - Rules that protect the board count every card: WIP limits, open subtasks and

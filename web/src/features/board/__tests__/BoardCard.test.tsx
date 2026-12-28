@@ -287,12 +287,39 @@ describe("BoardCard", () => {
     fireEvent.click(trigger);
 
     const menu = screen.getByRole("menu", { name: "Actions for card #1" });
-    const item = within(menu).getByRole("menuitem", { name: "Cancel card" });
+    const item = within(menu).getByRole("menuitem", { name: "Open" });
     expect(document.activeElement).toBe(item);
 
     fireEvent.keyDown(item, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("opens, moves, assigns and cancels from the card menu, and returns focus to it", () => {
+    const calls = { onOpen: vi.fn(), onKeyboardMove: vi.fn(), onAssign: vi.fn(), onCancel: vi.fn() };
+    const card = makeCard("a");
+    render(
+      <BoardCard
+        card={card}
+        nameById={nameById}
+        dragging={false}
+        onDragStart={noop}
+        onDragEnd={noop}
+        onQuickEdit={noop}
+        {...calls}
+      />,
+    );
+    const trigger = screen.getByRole("button", { name: "Card menu for #1" });
+    for (const name of ["Open", "Move…", "Assign…", "Cancel card"]) {
+      fireEvent.click(trigger);
+      fireEvent.click(screen.getByRole("menuitem", { name }));
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(document.activeElement).toBe(trigger);
+    }
+    expect(calls.onOpen.mock.calls).toEqual([[card.id]]);
+    expect(calls.onKeyboardMove.mock.calls).toEqual([[card, "menu"]]);
+    expect(calls.onAssign.mock.calls).toEqual([[card]]);
+    expect(calls.onCancel.mock.calls).toEqual([[card]]);
   });
 
   it("prefetches once on hover and cancels when the pointer leaves", () => {

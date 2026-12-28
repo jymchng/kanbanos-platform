@@ -12,7 +12,7 @@ manual UI checklists live in [`web/docs/`](../../web/docs/board-ux.md).
 
 ## Stack and structure
 
-React 18 + TypeScript (strict) + Vite (Node 20), TanStack Query for server
+React 18 + TypeScript (strict) + Vite (Node 22), TanStack Query for server
 state, React Router for routing, Tailwind for styling.
 
 ```
@@ -28,7 +28,7 @@ web/
     components/ui/        shared primitives (Button, Card, Dialog, Drawer,
                           Table, Tabs, Input, Select, Badge, Toast, ...)
     components/feedback/  ErrorBoundary, Toast
-  Dockerfile, nginx.conf  Node 20 build -> nginx image with API/WS proxy
+  Dockerfile, nginx.conf  Node 22 build -> nginx image with API/WS proxy
 ```
 
 Routes (`App.tsx`): login, workspace dashboard, hierarchy, board, task list,
@@ -115,6 +115,11 @@ never evaluates expressions itself.
 - Keyboard: `m` opens the move menu, arrow keys move between columns, Enter
   opens the task drawer and Escape closes overlays; moves are announced in a
   polite live region.
+- The card menu ("...") offers Open, Move, Assign and Cancel, so phones can
+  move cards without dragging.
+- Ctrl K (`CardSearchPalette`) searches the cards of the workspace with
+  `GET /tasks?find=`. Results go below commands that contain the text and above
+  loose matches; an earlier text's results are never offered for a newer text.
 - Filters (search text, type, priority, assignee, tag) combine with AND
   across groups and OR within one. Saved views persist the filter set through
   `GET/POST/DELETE /views`: the Views menu applies, saves, renames, shares,

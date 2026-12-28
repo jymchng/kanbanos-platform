@@ -124,7 +124,7 @@ function getAtPath(root: unknown, tokens: PathToken[]): unknown {
 
 function setAtPath(root: unknown, tokens: PathToken[], value: unknown): void {
   if (tokens.length === 0) return;
-  let current: any = root;
+  let current: unknown = root;
   for (let i = 0; i < tokens.length - 1; i++) {
     const token = tokens[i];
     const next = tokens[i + 1];
@@ -134,15 +134,16 @@ function setAtPath(root: unknown, tokens: PathToken[], value: unknown): void {
       current = current[token];
     } else {
       if (!current || typeof current !== "object") return;
-      if (current[token] === undefined) current[token] = typeof next === "number" ? [] : {};
-      current = current[token];
+      const parent = current as Record<string, unknown>;
+      if (parent[token] === undefined) parent[token] = typeof next === "number" ? [] : {};
+      current = parent[token];
     }
   }
   const last = tokens[tokens.length - 1];
   if (typeof last === "number") {
     if (Array.isArray(current)) current[last] = value;
   } else if (current && typeof current === "object") {
-    current[last] = value;
+    (current as Record<string, unknown>)[last] = value;
   }
 }
 

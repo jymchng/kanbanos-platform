@@ -244,7 +244,13 @@ This also applies to a replay.
 
 - **Removal.** When a card or node moves to where the connection may not read it,
   it gets the event once with `"removed": true` beside `event`, without the
-  actor. Later events about it are not sent.
+  actor. Later events about it are not sent. Two events do this: `task.updated`
+  when an edit changes the board of a card, and `hierarchy.node.moved`. Nothing
+  else moves a card: transitions, triage and bulk actions do not change its
+  board, and the node of a card and the owner node of a board are
+  set when they are created. A moved node takes its nodes, boards and cards with
+  it. They get no events of their own; open pages load again on the event of the
+  node.
 - **Changed roles.** Each connection keeps the scope of its identity for at most
   one minute. Changes to memberships, roles, the node of a board and the tree
   notify `kanbanos_read_scopes`, and every connection loads its scope again
@@ -348,6 +354,12 @@ same way. The board activity feed merges these events with comments,
 transitions and presence heartbeats.
 
 ## Webhook and email delivery
+
+Automation alerts use the same queue pattern in `automation_alert_deliveries`,
+one row per recipient and channel (`DeliverDueAlerts`). Sending one only writes a
+notification, or a row for the email or webhook queue, in the transaction that
+marks it as sent, so it happens exactly once. A rule's quiet hours or mute put
+the row back for a minute without counting a try.
 
 Each channel has its own goroutine beside the outbox loop (`startDelivery` in
 `cmd/worker/loop.go`), so a receiver that hangs delays neither events nor the
