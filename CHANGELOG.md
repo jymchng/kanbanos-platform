@@ -5,6 +5,37 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Added
+
+- Priority and due date can be changed in the card panel (card #484).
+
+### Changed
+
+- Notifications and their emails name the card: "#12 Fix login was assigned to
+  you" instead of "Task assigned to you". The text names the card as it was
+  called then; notifications from before the upgrade keep their old text.
+  Cancelling and reopening quote the reason. People who only watch a card, and
+  messages from automations, are no longer told that it was assigned to them
+  (card #484).
+- **Assign to…** for selected cards searches all members, as the card's own
+  picker does. Before, it offered only people who already had a card on the
+  board. The result says when a role does not let the person see a card
+  (card #484).
+- Closing a card as a duplicate finds the original by number or title, not by
+  id (card #484).
+- On phones the filter panel takes at most a third of the screen and scrolls, so
+  the first card stays visible (card #484).
+
+### Fixed
+
+- After a comment is posted by keyboard, the focus is back in the comment field
+  (card #484).
+- The card panel, its edit conflicts and the triage inbox show names and card
+  numbers where they showed parts of ids (card #484).
+- **Re-apply my edit** after an edit conflict sends only the change that failed.
+  Before, it also sent an unsaved draft of the other text field. Saving the title
+  no longer discards an unsaved description, or the other way round (card #484).
+
 ## [1.3.0] - 2026-12-28
 
 ### Upgrade notes
