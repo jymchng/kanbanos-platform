@@ -7,6 +7,7 @@ import (
 	"time"
 
 	appanalytics "github.com/kanbanos/platform/internal/application/analytics"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -81,5 +82,28 @@ func TestAnalyticsReportFromPersistedEvents(t *testing.T) {
 	}
 	if len(report.Flow) == 0 {
 		t.Error("flow points missing")
+	}
+}
+
+// TestAnalyticsNeedsATenantWideRole: the report covers every card, so while the
+// tenant limits reading only those who may read every card get it.
+func TestAnalyticsNeedsATenantWideRole(t *testing.T) {
+	d := newDestinations(t)
+	mustExec(d.ctx, t, d.store, `UPDATE tenants SET limit_reading = true WHERE id = $1`, seedTenantID)
+	t.Cleanup(func() {
+		mustExec(context.Background(), t, d.store, `UPDATE tenants SET limit_reading = false WHERE id = $1`, seedTenantID)
+	})
+	svc := appanalytics.NewService(postgres.NewAnalyticsRepo(d.store), apppolicy.NewService(postgres.NewPolicyRepo(d.store)))
+	// First, so that a cached report is there for the others to be refused.
+	_, err := svc.Report(d.as(t, [3]string{"tenant", seedTenantID, "member"}), seedTenantID, time.Time{}, time.Time{})
+	wantCode(t, err, accepted)
+	for _, place := range [][3]string{
+		{"hierarchy_node", projectNode, "member"}, {"board", d.website, "member"}, {"workspace", seedWorkspaceID, "member"},
+	} {
+		report, err := svc.Report(d.as(t, place), seedTenantID, time.Time{}, time.Time{})
+		wantCode(t, err, forbidden)
+		if report != nil {
+			t.Errorf("%s member got a report", place[0])
+		}
 	}
 }

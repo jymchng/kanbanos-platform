@@ -1,7 +1,7 @@
 {
   "default": {
     "activity": 535,
-    "analytics": 2471,
+    "analytics": 235,
     "board_activity": 1594,
     "board_list": 401,
     "board_snapshot": 11714,
@@ -37,18 +37,18 @@
     "task_duplicates": 22,
     "task_search": 390,
     "task_timeline": 50,
-    "transition": 117,
+    "transition": 177,
     "worker_events": 78
   },
   "large": {
     "activity": 5269,
-    "analytics": 48872,
+    "analytics": 4637,
     "board_activity": 15728,
     "board_list": 363,
     "board_snapshot": 28315,
     "board_snapshot_filtered": 47303,
     "board_snapshot_text": 45090,
-    "create": 109,
+    "create": 144,
     "filtered_list": 15786,
     "inbox": 676,
     "inbox_counts": 574,
@@ -78,7 +78,7 @@
     "task_duplicates": 22,
     "task_search": 2738,
     "task_timeline": 60,
-    "transition": 139,
+    "transition": 224,
     "worker_events": 66
   }
 }
