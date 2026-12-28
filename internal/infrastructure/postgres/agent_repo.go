@@ -3,12 +3,15 @@ package postgres
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
+	"github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -105,12 +108,21 @@ func (r *AgentRepo) IncrementActiveTasks(ctx context.Context, tenantID, agentID 
 	return ct.RowsAffected() > 0, nil
 }
 
-func (r *AgentRepo) DecrementActiveTasks(ctx context.Context, tenantID, agentID string) error {
-	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
-                UPDATE agent_profiles SET active_tasks = GREATEST(active_tasks - 1, 0)
+func (r *AgentRepo) RecountActiveTasks(ctx context.Context, tenantID, agentID string) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                UPDATE agent_profiles SET active_tasks = (
+                        SELECT count(DISTINCT task_id) FROM agent_executions
+                        WHERE tenant_id=$1 AND agent_id=$2 AND status IN ('running','queued'))
                 WHERE tenant_id=$1 AND id=$2`, tenantID, agentID)
-	return wrapQuery(err, "decrement agent tasks")
+	return wrapQuery(err, "recount agent tasks")
+}
+
+// LockAgent takes the profile row. NO KEY leaves inserts that refer to the
+// agent alone.
+func (r *AgentRepo) LockAgent(ctx context.Context, tenantID, agentID string) error {
+	_, err := r.store.db(ctx).Exec(ctx,
+		`SELECT 1 FROM agent_profiles WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, agentID)
+	return wrapQuery(err, "lock agent")
 }
 
 func (r *AgentRepo) CountRunningExecutions(ctx context.Context, tenantID, agentID string) (int, error) {
@@ -212,6 +224,24 @@ func (r *AgentRepo) UpdateExecution(ctx context.Context, e *dagent.Execution) er
 		return errNotFound("agent execution")
 	}
 	return wrapQuery(err, "update agent execution")
+}
+
+func (r *AgentRepo) OpenExecution(ctx context.Context, tenantID, agentID, taskID string) (*dagent.Execution, error) {
+	e, err := scanExecution(r.store.db(ctx).QueryRow(ctx, `SELECT `+execCols+` FROM agent_executions
+                WHERE tenant_id=$1 AND agent_id=$2 AND task_id=$3 AND status IN ('running','queued')
+                ORDER BY created_at DESC, id DESC LIMIT 1`, tenantID, agentID, taskID))
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, nil
+	}
+	return e, err
+}
+
+func (r *AgentRepo) CancelOpenExecutions(ctx context.Context, tenantID, agentID, taskID string) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                UPDATE agent_executions SET status='cancelled', finished_at=now(), updated_at=now()
+                WHERE tenant_id=$1 AND agent_id=$2 AND task_id=$3 AND status IN ('running','queued')`,
+		tenantID, agentID, taskID)
+	return wrapQuery(err, "cancel agent executions")
 }
 
 func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appagent.ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error) {
@@ -479,19 +509,24 @@ func (r *AgentRepo) CreateFiledCard(ctx context.Context, c *dagent.FiledCard) er
 
 // ListFiledCards returns the cards one agent filed, newest first, with their
 // task payloads. The tenant and agent filters are applied in SQL.
-func (r *AgentRepo) ListFiledCards(ctx context.Context, tenantID, agentID string, page pagination.PageRequest) ([]appagent.FiledCardView, int64, error) {
+func (r *AgentRepo) ListFiledCards(ctx context.Context, tenantID, agentID string, scope policy.ReadScope, page pagination.PageRequest) ([]appagent.FiledCardView, int64, error) {
 	db := r.store.db(ctx)
+	args := []any{tenantID, agentID}
+	where := `f.tenant_id=$1 AND f.agent_id=$2`
+	if !scope.All {
+		where += ` AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=f.task_id AND t.tenant_id=f.tenant_id` + ReadableCards(scope, "t", &args) + `)`
+	}
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM agent_filed_cards WHERE tenant_id=$1 AND agent_id=$2`,
-		tenantID, agentID).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM agent_filed_cards f WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count agent filed cards")
 	}
+	pageArgs := append(slices.Clone(args), page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
 		SELECT id, tenant_id, agent_id, task_id, origin_task_id, board_id, kind, blocked_reason, created_at
-		FROM agent_filed_cards
-		WHERE tenant_id=$1 AND agent_id=$2
+		FROM agent_filed_cards f
+		WHERE `+where+`
 		ORDER BY created_at DESC, id
-		LIMIT $3 OFFSET $4`, tenantID, agentID, page.Limit, page.Offset)
+		LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), pageArgs...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list agent filed cards")
 	}
@@ -519,7 +554,7 @@ func (r *AgentRepo) ListFiledCards(ctx context.Context, tenantID, agentID string
 	for _, c := range filed {
 		ids = append(ids, c.TaskID)
 	}
-	args := []any{tenantID}
+	args = []any{tenantID}
 	ph := make([]string, 0, len(ids))
 	for i, taskID := range ids {
 		args = append(args, taskID)

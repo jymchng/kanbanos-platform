@@ -564,7 +564,21 @@ POST /agent/events/{id}/ack
 ```
 
 A race-lost claim returns `concurrency_conflict` (another actor claimed the
-task first); capability/limit violations return `forbidden`.
+task first), a claim beyond a concurrency limit `conflict`, and a missing
+capability `forbidden`.
+
+Claims, releases and results keep `active_tasks` equal to the number of cards
+that the agent has an open execution for:
+
+- Claiming a card that the agent already works on returns the running execution
+  and changes nothing, whatever `expected_version` says. An agent that holds a
+  card without an open execution, because somebody assigned it or the last
+  execution is finished, starts a new one.
+- A release removes the caller from the assignees, sets the open execution to
+  `cancelled` and publishes `task.updated` and `task.released`. If the caller
+  does not hold the card, it is a `conflict` and nothing changes.
+- Progress or a result for an execution that is finished or cancelled is a
+  `conflict`.
 
 Filing a card (`POST /agent/tasks`) creates an ordinary task with the calling
 agent as reporter and creator. `title` is 2-300 characters, `kind` is one of
@@ -771,7 +785,7 @@ list that saving a rule is checked against and that the web form offers.
 |---|---|
 | `workflow_transition` | a card changes state |
 | `task_assigned` | a card's assignees are set by an edit, triage, a transition action or `assign_user` (not on creation or an agent's claim) |
-| `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
+| `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited (also released by an agent) or archived; other entities publish no events |
 | `task_stale` | a card stays in one state longer than the threshold |
 | `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
 | `wip_limit_exceeded` | a card puts a column over its WIP limit |

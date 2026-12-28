@@ -5,6 +5,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000059_agent_work_counters` corrects the agents' active-task
+  counters once. It also cancels open executions of cards that the agent no
+  longer holds, and all but the newest open execution of an agent for one card.
+  A result sent for one of those afterwards is refused (card #475).
+
 ### Added
 
 - Ctrl K (Cmd K) finds every card of the workspace, not only recently opened
@@ -16,6 +23,24 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - The "..." menu of a board card has **Open**, **Move** and **Assign**, also on
   phones, where cards cannot be dragged. Closing a dialog opened from it returns
   the focus to the menu button (card #413).
+- Releasing a card publishes `task.released` and `task.updated`, so boards,
+  webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
+- Groundwork for a tenant setting that limits which cards, boards and nodes a
+  person can read to what their roles cover. Nothing changes yet and the setting
+  cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
+  `tenants.limit_reading` is set by hand. Includes migration 000056. See
+  [limited reading](docs/architecture/policy-engine.md#limited-reading). Cards,
+  their lists, links and changes already follow it; boards, nodes, notifications
+  and event streams do not yet (card #383).
+
+### Fixed
+
+- An agent's active-task counter and executions stay right when cards are
+  claimed and released, also with parallel requests. Claiming a card twice
+  returns the running execution and changes nothing. A release cancels the open
+  execution, so it no longer counts towards the limits. Releasing a card that the
+  agent does not hold, and a result for a finished execution, are now refused
+  with `conflict`; both used to lower the counter (card #475).
 
 ## [1.2.0] - 2026-12-25
 
