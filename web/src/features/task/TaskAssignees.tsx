@@ -7,10 +7,19 @@ import { initialsOf } from "@/lib/format";
 import { AssigneePicker } from "@/features/board/AssigneePicker";
 
 /** Who works on the card, and the way to change it. Each choice saves at once. */
-export function TaskAssignees({ task, nameOf }: { task: Task; nameOf: (id: string) => string }) {
+export function TaskAssignees({
+  task,
+  nameOf,
+  defaultOpen = false,
+}: {
+  task: Task;
+  nameOf: (id: string) => string;
+  /** Shows the member search at once. */
+  defaultOpen?: boolean;
+}) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(defaultOpen);
   const assigned = task.assignee_ids ?? [];
   const me = getSessionIdentity()?.id;
 
