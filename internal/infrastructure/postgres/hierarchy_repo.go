@@ -6,6 +6,7 @@ import (
 	"time"
 
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -247,13 +248,15 @@ func (r *HierarchyRepo) MoveSubtree(ctx context.Context, tenantID, nodeID string
 	})
 }
 
-func (r *HierarchyRepo) ListChildren(ctx context.Context, tenantID, parentID string, includeArchived bool) ([]dhierarchy.Node, error) {
+func (r *HierarchyRepo) ListChildren(ctx context.Context, tenantID, parentID string, includeArchived bool, scope dpolicy.ReadScope) ([]dhierarchy.Node, error) {
 	where := `tenant_id=$1 AND parent_id=$2`
 	if !includeArchived {
 		where += ` AND archived_at IS NULL`
 	}
+	args := []any{tenantID, parentID}
+	where += ReadableNodes(scope, "hierarchy_nodes", &args)
 	rows, err := r.store.db(ctx).Query(ctx,
-		`SELECT `+nodeCols+` FROM hierarchy_nodes WHERE `+where+` ORDER BY position, created_at`, tenantID, parentID)
+		`SELECT `+nodeCols+` FROM hierarchy_nodes WHERE `+where+` ORDER BY position, created_at`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list children")
 	}
@@ -312,7 +315,7 @@ func (r *HierarchyRepo) NodesByIDs(ctx context.Context, tenantID string, ids []s
 	return out, wrapQuery(rows.Err(), "nodes by ids")
 }
 
-func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
+func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND archived_at IS NULL`
 	args := []any{tenantID}
@@ -328,6 +331,7 @@ func (r *HierarchyRepo) SearchNodes(ctx context.Context, tenantID, workspaceID, 
 		args = append(args, typeKeys)
 		where += ` AND node_type_key = ANY($` + itoaArg(len(args)) + `)`
 	}
+	where += ReadableNodes(scope, "hierarchy_nodes", &args)
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM hierarchy_nodes WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count nodes")

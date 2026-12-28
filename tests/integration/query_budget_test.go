@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"fmt"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
@@ -69,7 +71,7 @@ func budgetServer(t *testing.T, store *postgres.Store) http.Handler {
 	return httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
 		Logger: quietLogger(), Store: store,
 		Boards:     appboard.NewService(postgres.NewBoardRepo(store), nil, nil, policySvc),
-		Activity:   appactivity.NewService(postgres.NewActivityRepo(store)),
+		Activity:   appactivity.NewService(postgres.NewActivityRepo(store), policytest.AllowAll{}),
 		Identities: appidentity.NewService(postgres.NewIdentityRepo(store), policySvc),
 	}).Handler()
 }
@@ -168,7 +170,7 @@ func BenchmarkBoardActivityFeed(b *testing.B) {
 	page := pagination.PageRequest{Limit: 20}
 	b.ReportAllocs()
 	for b.Loop() {
-		if _, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, page, true); err != nil {
+		if _, _, err := repo.BoardFeed(ctx, seedTenantID, boardID, dpolicy.ReadScope{All: true}, page, true); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -262,7 +262,7 @@ func (f *fakeTaskRepo) GetTemplate(_ context.Context, tenantID, templateID strin
 	}
 	return nil, apperrors.NotFound("card template not found")
 }
-func (f *fakeTaskRepo) ListTemplates(context.Context, string, string) ([]dtask.CardTemplate, error) {
+func (f *fakeTaskRepo) ListTemplates(context.Context, string, string, dpolicy.ReadScope) ([]dtask.CardTemplate, error) {
 	return f.templates, nil
 }
 func (f *fakeTaskRepo) UpdateTemplate(_ context.Context, t *dtask.CardTemplate) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 
 	dcycle "github.com/kanbanos/platform/internal/domain/cycle"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -121,11 +122,12 @@ func (r *CycleRepo) ClearTaskCycle(ctx context.Context, tenantID, cycleID, taskI
 	return ct.RowsAffected() > 0, nil
 }
 
-func (r *CycleRepo) ListTasks(ctx context.Context, tenantID, cycleID string) ([]dcycle.Task, error) {
+func (r *CycleRepo) ListTasks(ctx context.Context, tenantID, cycleID string, scope dpolicy.ReadScope) ([]dcycle.Task, error) {
+	args := []any{tenantID, cycleID}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT id, number, title, state_key, workflow_key, workflow_version, updated_at
-		FROM tasks WHERE tenant_id=$1 AND cycle_id=$2
-		ORDER BY number`, tenantID, cycleID)
+		FROM tasks WHERE tenant_id=$1 AND cycle_id=$2`+ReadableCards(scope, "tasks", &args)+`
+		ORDER BY number`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list cycle tasks")
 	}

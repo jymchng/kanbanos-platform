@@ -6,6 +6,7 @@ import (
 	"time"
 
 	dcycle "github.com/kanbanos/platform/internal/domain/cycle"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
@@ -59,7 +60,7 @@ func TestCycleRepoAssignAndMove(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("assign = %v, %v; want true, nil", ok, err)
 	}
-	tasks, err := repo.ListTasks(ctx, seedTenantID, c1.ID)
+	tasks, err := repo.ListTasks(ctx, seedTenantID, c1.ID, dpolicy.ReadScope{All: true})
 	if err != nil || len(tasks) != 1 || tasks[0].ID != taskID {
 		t.Fatalf("cycle 1 tasks = %+v, %v; want the assigned card", tasks, err)
 	}
@@ -68,10 +69,10 @@ func TestCycleRepoAssignAndMove(t *testing.T) {
 	if err != nil || moved != 1 {
 		t.Fatalf("move = %d, %v; want 1, nil", moved, err)
 	}
-	if tasks, _ := repo.ListTasks(ctx, seedTenantID, c1.ID); len(tasks) != 0 {
+	if tasks, _ := repo.ListTasks(ctx, seedTenantID, c1.ID, dpolicy.ReadScope{All: true}); len(tasks) != 0 {
 		t.Errorf("cycle 1 still has %+v after the move", tasks)
 	}
-	if tasks, _ := repo.ListTasks(ctx, seedTenantID, c2.ID); len(tasks) != 1 || tasks[0].ID != taskID {
+	if tasks, _ := repo.ListTasks(ctx, seedTenantID, c2.ID, dpolicy.ReadScope{All: true}); len(tasks) != 1 || tasks[0].ID != taskID {
 		t.Errorf("cycle 2 tasks = %+v, want the moved card", tasks)
 	}
 
