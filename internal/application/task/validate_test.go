@@ -297,7 +297,7 @@ func (f *fakeTaskRepo) ListForBoard(context.Context, string, dtask.Filter, int) 
 func (f *fakeTaskRepo) CountPerState(context.Context, string, dtask.Filter) (map[string]dtask.StateCount, error) {
 	return nil, nil
 }
-func (f *fakeTaskRepo) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
+func (f *fakeTaskRepo) ListBoardDependencies(context.Context, string, string, []string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
 func (f *fakeTaskRepo) AddComment(_ context.Context, c *dtask.Comment) error {

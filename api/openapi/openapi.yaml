@@ -339,7 +339,7 @@ paths:
     get:
       tags: [boards]
       summary: Get board snapshot
-      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals. A board with more cards than the limit returns its newest ones with truncated set; totals, card counts and WIP usage still cover every card. Filters search all cards of the board; cards, card counts, total and truncated then describe the matching cards, WIP usage still covers the whole board, and dependencies and hidden_pending_triage are omitted.
+      description: Projects the current tasks onto board columns, including card positions, WIP usage per column and board totals. A board with more cards than the limit returns its newest ones with truncated set; totals, card counts and WIP usage still cover every card, dependencies and links only the returned ones. Filters search all cards of the board; cards, card counts, total and truncated then describe the matching cards, WIP usage still covers the whole board, and dependencies and hidden_pending_triage are omitted.
       parameters:
         - {name: limit, in: query, schema: {type: integer, default: 1000, maximum: 2000}, description: "Most cards to return. Larger values are lowered to 2000."}
         - {name: include_cancelled, in: query, schema: {type: boolean, default: false}, description: "Also return cancelled cards that were archived."}

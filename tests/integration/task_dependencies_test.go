@@ -95,7 +95,7 @@ func TestBoardDependenciesFeedTheGraph(t *testing.T) {
 	link(taskIDs[0], taskIDs[1], dtask.RelBlocks)
 	link(taskIDs[2], taskIDs[1], dtask.RelDependsOn)
 
-	rels, err := repo.ListBoardDependencies(ctx, seedTenantID, board)
+	rels, err := repo.ListBoardDependencies(ctx, seedTenantID, board, nil)
 	if err != nil {
 		t.Fatalf("list board dependencies: %v", err)
 	}

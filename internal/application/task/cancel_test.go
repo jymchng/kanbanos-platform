@@ -136,7 +136,7 @@ func (r *cancelRepo) ListForBoard(context.Context, string, dtask.Filter, int) ([
 func (r *cancelRepo) CountPerState(context.Context, string, dtask.Filter) (map[string]dtask.StateCount, error) {
 	return nil, nil
 }
-func (r *cancelRepo) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
+func (r *cancelRepo) ListBoardDependencies(context.Context, string, string, []string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
 func (r *cancelRepo) AddComment(_ context.Context, c *dtask.Comment) error {

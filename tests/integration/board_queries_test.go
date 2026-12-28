@@ -209,7 +209,7 @@ func TestBoardDependenciesStayOnTheBoard(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE tasks SET archived_at=now() WHERE id=$1::uuid`, tasks[2])
 
 	recorder.take()
-	rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, seedTenantID, boardID)
+	rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, seedTenantID, boardID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,11 +220,26 @@ func TestBoardDependenciesStayOnTheBoard(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	if rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, id.NewID(), boardID); err != nil || len(rels) != 0 {
+	if rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, id.NewID(), boardID, nil); err != nil || len(rels) != 0 {
 		t.Errorf("another tenant reads %d edges, %v", len(rels), err)
 	}
 
-	plan := explainWithoutSeqScan(ctx, t, recorder.take()[0])
+	queries := recorder.take()
+
+	// A truncated snapshot asks for the edges among its own cards alone.
+	rels, err = postgres.NewTaskRepo(store).ListBoardDependencies(ctx, seedTenantID, boardID, tasks[:2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	for _, rel := range rels {
+		got = append(got, rel.ID)
+	}
+	if !slices.Equal(got, tied) {
+		t.Errorf("among two cards: got %v, want %v", got, tied)
+	}
+
+	plan := explainWithoutSeqScan(ctx, t, queries[0])
 	if !strings.Contains(indexConditions(plan), "(from_task_id = ANY ") || strings.Contains(plan, "Seq Scan") {
 		t.Errorf("the edges are not looked up by the board's cards; plan:\n%s", plan)
 	}

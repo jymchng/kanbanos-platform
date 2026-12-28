@@ -259,12 +259,13 @@ const cardTextExpr = `((title || ' ' || number::text || ' ' || type_key
 	OR assignee_ids @> ANY(ARRAY(SELECT jsonb_build_array(i.id::text) FROM identities i
 		WHERE i.tenant_id = $1 AND COALESCE(NULLIF(i.display_name, ''), NULLIF(i.username, ''), i.id::text) ILIKE $n)))`
 
-// taskQueryArgs has a text search planned with its own values each time. pgx
-// prepares statements, and after five runs on a connection PostgreSQL may keep
-// one plan for all values. It cannot know then how rare the text is, and reads
-// the cards newest first instead of using a trigram index.
+// taskQueryArgs has a query with a text search or a board planned with its own
+// values each time. pgx prepares statements, and after five runs on a connection
+// PostgreSQL may keep one plan for all values. It cannot know then how rare the
+// text is, and reads the cards newest first instead of using a trigram index, or
+// how large the board is, and reads and sorts all of its cards for one page.
 func taskQueryArgs(where string, args []any) []any {
-	if !strings.Contains(where, " ILIKE ") {
+	if !strings.Contains(where, " ILIKE ") && !strings.Contains(where, " board_id=$") {
 		return args
 	}
 	return append([]any{pgx.QueryExecModeCacheDescribe}, args...)
@@ -947,20 +948,27 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 // ListBoardDependencies returns relationship edges whose two task ends both
 // belong to the board. The board service splits dependency types from named
 // links. The edges are looked up by the board's card ids, so the cost follows
-// the board and not every relationship of the tenant.
-func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
+// the board and not every relationship of the tenant. With shown, both ends must
+// also be among those cards and only their edges are read.
+func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string, shown []string) ([]dtask.TaskRelationship, error) {
+	from, args := `ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2)`, []any{tenantID, boardID}
+	among := ``
+	if shown != nil {
+		from, args = `$3::uuid[]`, append(args, shown)
+		among = ` AND to_task_id = ANY($3::uuid[])`
+	}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		WITH outgoing AS MATERIALIZED (
 			SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
 			FROM task_relationships
 			WHERE tenant_id = $1
-			  AND from_task_id = ANY(ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2))
+			  AND from_task_id = ANY(`+from+`)`+among+`
 		)
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
 		FROM outgoing rel
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
 		WHERE b.board_id = $2
-		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
+		ORDER BY rel.created_at, rel.id`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list board dependencies")
 	}
