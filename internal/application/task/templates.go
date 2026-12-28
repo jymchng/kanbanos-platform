@@ -19,7 +19,8 @@ import (
 type templateRepository interface {
 	CreateTemplate(ctx context.Context, template *dtask.CardTemplate) error
 	GetTemplate(ctx context.Context, tenantID, templateID string) (*dtask.CardTemplate, error)
-	ListTemplates(ctx context.Context, tenantID, workspaceID string) ([]dtask.CardTemplate, error)
+	// ListTemplates leaves out templates for boards outside the scope.
+	ListTemplates(ctx context.Context, tenantID, workspaceID string, scope dpolicy.ReadScope) ([]dtask.CardTemplate, error)
 	UpdateTemplate(ctx context.Context, template *dtask.CardTemplate) error
 	DeleteTemplate(ctx context.Context, tenantID, templateID string) error
 }
@@ -33,25 +34,31 @@ type placementReader interface {
 
 // validatePlacement rejects a node or board that is not in the tenant or lies
 // in another workspace. nil and "" mean not placed. Repositories without
-// placement support keep the previous behavior.
+// placement support keep the previous behavior. A place that the caller may neither
+// read nor put cards on answers like one that does not exist.
 func (s *Service) validatePlacement(ctx context.Context, tenantID, workspaceID string, nodeID, boardID *string) error {
 	reader, ok := s.repo.(placementReader)
 	if !ok {
 		return nil
 	}
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return err
+	}
 	for _, place := range []struct {
 		field, kind string
 		id          *string
 		workspace   func(ctx context.Context, tenantID, id string) (string, error)
+		readable    func(workspaceID, id string) bool
 	}{
-		{"board_id", "a board", boardID, reader.BoardWorkspace},
-		{"node_id", "a node", nodeID, reader.NodeWorkspace},
+		{"board_id", "a board", boardID, reader.BoardWorkspace, scope.Board},
+		{"node_id", "a node", nodeID, reader.NodeWorkspace, scope.Node},
 	} {
 		if place.id == nil || *place.id == "" {
 			continue
 		}
 		found, err := place.workspace(ctx, tenantID, *place.id)
-		if err != nil {
+		if err != nil || !place.readable(found, *place.id) && !s.mayPlace(ctx, tenantID, found, place.kind, place.id) {
 			return apperrors.Validation("%s does not reference %s in this tenant", place.field, place.kind)
 		}
 		if found != workspaceID {
@@ -61,12 +68,39 @@ func (s *Service) validatePlacement(ctx context.Context, tenantID, workspaceID s
 	return nil
 }
 
+// mayPlace reports whether the caller may create cards on a board or node: a
+// role for that need not include view.
+func (s *Service) mayPlace(ctx context.Context, tenantID, workspaceID, kind string, placeID *string) bool {
+	res := dpolicy.Resource{Type: "task", TenantID: tenantID, Attributes: map[string]any{"workspace_id": workspaceID}, AnyMembership: true}
+	if kind == "a board" {
+		return s.requireDestination(ctx, res, nil, placeID) == nil
+	}
+	return s.requireDestination(ctx, res, placeID, nil) == nil
+}
+
 func (s *Service) templateRepo() (templateRepository, error) {
 	repo, ok := s.repo.(templateRepository)
 	if !ok {
 		return nil, apperrors.Internal("card templates are not configured")
 	}
 	return repo, nil
+}
+
+// template loads a template that the caller names. One for a board that the
+// caller may not read is not found, exactly like one that does not exist.
+func (s *Service) template(ctx context.Context, repo templateRepository, tenantID, templateID string) (*dtask.CardTemplate, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	t, err := repo.GetTemplate(ctx, tenantID, templateID)
+	if err != nil {
+		return nil, err
+	}
+	if named(t.BoardID) && !scope.Board(t.WorkspaceID, *t.BoardID) {
+		return nil, apperrors.NotFound("card template not found")
+	}
+	return t, nil
 }
 
 func (s *Service) requireTemplate(ctx context.Context, action, tenantID, workspaceID string) error {
@@ -84,7 +118,7 @@ func (s *Service) applyCardTemplate(ctx context.Context, tenantID string, in *Cr
 	if err != nil {
 		return err
 	}
-	tmpl, err := repo.GetTemplate(ctx, tenantID, in.TemplateID)
+	tmpl, err := s.template(ctx, repo, tenantID, in.TemplateID)
 	if err != nil {
 		return err
 	}
@@ -258,7 +292,11 @@ func (s *Service) ListCardTemplates(ctx context.Context, tenantID, workspaceID s
 	if err != nil {
 		return nil, err
 	}
-	return repo.ListTemplates(ctx, tenantID, workspaceID)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return repo.ListTemplates(ctx, tenantID, workspaceID, scope)
 }
 
 func (s *Service) GetCardTemplate(ctx context.Context, tenantID, templateID string) (*dtask.CardTemplate, error) {
@@ -266,7 +304,7 @@ func (s *Service) GetCardTemplate(ctx context.Context, tenantID, templateID stri
 	if err != nil {
 		return nil, err
 	}
-	t, err := repo.GetTemplate(ctx, tenantID, templateID)
+	t, err := s.template(ctx, repo, tenantID, templateID)
 	if err != nil {
 		return nil, err
 	}
@@ -281,7 +319,7 @@ func (s *Service) UpdateCardTemplate(ctx context.Context, tenantID, templateID s
 	if err != nil {
 		return nil, err
 	}
-	t, err := repo.GetTemplate(ctx, tenantID, templateID)
+	t, err := s.template(ctx, repo, tenantID, templateID)
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +355,7 @@ func (s *Service) DeleteCardTemplate(ctx context.Context, tenantID, templateID s
 	if err != nil {
 		return err
 	}
-	t, err := repo.GetTemplate(ctx, tenantID, templateID)
+	t, err := s.template(ctx, repo, tenantID, templateID)
 	if err != nil {
 		return err
 	}

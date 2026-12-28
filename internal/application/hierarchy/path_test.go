@@ -10,6 +10,7 @@ import (
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dhierarchy "github.com/kanbanos/platform/internal/domain/hierarchy"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
@@ -82,7 +83,7 @@ func (f *fakeHierarchyRepo) MoveSubtree(_ context.Context, _, nodeID string, new
 	f.moved = &moveCall{nodeID: nodeID, newParentID: newParentID, oldPath: oldPath, newPath: newPath, depthDelta: depthDelta}
 	return nil
 }
-func (f *fakeHierarchyRepo) ListChildren(context.Context, string, string, bool) ([]dhierarchy.Node, error) {
+func (f *fakeHierarchyRepo) ListChildren(context.Context, string, string, bool, dpolicy.ReadScope) ([]dhierarchy.Node, error) {
 	return []dhierarchy.Node{}, nil
 }
 func (f *fakeHierarchyRepo) DescendantsByPath(context.Context, string, string, int) ([]dhierarchy.Node, error) {
@@ -98,7 +99,7 @@ func (f *fakeHierarchyRepo) NodesByIDs(_ context.Context, _ string, ids []string
 	}
 	return out, nil
 }
-func (f *fakeHierarchyRepo) SearchNodes(context.Context, string, string, string, []string, pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
+func (f *fakeHierarchyRepo) SearchNodes(context.Context, string, string, string, []string, dpolicy.ReadScope, pagination.PageRequest) ([]dhierarchy.Node, int64, error) {
 	return []dhierarchy.Node{*f.nodes["f1"], *f.nodes["g3"]}, 2, nil
 }
 func (f *fakeHierarchyRepo) CountChildren(context.Context, string, string) (map[string]int, error) {

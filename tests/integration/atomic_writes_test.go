@@ -195,10 +195,6 @@ func TestOperationsAreAllOrNothing(t *testing.T) {
 
 	claim := `{"expected_version":` + version() + `}`
 	first := check("claim a card", "INSERT", "agent_executions", task, claimed, agentToken, "POST", "/agent/tasks/"+task+"/claim", claim)
-	second, _, _ := func() (map[string]any, int, string) {
-		code, data, raw := send(agentToken, "POST", "/agent/tasks/"+task+"/claim", `{"expected_version":`+version()+`}`)
-		return data, code, raw
-	}()
 	run := func(answer map[string]any) string {
 		t.Helper()
 		execution, _ := answer["execution"].(map[string]any)
@@ -208,9 +204,10 @@ func TestOperationsAreAllOrNothing(t *testing.T) {
 		}
 		return executionID
 	}
-	one, two := run(first), run(second)
+	one := run(first)
 	check("report progress", "INSERT", "domain_events", one, execution(one), agentToken, "POST", "/agent/executions/"+one+"/progress", `{"log":"half way"}`)
 	check("complete an execution", "INSERT", "domain_events", one, execution(one), agentToken, "POST", "/agent/executions/"+one+"/complete", `{}`)
+	two := run(must(agentToken, "POST", "/agent/tasks/"+task+"/claim", `{"expected_version":`+version()+`}`))
 	check("fail an execution", "INSERT", "domain_events", two, execution(two), agentToken, "POST", "/agent/executions/"+two+"/fail", `{"error":"no"}`)
 	must(agentToken, "POST", "/agent/tasks/"+task+"/claim", `{"expected_version":`+version()+`}`)
 	check("release a card", "UPDATE", "agent_profiles", agent, claimed, agentToken, "POST", "/agent/tasks/"+task+"/release", `{"expected_version":`+version()+`}`)

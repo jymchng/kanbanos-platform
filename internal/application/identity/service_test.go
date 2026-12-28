@@ -180,7 +180,7 @@ func (r *memRepo) ListMembershipsForIdentity(_ context.Context, tenant, identity
 	}
 	return out, nil
 }
-func (r *memRepo) ListMembershipsForTenant(ctx context.Context, tenant string, identityID *string, _ pagination.PageRequest) ([]didentity.Membership, int64, error) {
+func (r *memRepo) ListMembershipsForTenant(ctx context.Context, tenant string, identityID *string, _ dpolicy.ReadScope, _ pagination.PageRequest) ([]didentity.Membership, int64, error) {
 	if identityID != nil {
 		out, err := r.ListMembershipsForIdentity(ctx, tenant, *identityID)
 		return out, int64(len(out)), err
@@ -499,3 +499,5 @@ func TestRegisterAgent(t *testing.T) {
 		t.Error("a refused registration was written")
 	}
 }
+
+func (policyRepo) LimitsReading(context.Context, string) (bool, error) { return false, nil }

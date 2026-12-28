@@ -102,7 +102,7 @@ func loadConfig() config {
 
 // listenChannels are the PostgreSQL channels this process waits on. They all
 // share the one listener connection created in main.
-var listenChannels = []string{postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
+var listenChannels = []string{postgres.ReadLimitsChannel, postgres.EventsChannel, postgres.NotificationsChannel, postgres.AgentMessagesChannel}
 
 func main() {
 	cfg := loadConfig()
@@ -118,6 +118,11 @@ func main() {
 	}
 	defer store.Close()
 	logger.Info("database connected")
+	readLimits, err := store.NewReadLimits(ctx, logger)
+	if err != nil {
+		logger.Error("read limits", "error", err)
+		os.Exit(1)
+	}
 
 	// Observability: Prometheus metrics on METRICS_ADDR and OTLP tracing
 	// when OTEL_EXPORTER_OTLP_ENDPOINT is set (no-op otherwise).
@@ -160,7 +165,6 @@ func main() {
 	auditRepo := postgres.NewAuditRepo(store)
 
 	// Cross-cutting adapters.
-	auditService := appaudit.NewService(auditRepo)
 	events := postgres.NewOutboxPublisher(store)
 	blobStore, err := storage.New(cfg.Storage)
 	if err != nil {
@@ -169,7 +173,8 @@ func main() {
 	}
 
 	// Services (explicit constructor injection).
-	policySvc := apppolicy.NewService(policyRepo)
+	policySvc := apppolicy.NewService(policyRepo, apppolicy.WithReadLimits(readLimits))
+	auditService := appaudit.NewService(auditRepo, policySvc)
 	tenantSvc := apptenant.NewService(tenantRepo, policySvc)
 	identitySvc := appidentity.NewService(identityRepo, policySvc)
 	// Email routing needs a recipient address; identities without one are
@@ -212,7 +217,7 @@ func main() {
 	} else if sockets != nil {
 		agentEventSvc.EnableSocketDelivery(appagentevents.SocketDelivery{Check: sockets.Check, MasterSecret: cfg.AuthSecret})
 	}
-	activitySvc := appactivity.NewService(activityRepo)
+	activitySvc := appactivity.NewService(activityRepo, policySvc)
 	analyticsSvc := appanalytics.NewService(analyticsRepo, policySvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc,
@@ -239,6 +244,7 @@ func main() {
 	automationSvc = appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc).
 		WithBoardLoads(appboard.NewLoadReader(boardRepo, taskRepo))
 
+	go readLimits.Run(ctx, listener.Subscribe(postgres.ReadLimitsChannel, nil).C())
 	go listener.Run(ctx)
 
 	// WebSocket hub: tails the event log and the notifications table.

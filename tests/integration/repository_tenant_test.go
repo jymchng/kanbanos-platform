@@ -57,6 +57,10 @@ var withoutTenant = map[string]string{
 	"NotificationRepo.ListDueReminders":        "worker: due cards of all tenants",
 	"NotificationRepo.ClaimEmailDeliveries":    "worker: deliveries of all tenants",
 	"NotificationRepo.CompleteEmailDelivery":   "worker: deliveries of all tenants",
+	"AutomationRepo.InTx":                      "runs the caller's function in a transaction",
+	"NotificationRepo.CreateAlertDeliveries":   "engine: alert of a loaded automation",
+	"NotificationRepo.ClaimAlertDeliveries":    "worker: alerts of all tenants",
+	"NotificationRepo.CompleteAlertDelivery":   "worker: alerts of all tenants",
 	"NotificationRepo.ClaimWebhookDeliveries":  "worker: deliveries of all tenants",
 	"NotificationRepo.CompleteWebhookDelivery": "worker: deliveries of all tenants",
 	"IdentityRepo.GetCredential":               "authentication: the credential determines the tenant",
@@ -77,8 +81,10 @@ var withoutTenant = map[string]string{
 // notReached lists the methods that neither return nor store anything in the
 // sweep, with the reason; it proves nothing about them.
 var notReached = map[string]string{
+	"AgentRepo.LockAgent":         "locks the row of the agent, returns and changes nothing",
 	"HierarchyRepo.InTreeTx":      "advisory lock per tenant, runs the caller's function",
 	"TaskRepo.LockTaskTree":       "advisory lock per tenant, touches no row",
+	"PolicyRepo.LimitsReading":    "false for an unknown tenant, and for one without the setting",
 	"TenantRepo.GetTenant":        "returns the record of the given tenant",
 	"WorkflowRepo.CreateInstance": "one instance per task, created in the transaction that creates the task",
 }

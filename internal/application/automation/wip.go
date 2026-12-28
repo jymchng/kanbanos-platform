@@ -244,9 +244,13 @@ func (s *Service) wipProblem(ctx context.Context, def *dautomation.Definition) (
 	problem := func(format string, args ...any) (string, error) {
 		return "trigger wip_limit_exceeded: " + fmt.Sprintf(format, args...), nil
 	}
+	scope, err := s.enforcer.ReadScope(ctx, def.TenantID)
+	if err != nil {
+		return "", err
+	}
 	board, err := s.loads.Board(ctx, def.TenantID, config.BoardID)
 	switch {
-	case apperrors.Is(err, apperrors.CodeNotFound):
+	case apperrors.Is(err, apperrors.CodeNotFound), err == nil && !scope.Board(board.WorkspaceID, board.ID):
 		return problem("the board does not exist")
 	case err != nil:
 		return "", err

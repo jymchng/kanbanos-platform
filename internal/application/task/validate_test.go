@@ -262,7 +262,7 @@ func (f *fakeTaskRepo) GetTemplate(_ context.Context, tenantID, templateID strin
 	}
 	return nil, apperrors.NotFound("card template not found")
 }
-func (f *fakeTaskRepo) ListTemplates(context.Context, string, string) ([]dtask.CardTemplate, error) {
+func (f *fakeTaskRepo) ListTemplates(context.Context, string, string, dpolicy.ReadScope) ([]dtask.CardTemplate, error) {
 	return f.templates, nil
 }
 func (f *fakeTaskRepo) UpdateTemplate(_ context.Context, t *dtask.CardTemplate) error {
@@ -857,4 +857,12 @@ func (f *fakeTaskRepo) ListReactions(context.Context, string, string) ([]dtask.R
 
 func (f *fakeTaskRepo) Timeline(context.Context, string, string, dtask.TimelineFilter, pagination.PageRequest) ([]dtask.TimelineEntry, int64, error) {
 	return f.timeline, f.timelineTot, nil
+}
+
+func (*allowEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
+
+func (*denyEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

@@ -180,7 +180,7 @@ func (r *cancelRepo) GetPendingReview(context.Context, string, string, string) (
 func (r *cancelRepo) ListReviews(context.Context, string, string) ([]dtask.ReviewRequest, error) {
 	return []dtask.ReviewRequest{}, nil
 }
-func (r *cancelRepo) ReviewQueue(context.Context, string, string, pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
+func (r *cancelRepo) ReviewQueue(context.Context, string, string, dpolicy.ReadScope, pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
 	return []dtask.ReviewQueueItem{}, 0, nil
 }
 
@@ -678,3 +678,11 @@ func TestAvailableTransitionsAddsReopen(t *testing.T) {
 }
 
 func ptrTime(t time.Time) *time.Time { return &t }
+
+func (*cancelDenyEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
+
+func (*cancelRepo) ReadableTasks(_ context.Context, _ string, _ dpolicy.ReadScope, ids []string) ([]string, error) {
+	return ids, nil
+}

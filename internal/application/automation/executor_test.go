@@ -70,7 +70,12 @@ func (r *recordingEngines) GetIdentity(_ context.Context, _, identityID string) 
 	}
 	return person, nil
 }
+
+// AddSystemComment needs a caller, as the card's read scope does.
 func (r *recordingEngines) AddSystemComment(ctx context.Context, _, _, marker, body string) error {
+	if _, ok := appctx.IdentityFrom(ctx); !ok {
+		return apperrors.Unauthorized("authentication required")
+	}
 	return r.note(ctx, "comment %s %s", marker, body)
 }
 func (r *recordingEngines) CheckAutomatedCard(context.Context, apptask.AutomatedCard) error {
@@ -221,4 +226,8 @@ func TestAssignFollowsThePoliciesOfItsOwner(t *testing.T) {
 			}
 		})
 	}
+}
+
+func (*recordingEngines) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

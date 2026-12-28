@@ -103,7 +103,7 @@ func (s *Service) Triage(ctx context.Context, tenantID string, in TriageInput) (
 }
 
 func (s *Service) triageOne(ctx context.Context, idn appctx.IdentityContext, tenantID, taskID string, in TriageInput) (*dtask.Task, error) {
-	t, err := s.repo.Get(ctx, tenantID, taskID)
+	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (s *Service) triageOne(ctx context.Context, idn appctx.IdentityContext, ten
 		t.AssigneeIDs = uniqueStrings(in.AssigneeIDs)
 		t.TriageState = dtask.TriageAssigned
 	case dtask.TriageActionDuplicate:
-		duplicateOf, err = s.repo.Get(ctx, tenantID, in.DuplicateOfTaskID)
+		duplicateOf, err = s.card(ctx, tenantID, in.DuplicateOfTaskID)
 		if err != nil {
 			return nil, err
 		}
@@ -211,6 +211,10 @@ func (s *Service) CountHiddenPending(ctx context.Context, tenantID string, f dta
 	hidden, ok := f.HiddenPendingFilter()
 	if !ok {
 		return 0, nil
+	}
+	hidden, err := s.limited(ctx, tenantID, hidden)
+	if err != nil {
+		return 0, err
 	}
 	return s.repo.Count(ctx, tenantID, hidden)
 }

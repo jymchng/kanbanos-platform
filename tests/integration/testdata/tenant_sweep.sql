@@ -51,6 +51,7 @@ BEGIN
                     ('agent_profiles', 'active_tasks', '1'),
                     ('agent_profiles', 'max_concurrent_tasks', '5'),
                     ('agent_profiles', 'capabilities', '''["fixture"]'''),
+                    ('automation_alert_deliveries', 'status', '''dead_letter'''),
                     ('automation_alert_state', 'status', '''open'''),
                     ('automation_alert_state', 'pending_alerts', '1'),
                     -- A retry still running, which FailAbandonedRuns ends.

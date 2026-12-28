@@ -25,6 +25,7 @@ const CreateTaskDialog = lazy(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
+import { TaskCreatedToast } from "./TaskCreatedToast";
 import { TaskLink, useReturnFocusToTaskLink } from "./TaskLink";
 import { groupTasks, TASK_GROUP_OPTIONS, TaskGroupBy } from "./taskGrouping";
 import { parseTaskListFilters, writeTaskListFilters } from "./taskListFilters";
@@ -84,6 +85,7 @@ export default function TaskListPage() {
   const [savedNotice, setSavedNotice] = useState("");
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(deepLinkedTaskId);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createdTask, setCreatedTask] = useState<Task | null>(null);
 
   // Deep links from notifications open the drawer for ?task=<id>.
   useEffect(() => {
@@ -601,8 +603,21 @@ export default function TaskListPage() {
       <TaskDrawer taskId={drawerTaskId} onClose={closeDrawer} />
       {createOpen ? (
         <Suspense fallback={null}>
-          <CreateTaskDialog open onClose={() => setCreateOpen(false)} workspaceId={workspaceId} />
+          <CreateTaskDialog
+            open
+            onClose={() => setCreateOpen(false)}
+            workspaceId={workspaceId}
+            onCreated={setCreatedTask}
+          />
         </Suspense>
+      ) : null}
+      {createdTask ? (
+        <TaskCreatedToast
+          key={createdTask.id}
+          task={createdTask}
+          workspaceId={workspaceId}
+          onDismiss={() => setCreatedTask(null)}
+        />
       ) : null}
     </div>
   );

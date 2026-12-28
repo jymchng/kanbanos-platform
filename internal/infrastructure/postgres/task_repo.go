@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	dentity "github.com/kanbanos/platform/internal/domain/entity"
+	"github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -452,6 +455,9 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 			`(tr.from_task_id = tasks.id AND tr.to_task_id = $` + n + `) OR ` +
 			`(tr.to_task_id = tasks.id AND tr.from_task_id = $` + n + `)))`
 	}
+	if f.Readable != nil {
+		where += ReadableCards(*f.Readable, "tasks", &args)
+	}
 	return where, args
 }
 
@@ -489,6 +495,16 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 	db := r.store.db(ctx)
 	where, args := buildTaskWhere(tenantID, f)
 	page = page.Normalize()
+	if f.Find != "" {
+		items, err := r.findTasks(ctx, db, where, args, f.Find, page.Limit)
+		if err != nil {
+			return nil, 0, err
+		}
+		if err := r.attachCommentStats(ctx, tenantID, items); err != nil {
+			return nil, 0, err
+		}
+		return items, int64(len(items)), nil
+	}
 	// Board and workspace views can run on huge tables: the page is what the
 	// caller renders, so skip the full COUNT(*) when nothing narrows the
 	// query and the total is allowed to be approximate.
@@ -514,6 +530,82 @@ func (r *TaskRepo) List(ctx context.Context, tenantID string, f dtask.Filter, pa
 		return nil, 0, err
 	}
 	return items, total, nil
+}
+
+// How many of the newest cards findTasks reads: before it asks the text index,
+// and when the text is too short for the index.
+const (
+	findNewest      = 500
+	findNewestShort = 2000
+)
+
+var (
+	cardNumberQuery = regexp.MustCompile(`^#?([0-9]{1,18})$`)
+	// A trigram index needs three letters or digits in a row; without them
+	// PostgreSQL reads the whole index.
+	indexableText = regexp.MustCompile(`[\p{L}\p{N}]{3}`)
+)
+
+// findTasks answers a picker: the card with the number asked for, then cards
+// whose text matches, newest first. where comes from buildTaskWhere with the
+// caller's ReadScope, and every query here applies it.
+//
+// Reading in number order is fast for a text that many cards have and slow for
+// a rare one, and the text index the other way round. So it reads the newest
+// cards first, and asks the index only when they do not fill the page.
+func (r *TaskRepo) findTasks(ctx context.Context, db dbtx, where string, args []any, text string, limit int) ([]dtask.Task, error) {
+	out := []dtask.Task{}
+	collect := func(sql string, args []any) error {
+		rows, err := db.Query(ctx, sql, args...)
+		if err != nil {
+			return wrapQuery(err, "find tasks")
+		}
+		defer rows.Close()
+		for rows.Next() {
+			t, err := scanTask(rows)
+			if err != nil {
+				return err
+			}
+			if len(out) < limit && !slices.ContainsFunc(out, func(o dtask.Task) bool { return o.ID == t.ID }) {
+				out = append(out, *t)
+			}
+		}
+		return wrapQuery(rows.Err(), "find tasks")
+	}
+	const newestFirst = ` ORDER BY number DESC, id DESC LIMIT `
+	n, l := "$"+itoaArg(len(args)+1), "$"+itoaArg(len(args)+2)
+
+	if m := cardNumberQuery.FindStringSubmatch(text); m != nil {
+		number, err := strconv.ParseInt(m[1], 10, 64)
+		if err != nil {
+			return nil, apperrors.Validation("find: %q is not a card number", text)
+		}
+		if err := collect(`SELECT `+taskCols+` FROM tasks WHERE `+where+` AND number = `+n+newestFirst+l,
+			append(slices.Clone(args), number, limit)); err != nil {
+			return nil, err
+		}
+		if text[0] == '#' {
+			return out, nil
+		}
+	}
+	indexable := indexableText.MatchString(text)
+	newest := findNewestShort
+	if indexable {
+		newest = findNewest
+	}
+	match := strings.ReplaceAll(cardTextExpr, "$n", n)
+	textArgs := taskQueryArgs(match, append(slices.Clone(args), "%"+likeEscaper.Replace(text)+"%", limit))
+	if err := collect(`SELECT `+taskCols+` FROM (SELECT * FROM tasks WHERE `+where+newestFirst+itoaArg(newest)+`) tasks
+		WHERE `+match+newestFirst+l, textArgs); err != nil {
+		return nil, err
+	}
+	if len(out) == limit || !indexable {
+		return out, nil
+	}
+	// MATERIALIZED keeps the LIMIT away from the choice of index.
+	err := collect(`WITH matching AS MATERIALIZED (SELECT id, number FROM tasks WHERE `+where+` AND `+match+`)
+		SELECT `+taskCols+` FROM tasks WHERE id IN (SELECT id FROM matching`+newestFirst+l+`)`+newestFirst+l, textArgs)
+	return out, err
 }
 
 // ListForBoard returns up to limit matching tasks, newest first, in one query.
@@ -1296,21 +1388,22 @@ func (r *TaskRepo) ListReviews(ctx context.Context, tenantID, taskID string) ([]
 	return out, wrapQuery(rows.Err(), "list task reviews")
 }
 
-func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
+func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string, scope policy.ReadScope, page pagination.PageRequest) ([]dtask.ReviewQueueItem, int64, error) {
 	db := r.store.db(ctx)
-	const where = `r.tenant_id=$1 AND r.reviewer_id=$2 AND r.status='pending' AND t.archived_at IS NULL`
+	args := []any{tenantID, reviewerID}
+	where := `r.tenant_id=$1 AND r.reviewer_id=$2 AND r.status='pending' AND t.archived_at IS NULL` + ReadableCards(scope, "t", &args)
 	const from = ` FROM task_reviews r JOIN tasks t ON t.id=r.task_id AND t.tenant_id=r.tenant_id WHERE `
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*)`+from+where, tenantID, reviewerID).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*)`+from+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count review queue")
 	}
+	args = append(args, page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
                 SELECT r.id, r.tenant_id, r.task_id, r.requested_by, r.reviewer_id, r.reviewer_type,
                         r.status, r.verdict, r.summary, r.note, r.requested_at, r.decided_at,
                         t.title, t.type_key, t.state_key, t.priority, t.board_id
                 FROM task_reviews r JOIN tasks t ON t.id=r.task_id AND t.tenant_id=r.tenant_id
-                WHERE `+where+` ORDER BY r.requested_at ASC LIMIT $3 OFFSET $4`,
-		tenantID, reviewerID, page.Limit, page.Offset)
+                WHERE `+where+` ORDER BY r.requested_at ASC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "review queue")
 	}
@@ -1328,6 +1421,18 @@ func (r *TaskRepo) ReviewQueue(ctx context.Context, tenantID, reviewerID string,
 		out = append(out, item)
 	}
 	return out, total, wrapQuery(rows.Err(), "review queue row")
+}
+
+// ReadableTasks returns those of the ids that name a card in the scope.
+func (r *TaskRepo) ReadableTasks(ctx context.Context, tenantID string, scope policy.ReadScope, ids []string) ([]string, error) {
+	args := []any{tenantID, ids}
+	rows, err := r.store.db(ctx).Query(ctx, `SELECT t.id::text FROM tasks t WHERE t.tenant_id=$1 AND t.id = ANY($2::uuid[])`+
+		ReadableCards(scope, "t", &args), args...)
+	if err != nil {
+		return nil, wrapQuery(err, "readable tasks")
+	}
+	readable, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return readable, wrapQuery(err, "readable tasks")
 }
 
 // BoardWorkspace returns the workspace that owns a board. Card templates (and
@@ -1608,11 +1713,17 @@ func (r *TaskRepo) GetTemplate(ctx context.Context, tenantID, templateID string)
 		`SELECT `+cardTemplateCols+` FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID))
 }
 
-func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string) ([]dtask.CardTemplate, error) {
+func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string, scope policy.ReadScope) ([]dtask.CardTemplate, error) {
+	args := []any{tenantID, workspaceID}
+	readable := ""
+	if !scope.All {
+		readable = ` AND (board_id IS NULL OR EXISTS (SELECT 1 FROM board_definitions b WHERE b.tenant_id=card_templates.tenant_id AND b.id=card_templates.board_id` +
+			ReadableBoards(scope, "b", &args) + `))`
+	}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT `+cardTemplateCols+` FROM card_templates
-		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)
-		ORDER BY active DESC, name`, tenantID, workspaceID)
+		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)`+readable+`
+		ORDER BY active DESC, name`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list card templates")
 	}

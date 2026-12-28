@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,7 +54,7 @@ func TestAgentSubmitsForReviewWithoutEdit(t *testing.T) {
 	tasks := apptask.NewService(postgres.NewTaskRepo(store), workflows,
 		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policies), policies, postgres.NewOutboxPublisher(store), store, nil)
 	rest := httptest.NewServer(httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
-		Logger: quietLogger(), Tasks: tasks, Workflows: workflows, Audit: appaudit.NewService(postgres.NewAuditRepo(store)),
+		Logger: quietLogger(), Tasks: tasks, Workflows: workflows, Audit: appaudit.NewService(postgres.NewAuditRepo(store), policytest.AllowAll{}),
 	}).Handler())
 	defer rest.Close()
 	mcp := mcpserver.NewServer(mcpserver.Deps{Tools: mcpserver.BuildTools(mcpserver.ToolDeps{Tasks: tasks})})

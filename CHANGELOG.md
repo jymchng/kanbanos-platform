@@ -5,6 +5,64 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000059_agent_work_counters` corrects the agents' active-task
+  counters once. It also cancels open executions of cards that the agent no
+  longer holds, and all but the newest open execution of an agent for one card.
+  A result sent for one of those afterwards is refused (card #475).
+- Migration `000060` adds a table for automation alerts and a small index on
+  `webhook_deliveries`, which blocks writes to that table while it is built. Run
+  it before starting the new server and worker. Alerts are now sent by the
+  worker only; the server just queues them (card #476).
+
+### Added
+
+- Ctrl K (Cmd K) finds every card of the workspace, not only recently opened
+  ones: by number (`12` or `#12`), title, type, priority, state, tag or assignee.
+  Cards that wait in triage say so. The new parameter `GET /tasks?find=` answers
+  it with one page and no total, so it stays fast on large boards (card #413).
+- After you create a card, a message offers **Open**, and **Put on board** when
+  the card waits in triage (card #413).
+- The "..." menu of a board card has **Open**, **Move** and **Assign**, also on
+  phones, where cards cannot be dragged. Closing a dialog opened from it returns
+  the focus to the menu button (card #413).
+- Releasing a card publishes `task.released` and `task.updated`, so boards,
+  webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
+- Groundwork for a tenant setting that limits which cards, boards and nodes a
+  person can read to what their roles cover. Nothing changes yet and the setting
+  cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
+  `tenants.limit_reading` is set by hand. Includes migration 000056. See
+  [limited reading](docs/architecture/policy-engine.md#limited-reading). Cards,
+  their lists, links and changes already follow it, and so do boards, hierarchy
+  nodes, cycles, search and activity; notifications and event streams do not yet
+  (card #383).
+
+### Fixed
+
+- An agent's active-task counter and executions stay right when cards are
+  claimed and released, also with parallel requests. Claiming a card twice
+  returns the running execution and changes nothing. A release cancels the open
+  execution, so it no longer counts towards the limits. Releasing a card that the
+  agent does not hold, and a result for a finished execution, are now refused
+  with `conflict`; both used to lower the counter (card #475).
+- **An automation alert that cannot be sent is tried again**, up to 8 times with
+  growing pauses, for each recipient and channel separately. Before, it was lost,
+  and one recipient that failed kept the alert from the others. Alerts that were
+  given up are shown in the rule's run history with channel and reason, including
+  those that the email or webhook queue gave up (card #476).
+- **Quiet hours hold automation alerts back instead of dropping them.** Alerts,
+  escalations and digests are sent once when quiet hours end, also when the rule
+  has recovered meanwhile (card #476).
+
+### Security
+
+- The web build tools are updated together: Vite 8, Vitest 5, the React plugin 6
+  and ESLint 10. This closes the open alerts for Vite, Vitest, Tinypool,
+  launch-editor and esbuild. They affected development and tests, not the built
+  app, which looks and works as before and supports the same browsers. Building
+  the web app now needs Node 22.22.2 or later; CI also runs ESLint (card #477).
+
 ## [1.2.0] - 2026-12-25
 
 ### Upgrade notes

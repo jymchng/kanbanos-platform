@@ -84,6 +84,7 @@ export interface BoardCardProps {
   onDragEnd: () => void;
   onKeyboardMove: (card: Card, direction: KeyboardMoveDirection) => void;
   onCancel: (card: Card) => void;
+  onAssign?: (card: Card) => void;
   onQuickEdit: (card: Card, patch: QuickEditPatch) => void;
   /** Warm the task drawer's data when the card is hovered or focused. */
   onIntentPrefetch?: (cardId: string) => void;
@@ -100,6 +101,7 @@ function BoardCardComponent({
   onDragEnd,
   onKeyboardMove,
   onCancel,
+  onAssign,
   onQuickEdit,
   onIntentPrefetch,
   agingThresholds = DEFAULT_AGING_THRESHOLDS,
@@ -172,6 +174,13 @@ function BoardCardComponent({
     setMenuOpen(false);
     menuButtonRef.current?.focus();
   };
+
+  const menuActions: Array<{ label: string; run: () => void; danger?: boolean }> = [
+    { label: "Open", run: () => onOpen(card.id) },
+    { label: "Move…", run: () => onKeyboardMove(card, "menu") },
+  ];
+  if (onAssign) menuActions.push({ label: "Assign…", run: () => onAssign(card) });
+  menuActions.push({ label: "Cancel card", run: () => onCancel(card), danger: true });
 
   const handleMenuKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const items = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
@@ -423,18 +432,26 @@ function BoardCardComponent({
                   onKeyDown={handleMenuKeyDown}
                   className="absolute end-0 top-6 z-20 w-36 rounded-md border border-slate-700 bg-slate-900 py-1 shadow-xl"
                 >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="block w-full px-3 py-1.5 text-left text-xs text-red-300 hover:bg-slate-800"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      setMenuOpen(false);
-                      onCancel(card);
-                    }}
-                  >
-                    Cancel card
-                  </button>
+                  {menuActions.map(({ label, run, danger }) => (
+                    <button
+                      key={label}
+                      type="button"
+                      role="menuitem"
+                      className={cn(
+                        "block w-full px-3 py-2 text-left text-xs hover:bg-slate-800",
+                        danger ? "text-red-300" : "text-slate-200",
+                      )}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        // Focus returns to the trigger first, so a dialog
+                        // opened here gives it back there when it closes.
+                        closeMenu();
+                        run();
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
                 </div>
               </>
             ) : null}

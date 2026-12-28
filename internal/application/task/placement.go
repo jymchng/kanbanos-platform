@@ -47,7 +47,7 @@ func (s *Service) requireParent(ctx context.Context, tenantID, parentID string) 
 	if !id.IsValid(parentID) {
 		return nil, apperrors.Validation("parent_id %q is not a valid task id", parentID)
 	}
-	parent, err := s.repo.Get(ctx, tenantID, parentID)
+	parent, err := s.card(ctx, tenantID, parentID)
 	if apperrors.Is(err, apperrors.CodeNotFound) {
 		return nil, apperrors.Validation("parent task %q does not exist", parentID)
 	}

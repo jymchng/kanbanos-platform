@@ -30,7 +30,7 @@ func (f *filedRepo) CreateFiledCard(_ context.Context, c *dagent.FiledCard) erro
 	return nil
 }
 
-func (f *filedRepo) ListFiledCards(_ context.Context, tenantID, agentID string, page pagination.PageRequest) ([]appagent.FiledCardView, int64, error) {
+func (f *filedRepo) ListFiledCards(_ context.Context, tenantID, agentID string, _ dpolicy.ReadScope, page pagination.PageRequest) ([]appagent.FiledCardView, int64, error) {
 	f.listCalled = true
 	f.listedFor = append(f.listedFor, [2]string{tenantID, agentID})
 	f.lastPage = page
@@ -300,4 +300,8 @@ func TestFileTaskRequiresIdentity(t *testing.T) {
 	if !apperrors.Is(err, apperrors.CodeUnauthorized) {
 		t.Fatalf("expected unauthorized, got %v", err)
 	}
+}
+
+func (*filedEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

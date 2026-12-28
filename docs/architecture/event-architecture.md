@@ -129,7 +129,7 @@ name is published by the code; a test compares this list with the constants and
 with the places that publish.
 
 ```
-task.created task.updated task.assigned task.claimed task.completed
+task.created task.updated task.assigned task.claimed task.released task.completed
 task.transitioned task.reverted task.archived task.cancelled task.restored
 task.reopened task.triaged task.post_action task.link.created
 task.review.requested task.review.verdict task.handoff.created
@@ -141,6 +141,11 @@ agent.presence
 agent.execution.started agent.execution.progress
 agent.execution.completed agent.execution.failed
 ```
+
+`task.released` is stored in the transaction in which an agent returns a card,
+together with a `task.updated` whose `changed_fields` are `["assignee_ids"]`.
+Its payload is `{"agent_id": "<identity id>"}`. The agent's open execution
+becomes `cancelled` in the same transaction, without an event of its own.
 
 `hierarchy.node.moved` is stored in the transaction that moves the node, or puts
 it at another place under the same parent. The aggregate is the node, the event
@@ -317,6 +322,12 @@ same way. The board activity feed merges these events with comments,
 transitions and presence heartbeats.
 
 ## Webhook and email delivery
+
+Automation alerts use the same queue pattern in `automation_alert_deliveries`,
+one row per recipient and channel (`DeliverDueAlerts`). Sending one only writes a
+notification, or a row for the email or webhook queue, in the transaction that
+marks it as sent, so it happens exactly once. A rule's quiet hours or mute put
+the row back for a minute without counting a try.
 
 Each channel has its own goroutine beside the outbox loop (`startDelivery` in
 `cmd/worker/loop.go`), so a receiver that hangs delays neither events nor the

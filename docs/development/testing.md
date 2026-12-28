@@ -99,8 +99,8 @@ are the remaining work; the design above is the contract for them.
 3. `go build ./...` and `go test ./...` green.
 4. Migrations applied to PostgreSQL 16, then `KANBANOS_INTEGRATION=1 go test
    ./tests/integration/...`.
-5. `cd web && npm ci && npm run typecheck && npm run build` (the `Web build`
-   job). `npm test` (Vitest) exists but is not wired into CI yet.
+5. `cd web && npm ci && npm run typecheck && npm run lint && npm run build &&
+   npm test` (the `Web build` job).
 6. golangci-lint runs advisory (`continue-on-error` in `.github/workflows/ci.yml`).
 
 E2E scenarios A-H are still to be added.

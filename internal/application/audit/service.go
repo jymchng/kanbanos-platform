@@ -6,7 +6,9 @@ package audit
 import (
 	"context"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	daudit "github.com/kanbanos/platform/internal/domain/audit"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	appid "github.com/kanbanos/platform/internal/shared/id"
@@ -16,7 +18,9 @@ import (
 // Repository abstracts audit persistence (append-only).
 type Repository interface {
 	Append(ctx context.Context, e *daudit.Event) error
-	List(ctx context.Context, tenantID string, f Filter, page pagination.PageRequest) ([]daudit.Event, int64, error)
+	// List returns the events about records in the scope, and those about people
+	// and settings.
+	List(ctx context.Context, tenantID string, f Filter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]daudit.Event, int64, error)
 }
 
 // Filter narrows audit listings.
@@ -30,10 +34,13 @@ type Filter struct {
 
 // Service records and lists audit events.
 type Service struct {
-	repo Repository
+	repo     Repository
+	enforcer apppolicy.Reader
 }
 
-func NewService(repo Repository) *Service { return &Service{repo: repo} }
+func NewService(repo Repository, enforcer apppolicy.Reader) *Service {
+	return &Service{repo: repo, enforcer: enforcer}
+}
 
 // Record appends an audit event. The actor is derived from the request
 // context when available; background jobs record with an explicit actor.
@@ -71,7 +78,11 @@ func (s *Service) RecordAction(ctx context.Context, tenantID, actorType, actorID
 }
 
 func (s *Service) List(ctx context.Context, tenantID string, f Filter, page pagination.PageRequest) (pagination.Page[daudit.Event], error) {
-	items, total, err := s.repo.List(ctx, tenantID, f, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[daudit.Event]{}, err
+	}
+	items, total, err := s.repo.List(ctx, tenantID, f, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[daudit.Event]{}, err
 	}

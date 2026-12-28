@@ -80,7 +80,7 @@ func (r *fakeRepo) ClearTaskCycle(_ context.Context, _, cycleID, taskID string) 
 	return false, nil
 }
 
-func (r *fakeRepo) ListTasks(_ context.Context, _, cycleID string) ([]dcycle.Task, error) {
+func (r *fakeRepo) ListTasks(_ context.Context, _, cycleID string, _ dpolicy.ReadScope) ([]dcycle.Task, error) {
 	return append([]dcycle.Task(nil), r.tasks[cycleID]...), nil
 }
 
@@ -238,4 +238,8 @@ func TestBurndownAndVelocity(t *testing.T) {
 	if v.BoardID != "board-1" || len(v.Cycles) != 1 || v.Cycles[0].Completed != 1 {
 		t.Errorf("velocity = %+v", v)
 	}
+}
+
+func (allowAll) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

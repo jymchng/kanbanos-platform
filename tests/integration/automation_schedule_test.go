@@ -40,7 +40,7 @@ func (withoutCreate) Authorize(_ context.Context, action, _ string, _ dpolicy.Re
 }
 
 // scheduleWorker is an automation service like the worker's, on its own pool.
-func scheduleWorker(t *testing.T, store *postgres.Store, cards apppolicy.Enforcer) *appautomation.Service {
+func scheduleWorker(t *testing.T, store *postgres.Store, cards apptask.Enforcer) *appautomation.Service {
 	t.Helper()
 	all := policytest.AllowAll{}
 	identities := appidentity.NewService(postgres.NewIdentityRepo(store), apppolicy.NewService(postgres.NewPolicyRepo(store)))
@@ -321,4 +321,8 @@ func TestCreatedCardDoesNotStartItsRuleAgain(t *testing.T) {
 		return scalar[int](f.ctx, t, f.store, `SELECT count(*)::int FROM automation_runs WHERE automation_id=$1 AND status='failed' AND error LIKE 'loop protection%'`, def.ID) == 1
 	})
 	f.want(1, "a card for a new card")
+}
+
+func (withoutCreate) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

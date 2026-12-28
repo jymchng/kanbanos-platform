@@ -298,7 +298,12 @@ GET  /tasks?workspace_id=&board_id=&node_id=&type=&state=&priority=&
          triage_state=&due_before=&due_after=&count=exact&sort=&order=&cursor=&
          voted_by=&min_votes=&parent_id=&resolution=&duplicate_of=
          component_id=&affects_version_id=&fix_version_id=&milestone=
-         # these four take ids: 400 if one is not a UUID; repeat for alternatives
+         &find=
+         # find=<text> is a quick lookup for pickers: number (#12 for exactly
+         # that card), title, type, priority, state, tags and assignee names,
+         # newest first, without a total and without paging.
+         # component_id, affects_version_id, fix_version_id and milestone take ids:
+         # 400 if one is not a UUID; repeat for alternatives
          # board listings may return an estimated meta.total; count=exact
          # forces COUNT(*). A short page or any narrowing filter is exact.
          # board_id listings default to accepted+assigned triage states;
@@ -560,7 +565,21 @@ POST /agent/events/{id}/ack
 ```
 
 A race-lost claim returns `concurrency_conflict` (another actor claimed the
-task first); capability/limit violations return `forbidden`.
+task first), a claim beyond a concurrency limit `conflict`, and a missing
+capability `forbidden`.
+
+Claims, releases and results keep `active_tasks` equal to the number of cards
+that the agent has an open execution for:
+
+- Claiming a card that the agent already works on returns the running execution
+  and changes nothing, whatever `expected_version` says. An agent that holds a
+  card without an open execution, because somebody assigned it or the last
+  execution is finished, starts a new one.
+- A release removes the caller from the assignees, sets the open execution to
+  `cancelled` and publishes `task.updated` and `task.released`. If the caller
+  does not hold the card, it is a `conflict` and nothing changes.
+- Progress or a result for an execution that is finished or cancelled is a
+  `conflict`.
 
 Filing a card (`POST /agent/tasks`) creates an ordinary task with the calling
 agent as reporter and creator. `title` is 2-300 characters, `kind` is one of
@@ -767,7 +786,7 @@ list that saving a rule is checked against and that the web form offers.
 |---|---|
 | `workflow_transition` | a card changes state |
 | `task_assigned` | a card's assignees are set by an edit, triage, a transition action or `assign_user` (not on creation or an agent's claim) |
-| `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited or archived; other entities publish no events |
+| `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited (also released by an agent) or archived; other entities publish no events |
 | `task_stale` | a card stays in one state longer than the threshold |
 | `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
 | `wip_limit_exceeded` | a card puts a column over its WIP limit |
@@ -810,11 +829,21 @@ An automation's `execution_policy` may set `alert_channels`
 `30m`) and `alert_recipients`. Failure notices are deduped by consecutive
 failures plus the cooldown, carry the failing run's link, and a single recovery
 notice is sent when a later run succeeds. `alert_digest` (hourly/daily) batches
-notices into clock windows; a digest that cannot be sent is tried again every
-minute, with the notices that arrived since. `alert_escalation_after` plus
+notices into clock windows. `alert_escalation_after` plus
 `alert_escalation_recipients`/`alert_escalation_webhook` sends one escalation
-per unresolved alert period, and `quiet_hours` (`{start,end,timezone}`)
-suppresses sends while history and state continue to update.
+per unresolved alert period. `quiet_hours` (`{start,end,timezone}`) holds
+alerts back until they end; a digest then contains everything that arrived
+meanwhile, also if the rule has recovered. The clock in the time zone counts, so
+a daylight saving change makes the pause an hour shorter or longer.
+
+An alert goes to each recipient and channel separately, so one that fails does
+not delay the others. It is tried up to 8 times over about an hour, with pauses
+from 30 seconds to 32 minutes. Email and webhooks then have the retries of
+their own queues. What still could not be delivered is listed in
+`undelivered_alerts` of the run (`GET /automations/{id}/runs`) with channel,
+recipient and reason. "Delivered" means that the mail server or the webhook's
+receiver accepted it. A channel that is switched off (no mail server configured,
+no matching endpoint, or email not wanted by the recipient) is not a failure.
 
 `alert_routing` is an ordered array of `{enabled?, priorities?, type_keys?,
 assignee_ids?, board_id?, recipients}` rules. The first enabled rule whose
@@ -844,7 +873,8 @@ snooze. `POST /automations/{id}/alert-mute` takes `{minutes, reason}` (or
 `until`) to snooze sends, `DELETE` clears it, and `POST /automations/{id}/
 test-alert` sends a labelled test. An id that is not one of the tenant's
 automations returns `404`. Muting suppresses delivery but failures and
-recoveries still update state and appear in history as suppressed entries.
+recoveries still update state and appear in history as suppressed entries. An
+alert that was already waiting when the mute began is sent after it ends.
 
 The inbox is the identity-scoped view of notifications (`filter` is one of
 `all`, `unread`, `mentioned`, `assigned`, `review_requested`; `unread=true`

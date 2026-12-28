@@ -101,8 +101,9 @@ InputRefs[], OutputRefs[], Error, TokenUsage, CostInfo, Logs[], StartedAt,
 FinishedAt}`; `Presence{Status, ActiveTaskCount, TaskIDs, LastSeenAt}`
 heartbeats (self-only) that also feed the board activity feed; delegation
 records with audit. Invariants: an agent claims at most `MaxConcurrentTasks`;
-claims are atomic; executions are immutable once completed/failed except for
-progress logs.
+claims are atomic; `ActiveTasks` is the number of cards with an open execution
+of the agent, at most one per card; executions are immutable once completed,
+failed or cancelled.
 
 ### Event / Audit (`domain/event`, `domain/audit`)
 `Event{Type, TenantID, AggregateType, AggregateID, Seq, ActorType, ActorID,

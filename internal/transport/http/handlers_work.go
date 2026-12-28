@@ -475,7 +475,7 @@ func (s *Server) handleTriageActions(w http.ResponseWriter, r *http.Request) {
 // (TestTaskListParameters).
 var taskListParams = []string{
 	"affects_version_id", "assignee", "blocked", "board_id", "cancelled", "component_id",
-	"count", "cursor", "due_after", "due_before", "duplicate_of", "fix_version_id",
+	"count", "cursor", "due_after", "due_before", "duplicate_of", "find", "fix_version_id",
 	"include_cancelled_archived", "limit", "milestone", "min_votes", "node_id", "offset",
 	"order", "parent_id", "priority", "q", "resolution", "sort", "state", "tag",
 	"triage_state", "type", "unassigned", "voted_by", "workspace_id",
@@ -543,6 +543,11 @@ func taskFilterFromQuery(r *http.Request) (dtask.Filter, error) {
 		f.Unassigned = true
 	}
 	f.VotedBy = q.Get("voted_by")
+	if f.Find = strings.TrimSpace(q.Get("find")); f.Find != "" {
+		if q.Get("cursor") != "" || q.Get("offset") != "" || q.Get("sort") != "" {
+			return f, apperrors.Validation("find returns one page: it cannot be combined with cursor, offset or sort")
+		}
+	}
 	if v := q.Get("min_votes"); v != "" {
 		n, err := strconv.Atoi(v)
 		if err != nil || n < 0 {
@@ -983,6 +988,10 @@ func (s *Server) handleTaskHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	req, err := cursorFromRequest(r)
 	if err != nil {
+		writeError(w, err)
+		return
+	}
+	if err := s.tasks.RequireReadable(r.Context(), tenantID, pathValue(r, "id")); err != nil {
 		writeError(w, err)
 		return
 	}

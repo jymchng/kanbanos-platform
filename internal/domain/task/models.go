@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/kanbanos/platform/internal/domain/entity"
+	"github.com/kanbanos/platform/internal/domain/policy"
 )
 
 // Builtin relationship type keys (PRD 13.3). Custom types are additive.
@@ -257,6 +258,8 @@ type TaskRelationship struct {
 	TypeKey    string    `json:"type_key"`
 	CreatedBy  string    `json:"created_by"`
 	CreatedAt  time.Time `json:"created_at"`
+	// Hidden is set when the caller may not read the other card; its id is empty.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // Comment is a threaded discussion entry on a task (PRD 13.6). ParentID is
@@ -493,6 +496,9 @@ type Filter struct {
 	CreatedAfter       *time.Time `json:"created_after,omitempty"`
 	UpdatedBefore      *time.Time `json:"updated_before,omitempty"`
 	UpdatedAfter       *time.Time `json:"updated_after,omitempty"`
+	// Readable limits the cards to what the caller may read. Services set it
+	// from policy.Service.ReadScope; nil means no limit.
+	Readable *policy.ReadScope `json:"-"`
 	// LinkedTaskID matches cards related to this task in either direction.
 	LinkedTaskID *string         `json:"linked_task_id,omitempty"`
 	Attributes   json.RawMessage `json:"attributes,omitempty"` // JSON filter expr
@@ -507,8 +513,11 @@ type Filter struct {
 	// OrUnassigned widens AssigneeIDs to cards nobody is assigned to. CardText
 	// matches the text a card shows (title, number, type, priority, state,
 	// tags, assignee names), unlike Search, which reads descriptions.
-	OrUnassigned      bool     `json:"-"`
-	CardText          string   `json:"-"`
+	OrUnassigned bool   `json:"-"`
+	CardText     string `json:"-"`
+	// Find looks cards up for a picker: like CardText, with "#12" for one
+	// number, but without a total and with a bounded cost.
+	Find              string   `json:"-"`
 	ComponentIDs      []string `json:"-"`
 	AffectsVersionIDs []string `json:"-"`
 	FixVersionIDs     []string `json:"-"`
