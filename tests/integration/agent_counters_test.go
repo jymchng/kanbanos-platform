@@ -112,8 +112,9 @@ func TestAgentCountersFollowClaimsReleasesAndResults(t *testing.T) {
 		wantWork(t, a, "1 1 1")
 	})
 
-	t.Run("second claim", func(t *testing.T) {
-		a := newWorkingAgent(ctx, t, store, url, 1) // the second claim works at the limit too
+	secondClaim := func(t *testing.T, limit int) {
+		t.Helper()
+		a := newWorkingAgent(ctx, t, store, url, limit)
 		task := newPlace(ctx, t, store, seedTenantID).task
 		first := want(t, a.onTask(ctx, t, "claim", task), 201, "")
 		state := `SELECT concat_ws(' ', version, (SELECT count(*) FROM domain_events WHERE tenant_id=$2 AND (aggregate_id=$1::text OR payload->>'task_id'=$1::text))) FROM tasks WHERE id=$1::uuid`
@@ -126,7 +127,9 @@ func TestAgentCountersFollowClaimsReleasesAndResults(t *testing.T) {
 			t.Errorf("version and events = %q, want %q as before", after, before)
 		}
 		wantWork(t, a, "1 1 1")
-	})
+	}
+	t.Run("second claim", func(t *testing.T) { secondClaim(t, 5) })
+	t.Run("second claim at the limit", func(t *testing.T) { secondClaim(t, 1) })
 
 	t.Run("result for a finished execution", func(t *testing.T) {
 		a := newWorkingAgent(ctx, t, store, url, 5)
