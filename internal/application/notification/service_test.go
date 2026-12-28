@@ -2,6 +2,8 @@ package notification_test
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +11,7 @@ import (
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -677,5 +680,80 @@ func TestSinceIsRecipientScoped(t *testing.T) {
 	}
 	if _, err := svc.Since(agentCtx("u1"), "t1", "u2", now, 10); !apperrors.Is(err, apperrors.CodeForbidden) {
 		t.Fatalf("expected forbidden for another identity, got %v", err)
+	}
+}
+
+// cards is a CardSource and a TaskWatcherSource.
+type cards struct {
+	byID     map[string]*dtask.Task
+	watchers []string
+}
+
+func (c cards) Get(_ context.Context, _, taskID string) (*dtask.Task, error) {
+	if card, ok := c.byID[taskID]; ok {
+		return card, nil
+	}
+	return nil, apperrors.NotFound("task not found")
+}
+
+func (c cards) ListWatcherIDs(context.Context, string, string) ([]string, error) {
+	return c.watchers, nil
+}
+
+func TestNotificationsNameTheirCard(t *testing.T) {
+	source := cards{watchers: []string{"u1", "watcher"}, byID: map[string]*dtask.Task{
+		"card": {Number: 12, Title: "Fix login"},
+		"long": {Number: 13, Title: strings.Repeat("ü", 200)},
+	}}
+	ids := []any{"u1"}
+	for name, tc := range map[string]struct {
+		event, card string
+		payload     map[string]any
+		titles      []string
+		body        string
+	}{
+		"assigned": {"task.assigned", "card", map[string]any{"assignee_ids": ids},
+			[]string{"#12 Fix login was assigned to you", "#12 Fix login has new assignees"}, ""},
+		"cancelled": {"task.cancelled", "card", map[string]any{"recipient_ids": ids, "reason": "Not needed"},
+			[]string{"#12 Fix login was cancelled", "#12 Fix login was cancelled"}, "Not needed"},
+		"reopened": {"task.reopened", "card", map[string]any{"recipient_ids": ids, "note": "Needed again"},
+			[]string{"#12 Fix login was reopened", "#12 Fix login was reopened"}, "Needed again"},
+		"mentioned": {"comment.created", "card", map[string]any{"mentions": ids, "body": "Look"},
+			[]string{"You were mentioned on #12 Fix login"}, "Look"},
+		"approval": {"approval.requested", "card", map[string]any{"approvers": ids},
+			[]string{"#12 Fix login needs your approval", "#12 Fix login needs your approval"}, ""},
+		"automation": {"task.assigned", "card", map[string]any{"assignee_ids": ids, "automation": "stale", "title": "Stale cards"},
+			[]string{"#12 Fix login: Stale cards", "#12 Fix login: Stale cards"}, "Stale cards"},
+		"deleted card": {"task.assigned", "gone", map[string]any{"assignee_ids": ids},
+			[]string{"Task assigned to you", "Task assigned to you"}, ""},
+		"long title": {"comment.created", "long", map[string]any{"mentions": ids},
+			[]string{"You were mentioned on #13 " + strings.Repeat("ü", 60) + "…"}, ""},
+	} {
+		repo := &fakeRepo{}
+		svc := appnotification.NewService(repo, testPolicy(), appnotification.WithCards(source), appnotification.WithTaskWatchers(source))
+		if err := svc.DispatchEvent(context.Background(), tc.payload, "t1", tc.event, "task", tc.card); err != nil {
+			t.Fatal(name, err)
+		}
+		var titles []string
+		for _, n := range repo.created {
+			titles = append(titles, n.Title)
+			if n.Body != tc.body {
+				t.Errorf("%s: body = %q, want %q", name, n.Body, tc.body)
+			}
+		}
+		if !slices.Equal(titles, tc.titles) {
+			t.Errorf("%s: titles = %q, want %q", name, titles, tc.titles)
+		}
+	}
+}
+
+func TestWorkflowNoticeNamesItsCard(t *testing.T) {
+	repo := &fakeRepo{}
+	svc := appnotification.NewService(repo, testPolicy(), appnotification.WithCards(cards{byID: map[string]*dtask.Task{"card": {Number: 12, Title: "Fix login"}}}))
+	if err := svc.NotifyTask(context.Background(), "t1", []string{"u1"}, "Ready for QA", "", "task", "card"); err != nil {
+		t.Fatal(err)
+	}
+	if got := repo.created[0].Title; got != "#12 Fix login: Ready for QA" {
+		t.Errorf("title = %q", got)
 	}
 }

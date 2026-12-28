@@ -8,6 +8,7 @@
  */
 import { useMemo } from "react";
 import { Link } from "react-router-dom";
+import { RecordName } from "@/features/task/RecordName";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/Card";
@@ -210,7 +211,7 @@ export default function NotificationSettingsPage() {
                 return (
                   <li key={mute.id} className="flex flex-wrap items-center gap-2 py-2 text-xs">
                     <Badge variant={expired ? "slate" : "amber"}>
-                      {mute.resource_type} {mute.resource_id.slice(0, 8)}
+                      {mute.resource_type === "task" ? <RecordName kind="card" id={mute.resource_id} /> : mute.resource_type}
                     </Badge>
                     <span className="text-slate-400">
                       {mute.until ? `Snoozed until ${formatDateTime(mute.until)}` : "Muted indefinitely"}

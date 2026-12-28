@@ -115,7 +115,7 @@ func (s *Service) triageOne(ctx context.Context, idn appctx.IdentityContext, ten
 		return nil, err
 	}
 	if !t.AwaitingTriage() {
-		return nil, apperrors.Conflict("task %s is not awaiting triage (state %s)", t.ID, t.TriageState)
+		return nil, apperrors.Conflict("the card is not waiting in triage any more (%s)", t.TriageState)
 	}
 	if in.ExpectedVersion > 0 && t.Version != in.ExpectedVersion {
 		return nil, apperrors.ConcurrencyConflict(

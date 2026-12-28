@@ -1,6 +1,6 @@
-import type { WorkflowTransition } from "@/lib/api";
-import { Input } from "@/components/ui/Input";
+import type { Task, WorkflowTransition } from "@/lib/api";
 import { Select } from "@/components/ui/Select";
+import { CardPicker } from "./CardPicker";
 
 /** How a closing transition ends the card. */
 export interface Closing {
@@ -23,12 +23,13 @@ export function closingComplete(transition: WorkflowTransition, closing: Closing
 }
 
 export interface ResolutionFieldsProps {
+  task: Pick<Task, "id" | "workspace_id">;
   transition: WorkflowTransition;
   value: Closing;
   onChange: (value: Closing) => void;
 }
 
-export function ResolutionFields({ transition, value, onChange }: ResolutionFieldsProps) {
+export function ResolutionFields({ task, transition, value, onChange }: ResolutionFieldsProps) {
   return (
     <>
       <Select
@@ -43,11 +44,13 @@ export function ResolutionFields({ transition, value, onChange }: ResolutionFiel
         <option value="cancelled">Cancelled</option>
       </Select>
       {needsDuplicateOf(transition, value) ? (
-        <Input
-          aria-label="Duplicate of task id"
-          placeholder="Original task id"
-          value={value.duplicateOf}
-          onChange={(event) => onChange({ ...value, duplicateOf: event.target.value })}
+        // Appears while the keyboard is still in the list above.
+        <CardPicker
+          workspaceId={task.workspace_id}
+          label="Duplicate of"
+          excludeIds={[task.id]}
+          autoFocus={false}
+          onChange={(duplicateOf) => onChange({ ...value, duplicateOf })}
         />
       ) : null}
     </>

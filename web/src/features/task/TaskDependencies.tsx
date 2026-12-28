@@ -156,7 +156,7 @@ export function TaskDependencies({ task }: { task: Task }) {
     if (!taskId) return "Hidden card";
     const index = relatedIds.indexOf(taskId);
     const related = index >= 0 ? relatedQueries[index]?.data : undefined;
-    return related ? `#${related.number} ${related.title}` : taskId.slice(0, 8);
+    return related ? `#${related.number} ${related.title}` : relatedQueries[index]?.isPending ? "Loading…" : "Hidden card";
   };
 
   const candidateQuery = useQuery({

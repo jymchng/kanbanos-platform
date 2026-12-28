@@ -9,20 +9,25 @@ export interface CardPickerProps {
   label: string;
   /** Cards that make no sense here, such as the card itself. */
   excludeIds?: string[];
+  /** Takes the focus when it appears. */
+  autoFocus?: boolean;
   onChange: (taskId: string) => void;
 }
 
 const cardName = (task: Task) => `#${task.number} ${task.title}`;
 
 /** Picks one card of the workspace by number or title. */
-export function CardPicker({ workspaceId, label, excludeIds = [], onChange }: CardPickerProps) {
+export function CardPicker({ workspaceId, label, excludeIds = [], autoFocus = true, onChange }: CardPickerProps) {
   const [text, setText] = useState("");
   const [chosen, setChosen] = useState<Task | null>(null);
+  const [changing, setChanging] = useState(false);
+  const takeFocus = autoFocus || changing;
   const search = useCardSearch(workspaceId, text);
   const cards = search.cards.filter((task) => !excludeIds.includes(task.id));
 
   const choose = (task: Task | null) => {
     setChosen(task);
+    setChanging(task === null);
     onChange(task?.id ?? "");
   };
 
@@ -45,8 +50,8 @@ export function CardPicker({ workspaceId, label, excludeIds = [], onChange }: Ca
       <label className="block text-xs text-slate-400">
         {label}
         <Input
-          data-autofocus
-          autoFocus
+          data-autofocus={takeFocus || undefined}
+          autoFocus={takeFocus}
           className="mt-1"
           value={text}
           onChange={(event) => setText(event.target.value)}

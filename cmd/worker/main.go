@@ -144,6 +144,7 @@ func main() {
 		appnotification.WithEmailConfig(emailCfg),
 		appnotification.WithEmailResolver(emailResolver),
 		appnotification.WithTaskWatchers(taskRepo),
+		appnotification.WithCards(taskRepo),
 	}
 	if emailCfg.Enabled() {
 		notificationOpts = append(notificationOpts, appnotification.WithEmailSender(appnotification.NewSMTPSender(emailCfg)))

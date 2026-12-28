@@ -39,8 +39,8 @@ interface NotificationGroupRow {
 
 function groupLabel(group: NotificationGroupRow): string {
   if (!group.resourceId) return "Other notifications";
-  const kind = group.resourceType ? group.resourceType.replace(/_/g, " ") : "resource";
-  return `${kind} ${group.resourceId.slice(0, 8)}`;
+  // The newest notification names the card; its id would tell nobody anything.
+  return group.items[0]?.title || group.resourceType.replace(/_/g, " ");
 }
 
 export default function NotificationsPage() {
@@ -159,7 +159,7 @@ export default function NotificationsPage() {
           toast({
             variant: "success",
             title: until ? "Snoozed for 1 hour" : "Muted",
-            description: `${group.resourceType} ${group.resourceId.slice(0, 8)}`,
+            description: groupLabel(group),
           }),
       },
     );
@@ -324,7 +324,7 @@ export default function NotificationsPage() {
                       <span aria-hidden="true" className="w-3 text-slate-500">
                         {isCollapsed ? "▸" : "▾"}
                       </span>
-                      <span className="truncate text-xs font-medium capitalize text-slate-200">
+                      <span className="truncate text-xs font-medium text-slate-200">
                         {groupLabel(group)}
                       </span>
                       {group.unread > 0 ? (

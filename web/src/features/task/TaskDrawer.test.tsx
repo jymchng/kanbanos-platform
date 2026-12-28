@@ -294,8 +294,62 @@ describe("TaskDrawer data loading", () => {
     expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
   });
 
+  // The search for the original also finds the card itself, which is no choice.
+  const findOriginal = () =>
+    vi.mocked(listTasks).mockImplementation(async (params) =>
+      Object.assign([], { items: params?.find ? [task, { ...task, id: "task-2", number: 58, title: "Original" }] : [], total: 0 }) as never,
+    );
+
+  it("changes the priority and the due date together and keeps the keyboard focus", async () => {
+    const user = userEvent.setup();
+    vi.mocked(updateTask).mockImplementation(async (_id, input) => ({ ...task, version: 2, ...input }) as Task);
+    renderDrawer();
+
+    const priority = await screen.findByLabelText("Priority");
+    await user.selectOptions(priority, "high");
+    fireEvent.change(screen.getByLabelText("Due date"), { target: { value: "2027-01-15" } });
+    screen.getByRole("button", { name: "Save" }).focus();
+    await user.keyboard("{Enter}");
+
+    await waitFor(() =>
+      expect(updateTask).toHaveBeenCalledWith("task-1", { priority: "high", due_date: new Date(2027, 0, 15).toISOString() }, 1),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(priority));
+  });
+
+  it("removes a due date", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getTask).mockResolvedValue({ ...task, due_date: new Date(2027, 0, 15).toISOString() });
+    vi.mocked(updateTask).mockResolvedValue({ ...task, version: 2 });
+    renderDrawer();
+
+    fireEvent.change(await screen.findByLabelText("Due date"), { target: { value: "" } });
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(updateTask).toHaveBeenCalledWith("task-1", { clear_due_date: true }, 1));
+  });
+
+  it("names who changed the card when a save conflicts, and re-applies that save", async () => {
+    const user = userEvent.setup();
+    const bob = "a1000000-0000-4000-8000-000000000002";
+    vi.mocked(listIdentitiesByIds).mockResolvedValue(
+      Object.assign([{ id: bob, display_name: "Bob Builder" }], { items: [], total: 1 }) as never,
+    );
+    vi.mocked(updateTask)
+      .mockRejectedValueOnce(new ApiError("changed", "concurrency_conflict", 409, { current_version: 5, actor: { id: bob, type: "human" } }))
+      .mockResolvedValue({ ...task, version: 6, priority: "low" });
+    renderDrawer();
+
+    await user.selectOptions(await screen.findByLabelText("Priority"), "low");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: /This card changed/ });
+    expect(await within(dialog).findByText("Bob Builder")).toBeTruthy();
+    await user.click(within(dialog).getByRole("button", { name: "Re-apply my edit" }));
+    await waitFor(() => expect(updateTask).toHaveBeenLastCalledWith("task-1", { priority: "low" }, 1));
+  });
+
   it("collects a resolution before a terminal transition", async () => {
     const user = userEvent.setup();
+    findOriginal();
     vi.mocked(getTaskTransitions).mockResolvedValue([
       { key: "finish", from: "ready", to: "done", label: "Finish", to_terminal: true, require_resolution: true },
     ]);
@@ -306,7 +360,8 @@ describe("TaskDrawer data loading", () => {
     const confirm = screen.getByRole("button", { name: "Confirm" }) as HTMLButtonElement;
     expect(confirm.disabled).toBe(true);
     await user.selectOptions(screen.getByLabelText("Resolution"), "duplicate");
-    await user.type(screen.getByLabelText("Duplicate of task id"), "task-2");
+    await user.type(screen.getByLabelText("Duplicate of"), "orig");
+    await user.click(await screen.findByRole("button", { name: /#58 Original/ }));
     expect(confirm.disabled).toBe(false);
     await user.click(confirm);
 
@@ -343,13 +398,15 @@ describe("TaskDrawer data loading", () => {
 
     it("sends the fields and the resolution in one request", async () => {
       const user = userEvent.setup();
+      findOriginal();
       vi.mocked(getTaskTransitions).mockResolvedValue([finish]);
       renderDrawer();
 
       await user.click(await screen.findByRole("button", { name: "Finish" }));
       await user.type(screen.getByLabelText(/summary/), "Shipped");
       await user.selectOptions(screen.getByLabelText("Resolution"), "duplicate");
-      await user.type(screen.getByLabelText("Duplicate of task id"), " task-2 ");
+      await user.type(screen.getByLabelText("Duplicate of"), "orig");
+      await user.click(await screen.findByRole("button", { name: /#58 Original/ }));
       await user.click(screen.getByRole("button", { name: "Confirm move" }));
 
       await waitFor(() => expect(transitionTask).toHaveBeenCalledTimes(1));
@@ -362,6 +419,7 @@ describe("TaskDrawer data loading", () => {
 
     it("keeps the typed input when the server rejects the move", async () => {
       const user = userEvent.setup();
+      findOriginal();
       vi.mocked(getTaskTransitions).mockResolvedValue([finish]);
       vi.mocked(transitionTask).mockRejectedValueOnce(
         new ApiError("duplicate_of_task_id does not reference a task in this tenant", "validation_failed", 422),
@@ -371,14 +429,15 @@ describe("TaskDrawer data loading", () => {
       await user.click(await screen.findByRole("button", { name: "Finish" }));
       await user.type(screen.getByLabelText(/summary/), "Shipped");
       await user.selectOptions(screen.getByLabelText("Resolution"), "duplicate");
-      await user.type(screen.getByLabelText("Duplicate of task id"), "nope");
+      await user.type(screen.getByLabelText("Duplicate of"), "orig");
+      await user.click(await screen.findByRole("button", { name: /#58 Original/ }));
       await user.click(screen.getByRole("button", { name: "Confirm move" }));
 
       const dialog = await screen.findByRole("dialog", { name: "Finish" });
       expect((await within(dialog).findByRole("alert")).textContent).toContain("does not reference a task");
       expect((screen.getByLabelText(/summary/) as HTMLInputElement).value).toBe("Shipped");
       expect((screen.getByLabelText("Resolution") as HTMLSelectElement).value).toBe("duplicate");
-      expect((screen.getByLabelText("Duplicate of task id") as HTMLInputElement).value).toBe("nope");
+      expect(screen.getByText("#58 Original")).toBeTruthy();
     });
   });
 

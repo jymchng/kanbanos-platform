@@ -64,7 +64,7 @@ export default function TriagePage() {
   const decide = useMutation({
     mutationFn: triageTasks,
     onSuccess: (batch: TriageBatch) => {
-      setNotice(triageBatchSummary(batch));
+      setNotice(triageBatchSummary(batch, cards));
       setDecision(null);
       setDraft(emptyTriageDraft);
       setSelected([]);
