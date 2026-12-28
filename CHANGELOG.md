@@ -5,6 +5,24 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Rules with the trigger `task_assigned` and webhooks and agent subscriptions for
+  `task.assigned` now also get cards that are created with assignees. If you have
+  a rule for `entity_created` that made up for this, remove it, or people are told
+  twice (card #483).
+- `assignee_ids` in `task.assigned` now holds only the assignees that a change
+  added. A webhook or rule that needs all of them has to read the card (card #483).
+
+### Fixed
+
+- **Whoever is assigned to a new card is told.** Creating a card with assignees
+  now publishes `task.assigned` as well: each of them is notified, except the
+  author, rules with the trigger `task_assigned` run, and agents that subscribed
+  to it hear of it. This happens at creation, also while the card waits in
+  triage. Later changes tell only the assignees they add; before, an edit told
+  everybody on the card again (card #483).
+
 ## [1.3.0] - 2026-12-28
 
 ### Upgrade notes

@@ -380,6 +380,8 @@ ones, naming them in `details.unknown_arguments`.
 and are listed by `GET /triage`; board listings exclude them until
 `POST /triage/actions` accepts or assigns them. A card can also be marked
 `duplicate` (with `duplicate_of_task_id`) or `declined` (with a note).
+Assignees of a new card are told when it is created, not when it is accepted;
+triage tells only those it adds.
 
 `GET /tasks?board_id=...` without `triage_state` returns only `accepted` and
 `assigned` cards, so a card just created through the API is not in it. When
@@ -787,7 +789,7 @@ list that saving a rule is checked against and that the web form offers.
 | Trigger | Fires when |
 |---|---|
 | `workflow_transition` | a card changes state |
-| `task_assigned` | a card's assignees are set by an edit, triage, a transition action or `assign_user` (not on creation or an agent's claim) |
+| `task_assigned` | a card gets new assignees: on creation, by an edit, in triage, by a transition action or `assign_user` (not by an agent's claim). `assignee_ids` in the event holds only the new ones |
 | `entity_created`, `entity_updated`, `entity_archived` | a card is created, edited (also released by an agent) or archived; other entities publish no events |
 | `task_stale` | a card stays in one state longer than the threshold |
 | `due_date_approaching`, `due_date_exceeded` | a card is due soon or overdue |
