@@ -133,10 +133,11 @@ type BoardSnapshot struct {
 	// decision and are therefore in no column. Omitted when there are none.
 	HiddenPendingTriage int64 `json:"hidden_pending_triage,omitempty"`
 	// Dependencies are the blocks/depends_on edges whose endpoints are both
-	// on this board. The graph view consumes them read-only.
+	// on this board and, when it is truncated, in Columns. The graph view
+	// consumes them read-only.
 	Dependencies []TaskDependency `json:"dependencies,omitempty"`
 	// Links are the remaining named relationships (duplicates, relates_to,
-	// clones, caused_by, ...) between cards on this board.
+	// clones, caused_by, ...) between the same cards.
 	Links []TaskDependency `json:"links,omitempty"`
 }
 

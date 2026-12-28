@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createWorklog,
   deleteWorklog,
+  listIdentitiesByIds,
   listWorklogs,
   updateWorklog,
   Worklog,
@@ -40,6 +41,17 @@ export function TaskWorklogs({ taskId }: TaskWorklogsProps) {
     queryKey: ["worklogs", taskId],
     queryFn: ({ signal }) => listWorklogs(taskId, {}, signal),
   });
+  const authorIds = [...new Set((query.data?.items ?? []).map((entry) => entry.author_id))].sort();
+  const authors = useQuery({
+    queryKey: ["identities-by-ids", authorIds],
+    queryFn: ({ signal }) => listIdentitiesByIds(authorIds, signal),
+    enabled: authorIds.length > 0,
+    staleTime: 5 * 60_000,
+  });
+  const authorName = (id: string) => {
+    const author = authors.data?.find((identity) => identity.id === id);
+    return author ? author.display_name || author.username : authors.isPending ? "…" : "Unknown member";
+  };
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["worklogs", taskId] });
   const reset = () => {
     setEditing(null);
@@ -139,7 +151,7 @@ export function TaskWorklogs({ taskId }: TaskWorklogsProps) {
                 <li key={entry.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5 text-xs">
                   <span className="font-mono text-[10px] text-slate-500">{formatDay(entry.work_date)}</span>
                   <span className="font-mono text-slate-200">{hm(entry.minutes)}</span>
-                  <span className="text-[10px] text-slate-500">{entry.author_id.slice(0, 8)}</span>
+                  <span className="text-[10px] text-slate-500">{authorName(entry.author_id)}</span>
                   {entry.note ? <span className="min-w-0 flex-1 truncate text-slate-400">{entry.note}</span> : <span className="flex-1" />}
                   <Button size="sm" variant="ghost" onClick={() => startEdit(entry)}>
                     Edit

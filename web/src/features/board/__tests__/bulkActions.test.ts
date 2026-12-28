@@ -52,6 +52,14 @@ describe("runBulkAction", () => {
     expect(d.transition).toHaveBeenCalledWith("1", "t1");
   });
 
+  it("says when the new assignee cannot see a card", async () => {
+    const update = vi.fn(async (id: string) => (id === "2" ? { assignees_without_access: ["bob"] } : {}));
+    const outcomes = await runBulkAction([card("1"), card("2")], { type: "assign", assigneeIds: ["bob"] }, deps({ update }));
+    expect(outcomes.map((outcome) => outcome.ok)).toEqual([true, true]);
+    expect(outcomes[0].note).toBeUndefined();
+    expect(outcomes[1].note).toContain("lets them see this card");
+  });
+
   it("assigns every card with its own version", async () => {
     const update = vi.fn().mockResolvedValue({});
     await runBulkAction(

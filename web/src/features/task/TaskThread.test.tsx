@@ -148,4 +148,20 @@ describe("TaskThread optimistic updates", () => {
     expect(draft.value).toBe("half written");
   });
 
+
+  it("keeps the keyboard in the comment field after posting", async () => {
+    const user = userEvent.setup();
+    const request = deferred<TaskComment>();
+    vi.mocked(addTaskComment).mockReturnValue(request.promise);
+    renderThread([comment()]);
+
+    const field = screen.getByPlaceholderText(/Write a comment/);
+    await user.type(field, "Second");
+    screen.getByRole("button", { name: "Comment" }).focus();
+    await user.keyboard("{Enter}");
+    expect(document.activeElement).toBe(field);
+    request.resolve(comment({ id: "c2", body: "Second" }));
+    await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe(""));
+    expect(document.activeElement).toBe(field);
+  });
 });

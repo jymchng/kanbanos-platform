@@ -318,7 +318,13 @@ export function TaskThread({
             size="sm"
             className="ml-auto min-w-24"
             disabled={!draft.trim() || commentMutation.isPending}
-            onClick={submit}
+            onClick={(event) => {
+              // The button is disabled while posting, which would drop the
+              // focus of the keyboard. A mouse or finger (detail > 0) keeps
+              // its place, so that no on-screen keyboard opens.
+              if (event.detail === 0) textareaRef.current?.focus();
+              submit();
+            }}
           >
             {commentMutation.isPending ? "Posting..." : replyTo ? "Reply" : "Comment"}
           </Button>

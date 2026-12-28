@@ -29,6 +29,11 @@ in-app `comment.mentioned` notification per mentioned identity, subject to
 that identity's notification rules. Delivery is asynchronous through the
 outbox and the worker, like every other notification.
 
+The title of a notification about a card starts with or contains the card's
+number and title, for example `#12 Fix login was assigned to you`. It is text for
+people, stored as the card was called then, and may be reworded. Programs use
+`type` and `resource_id`.
+
 ## Inbox
 
 The inbox is a recipient-scoped view over notifications. The recipient is
@@ -165,7 +170,9 @@ other clients of the API.
 
 ## When notifications are produced
 
-- `task.assigned` when a task's assignees change;
+- `task.assigned` for each new assignee of a card, also of a card that is created
+  with assignees and still waits in triage. Whoever creates a card for themselves
+  gets none, and those who were assigned before are not told again;
 - `comment.mentioned` when a comment mentions an identity;
 - `approval.requested` when a task enters a state whose outgoing
   transitions require the `approve` permission or an approval-count guard -

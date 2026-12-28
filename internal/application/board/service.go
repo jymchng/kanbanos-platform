@@ -59,7 +59,7 @@ type TaskSource interface {
 	CountPerState(ctx context.Context, tenantID string, f dtask.Filter) (map[string]dtask.StateCount, error)
 	CountHiddenPending(ctx context.Context, tenantID string, f dtask.Filter) (int64, error)
 	StateEnteredAt(ctx context.Context, tenantID string, taskIDs []string) (map[string]time.Time, error)
-	ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error)
+	ListBoardDependencies(ctx context.Context, tenantID, boardID string, shown []string) ([]dtask.TaskRelationship, error)
 }
 
 // WorkflowSource resolves published workflows.
@@ -607,11 +607,11 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 		}
 	}
 	enteredAt := map[string]time.Time{}
+	ids := make([]string, len(tasks))
+	for i, task := range tasks {
+		ids[i] = task.ID
+	}
 	if len(tasks) > 0 {
-		ids := make([]string, len(tasks))
-		for i, task := range tasks {
-			ids[i] = task.ID
-		}
 		enteredAt, err = s.tasks.StateEnteredAt(ctx, tenantID, ids)
 		if err != nil {
 			return nil, err
@@ -659,7 +659,13 @@ func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOp
 	if opts.Filter != nil {
 		return snapshot, nil
 	}
-	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID)
+	// Edges to cards that were left out lead nowhere, and reading them costs
+	// more than all the rest on a board far beyond the limit.
+	var shown []string
+	if truncated {
+		shown = ids
+	}
+	rels, err := s.tasks.ListBoardDependencies(ctx, tenantID, b.ID, shown)
 	if err != nil {
 		return nil, err
 	}

@@ -138,7 +138,7 @@ func seedBoardReadFixture(tb testing.TB, ctx context.Context, store *postgres.St
 			return err
 		}},
 		{"dependencies", func(ctx context.Context) error {
-			_, err := fixture.tasks.ListBoardDependencies(ctx, seedTenantID, boardID)
+			_, err := fixture.tasks.ListBoardDependencies(ctx, seedTenantID, boardID, nil)
 			return err
 		}},
 		{"comments", func(ctx context.Context) error {

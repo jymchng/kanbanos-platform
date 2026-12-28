@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { cn } from "@/components/ui/cn";
 import { formatNumber } from "@/lib/format";
+import { AssigneePicker } from "./AssigneePicker";
 import type { BulkOutcome } from "./bulkActions";
 
 export interface BulkStateOption {
@@ -11,15 +12,9 @@ export interface BulkStateOption {
   label: string;
 }
 
-export interface BulkAssigneeOption {
-  id: string;
-  name: string;
-}
-
 export interface BulkActionBarProps {
   selectedCount: number;
   stateOptions: BulkStateOption[];
-  assigneeOptions: BulkAssigneeOption[];
   pending: boolean;
   outcomes: BulkOutcome[];
   onMove: (toState: string) => void;
@@ -36,7 +31,6 @@ export interface BulkActionBarProps {
 export function BulkActionBar({
   selectedCount,
   stateOptions,
-  assigneeOptions,
   pending,
   outcomes,
   onMove,
@@ -48,7 +42,8 @@ export function BulkActionBar({
   onClear,
 }: BulkActionBarProps) {
   const [moveTo, setMoveTo] = useState("");
-  const [assignee, setAssignee] = useState("");
+  const [assigning, setAssigning] = useState(false);
+  const assignRef = useRef<HTMLButtonElement>(null);
   const [tag, setTag] = useState("");
   const [cancelReason, setCancelReason] = useState("");
 
@@ -84,28 +79,30 @@ export function BulkActionBar({
           Move
         </Button>
 
-        <Select
-          aria-label="Assign selected cards to"
-          className="w-40"
-          value={assignee}
-          onChange={(event) => setAssignee(event.target.value)}
-          disabled={pending || assigneeOptions.length === 0}
-        >
-          <option value="">Assign to…</option>
-          {assigneeOptions.map((option) => (
-            <option key={option.id} value={option.id}>
-              {option.name}
-            </option>
-          ))}
-        </Select>
         <Button
+          ref={assignRef}
           size="sm"
           variant="outline"
-          disabled={pending || !assignee}
-          onClick={() => onAssign(assignee ? [assignee] : [])}
+          aria-expanded={assigning}
+          onClick={() => setAssigning((open) => !open)}
         >
-          Assign
+          Assign to…
         </Button>
+        {assigning ? (
+          // Next to its button for the keyboard, but on a line of its own.
+          <div className="order-last basis-full">
+            <AssigneePicker
+              open
+              selectedIds={[]}
+              onToggle={(id) => {
+                if (pending) return;
+                onAssign([id]);
+                setAssigning(false);
+                assignRef.current?.focus();
+              }}
+            />
+          </div>
+        ) : null}
 
         <Input
           aria-label="Tag to add"
@@ -187,7 +184,7 @@ export function BulkActionBar({
               >
                 <span aria-hidden="true">{outcome.ok ? "✓" : "✗"}</span>
                 <span className="font-mono text-slate-500">#{outcome.number}</span>
-                <span className="min-w-0 truncate">{outcome.ok ? "done" : outcome.error}</span>
+                <span className="min-w-0 truncate">{outcome.ok ? (outcome.note ?? "done") : outcome.error}</span>
               </li>
             ))}
           </ul>

@@ -29,8 +29,14 @@ const (
                   AND type NOT IN ('comment.created','comment.resolved','comment.unresolved','task.transitioned')`
 	feedRowsOfTask = `
                 WHERE tenant_id=t.tenant_id AND task_id=t.id`
-	feedRowsOfBoard = `
-                WHERE tenant_id=$1::uuid AND task_id = ANY((SELECT ids FROM board_cards)::uuid[])`
+	// Per card, so that no plan can walk the tenant's whole history by time.
+	feedEachCard   = `unnest((SELECT ids FROM board_cards)::uuid[]) card CROSS JOIN LATERAL (`
+	feedRowsOfCard = `
+                WHERE tenant_id=$1::uuid AND task_id = card`
+	// The same rows above the quick floor, found by time instead of by card.
+	feedRowsSinceQuick = `
+                WHERE tenant_id=$1::uuid
+                  AND EXISTS (SELECT 1 FROM tasks t WHERE t.id=task_id AND t.tenant_id=$1::uuid AND t.board_id=$2::uuid)`
 	// The rows are the board's already; only their card's title is missing.
 	feedTaskOfRow = `
         WHERE t.tenant_id=$1::uuid`
@@ -65,11 +71,11 @@ SELECT (SELECT COALESCE(sum(e.n + c.n + h.n), 0) FROM tasks t
 //     everything.
 //
 // event_cards are the cards with a task event on or above the floor, so the
-// event branch visits those alone; the other branches look up all board_cards.
+// event branch visits those alone. The comment and transition branches read the
+// tenant's rows since the quick floor and keep the board's. Without a quick
+// floor that could be the whole history, so they look up all board_cards then.
 const feedFloor = `
-board_cards AS MATERIALIZED (
-        SELECT ARRAY(SELECT t.id FROM tasks t` + feedBoardTasks + `) AS ids
-), newest_events AS MATERIALIZED (
+newest_events AS MATERIALIZED (
         SELECT aggregate_id, occurred_at FROM domain_events
         WHERE tenant_id=$1::uuid AND aggregate_type='task'
           AND type NOT IN ('comment.created','comment.resolved','comment.unresolved','task.transitioned')
@@ -79,6 +85,9 @@ board_cards AS MATERIALIZED (
           AND n.occurred_at > (SELECT min(occurred_at) FROM newest_events)
 ), quick AS MATERIALIZED (
         SELECT (SELECT occurred_at FROM recent ORDER BY occurred_at DESC OFFSET $3::bigint - 1 LIMIT 1) AS at
+), board_cards AS MATERIALIZED (
+        SELECT ARRAY(SELECT t.id FROM tasks t` + feedBoardTasks + `
+          AND (SELECT at FROM quick) IS NULL) AS ids
 ), latest AS MATERIALIZED (
         SELECT t.id, e.occurred_at FROM tasks t CROSS JOIN LATERAL (
                 SELECT occurred_at FROM domain_events` + feedEventsOfTask + `
@@ -130,9 +139,15 @@ WITH ` + feedFloor + `, feed AS (
                jsonb_build_object('comment_id', c.id, 'parent_id', c.parent_id, 'internal', c.internal),
                c.created_at AS occurred_at
         FROM tasks t JOIN (
-                SELECT * FROM task_comments` + feedRowsOfBoard + `
+                (SELECT r.* FROM ` + feedEachCard + `
+                SELECT * FROM task_comments` + feedRowsOfCard + `
                   AND created_at >= (SELECT at FROM page_floor)
-                ORDER BY task_comments.created_at DESC, task_comments.id::text DESC LIMIT $3) c ON t.id=c.task_id` +
+                ORDER BY task_comments.created_at DESC, task_comments.id::text DESC LIMIT $3) r
+                ORDER BY r.created_at DESC, r.id::text DESC LIMIT $3)
+                UNION ALL
+                (SELECT * FROM task_comments` + feedRowsSinceQuick + `
+                  AND created_at >= (SELECT at FROM quick)
+                ORDER BY task_comments.created_at DESC, task_comments.id::text DESC LIMIT $3)) c ON t.id=c.task_id` +
 		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT c.id::text || ':resolved' AS id, 'comment', 'comment.resolved', t.id::text AS task_id, t.title,
@@ -141,9 +156,15 @@ WITH ` + feedFloor + `, feed AS (
                jsonb_build_object('comment_id', c.id, 'resolution_note', c.resolution_note),
                c.resolved_at AS occurred_at
         FROM tasks t JOIN (
-                SELECT * FROM task_comments` + feedRowsOfBoard + `
+                (SELECT r.* FROM ` + feedEachCard + `
+                SELECT * FROM task_comments` + feedRowsOfCard + `
                   AND resolved_at >= (SELECT at FROM page_floor)
-                ORDER BY task_comments.resolved_at DESC, task_comments.id::text DESC LIMIT $3) c ON t.id=c.task_id` +
+                ORDER BY task_comments.resolved_at DESC, task_comments.id::text DESC LIMIT $3) r
+                ORDER BY r.resolved_at DESC, r.id::text DESC LIMIT $3)
+                UNION ALL
+                (SELECT * FROM task_comments` + feedRowsSinceQuick + `
+                  AND resolved_at >= (SELECT at FROM quick)
+                ORDER BY task_comments.resolved_at DESC, task_comments.id::text DESC LIMIT $3)) c ON t.id=c.task_id` +
 		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT h.id::text AS id, 'transition', 'task.transitioned', t.id::text AS task_id, t.title,
@@ -153,9 +174,15 @@ WITH ` + feedFloor + `, feed AS (
                                   'transition_key', h.transition_key, 'note', h.note),
                h.at AS occurred_at
         FROM tasks t JOIN (
-                SELECT * FROM workflow_transition_history w` + feedRowsOfBoard + `
+                (SELECT r.* FROM ` + feedEachCard + `
+                SELECT * FROM workflow_transition_history w` + feedRowsOfCard + `
                   AND w.at >= (SELECT at FROM page_floor)
-                ORDER BY w.at DESC, w.id::text DESC LIMIT $3) h ON t.id=h.task_id` +
+                ORDER BY w.at DESC, w.id::text DESC LIMIT $3) r
+                ORDER BY r.at DESC, r.id::text DESC LIMIT $3)
+                UNION ALL
+                (SELECT * FROM workflow_transition_history w` + feedRowsSinceQuick + `
+                  AND w.at >= (SELECT at FROM quick)
+                ORDER BY w.at DESC, w.id::text DESC LIMIT $3)) h ON t.id=h.task_id` +
 		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT pe.id::text AS id, 'presence', 'agent.presence', '', '',

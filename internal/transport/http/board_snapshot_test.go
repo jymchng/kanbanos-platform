@@ -45,7 +45,7 @@ func (s *snapshotTasks) CountPerState(context.Context, string, dtask.Filter) (ma
 	return nil, nil
 }
 
-func (s *snapshotTasks) ListBoardDependencies(context.Context, string, string) ([]dtask.TaskRelationship, error) {
+func (s *snapshotTasks) ListBoardDependencies(context.Context, string, string, []string) ([]dtask.TaskRelationship, error) {
 	return []dtask.TaskRelationship{}, nil
 }
 

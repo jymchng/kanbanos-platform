@@ -115,7 +115,7 @@ func (s *Service) triageOne(ctx context.Context, idn appctx.IdentityContext, ten
 		return nil, err
 	}
 	if !t.AwaitingTriage() {
-		return nil, apperrors.Conflict("task %s is not awaiting triage (state %s)", t.ID, t.TriageState)
+		return nil, apperrors.Conflict("the card is not waiting in triage any more (%s)", t.TriageState)
 	}
 	if in.ExpectedVersion > 0 && t.Version != in.ExpectedVersion {
 		return nil, apperrors.ConcurrencyConflict(
@@ -123,6 +123,7 @@ func (s *Service) triageOne(ctx context.Context, idn appctx.IdentityContext, ten
 		)
 	}
 
+	before := *t
 	var duplicateOf *dtask.Task
 	switch in.Action {
 	case dtask.TriageActionAccept:
@@ -178,11 +179,7 @@ func (s *Service) triageOne(ctx context.Context, idn appctx.IdentityContext, ten
 			string(idn.Type), idn.ID, mustJSON(payload))); err != nil {
 			return err
 		}
-		if in.Action == dtask.TriageActionAssign {
-			return s.events.Publish(tx, devent.New(tenantID, devent.TypeTaskAssigned, "task", t.ID,
-				string(idn.Type), idn.ID, mustJSON(map[string]any{"assignee_ids": t.AssigneeIDs})))
-		}
-		return nil
+		return s.publishAssigned(tx, idn, &before, t)
 	})
 	if err != nil {
 		return nil, err

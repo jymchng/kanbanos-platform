@@ -32,6 +32,7 @@ func newReminderFixture(t *testing.T) *reminderFixture {
 	ctx, store := requireDatabase(t)
 	repo := postgres.NewNotificationRepo(store)
 	return &reminderFixture{t: t, ctx: ctx, store: store, repo: repo, svc: appnotification.NewService(repo, policytest.AllowAll{},
+		appnotification.WithCards(postgres.NewTaskRepo(store)),
 		appnotification.WithEmailConfig(appnotification.EmailConfig{Host: "smtp.test", From: "k@example.test"}),
 		appnotification.WithEmailResolver(func(context.Context, string, string) (string, error) { return "a@example.test", nil }))}
 }
@@ -72,6 +73,10 @@ func TestDueReminderIsSentOncePerAssigneeAndDueDate(t *testing.T) {
 	task := f.card()
 	f.scan()
 	f.want(task, 1)
+	if got := scalar[bool](f.ctx, t, f.store, `SELECT n.title = '#' || t.number || ' ' || t.title || ' is due soon'
+		FROM notifications n JOIN tasks t ON t.id = n.resource_id::uuid WHERE t.id=$1`, task); !got {
+		t.Error("the reminder does not name its card")
+	}
 
 	f.set(task, `assignee_ids = jsonb_build_array('`+seedHumanID+`','`+seedCarolID+`','`+seedCarolID+`')`)
 	f.scan()

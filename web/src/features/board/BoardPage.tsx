@@ -1170,7 +1170,6 @@ export default function BoardPage() {
         <BulkActionBar
           selectedCount={selectedCardIds.size}
           stateOptions={bulkStateOptions}
-          assigneeOptions={assigneeOptions}
           pending={bulkMutation.isPending}
           outcomes={bulkOutcomes}
           onMove={(toState) => bulkMutation.mutate({ type: "move", toState })}

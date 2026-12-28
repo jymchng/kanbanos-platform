@@ -315,7 +315,7 @@ func BenchmarkOutboxDrain(b *testing.B) {
 		VALUES ($1,$2,'http://127.0.0.1:1','','s','["task.assigned"]'::jsonb,true)`, endpoint, seedTenantID)
 	defer func() {
 		benchExec(ctx, b, store, `DELETE FROM webhook_endpoints WHERE id=$1`, endpoint)
-		benchExec(ctx, b, store, `DELETE FROM notifications WHERE title='Task assigned to you' AND body='bench'`)
+		benchExec(ctx, b, store, `DELETE FROM notifications WHERE body='bench'`)
 	}()
 	bin := buildWorker(ctx, b)
 	const events = 1000

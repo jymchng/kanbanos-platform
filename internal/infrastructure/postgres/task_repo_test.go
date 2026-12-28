@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"errors"
+	"reflect"
+	"slices"
 	"testing"
 
 	dtask "github.com/kanbanos/platform/internal/domain/task"
@@ -129,6 +131,40 @@ func TestHasNarrowingTaskFilters(t *testing.T) {
 				t.Errorf("hasNarrowingTaskFilters(%+v) = %v, want %v", tc.f, got, tc.want)
 			}
 		})
+	}
+}
+
+// Every filter field narrows unless it is one of the scope and paging fields, so
+// a new filter cannot fall back to an estimated total unnoticed.
+func TestEveryFilterFieldKeepsTheExactTotal(t *testing.T) {
+	scope := []string{"WorkspaceID", "BoardID", "IncludeCancelledArchived", "ApproximateTotal", "Sort", "TriageDefaulted"}
+	fields := reflect.TypeFor[dtask.Filter]()
+	for i := range fields.NumField() {
+		var f dtask.Filter
+		value := reflect.ValueOf(&f).Elem().Field(i)
+		switch value.Kind() {
+		case reflect.Pointer:
+			value.Set(reflect.New(value.Type().Elem()))
+		case reflect.Slice:
+			value.Set(reflect.MakeSlice(value.Type(), 1, 1))
+		case reflect.String:
+			value.SetString("x")
+		case reflect.Bool:
+			value.SetBool(true)
+		case reflect.Int:
+			value.SetInt(1)
+		case reflect.Struct:
+			value.Set(reflect.ValueOf(dtask.ListSort{Field: dtask.SortVotes}))
+		default:
+			t.Fatalf("%s: set a %s here", fields.Field(i).Name, value.Kind())
+		}
+		if want := !slices.Contains(scope, fields.Field(i).Name); hasNarrowingTaskFilters(f) != want {
+			t.Errorf("%s: narrowing = %v, want %v", fields.Field(i).Name, !want, want)
+		}
+	}
+	f := dtask.Filter{TriageStates: dtask.BoardTriageStates(), TriageDefaulted: true}
+	if hasNarrowingTaskFilters(f) {
+		t.Error("the board's default triage states count as a choice")
 	}
 }
 

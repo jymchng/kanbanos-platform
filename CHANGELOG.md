@@ -10,6 +10,74 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - The web app runs on React 19. The start page downloads 22 KiB more (gzip, 24 %),
   because React itself grew by that much (card #485).
 
+## [1.4.0] - 2026-12-28
+
+### Upgrade notes
+
+- **If nobody gets notifications, this release repairs it.** A database that was
+  migrated on 2026-12-22 can lack the tables `notification_preferences` and
+  `notification_mutes`, because two migrations had the number 7 that day. Every
+  notification then failed with an error in the worker's log. Migration `000064`
+  creates the tables where they are missing. Notifications that failed before
+  are not sent afterwards (card #488).
+- Migration `000057` builds three indexes for the board's activity feed and
+  blocks writes to comments and to the transition history meanwhile. Reads
+  continue (card #398).
+- Rules with the trigger `task_assigned` and webhooks and agent subscriptions for
+  `task.assigned` now also get cards that are created with assignees. If you have
+  a rule for `entity_created` that made up for this, remove it, or people are told
+  twice (card #483).
+- `assignee_ids` in `task.assigned` now holds only the assignees that a change
+  added. A webhook or rule that needs all of them has to read the card (card #483).
+
+### Added
+
+- Priority and due date can be changed in the card panel (card #484).
+
+### Changed
+
+- Large boards and workspaces read much less from the database: the task list
+  filtered by `blocked` or `min_votes` or sorted by votes, the board's activity
+  feed, and the snapshot of a board with more cards than its limit. Numbers are
+  in `docs/development/api-performance.md` (card #398).
+- A truncated board snapshot lists in `dependencies` and `links` only
+  relationships between the cards it returns. Before, it also had those of cards
+  that were left out (card #398).
+- Notifications and their emails name the card: "#12 Fix login was assigned to
+  you" instead of "Task assigned to you". The text names the card as it was
+  called then; notifications from before the upgrade keep their old text.
+  Cancelling and reopening quote the reason. People who only watch a card, and
+  messages from automations, are no longer told that it was assigned to them
+  (card #484).
+- **Assign to…** for selected cards searches all members, as the card's own
+  picker does. Before, it offered only people who already had a card on the
+  board. The result says when a role does not let the person see a card
+  (card #484).
+- Closing a card as a duplicate finds the original by number or title, not by
+  id (card #484).
+- On phones the filter panel takes at most a third of the screen and scrolls, so
+  the first card stays visible (card #484).
+
+### Fixed
+
+- The board's task list showed an estimated total when it was filtered only by
+  `blocked`, `voted_by`, `min_votes`, `resolution`, `duplicate_of` or a triage
+  state. These totals are exact now (card #398).
+- **Whoever is assigned to a new card is told.** Creating a card with assignees
+  now publishes `task.assigned` as well: each of them is notified, except the
+  author, rules with the trigger `task_assigned` run, and agents that subscribed
+  to it hear of it. This happens at creation, also while the card waits in
+  triage. Later changes tell only the assignees they add; before, an edit told
+  everybody on the card again (card #483).
+- After a comment is posted by keyboard, the focus is back in the comment field
+  (card #484).
+- The card panel, its edit conflicts and the triage inbox show names and card
+  numbers where they showed parts of ids. So do the headings of the notification
+  list and the muted cards in its settings (card #484).
+- **Re-apply my edit** after an edit conflict sends only the change that failed.
+  Before, it also sent an unsaved draft of the other text field. Saving the title
+  no longer discards an unsaved description, or the other way round (card #484).
+
 ## [1.3.0] - 2026-12-28
 
 ### Upgrade notes
