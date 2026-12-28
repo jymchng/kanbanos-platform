@@ -7,6 +7,7 @@ import (
 	"time"
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
@@ -97,7 +98,7 @@ func (s *Server) handleInboxStream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		case <-poll.C:
-			items, err := s.notifications.Since(r.Context(), idn.TenantID, idn.ID, since, 100)
+			items, err := s.notifications.Since(apppolicy.WithRequestMemo(r.Context()), idn.TenantID, idn.ID, since, 100)
 			if err != nil {
 				// Surface the failure as an event and let the client retry.
 				noteFailure(w, err)

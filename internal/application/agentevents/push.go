@@ -71,9 +71,9 @@ type PushStore interface {
 	MarkPushConnected(ctx context.Context, t PushTarget, owner string) error
 	ReleasePushLease(ctx context.Context, t PushTarget, owner string, end PushRelease) error
 	// PendingPushes returns unacknowledged deliveries in sequence order,
-	// leaving out the given delivery ids.
-	PendingPushes(ctx context.Context, t PushTarget, exclude []string, limit int) ([]PendingPush, error)
-	AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string) (*devent.Delivery, error)
+	// leaving out the given delivery ids and what the scope does not cover.
+	PendingPushes(ctx context.Context, t PushTarget, scope dpolicy.ReadScope, exclude []string, limit int) ([]PendingPush, error)
+	AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string, scope dpolicy.ReadScope) (*devent.Delivery, error)
 }
 
 // PushWakes subscribes to notifications whose payload is a subscription id.
@@ -441,7 +441,8 @@ func (s *pushSession) run(ctx context.Context) error {
 func (s *pushSession) handle(ctx context.Context, f udswire.Frame) (bool, error) {
 	if f.Type == udswire.TypeAck && s.inflight[f.ID] {
 		err := s.database(ctx, func(ctx context.Context) error {
-			_, err := s.p.store.AckDelivery(ctx, s.t.TenantID, s.t.IdentityID, f.ID)
+			// It has been sent, so it counts even if the card is hidden by now.
+			_, err := s.p.store.AckDelivery(ctx, s.t.TenantID, s.t.IdentityID, f.ID, dpolicy.ReadScope{All: true})
 			if apperrors.Is(err, apperrors.CodeNotFound) {
 				return nil // pruned in the meantime
 			}
@@ -486,12 +487,20 @@ func (s *pushSession) push(ctx context.Context) error {
 				s.renewed = time.Now()
 			}
 			if room > 0 {
-				items, err := s.p.store.PendingPushes(ctx, s.t, s.excluded(), room)
+				reader, err := s.asSubscriber(ctx)
+				if err != nil {
+					return err
+				}
+				scope, err := s.p.enforcer.ReadScope(reader, s.t.TenantID)
+				if err != nil {
+					return err
+				}
+				items, err := s.p.store.PendingPushes(ctx, s.t, scope, s.excluded(), room)
 				if err != nil {
 					return err
 				}
 				fetched = len(items)
-				if visible, err = s.authorize(ctx, items); err != nil {
+				if visible, err = s.authorize(reader, items); err != nil {
 					return err
 				}
 			}
@@ -560,16 +569,21 @@ func (s *pushSession) send(d devent.Delivery) error {
 	return nil
 }
 
-// authorize returns the items the subscriber may view now and remembers the
-// others as withheld. It asks as the subscriber: the worker has no identity of
-// its own, and a context without one would count as the trusted system.
-func (s *pushSession) authorize(ctx context.Context, items []PendingPush) ([]PendingPush, error) {
+// asSubscriber returns a context for asking what the subscriber may see now.
+// The worker has no identity of its own, and a context without one would count
+// as the trusted system.
+func (s *pushSession) asSubscriber(ctx context.Context) (context.Context, error) {
 	if s.t.IdentityID == "" || s.t.IdentityType == string(appctx.ActorSystem) {
 		return nil, errPushStopped
 	}
-	ctx = appctx.WithIdentity(apppolicy.WithRequestMemo(ctx), appctx.IdentityContext{
+	return appctx.WithIdentity(apppolicy.WithRequestMemo(ctx), appctx.IdentityContext{
 		ID: s.t.IdentityID, TenantID: s.t.TenantID, Type: appctx.ActorType(s.t.IdentityType),
-	})
+	}), nil
+}
+
+// authorize returns the items the subscriber may view now and remembers the
+// others as withheld. ctx comes from asSubscriber.
+func (s *pushSession) authorize(ctx context.Context, items []PendingPush) ([]PendingPush, error) {
 	may := func(res dpolicy.Resource) (bool, error) {
 		res.TenantID = s.t.TenantID
 		dec := s.p.enforcer.Authorize(ctx, dpolicy.ActionView, res.Type, res)

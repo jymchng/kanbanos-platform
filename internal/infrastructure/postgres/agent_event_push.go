@@ -7,6 +7,7 @@ import (
 
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	"github.com/kanbanos/platform/internal/domain/policy"
 )
 
 // AgentPushChannel is notified with a subscription id when that subscription
@@ -168,31 +169,25 @@ func uuidOrNull(expr string) string {
 //
 // With several workers a later batch of events can commit before an earlier
 // one; deliveries behind an event that is still being consumed are held back
-// so that the order stays right.
-func (r *AgentEventRepo) PendingPushes(ctx context.Context, t appagentevents.PushTarget, exclude []string, limit int) ([]appagentevents.PendingPush, error) {
+// so that the order stays right. Events outside the scope are left out.
+func (r *AgentEventRepo) PendingPushes(ctx context.Context, t appagentevents.PushTarget, scope policy.ReadScope, exclude []string, limit int) ([]appagentevents.PendingPush, error) {
+	args := []any{t.SubscriptionID, exclude, limit, t.TenantID}
 	rows, err := r.store.db(ctx).Query(ctx, `
-                SELECT `+deliveryColsD+`,
+                SELECT `+readableDeliveryCols(scope, &args)+`,
                        ref.task_id, ref.board_id,
                        t.id IS NOT NULL, t.node_id::text, t.board_id::text, t.assignee_ids,
                        COALESCE(t.creator_id,''), COALESCE(t.state_key,''), COALESCE(t.type_key,''), COALESCE(t.workspace_id::text,''),
                        b.workspace_id::text
                 FROM agent_event_subscriptions s
-                JOIN agent_event_deliveries d ON d.subscription_id=s.id
-                LEFT JOIN agent_executions e ON d.aggregate_type='agent_execution' AND e.tenant_id=d.tenant_id
-                        AND e.id=`+uuidOrNull("d.aggregate_id")+`
-                CROSS JOIN LATERAL (SELECT
-                        CASE d.aggregate_type WHEN 'task' THEN d.aggregate_id
-                             ELSE COALESCE(e.task_id::text, d.payload->>'task_id', '') END AS task_id,
-                        CASE d.aggregate_type WHEN 'board' THEN d.aggregate_id
-                             ELSE COALESCE(d.payload->>'board_id', '') END AS board_id) ref
+                JOIN agent_event_deliveries d ON d.subscription_id=s.id`+eventRef("d")+`
                 LEFT JOIN tasks t ON t.tenant_id=d.tenant_id AND t.id=`+uuidOrNull("ref.task_id")+`
                 LEFT JOIN board_definitions b ON b.tenant_id=d.tenant_id AND b.id=`+uuidOrNull("ref.board_id")+`
                 WHERE s.id=$1 AND s.tenant_id=$4 AND d.acked_at IS NULL
                   AND (d.event_seq > s.cursor OR d.delivered_at >= s.delivery_since)
                   AND d.id <> ALL(COALESCE($2::text[], '{}')::uuid[])
                   AND d.event_seq < COALESCE((SELECT min(seq) FROM domain_events
-                        WHERE published_at IS NULL AND tenant_id=s.tenant_id), 9223372036854775807)
-                ORDER BY d.event_seq LIMIT $3`, t.SubscriptionID, exclude, limit, t.TenantID)
+                        WHERE published_at IS NULL AND tenant_id=s.tenant_id), 9223372036854775807)`+readableDeliveries(scope, &args)+`
+                ORDER BY d.event_seq LIMIT $3`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "pending socket deliveries")
 	}

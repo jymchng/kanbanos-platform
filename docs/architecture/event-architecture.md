@@ -160,6 +160,9 @@ WebSocket clients of the whole tenant, whatever their workspace, so the payload
 holds ids and no names or paths. An old parent in another workspace is left out;
 the new parent is always in the node's workspace.
 
+A `task.updated` that puts the card on another board carries `old_board_id`
+(`null` for none).
+
 Payloads are small JSON maps (ids, keys, states); consumers needing detail
 fetch the aggregate.
 
@@ -180,7 +183,8 @@ Server -> client messages:
 
 - `{"type":"event","seq":N,"event":{...}}` -- one domain event, **without its
   `payload`**. Everybody in the tenant who subscribed receives it, whether or
-  not they may view the task, so it only says what changed (`type`,
+  not they may view the task (unless the tenant
+  [limits reading](#limited-reading-on-the-socket)), so it only says what changed (`type`,
   `aggregate_type`, `aggregate_id`, actor, time). Fetch the content through
   REST, where permissions apply.
 - `{"type":"notification","payload":{...}}` -- an in-app notification for
@@ -232,11 +236,39 @@ the end of the log, gets no such message. An event that commits late while the
 client is disconnected, with a lower `seq` than the client's last one, is not
 replayed.
 
+#### Limited reading on the socket
+
+In a tenant that [limits reading](policy-engine.md#limited-reading), a
+connection gets only events and notifications about what its identity may read.
+This also applies to a replay.
+
+- **Removal.** When a card or node moves to where the connection may not read it,
+  it gets the event once with `"removed": true` beside `event`, without the
+  actor. Later events about it are not sent. Two events do this: `task.updated`
+  when an edit changes the board of a card, and `hierarchy.node.moved`. Nothing
+  else moves a card: transitions, triage and bulk actions do not change its
+  board, and the node of a card and the owner node of a board are
+  set when they are created. A moved node takes its nodes, boards and cards with
+  it. They get no events of their own; open pages load again on the event of the
+  node.
+- **Changed roles.** Each connection keeps the scope of its identity for at most
+  one minute. Changes to memberships, roles, the node of a board and the tree
+  notify `kanbanos_read_scopes`, and every connection loads its scope again
+  before the next event. Withdrawing a role sends no removal: an open page keeps
+  what it shows until it loads again.
+- **Cost.** The hub looks up the places of a batch of events once for all
+  connections, and at most 4 connections load their scope at the same time. Each
+  connection does this in its own goroutine, so it delays no other tenant. If the
+  database does not answer, the connection is closed with code 1011 and the
+  client replays after it reconnects. In a tenant without the setting there is no
+  query.
+
 **Ending connections.** The server closes a connection when:
 
 - its queue is full, code 1013 (a slow client never delays the others);
 - the token expires or the credential is revoked, code 1008 (checked every
   30 s);
+- its read scope could not be loaded, code 1011 (tenants that limit reading);
 - nothing was received for 60 s (the server pings every 54 s);
 - the server shuts down, code 1001.
 
@@ -341,6 +373,9 @@ nothing is due or an error occurs (`internal/application/notification/deliver.go
   email. A process claims the next batch only after the current one has ended.
   With the 10 s request timeout, 20 webhooks to receivers that all hang take
   30 s.
+- **Cancelled email.** In a tenant that
+  [limits reading](policy-engine.md#limited-reading), an email about something its
+  recipient may no longer read is not sent and becomes `cancelled`.
 - **Batch limit.** After 90 s the sends in progress are cut off and count as a
   failed attempt, and the rest are not started. Recording an outcome may take
   10 s more, so a batch ends before its lease even with a long `SMTP_TIMEOUT`.

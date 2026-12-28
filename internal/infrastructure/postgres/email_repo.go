@@ -6,6 +6,7 @@ import (
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -19,11 +20,13 @@ func (r *NotificationRepo) CreateEmailDeliveries(ctx context.Context, deliveries
 		_, err := db.Exec(ctx, `
 			INSERT INTO email_deliveries
 				(id, tenant_id, recipient_id, to_address, event_type, subject, text_body, html_body,
-				 status, attempts, max_attempts, next_attempt_at, created_at, updated_at)
-			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+				 status, attempts, max_attempts, next_attempt_at, created_at, updated_at,
+				 resource_type, resource_id)
+			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
 			ON CONFLICT (id) DO NOTHING`,
 			d.ID, d.TenantID, d.RecipientID, d.ToAddress, d.EventType, d.Subject, d.TextBody, d.HTMLBody,
-			d.Status, d.Attempts, d.MaxAttempts, d.NextAttemptAt, d.CreatedAt, d.UpdatedAt)
+			d.Status, d.Attempts, d.MaxAttempts, d.NextAttemptAt, d.CreatedAt, d.UpdatedAt,
+			d.ResourceType, d.ResourceID)
 		if err != nil {
 			return wrapQuery(err, "create email delivery")
 		}
@@ -50,7 +53,8 @@ func (r *NotificationRepo) ClaimEmailDeliveries(ctx context.Context, now time.Ti
 		WHERE d.id = due.id
 		RETURNING d.id, d.tenant_id, d.recipient_id, d.to_address, d.event_type, d.subject,
 			d.text_body, d.html_body, d.status, d.attempts, d.max_attempts, d.next_attempt_at,
-			d.last_attempt_at, d.last_error, d.delivered_at, d.created_at, d.updated_at`,
+			d.last_attempt_at, d.last_error, d.delivered_at, d.created_at, d.updated_at,
+			d.resource_type, d.resource_id`,
 		now, limit)
 	if err != nil {
 		return nil, wrapQuery(err, "claim email deliveries")
@@ -61,7 +65,8 @@ func (r *NotificationRepo) ClaimEmailDeliveries(ctx context.Context, now time.Ti
 		var d dnotification.EmailDelivery
 		if err := rows.Scan(&d.ID, &d.TenantID, &d.RecipientID, &d.ToAddress, &d.EventType, &d.Subject,
 			&d.TextBody, &d.HTMLBody, &d.Status, &d.Attempts, &d.MaxAttempts, &d.NextAttemptAt,
-			&d.LastAttemptAt, &d.LastError, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+			&d.LastAttemptAt, &d.LastError, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt,
+			&d.ResourceType, &d.ResourceID); err != nil {
 			return nil, wrapQuery(err, "email delivery row")
 		}
 		out = append(out, d)
@@ -91,35 +96,39 @@ func (r *NotificationRepo) CompleteEmailDelivery(ctx context.Context, id string,
 
 const emailDeliveryColumns = `id, tenant_id, recipient_id, to_address, event_type, subject,
 	text_body, html_body, status, attempts, max_attempts, next_attempt_at, last_attempt_at,
-	last_error, delivered_at, created_at, updated_at`
+	last_error, delivered_at, created_at, updated_at, resource_type, resource_id`
 
 func scanEmailDelivery(row pgxRow) (*dnotification.EmailDelivery, error) {
 	var d dnotification.EmailDelivery
 	if err := row.Scan(&d.ID, &d.TenantID, &d.RecipientID, &d.ToAddress, &d.EventType, &d.Subject,
 		&d.TextBody, &d.HTMLBody, &d.Status, &d.Attempts, &d.MaxAttempts, &d.NextAttemptAt,
-		&d.LastAttemptAt, &d.LastError, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt); err != nil {
+		&d.LastAttemptAt, &d.LastError, &d.DeliveredAt, &d.CreatedAt, &d.UpdatedAt,
+		&d.ResourceType, &d.ResourceID); err != nil {
 		return nil, wrapQuery(err, "email delivery")
 	}
 	return &d, nil
 }
 
-func (r *NotificationRepo) GetEmailDelivery(ctx context.Context, tenantID, deliveryID string) (*dnotification.EmailDelivery, error) {
+func (r *NotificationRepo) GetEmailDelivery(ctx context.Context, tenantID, deliveryID string, scope dpolicy.ReadScope) (*dnotification.EmailDelivery, error) {
+	args := []any{tenantID, deliveryID}
 	return scanEmailDelivery(r.store.db(ctx).QueryRow(ctx, `
 		SELECT `+emailDeliveryColumns+`
-		FROM email_deliveries WHERE tenant_id=$1 AND id=$2`, tenantID, deliveryID))
+		FROM email_deliveries WHERE tenant_id=$1 AND id=$2`+readableResource(scope, "email_deliveries", &args), args...))
 }
 
-func (r *NotificationRepo) ListEmailDeliveries(ctx context.Context, tenantID, recipientID string, page pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error) {
+func (r *NotificationRepo) ListEmailDeliveries(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error) {
 	db := r.store.db(ctx)
+	args := []any{tenantID, recipientID}
+	where := `tenant_id=$1 AND recipient_id=$2` + readableResource(scope, "email_deliveries", &args)
 	var total int64
-	if err := db.QueryRow(ctx, `SELECT count(*) FROM email_deliveries WHERE tenant_id=$1 AND recipient_id=$2`,
-		tenantID, recipientID).Scan(&total); err != nil {
+	if err := db.QueryRow(ctx, `SELECT count(*) FROM email_deliveries WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count email deliveries")
 	}
+	args = append(args, page.Limit, page.Offset)
 	rows, err := db.Query(ctx, `
 		SELECT `+emailDeliveryColumns+`
-		FROM email_deliveries WHERE tenant_id=$1 AND recipient_id=$2
-		ORDER BY created_at DESC LIMIT $3 OFFSET $4`, tenantID, recipientID, page.Limit, page.Offset)
+		FROM email_deliveries WHERE `+where+`
+		ORDER BY created_at DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list email deliveries")
 	}

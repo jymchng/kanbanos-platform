@@ -28,7 +28,7 @@ func TestLiveUpdatesEndToEnd(t *testing.T) {
 
 	listener := store.NewListener(quietLogger(), postgres.EventsChannel, postgres.NotificationsChannel)
 	go listener.Run(runCtx)
-	hub := hubws.NewHub(quietLogger(), authSecret, nil, store)
+	hub := hubws.NewHub(quietLogger(), authSecret, nil, store, nil)
 	go hub.Run(runCtx, listener.Subscribe(postgres.EventsChannel, nil).C(),
 		listener.Subscribe(postgres.NotificationsChannel, nil).C())
 	srv := httptest.NewServer(httpserver.NewServer(httpserver.Config{AuthSecret: authSecret},

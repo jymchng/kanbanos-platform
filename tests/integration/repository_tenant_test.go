@@ -82,19 +82,20 @@ var withoutTenant = map[string]string{
 // notReached lists the methods that neither return nor store anything in the
 // sweep, with the reason; it proves nothing about them.
 var notReached = map[string]string{
-	"AgentRepo.LockAgent":         "locks the row of the agent, returns and changes nothing",
-	"HierarchyRepo.InTreeTx":      "advisory lock per tenant, runs the caller's function",
-	"TaskRepo.LockTaskTree":       "advisory lock per tenant, touches no row",
-	"PolicyRepo.LimitsReading":    "false for an unknown tenant, and for one without the setting",
-	"TenantRepo.GetTenant":        "returns the record of the given tenant",
-	"WorkflowRepo.CreateInstance": "one instance per task, created in the transaction that creates the task",
+	"NotificationRepo.ReadableResource": "answers true to everybody who reads everything; TestLimitedInbox asks for another tenant",
+	"AgentRepo.LockAgent":               "locks the row of the agent, returns and changes nothing",
+	"HierarchyRepo.InTreeTx":            "advisory lock per tenant, runs the caller's function",
+	"TaskRepo.LockTaskTree":             "advisory lock per tenant, touches no row",
+	"PolicyRepo.LimitsReading":          "false for an unknown tenant, and for one without the setting",
+	"TenantRepo.GetTenant":              "returns the record of the given tenant",
+	"WorkflowRepo.CreateInstance":       "one instance per task, created in the transaction that creates the task",
 }
 
 // sweepArguments replaces single arguments, by position after the context,
 // where the shared value would stop the method early.
 var sweepArguments = map[string]map[int]any{
 	"AgentEventRepo.CountPushTargets": {3: id.NewID()}, // the subscription to leave out
-	"AgentEventRepo.PendingPushes":    {2: []string{}}, // the deliveries to leave out
+	"AgentEventRepo.PendingPushes":    {3: []string{}}, // the deliveries to leave out
 	"AutomationRepo.ListDueTasks":     {3: time.Now().Add(-time.Hour), 4: time.Now().Add(time.Hour)},
 	"AutomationRepo.ListStaleTasks":   {4: (*dautomation.StaleTask)(nil), 5: 50},
 	"TagRepo.TargetResource":          {2: "task"},

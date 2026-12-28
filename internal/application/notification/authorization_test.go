@@ -46,7 +46,9 @@ func (policyRepo) RolesByKeys(_ context.Context, _ string, keys []string) ([]dpo
 
 func (policyRepo) ListRules(context.Context, string) ([]dpolicy.Rule, error) { return nil, nil }
 
-func testPolicy() apppolicy.Enforcer { return apppolicy.NewService(policyRepo{}) }
+func (policyRepo) LimitsReading(context.Context, string) (bool, error) { return false, nil }
+
+func testPolicy() apppolicy.Reader { return apppolicy.NewService(policyRepo{}) }
 
 func TestWebhookManagementNeedsConfigure(t *testing.T) {
 	url := "https://example.test/hook"

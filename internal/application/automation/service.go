@@ -52,9 +52,9 @@ type Repository interface {
 	// FailAbandonedRuns ends the retries and replays of a run that are still
 	// running although they started before the given time.
 	FailAbandonedRuns(ctx context.Context, tenantID, originRunID string, startedBefore time.Time) error
-	GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error)
+	GetRun(ctx context.Context, tenantID, runID string, scope dpolicy.ReadScope) (*dautomation.Run, error)
 	CountRunsSince(ctx context.Context, automationID string, since time.Time) (int, error)
-	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error)
+	ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dautomation.Run, int64, error)
 	// ListStaleTasks returns up to limit cards that have been in their state
 	// since cutoff, match the config and have no run of the rule for it yet:
 	// oldest first, continuing behind the card after if there is one.
@@ -587,7 +587,7 @@ func (s *Service) queueDigest(ctx context.Context, def *dautomation.Definition, 
 // lastRun loads the last failed run, which a digest links to.
 func (s *Service) lastRun(ctx context.Context, def *dautomation.Definition, state *dautomation.AlertState) *dautomation.Run {
 	if state.LastRunID != "" {
-		if run, err := s.repo.GetRun(ctx, def.TenantID, state.LastRunID); err == nil && run != nil {
+		if run, err := s.repo.GetRun(ctx, def.TenantID, state.LastRunID, dpolicy.ReadScope{All: true}); err == nil && run != nil {
 			return run
 		}
 	}
@@ -788,7 +788,7 @@ func alertFor(
 	return dautomation.Alert{
 		TenantID: def.TenantID, AutomationID: def.ID, AutomationKey: def.Key,
 		RunID: run.ID, TaskID: run.TaskID, Kind: kind, Title: title, Body: body,
-		Link: link, Channels: channels, Recipients: recipients, ConsecutiveFailures: failures,
+		Link: link, RuleLink: automationLink(def, ""), Channels: channels, Recipients: recipients, ConsecutiveFailures: failures,
 	}
 }
 
@@ -1005,7 +1005,7 @@ func (s *Service) RetryRun(ctx context.Context, tenantID, automationID, runID st
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return nil, err
 	}
-	original, err := s.repo.GetRun(ctx, tenantID, runID)
+	original, err := s.readableRun(ctx, tenantID, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -1036,7 +1036,7 @@ func (s *Service) ReplayRun(ctx context.Context, tenantID, automationID, runID s
 	if err := s.requireConfigure(ctx, tenantID); err != nil {
 		return nil, err
 	}
-	original, err := s.repo.GetRun(ctx, tenantID, runID)
+	original, err := s.readableRun(ctx, tenantID, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -1548,7 +1548,11 @@ func (s *Service) Delete(ctx context.Context, tenantID, automationID string, exp
 }
 
 func (s *Service) ListRuns(ctx context.Context, tenantID, automationID string, filter dautomation.RunFilter, page pagination.PageRequest) (pagination.Page[dautomation.Run], error) {
-	items, total, err := s.repo.ListRuns(ctx, tenantID, automationID, filter, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[dautomation.Run]{}, err
+	}
+	items, total, err := s.repo.ListRuns(ctx, tenantID, automationID, filter, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[dautomation.Run]{}, err
 	}
@@ -1574,9 +1578,18 @@ func (s *Service) AnalyzeRouting(ctx context.Context, tenantID string, policy da
 	return dautomation.AnalyzeAlertRouting(policy), nil
 }
 
+// readableRun does not find a run about a card that the caller may not read.
+func (s *Service) readableRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.GetRun(ctx, tenantID, runID, scope)
+}
+
 // GetRun returns one run, scoped to its tenant and automation.
 func (s *Service) GetRun(ctx context.Context, tenantID, automationID, runID string) (*dautomation.Run, error) {
-	run, err := s.repo.GetRun(ctx, tenantID, runID)
+	run, err := s.readableRun(ctx, tenantID, runID)
 	if err != nil {
 		return nil, err
 	}

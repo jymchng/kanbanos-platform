@@ -1009,7 +1009,7 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 		if err := s.repo.Update(tx, t, in.ExpectedVersion); err != nil {
 			return err
 		}
-		if err := s.publishUpdated(tx, idn, t, changedFields(&before, t)); err != nil {
+		if err := s.publishEdited(tx, idn, &before, t); err != nil {
 			return err
 		}
 		if assigneesChanged && len(t.AssigneeIDs) > 0 {
@@ -1059,6 +1059,17 @@ func (s *Service) versionConflict(ctx context.Context, current *dtask.Task, in d
 		"task was modified concurrently (expected version %d, current version %d)",
 		in.ExpectedVersion, current.Version,
 	).WithDetails(details)
+}
+
+// publishEdited also says which board a moved card was on, null for none, so
+// that a listener who may not see the new board can drop the card.
+func (s *Service) publishEdited(ctx context.Context, idn appctx.IdentityContext, before, t *dtask.Task) error {
+	payload := map[string]any{"version": t.Version, "changed_fields": changedFields(before, t)}
+	if !sameValue(before.BoardID, t.BoardID) {
+		payload["old_board_id"] = before.BoardID
+	}
+	return s.events.Publish(ctx, devent.New(t.TenantID, devent.TypeTaskUpdated, "task", t.ID,
+		string(idn.Type), idn.ID, mustJSON(payload)))
 }
 
 func (s *Service) publishUpdated(ctx context.Context, idn appctx.IdentityContext, t *dtask.Task, fields []string) error {

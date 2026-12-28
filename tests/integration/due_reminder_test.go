@@ -7,6 +7,7 @@ import (
 	"time"
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -30,7 +31,7 @@ type reminderFixture struct {
 func newReminderFixture(t *testing.T) *reminderFixture {
 	ctx, store := requireDatabase(t)
 	repo := postgres.NewNotificationRepo(store)
-	return &reminderFixture{t: t, ctx: ctx, store: store, repo: repo, svc: appnotification.NewService(repo, nil,
+	return &reminderFixture{t: t, ctx: ctx, store: store, repo: repo, svc: appnotification.NewService(repo, policytest.AllowAll{},
 		appnotification.WithEmailConfig(appnotification.EmailConfig{Host: "smtp.test", From: "k@example.test"}),
 		appnotification.WithEmailResolver(func(context.Context, string, string) (string, error) { return "a@example.test", nil }))}
 }

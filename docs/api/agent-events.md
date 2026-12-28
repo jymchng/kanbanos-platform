@@ -65,6 +65,10 @@ Matching resolves:
 Both filters combine with event-type filters (logical AND). Filters can be
 cleared with an empty string in `PATCH`.
 
+In a tenant that [limits reading](../architecture/policy-engine.md#limited-reading),
+a filter cannot name a hidden card or board, and events about hidden records are
+neither returned nor counted as pending.
+
 ### Deliveries, replay and acknowledgement
 
 The worker inserts one delivery per matching `(subscription, event)` with the
@@ -225,6 +229,8 @@ another process of the same user, which could read the agent's memory anyway.
   at that moment: the event's task, else its board, else (for example
   `agent.presence`) the tenant. Events it may not view are withheld, not
   acknowledged, and looked at again every few minutes and on reconnect.
+  In a tenant that [limits reading](../architecture/policy-engine.md#limited-reading),
+  events about hidden cards, boards and nodes are withheld in the same way.
   Pausing, expiry, deletion, a new target or a deactivated identity end the
   connection.
 - **Cursor.** Only unacknowledged events are pushed: rewinding the cursor does

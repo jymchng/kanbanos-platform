@@ -7,6 +7,7 @@ import (
 
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -32,7 +33,7 @@ func recordContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // replaying a replay does not repeat a comment.
 func (s *Service) firstRunID(ctx context.Context, run *dautomation.Run) (string, error) {
 	for run.OriginRunID != "" {
-		parent, err := s.repo.GetRun(ctx, run.TenantID, run.OriginRunID)
+		parent, err := s.repo.GetRun(ctx, run.TenantID, run.OriginRunID, dpolicy.ReadScope{All: true})
 		if err != nil {
 			return "", err
 		}
