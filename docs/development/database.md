@@ -90,8 +90,8 @@ Representative indexes from `000001_init.up.sql`:
   20 matches drops from about 55 ms to 2 ms per query. Terms shorter than three
   characters, and terms that many cards match, are still answered by reading
   cards newest first.
-  Text searches run without a prepared statement (`taskQueryArgs`): with one,
-  PostgreSQL settles on a plan that does not use the index.
+  Text searches run without a kept plan (`taskQueryArgs`): with one, PostgreSQL
+  settles on a plan that does not use the index.
   Building it blocks writes to `tasks` (reads continue) for about 0.7 s with
   50k cards (4 s on an overloaded machine); the index is 10 MB. It adds about 0.02 ms to an update of a card
   (0.24 to 0.26 ms) and 0.07 ms to an insert (0.17 to 0.24 ms), and about 4 KB
@@ -104,10 +104,19 @@ Representative indexes from `000001_init.up.sql`:
 - **Board activity**: `domain_events(tenant_id, aggregate_id, occurred_at DESC)`.
   The page query first finds a time floor from the newest task events, then
   range-scans events, comments and transitions of the board's cards from that
-  floor on (`internal/infrastructure/postgres/activity_repo.go`).
+  floor on (`internal/infrastructure/postgres/activity_repo.go`). When the floor
+  lies among the tenant's newest 2,000 events, comments and transitions are read
+  by time through `task_comments_created_idx`, `task_comments_resolved_idx` and
+  `wf_history_time_idx` (000057) instead of by card, so a page does not cost more
+  on a board with more cards. Building the three blocks writes to their tables
+  (reads continue); the migration says how to avoid that.
 - **Board dependencies**: read through the unique
   `task_relationships(from_task_id, to_task_id, type_key)` index with the
-  board's card ids, so other boards' links are never read.
+  board's card ids, so other boards' links are never read. A truncated snapshot
+  passes only the cards it returns.
+- **Plans per board**: task queries with a board or a text run without a kept
+  plan (`taskQueryArgs`). PostgreSQL would otherwise settle on one plan for a
+  board of average size, which reads and sorts every card of a large one.
 - **Outbox**: partial index `domain_events(seq) WHERE published_at IS NULL`
   keeps the consumer's fetch cheap as the table grows.
 - **Uniqueness**: `identities(tenant_id, username)` / `(tenant_id, email)`

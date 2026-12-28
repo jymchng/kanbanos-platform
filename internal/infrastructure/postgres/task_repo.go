@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -36,9 +37,26 @@ func NewTaskRepo(store *Store) *TaskRepo {
 	return &TaskRepo{store: store, commentStats: newCommentStatsCache(commentStatsTTL)}
 }
 
-// blockedTaskExpr is true when an unfinished task still blocks the outer
-// task: an incoming blocks edge or an outgoing depends_on edge. A blocker is
+// unfinishedBlocker is true for a task that still blocks others. A blocker is
 // finished when it is cancelled/archived or sits in a terminal workflow state.
+// The terminal states do not depend on the row, so PostgreSQL reads the
+// workflows once per query. $1 is the tenant.
+const unfinishedBlocker = `blocker.cancelled_at IS NULL
+		  AND blocker.archived_at IS NULL
+		  AND (blocker.workflow_key, blocker.workflow_version, blocker.state_key) NOT IN (
+			SELECT wf.key, wf.version, st->>'key'
+			FROM workflow_definitions wf
+			CROSS JOIN LATERAL jsonb_array_elements(
+				CASE WHEN jsonb_typeof(wf.document->'states') = 'array'
+				     THEN wf.document->'states' ELSE '[]'::jsonb END) st
+			WHERE wf.tenant_id = $1
+			  AND st->>'key' IS NOT NULL
+			  AND (st->>'is_terminal' = 'true' OR st->>'category' IN ('done','cancelled'))
+		  )`
+
+// blockedTaskExpr is true when an unfinished task still blocks the outer
+// task: an incoming blocks edge or an outgoing depends_on edge. It looks up one
+// task's edges and suits a page of tasks; blockedTask suits a filter.
 const blockedTaskExpr = `(
 	EXISTS (
 		SELECT 1
@@ -49,22 +67,26 @@ const blockedTaskExpr = `(
 		WHERE dep.tenant_id = tasks.tenant_id
 		  AND ((dep.type_key = 'blocks' AND dep.to_task_id = tasks.id)
 		    OR (dep.type_key = 'depends_on' AND dep.from_task_id = tasks.id))
-		  AND blocker.cancelled_at IS NULL
-		  AND blocker.archived_at IS NULL
-		  AND NOT EXISTS (
-			SELECT 1
-			FROM workflow_definitions wf
-			CROSS JOIN LATERAL jsonb_array_elements(
-				CASE WHEN jsonb_typeof(wf.document->'states') = 'array'
-				     THEN wf.document->'states' ELSE '[]'::jsonb END) st
-			WHERE wf.tenant_id = blocker.tenant_id
-			  AND wf.key = blocker.workflow_key
-			  AND wf.version = blocker.workflow_version
-			  AND st->>'key' = blocker.state_key
-			  AND (st->>'is_terminal' = 'true' OR st->>'category' IN ('done','cancelled'))
-		  )
+		  AND ` + unfinishedBlocker + `
 	)
 )`
+
+// blockedTask is the same condition for a filter: joined over the tenant's edges
+// in one pass instead of looked up for every task. EXISTS, because NOT IN turns
+// quadratic once the blocked ids outgrow work_mem. The caller closes it, after
+// narrowing blockedTaskID to a board.
+const (
+	blockedTaskID = `CASE WHEN dep.type_key = 'blocks' THEN dep.to_task_id ELSE dep.from_task_id END`
+	blockedTask   = `EXISTS (
+		SELECT 1
+		FROM task_relationships dep
+		JOIN tasks blocker
+		  ON blocker.tenant_id = dep.tenant_id
+		 AND blocker.id = CASE WHEN dep.type_key = 'blocks' THEN dep.from_task_id ELSE dep.to_task_id END
+		WHERE dep.tenant_id = $1 AND dep.type_key IN ('blocks','depends_on')
+		  AND ` + unfinishedBlocker + `
+		  AND ` + blockedTaskID + ` = tasks.id`
+)
 
 const taskCols = `id, tenant_id, workspace_id, number, type_key, title, description, workflow_key, workflow_version, state_key, priority, assignee_ids, reporter_id, creator_id, board_id, node_id, parent_id, start_date, due_date, estimate_minutes, actual_minutes, attributes, tags, version, created_at, updated_at, archived_at, cancelled_at, cancelled_by, cancel_reason, cancelled_from_state, triage_state, triaged_at, triaged_by, triage_note, duplicate_of_task_id, milestone_id, resolution, resolved_at, ` + blockedTaskExpr + ` AS blocked,
 	(SELECT COALESCE(array_agg(component_id::text ORDER BY component_id), '{}') FROM task_components tc WHERE tc.task_id = tasks.id) AS component_ids,
@@ -240,12 +262,13 @@ const cardTextExpr = `((title || ' ' || number::text || ' ' || type_key
 	OR assignee_ids @> ANY(ARRAY(SELECT jsonb_build_array(i.id::text) FROM identities i
 		WHERE i.tenant_id = $1 AND COALESCE(NULLIF(i.display_name, ''), NULLIF(i.username, ''), i.id::text) ILIKE $n)))`
 
-// taskQueryArgs has a text search planned with its own values each time. pgx
-// prepares statements, and after five runs on a connection PostgreSQL may keep
-// one plan for all values. It cannot know then how rare the text is, and reads
-// the cards newest first instead of using a trigram index.
+// taskQueryArgs has a query with a text search or a board planned with its own
+// values each time. pgx prepares statements, and after five runs on a connection
+// PostgreSQL may keep one plan for all values. It cannot know then how rare the
+// text is, and reads the cards newest first instead of using a trigram index, or
+// how large the board is, and reads and sorts all of its cards for one page.
 func taskQueryArgs(where string, args []any) []any {
-	if !strings.Contains(where, " ILIKE ") {
+	if !strings.Contains(where, " ILIKE ") && !strings.Contains(where, " board_id=$") {
 		return args
 	}
 	return append([]any{pgx.QueryExecModeCacheDescribe}, args...)
@@ -353,7 +376,7 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	}
 	if f.MinVotes > 0 {
 		args = append(args, f.MinVotes)
-		where += ` AND (SELECT count(*) FROM task_votes tv WHERE tv.task_id = tasks.id) >= $` + itoaArg(len(args))
+		where += ` AND id IN (SELECT tv.task_id FROM task_votes tv WHERE tv.tenant_id = $1 GROUP BY tv.task_id HAVING count(*) >= $` + itoaArg(len(args)) + `)`
 	}
 	if len(f.AffectsVersionIDs) > 0 {
 		args = append(args, f.AffectsVersionIDs)
@@ -376,10 +399,15 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 	}
 	if f.Blocked != nil {
 		if *f.Blocked {
-			where += ` AND ` + blockedTaskExpr
+			where += ` AND ` + blockedTask
 		} else {
-			where += ` AND NOT ` + blockedTaskExpr
+			where += ` AND NOT ` + blockedTask
 		}
+		if f.BoardID != nil {
+			args = append(args, *f.BoardID)
+			where += ` AND ` + blockedTaskID + ` IN (SELECT id FROM tasks WHERE tenant_id = $1 AND board_id = $` + itoaArg(len(args)) + `)`
+		}
+		where += `)`
 	}
 	for _, exclude := range []struct {
 		column string
@@ -436,20 +464,15 @@ func buildTaskWhere(tenantID string, f dtask.Filter) (string, []any) {
 // hasNarrowingTaskFilters reports whether f restricts the result set beyond
 // the tenant/workspace/board scope. Only a broadly scoped listing may trade an
 // exact total for an estimate; anything the user actually filtered on keeps
-// the exact COUNT(*).
+// the exact COUNT(*). It names what does not narrow, so a new filter counts as
+// one until someone lists it here.
 func hasNarrowingTaskFilters(f dtask.Filter) bool {
-	return f.Readable != nil || f.NodeID != nil || len(f.NodeIDs) > 0 ||
-		len(f.TypeKeys) > 0 || len(f.StateKeys) > 0 || len(f.Priorities) > 0 ||
-		len(f.AssigneeIDs) > 0 || f.Unassigned || f.CreatorID != "" ||
-		f.ParentID != nil || len(f.Tags) > 0 || f.Search != "" ||
-		f.DueBefore != nil || f.DueAfter != nil || f.Cancelled != nil ||
-		len(f.Attributes) > 0 || len(f.ExcludeTypeKeys) > 0 ||
-		len(f.ExcludeStateKeys) > 0 || len(f.ExcludePriorities) > 0 ||
-		len(f.ExcludeAssigneeIDs) > 0 || len(f.ExcludeTags) > 0 ||
-		f.CreatedBefore != nil || f.CreatedAfter != nil ||
-		f.UpdatedBefore != nil || f.UpdatedAfter != nil || f.LinkedTaskID != nil ||
-		f.CardText != "" || len(f.ComponentIDs) > 0 || len(f.FixVersionIDs) > 0 || len(f.MilestoneIDs) > 0 ||
-		len(f.AffectsVersionIDs) > 0
+	f.WorkspaceID, f.BoardID, f.IncludeCancelledArchived = "", nil, false
+	f.ApproximateTotal, f.Sort = false, dtask.ListSort{}
+	if f.TriageDefaulted { // the board's own default, not a choice
+		f.TriageStates, f.TriageDefaulted = nil, false
+	}
+	return !reflect.ValueOf(f).IsZero()
 }
 
 // exactTaskCount walks the matching rows once; used when an estimate would be
@@ -627,7 +650,7 @@ func (r *TaskRepo) listTaskPage(ctx context.Context, db dbtx, where string, args
 	pageArgs = append(pageArgs, args...)
 	pageArgs = append(pageArgs, page.Limit, page.Offset)
 	orderBy, _, _ := taskSortSQL(sort)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+where+
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks`+taskSortJoin(sort)+` WHERE `+where+
 		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(pageArgs)-1)+` OFFSET $`+itoaArg(len(pageArgs)), taskQueryArgs(where, pageArgs)...)
 	if err != nil {
 		return nil, wrapQuery(err, "list tasks")
@@ -720,7 +743,7 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 		keyExpr = `CASE priority WHEN 'critical' THEN 4 WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END`
 		cast = "int"
 	case dtask.SortVotes:
-		keyExpr = `(SELECT count(*) FROM task_votes v WHERE v.task_id = tasks.id)`
+		keyExpr = `COALESCE(vote_counts.votes, 0)` // joined by taskSortJoin
 		cast = "bigint"
 	default:
 		keyExpr, cast = "number", "bigint"
@@ -730,6 +753,16 @@ func taskSortSQL(sort dtask.ListSort) (orderBy, keyExpr, cast string) {
 		dir = "ASC"
 	}
 	return keyExpr + " " + dir + ", id " + dir, keyExpr, cast
+}
+
+// taskSortJoin follows FROM tasks and adds what the ORDER BY of taskSortSQL
+// needs. $1 is the tenant.
+func taskSortJoin(sort dtask.ListSort) string {
+	if sort.Normalize().Field != dtask.SortVotes {
+		return ``
+	}
+	return ` LEFT JOIN (SELECT task_id, count(*) AS votes FROM task_votes WHERE tenant_id=$1 GROUP BY task_id) vote_counts
+		ON vote_counts.task_id = tasks.id`
 }
 
 // appendTaskCursor adds the keyset predicate for the requested order. The id
@@ -800,7 +833,7 @@ func (r *TaskRepo) ListCursor(ctx context.Context, tenantID string, f dtask.Filt
 	}
 	cursorArgs = append(cursorArgs, req.Limit+1)
 	orderBy, _, _ := taskSortSQL(sort)
-	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks WHERE `+cursorWhere+
+	rows, err := db.Query(ctx, `SELECT `+taskCols+` FROM tasks`+taskSortJoin(sort)+` WHERE `+cursorWhere+
 		` ORDER BY `+orderBy+` LIMIT $`+itoaArg(len(cursorArgs)), taskQueryArgs(where, cursorArgs)...)
 	if err != nil {
 		return pagination.CursorPage[dtask.Task]{}, 0, wrapQuery(err, "list tasks")
@@ -1007,20 +1040,27 @@ func (r *TaskRepo) ListRelationships(ctx context.Context, tenantID, taskID strin
 // ListBoardDependencies returns relationship edges whose two task ends both
 // belong to the board. The board service splits dependency types from named
 // links. The edges are looked up by the board's card ids, so the cost follows
-// the board and not every relationship of the tenant.
-func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string) ([]dtask.TaskRelationship, error) {
+// the board and not every relationship of the tenant. With shown, both ends must
+// also be among those cards and only their edges are read.
+func (r *TaskRepo) ListBoardDependencies(ctx context.Context, tenantID, boardID string, shown []string) ([]dtask.TaskRelationship, error) {
+	from, args := `ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2)`, []any{tenantID, boardID}
+	among := ``
+	if shown != nil {
+		from, args = `$3::uuid[]`, append(args, shown)
+		among = ` AND to_task_id = ANY($3::uuid[])`
+	}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		WITH outgoing AS MATERIALIZED (
 			SELECT id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at
 			FROM task_relationships
 			WHERE tenant_id = $1
-			  AND from_task_id = ANY(ARRAY(SELECT a.id FROM tasks a WHERE a.tenant_id = $1 AND a.board_id = $2))
+			  AND from_task_id = ANY(`+from+`)`+among+`
 		)
 		SELECT rel.id, rel.tenant_id, rel.from_task_id, rel.to_task_id, rel.type_key, rel.created_by, rel.created_at
 		FROM outgoing rel
 		JOIN tasks b ON b.id = rel.to_task_id AND b.tenant_id = rel.tenant_id
 		WHERE b.board_id = $2
-		ORDER BY rel.created_at, rel.id`, tenantID, boardID)
+		ORDER BY rel.created_at, rel.id`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list board dependencies")
 	}

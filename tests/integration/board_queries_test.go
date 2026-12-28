@@ -111,6 +111,9 @@ func TestBoardFeedPagesAreSlicesOfTheWholeFeed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			boardID, tasks := fixtureBoard(t, ctx, store, 4)
+			// Rows of another board at the same times are on no page.
+			otherBoard, neighbours := fixtureBoard(t, ctx, store, 1)
+			feedFixture(ctx, t, store, otherBoard, neighbours[0], tc.newest, tc.events)
 			var want []feedRow
 			for i, taskID := range tasks[:3] {
 				// The second card repeats the first one's timestamps.
@@ -136,6 +139,19 @@ func TestBoardFeedReadsThroughIndexes(t *testing.T) {
 	boardID, tasks := fixtureBoard(t, ctx, store, 3)
 	feedFixture(ctx, t, store, boardID, tasks[0], time.Now(), true)
 	crowdEvents(ctx, t, store)
+	// Without rows of many other cards, looking up by card is no better than by time.
+	_, others := fixtureBoard(t, ctx, store, 200)
+	t.Cleanup(func() {
+		_, _ = store.Exec(context.Background(), `DELETE FROM task_comments WHERE task_id = ANY($1::uuid[])`, others)
+		_, _ = store.Exec(context.Background(), `DELETE FROM workflow_transition_history WHERE task_id = ANY($1::uuid[])`, others)
+	})
+	mustExec(ctx, t, store, `
+		INSERT INTO task_comments (id, tenant_id, task_id, author_id, body, created_at, resolved_at)
+		SELECT gen_random_uuid(), $1, card, 'u1', 'c', now(), now() FROM unnest($2::uuid[]) card, generate_series(1, 25)`, seedTenantID, others)
+	mustExec(ctx, t, store, `
+		INSERT INTO workflow_transition_history (id, tenant_id, task_id, workflow_key, workflow_version, from_state, to_state, actor_type, actor_id, at)
+		SELECT gen_random_uuid(), $1, card, 'software_dev', 1, 'a', 'b', 'human', 'u1', now() FROM unnest($2::uuid[]) card, generate_series(1, 25)`, seedTenantID, others)
+	mustExec(ctx, t, store, `ANALYZE tasks, task_comments, workflow_transition_history`)
 	recorder.take()
 	if _, _, err := postgres.NewActivityRepo(store).BoardFeed(ctx, seedTenantID, boardID, dpolicy.ReadScope{All: true}, pagination.PageRequest{Limit: 20}, true); err != nil {
 		t.Fatal(err)
@@ -146,7 +162,8 @@ func TestBoardFeedReadsThroughIndexes(t *testing.T) {
 	}
 	plan := explainWithoutSeqScan(ctx, t, queries[0])
 	for _, want := range []string{
-		"domain_events_tenant_idx", "domain_events_aggregate_idx", "wf_history_task", "task_comments_task_idx", "agent_presence_events_tenant_idx",
+		"domain_events_tenant_idx", "domain_events_aggregate_idx", "wf_history_task", "task_comments_task_idx",
+		"wf_history_time_idx", "task_comments_created_idx", "task_comments_resolved_idx", "agent_presence_events_tenant_idx",
 	} {
 		if !strings.Contains(plan, want) {
 			t.Errorf("the feed does not use %s", want)
@@ -193,7 +210,7 @@ func TestBoardDependenciesStayOnTheBoard(t *testing.T) {
 	mustExec(ctx, t, store, `UPDATE tasks SET archived_at=now() WHERE id=$1::uuid`, tasks[2])
 
 	recorder.take()
-	rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, seedTenantID, boardID)
+	rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, seedTenantID, boardID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,11 +221,26 @@ func TestBoardDependenciesStayOnTheBoard(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
-	if rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, id.NewID(), boardID); err != nil || len(rels) != 0 {
+	if rels, err := postgres.NewTaskRepo(store).ListBoardDependencies(ctx, id.NewID(), boardID, nil); err != nil || len(rels) != 0 {
 		t.Errorf("another tenant reads %d edges, %v", len(rels), err)
 	}
 
-	plan := explainWithoutSeqScan(ctx, t, recorder.take()[0])
+	queries := recorder.take()
+
+	// A truncated snapshot asks for the edges among its own cards alone.
+	rels, err = postgres.NewTaskRepo(store).ListBoardDependencies(ctx, seedTenantID, boardID, tasks[:2])
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	for _, rel := range rels {
+		got = append(got, rel.ID)
+	}
+	if !slices.Equal(got, tied) {
+		t.Errorf("among two cards: got %v, want %v", got, tied)
+	}
+
+	plan := explainWithoutSeqScan(ctx, t, queries[0])
 	if !strings.Contains(indexConditions(plan), "(from_task_id = ANY ") || strings.Contains(plan, "Seq Scan") {
 		t.Errorf("the edges are not looked up by the board's cards; plan:\n%s", plan)
 	}
