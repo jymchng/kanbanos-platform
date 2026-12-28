@@ -58,7 +58,7 @@ interception, so no board data was changed.
       scrollbar appears in the drawer body.
 - [ ] Title, description, cancelled reason, review notes and handoff notes
       wrap; nothing runs under the close button or past the right edge.
-- [ ] Thread tab: comment bodies (including the resolved-comment expansion)
+- [ ] Comments tab: comment bodies (including the resolved-comment expansion)
       wrap.
 - [ ] Activity tab: timeline details wrap.
 - [ ] Attributes with long keys/values stay inside their rows.

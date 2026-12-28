@@ -39,6 +39,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   the focus to the menu button (card #413).
 - `DELIVERY_RETENTION` sets how long finished email, webhook and automation alert
   deliveries are kept (card #480).
+- In the triage inbox, **Accept** on a card decides at once, without a dialog.
+  Accepting a selection still offers a note. The focus moves on to the next card
+  (card #413).
+- **Duplicate** in the triage inbox finds the original card by number or title;
+  before, it asked for the card's id (card #413).
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
   webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
 - Groundwork for a tenant setting that limits which cards, boards and nodes a
@@ -51,8 +56,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - `task.updated` events carry `old_board_id` when the card changed its board
   (card #383).
 
+### Changed
+
+- The card panel shows the moves above its tabs, so they are visible without
+  scrolling and from every tab. The tab "Thread" is now called "Comments"
+  (card #413).
+
 ### Fixed
 
+- The triage inbox shows card titles on phones; they were cut to their first few
+  letters (card #413).
 - An agent's active-task counter and executions stay right when cards are
   claimed and released, also with parallel requests. Claiming a card twice
   returns the running execution and changes nothing. A release cancels the open
