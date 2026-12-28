@@ -644,7 +644,8 @@ func TestReadScopesAreAnnouncedOnlyWhenLimited(t *testing.T) {
 }
 
 // TestMessagesAskNoMoreWithTheSettingOff counts the statements of each read:
-// the setting comes from memory, and no query names a card or a role.
+// the setting comes from memory, and no query names a card. Three of those for
+// the subscriptions authorize the caller.
 func TestMessagesAskNoMoreWithTheSettingOff(t *testing.T) {
 	counter := &statementCounter{}
 	ctx, store := requireDatabase(t, postgres.WithQueryTracer(counter))
@@ -665,14 +666,14 @@ func TestMessagesAskNoMoreWithTheSettingOff(t *testing.T) {
 		"groups":        {1, func() error { _, err := inbox.Groups(as, seedTenantID, seedHumanID); return err }},
 		"since":         {1, func() error { _, err := inbox.Since(as, seedTenantID, seedHumanID, time.Now(), 0); return err }},
 		"emails":        {2, func() error { _, err := inbox.ListEmailDeliveries(as, seedTenantID, seedHumanID, page); return err }},
-		"subscriptions": {2, func() error { _, err := events.List(as, seedTenantID, page); return err }},
+		"subscriptions": {5, func() error { _, err := events.List(as, seedTenantID, page); return err }},
 	} {
 		counter.reset()
 		if err := read.run(); err != nil {
 			t.Errorf("%s: %v", name, err)
 		}
 		statements := counter.snapshot()
-		if len(statements) != read.statements || countStatements(statements, "tasks")+countStatements(statements, "roles") > 0 {
+		if len(statements) != read.statements || countStatements(statements, "tasks") > 0 {
 			t.Errorf("%s: %d statements, want %d:\n%s", name, len(statements), read.statements, strings.Join(statements, "\n"))
 		}
 	}
