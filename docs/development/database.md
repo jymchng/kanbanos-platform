@@ -164,7 +164,7 @@ subtree in one transaction. Rationale and trade-offs:
 
 ```bash
 make migrate         # apply pending
-make migrate-down    # revert the last one; prints how many are applied
+make migrate-down DATABASE_URL=...   # revert the last one; there is no default database
 make seed            # demo seed; 000002_seed_demo is part of a plain `make migrate`
 ```
 

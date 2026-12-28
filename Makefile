@@ -50,6 +50,7 @@ migrate:
 	$(GO) run $(MIGRATE_PKG) -database "$(DATABASE_URL)" up
 
 migrate-down:
+	$(if $(filter file,$(origin DATABASE_URL)),$(error migrate-down reverts a migration and can lose data: name the database with DATABASE_URL=...))
 	$(GO) run $(MIGRATE_PKG) -database "$(DATABASE_URL)" down
 
 seed:

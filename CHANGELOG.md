@@ -15,7 +15,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   meanwhile (card #490).
 - **`make migrate-down` and `kanbanos-migrate … down` now revert a migration.**
   Until now they applied pending ones. If a script calls them, check that it
-  means it (card #490).
+  means it. They have no default database any more: name it with `DATABASE_URL`
+  or `-database` (card #490).
 
 ### Changed
 

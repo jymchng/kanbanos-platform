@@ -91,3 +91,14 @@ func TestAddMigrationRejectsDuplicates(t *testing.T) {
 		t.Fatal("duplicate files must not overwrite the first pair")
 	}
 }
+
+func TestRevertNeedsANamedDatabase(t *testing.T) {
+	if checkNamed("down", false) == nil {
+		t.Error("down on the default database must be refused")
+	}
+	for _, err := range []error{checkNamed("down", true), checkNamed("up", false), checkNamed("status", false)} {
+		if err != nil {
+			t.Error(err)
+		}
+	}
+}

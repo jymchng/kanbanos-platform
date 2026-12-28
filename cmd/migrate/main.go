@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -64,6 +65,15 @@ func resolveDirection(flagValue string, args []string) (string, error) {
 	}
 }
 
+// checkNamed refuses to revert a migration in a database that nobody named:
+// the default address may be a database in use.
+func checkNamed(direction string, named bool) error {
+	if direction == "down" && !named {
+		return errors.New("down can lose data: name the database with -database or DATABASE_URL")
+	}
+	return nil
+}
+
 func main() {
 	database := flag.String("database", envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable"), "database URL")
 	dir := flag.String("migrations", envOr("MIGRATIONS_DIR", "./migrations"), "migrations directory")
@@ -75,7 +85,12 @@ func main() {
 	ctx := context.Background()
 
 	// Before anything touches the database.
+	named := os.Getenv("DATABASE_URL") != ""
+	flag.Visit(func(f *flag.Flag) { named = named || f.Name == "database" })
 	direction, err := resolveDirection(*dirFlag, flag.Args())
+	if err == nil {
+		err = checkNamed(direction, named)
+	}
 	if err != nil {
 		logger.Error("nothing was changed", "error", err)
 		os.Exit(2)
