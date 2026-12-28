@@ -166,6 +166,12 @@ func seedDataset(ctx context.Context, tb testing.TB, conn *pgx.Conn, sh shape, n
 			sh.step, sh.boards, from, min(from+seedChunk-1, n), seedTenantID, seedHumanID, eventsPerCard)
 	}
 	// Settle GIN pending lists and planner statistics before measuring.
+	// Autovacuum would add its own reads to buffers/op and change plans during
+	// the run. This database is thrown away.
+	exec(`DO $$ DECLARE t regclass; BEGIN
+		FOR t IN SELECT c.oid FROM pg_class c WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace LOOP
+			EXECUTE format('ALTER TABLE %s SET (autovacuum_enabled = false)', t);
+		END LOOP; END $$`)
 	exec(`VACUUM ANALYZE`)
 
 	var d dataset
