@@ -122,6 +122,8 @@ func TestResolutionIsStored(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, taskIDs := fixtureBoard(t, ctx, store, 2)
 			taskID, original := taskIDs[0], taskIDs[1]
+			mustExec(ctx, t, store, `INSERT INTO domain_events (id, tenant_id, type, aggregate_type, aggregate_id, payload, occurred_at)
+				VALUES ($1, $2, 'task.created', 'task', $3, '{"state_key":"backlog"}', now() - interval '1 minute')`, id.NewID(), seedTenantID, taskID)
 			mustExec(ctx, t, store, `UPDATE tasks SET workflow_key=$2 WHERE id=$1`, taskID, tc.workflow)
 			mustExec(ctx, t, store, `INSERT INTO workflow_instances (id, tenant_id, workflow_key, workflow_version, task_id, current_state)
 				VALUES ($1, $2, $3, 1, $4, 'backlog')`, id.NewID(), seedTenantID, tc.workflow, taskID)
@@ -139,6 +141,16 @@ func TestResolutionIsStored(t *testing.T) {
 				if stored.Version > before+1 {
 					t.Errorf("step %d took %d version steps, want one", i+1, stored.Version-before)
 				}
+			}
+			// The flow report has the card where it is, or nowhere when cancelling
+			// archived it.
+			want := stored.StateKey
+			if stored.CancelledAt != nil && tc.workflow == archiving {
+				want = ""
+			}
+			if flow := scalar[string](ctx, t, store, `SELECT to_state FROM card_state_changes
+				WHERE task_id=$1 ORDER BY changed_at DESC, event_seq DESC LIMIT 1`, taskID); flow != want {
+				t.Errorf("state in the flow report = %q, want %q", flow, want)
 			}
 			if stored.Resolution != tc.resolution || (stored.ResolvedAt != nil) != (tc.resolution != "") {
 				t.Errorf("stored resolution = %q at %v, want %q", stored.Resolution, stored.ResolvedAt, tc.resolution)

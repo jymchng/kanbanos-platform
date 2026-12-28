@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -60,19 +61,40 @@ func resolveDirection(flagValue string, args []string) (string, error) {
 	case "up", "down", "status":
 		return direction, nil
 	default:
-		return "", fmt.Errorf("unknown direction %q (want up or down)", direction)
+		return "", fmt.Errorf("unknown direction %q (want up, down or status)", direction)
 	}
+}
+
+// checkNamed refuses to revert a migration in a database that nobody named:
+// the default address may be a database in use.
+func checkNamed(direction string, named bool) error {
+	if direction == "down" && !named {
+		return errors.New("down can lose data: name the database with -database or DATABASE_URL")
+	}
+	return nil
 }
 
 func main() {
 	database := flag.String("database", envOr("DATABASE_URL", "postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=disable"), "database URL")
 	dir := flag.String("migrations", envOr("MIGRATIONS_DIR", "./migrations"), "migrations directory")
-	direction := flag.String("dir", "up", "up|down|status")
+	dirFlag := flag.String("dir", "up", "up|down|status; also accepted as the only argument")
 	dryRun := flag.Bool("dry-run", false, "report what would change without applying it")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
 	ctx := context.Background()
+
+	// Before anything touches the database.
+	named := os.Getenv("DATABASE_URL") != ""
+	flag.Visit(func(f *flag.Flag) { named = named || f.Name == "database" })
+	direction, err := resolveDirection(*dirFlag, flag.Args())
+	if err == nil {
+		err = checkNamed(direction, named)
+	}
+	if err != nil {
+		logger.Error("nothing was changed", "error", err)
+		os.Exit(2)
+	}
 
 	conn, err := pgx.Connect(ctx, *database)
 	if err != nil {
@@ -146,11 +168,14 @@ func main() {
 	}
 	rows.Close()
 
-	switch *direction {
+	report := func(message string) {
+		logger.Info(message, "applied", len(applied), "last", lastApplied(applied))
+	}
+	switch direction {
 	case "up":
 		todo := pendingVersions(versions, applied)
 		if len(todo) == 0 {
-			logger.Info("migrations up to date")
+			report("migrations up to date")
 			return
 		}
 		for _, v := range todo {
@@ -182,20 +207,25 @@ func main() {
 				logger.Error("commit failed", "error", err)
 				os.Exit(1)
 			}
+			applied[v] = true
 		}
 		if *dryRun {
 			logger.Info("dry run complete", "pending", len(todo))
 			return
 		}
-		logger.Info("migrations up to date")
+		report("migrations up to date")
 	case "down":
-		// Revert the most recent applied migration.
-		last, found := lastApplied(versions, applied)
-		if !found {
+		// Revert the most recent applied migration, and no older one instead.
+		last := lastApplied(applied)
+		if last == 0 {
 			logger.Info("nothing to revert")
 			return
 		}
 		m := byVersion[last]
+		if m == nil {
+			logger.Error("the last applied migration is not in this directory, use the release that has it", "version", last)
+			os.Exit(1)
+		}
 		if m.down == "" {
 			logger.Error("no down migration", "version", last)
 			os.Exit(1)
@@ -224,6 +254,8 @@ func main() {
 			logger.Error("commit failed", "error", err)
 			os.Exit(1)
 		}
+		delete(applied, last)
+		report("migration reverted")
 	case "status":
 		for _, v := range versions {
 			state := "pending"
@@ -257,15 +289,11 @@ func pendingVersions(versions []int64, applied map[int64]bool) []int64 {
 	return out
 }
 
-// lastApplied returns the highest applied version present in versions.
-func lastApplied(versions []int64, applied map[int64]bool) (int64, bool) {
+// lastApplied returns the highest applied version, 0 if there is none.
+func lastApplied(applied map[int64]bool) int64 {
 	var last int64
-	found := false
-	for _, version := range versions {
-		if applied[version] {
-			last = version
-			found = true
-		}
+	for version := range applied {
+		last = max(last, version)
 	}
-	return last, found
+	return last
 }

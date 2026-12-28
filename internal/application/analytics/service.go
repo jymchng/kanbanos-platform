@@ -18,8 +18,8 @@ import (
 // StateChange counts the cards that went from one state to another on one day.
 type StateChange struct {
 	Day   time.Time // start of the day, UTC
-	From  string    // "" if the cards were created
-	To    string
+	From  string    // "" if the cards were created or came back into the flow
+	To    string    // "" if they left it: cancelled, and the workflow has no state for that
 	Cards int
 }
 
@@ -191,13 +191,17 @@ func buildReport(changes []StateChange, cards []danalytics.CardTiming, from, to 
 	byDay := map[time.Time][]StateChange{}
 	states := map[string]bool{}
 	apply := func(change StateChange) {
-		counts[change.To] += change.Cards
+		if change.To != "" {
+			counts[change.To] += change.Cards
+		}
 		if change.From != "" {
 			counts[change.From] -= change.Cards
 		}
 	}
 	for _, change := range changes {
-		states[change.To] = true
+		if change.To != "" {
+			states[change.To] = true
+		}
 		if day := startOfDay(change.Day); day.Before(fromDay) {
 			apply(change)
 		} else {

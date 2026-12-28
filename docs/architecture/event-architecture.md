@@ -16,8 +16,8 @@ Code: `internal/infrastructure/postgres/store.go` (outbox), `domain/event`
 - `OutboxPublisher.Publish` is called **inside** `InTx` blocks (e.g. task
   transition publishes `task.transitioned` atomically with the state write).
   Consumers never miss an event and never see one without its state change.
-- An insert of `task.created`, `.transitioned`, `.claimed`, `.completed` or
-  `.reopened` also updates the figures behind `/analytics`, by a trigger in the
+- An insert of `task.created`, `.transitioned`, `.claimed`, `.completed`,
+  `.cancelled`, `.restored`, `.reopened` or `.reverted` also updates the figures behind `/analytics`, by a trigger in the
   same transaction (see [database](../development/database.md)).
 - `seq` is global (one database) but every query is tenant-scoped; the
   websocket replay uses per-tenant sequence ordering.

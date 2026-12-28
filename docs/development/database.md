@@ -122,7 +122,7 @@ Representative indexes from `000001_init.up.sql`:
   card's state, `card_completions` one for each completion with the card's
   creation, start and next reopening. `GET /analytics` counts the first per day
   and lists the second, instead of replaying every event of the tenant. The
-  trigger `domain_events_card_flow` calls `refresh_card_flow(uuid[])` in the
+  trigger `domain_events_card_flow` calls `refresh_card_flow(uuid[])` (last defined in 000066) in the
   transaction that writes an event: it locks the card, replays its events in the
   order of `occurred_at` and writes the rows that differ. So a late event, a
   reopening or a second completion also corrects older rows, and a deleted card
@@ -164,7 +164,7 @@ subtree in one transaction. Rationale and trade-offs:
 
 ```bash
 make migrate         # apply pending
-make migrate-down    # step back one
+make migrate-down DATABASE_URL=...   # revert the last one; there is no default database
 make seed            # demo seed; 000002_seed_demo is part of a plain `make migrate`
 ```
 
