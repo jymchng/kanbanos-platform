@@ -201,7 +201,7 @@ try {
       before,
     );
     await page.locator(bell).click();
-    await see("Task assigned to you", "[role=dialog]");
+    await see(`${title} was assigned to you`, "[role=dialog]");
   });
 
   for (const problem of problems) console.log(`FAIL ${problem}`);

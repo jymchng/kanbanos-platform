@@ -7,6 +7,7 @@ export interface VersionConflictDialogProps {
   open: boolean;
   /** Structured 409 details; null when the server sent none. */
   details: VersionConflictDetails | null;
+  nameOf: (identityId: string) => string;
   /** Human-readable card reference, e.g. "#42 Fix login". */
   cardLabel?: string;
   pending?: boolean;
@@ -39,6 +40,7 @@ function formatValue(value: unknown): string {
 export function VersionConflictDialog({
   open,
   details,
+  nameOf,
   cardLabel,
   pending = false,
   error = null,
@@ -47,7 +49,7 @@ export function VersionConflictDialog({
   onClose,
 }: VersionConflictDialogProps) {
   const diff = Object.entries(details?.field_diff ?? {});
-  const actor = details?.actor?.id ?? details?.actor?.type;
+  const actor = details?.actor?.id ? nameOf(details.actor.id) : details?.actor?.type;
   const when = details?.timestamp ? formatDateTime(details.timestamp) : null;
 
   return (

@@ -12,6 +12,7 @@ import {
   useState,
 } from "react";
 import { Card } from "@/lib/api";
+import { dateInputToISO, formatDateInput } from "@/lib/dateInput";
 import { formatDate } from "@/lib/format";
 import { useLocale } from "@/lib/locale";
 import { Badge, BadgeVariant, priorityVariant } from "@/components/ui/Badge";
@@ -27,22 +28,6 @@ export type KeyboardMoveDirection = "menu" | "next" | "previous";
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 
-
-/** yyyy-mm-dd for <input type="date">, using the same local date the card shows. */
-function formatDateInput(iso?: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${date.getFullYear()}-${month}-${day}`;
-}
-
-/** Local midnight of the picked day, so the card still shows that day. */
-function dateInputToISO(value: string): string {
-  const [year, month, day] = value.split("-").map(Number);
-  return new Date(year, month - 1, day).toISOString();
-}
 
 function isOverdue(iso?: string | null): boolean {
   if (!iso) return false;

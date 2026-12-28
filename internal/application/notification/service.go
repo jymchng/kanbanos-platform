@@ -3,8 +3,8 @@
 package notification
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -84,6 +84,7 @@ type Service struct {
 	emailSender   EmailSender
 	emailResolver EmailResolver
 	watchers      TaskWatcherSource
+	cards         CardSource
 }
 
 // NewService constructs the notification service. The enforcer guards webhook
@@ -105,6 +106,11 @@ func NewService(repo Repository, enforcer apppolicy.Reader, opts ...Option) *Ser
 // check: the action already ran under the transition's authorization).
 func (s *Service) NotifyTask(ctx context.Context, tenantID string, recipientIDs []string,
 	title, body, resourceType, resourceID string) error {
+	card, err := s.cardName(ctx, tenantID, resourceType, resourceID)
+	if err != nil {
+		return err
+	}
+	title = cardTitle("task.action", card, title)
 	now := clock.Now()
 	for _, recipient := range recipientIDs {
 		if recipient == "" {
@@ -127,7 +133,8 @@ func (s *Service) NotifyTask(ctx context.Context, tenantID string, recipientIDs 
 // notification rules (PRD 23). Only the well-known recipient-derivable
 // events are dispatched; other events are ignored.
 func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantID, eventType, resourceType, resourceID string) error {
-	recipients, notifType, title := deriveRecipients(eventType, evt)
+	recipients, notifType, general := deriveRecipients(eventType, evt)
+	addressed := len(recipients)
 	// Watchers join the audience of task notifications (but not mention or
 	// comment rows, whose type is specific to the people addressed there).
 	if s.watchers != nil && resourceType == "task" && resourceID != "" &&
@@ -142,12 +149,23 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 	if len(recipients) == 0 {
 		return nil
 	}
+	card, err := s.cardName(ctx, tenantID, resourceType, resourceID)
+	if err != nil {
+		return err
+	}
 	seen := make(map[string]bool, len(recipients))
-	for _, recipient := range recipients {
+	for i, recipient := range recipients {
 		if recipient == "" || seen[recipient] {
 			continue
 		}
 		seen[recipient] = true
+		title := cardTitle(notifType, card, general)
+		if rule, automated := evt["automation"].(string); automated && card != "" {
+			// A rule's message uses the assigned event, but assigns nobody.
+			title = card + ": " + cmp.Or(textOf(evt, "title"), rule)
+		} else if i >= addressed && notifType == dnotification.EventAssigned && card != "" {
+			title = card + " has new assignees" // the rest only watch the card
+		}
 		err := s.notify(ctx, message{
 			id: appid.NewID(), tenantID: tenantID, recipient: recipient,
 			eventType: eventType, notifType: notifType, title: title, body: bodyFor(eventType, evt),
@@ -284,19 +302,24 @@ func preferenceAllows(ctx context.Context, repo Repository, tenantID, recipientI
 	return true, nil
 }
 
+// bodyFor is the text that adds something to the title, if the event has one.
 func bodyFor(eventType string, evt map[string]any) string {
 	switch eventType {
-	case "task.assigned":
-		if title, ok := evt["title"].(string); ok {
-			return title
-		}
-	case "comment.created":
-		if body, ok := evt["body"].(string); ok {
-			return storableText(body, 140)
-		}
+	case "task.assigned", "approval.requested":
+		return textOf(evt, "title")
+	case "comment.created", "comment.mentioned":
+		return storableText(textOf(evt, "body"), 140)
+	case "task.cancelled":
+		return storableText(textOf(evt, "reason"), 200)
+	case "task.reopened":
+		return storableText(textOf(evt, "note"), 200)
 	}
-	b, _ := json.Marshal(evt)
-	return storableText(string(b), 200)
+	return ""
+}
+
+func textOf(evt map[string]any, key string) string {
+	text, _ := evt[key].(string)
+	return text
 }
 
 func stringSlice(v any) []string {

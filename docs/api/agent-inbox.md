@@ -29,6 +29,11 @@ in-app `comment.mentioned` notification per mentioned identity, subject to
 that identity's notification rules. Delivery is asynchronous through the
 outbox and the worker, like every other notification.
 
+The title of a notification about a card starts with or contains the card's
+number and title, for example `#12 Fix login was assigned to you`. It is text for
+people, stored as the card was called then, and may be reworded. Programs use
+`type` and `resource_id`.
+
 ## Inbox
 
 The inbox is a recipient-scoped view over notifications. The recipient is

@@ -53,6 +53,7 @@ below `sm`).
       when a notification event arrives over the websocket.
 - [ ] Bell popover: All/Unread filter, per-item **Mark read**, **Mark all
       read**, and **View all notifications**.
+- [ ] Each notification names its card ("#12 Fix login was assigned to you").
 - [ ] `/notifications` inbox: status (all/unread/read), type, channel and text
       filters combine; **Clear** resets them; counts reflect the filter.
 - [ ] Mark-all fans out over unread items and reports partial failures in a

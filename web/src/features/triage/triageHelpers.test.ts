@@ -47,13 +47,13 @@ describe("triageBatchSummary", () => {
         { task_id: "22222222-2222", code: "conflict", error: "already triaged" },
       ],
     };
-    const summary = triageBatchSummary(batch);
+    const summary = triageBatchSummary(batch, [{ id: "22222222-2222", number: 14 }]);
     expect(summary).toContain("1 card updated");
     expect(summary).toContain("1 failed");
-    expect(summary).toContain("already triaged");
+    expect(summary).toContain("#14: already triaged");
   });
 
   it("uses the plural form for a clean bulk result", () => {
-    expect(triageBatchSummary({ succeeded: 3, failed: 0, results: [] })).toBe("3 cards updated");
+    expect(triageBatchSummary({ succeeded: 3, failed: 0, results: [] }, [])).toBe("3 cards updated");
   });
 });

@@ -51,6 +51,15 @@ The saved-view scenarios live in [saved-views.md](saved-views.md).
 - [ ] Duplicate in the triage inbox finds the original by number or title and never offers the card itself.
 - [ ] At 390 px the triage inbox shows full card titles, with the buttons below them.
 
+## Detours (card #484)
+
+- [ ] "Assign to…" in the selection bar searches all members, also those without a card on the board, and says when the person cannot see a card.
+- [ ] Closing a card as a duplicate finds the original by number or title, on every way to close a card.
+- [ ] At 390 px the first card stays visible while the filter panel is open; the panel scrolls.
+- [ ] After a comment is posted by keyboard, the focus is in the comment field. After a tap no on-screen keyboard opens.
+- [ ] The card panel changes priority and due date with one Save; an edit conflict offers to re-apply them.
+- [ ] No part of an id is shown in the card panel or in the triage inbox: board, hierarchy node, parent, original, watchers, worklog authors and "Changed by" have names.
+
 ## Filters and search (KOS-IMP-09)
 
 - [ ] The search box filters by title, number, tag, type, priority, state and assignee name.
