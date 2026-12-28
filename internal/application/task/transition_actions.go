@@ -128,7 +128,7 @@ func validateRelationshipType(fromTaskID, toTaskID, typeKey string) error {
 // validateRelationshipTarget checks that the target is in the tenant and that
 // the link closes no cycle. pending holds links about to be stored with it.
 func (s *Service) validateRelationshipTarget(ctx context.Context, tenantID, fromTaskID, toTaskID, typeKey string, pending ...dtask.TaskRelationship) error {
-	if _, err := s.repo.Get(ctx, tenantID, toTaskID); err != nil {
+	if _, err := s.card(ctx, tenantID, toTaskID); err != nil {
 		return err
 	}
 	if !dtask.RelationshipRejectsCycle(typeKey) {

@@ -214,3 +214,7 @@ func TestFailuresHideUnclassifiedErrors(t *testing.T) {
 		t.Errorf("details = %v", details)
 	}
 }
+
+func (cardPorts) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

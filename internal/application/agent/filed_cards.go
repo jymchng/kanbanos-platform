@@ -156,7 +156,11 @@ func (s *Service) ListFiled(ctx context.Context, page pagination.PageRequest) (p
 		return pagination.Page[FiledCardView]{}, apperrors.Unauthorized("authentication required")
 	}
 	req := page.Normalize()
-	items, total, err := s.repo.ListFiledCards(ctx, idn.TenantID, idn.ID, req)
+	scope, err := s.enforcer.ReadScope(ctx, idn.TenantID)
+	if err != nil {
+		return pagination.Page[FiledCardView]{}, err
+	}
+	items, total, err := s.repo.ListFiledCards(ctx, idn.TenantID, idn.ID, scope, req)
 	if err != nil {
 		return pagination.Page[FiledCardView]{}, err
 	}
