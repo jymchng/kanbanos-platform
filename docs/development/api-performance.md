@@ -100,7 +100,7 @@ runs with its normal pool, so take times from such a run and pages from the budg
 modes. Autovacuum is off in the benchmark's database, because its reads count too.
 
 A few paths still get another plan from run to run (`filtered_list` 966 or 1,349
-pages). The default budget is the highest of three runs. When an update lowers a
+pages, `activity` 237 or 535). The default budget is the highest of several runs. When an update lowers a
 path that you did not change, keep the old number.
 
 ## Large shape
