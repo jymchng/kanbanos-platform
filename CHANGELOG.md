@@ -11,6 +11,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `task.assigned` now also get cards that are created with assignees. If you have
   a rule for `entity_created` that made up for this, remove it, or people are told
   twice (card #483).
+- `assignee_ids` in `task.assigned` now holds only the assignees that a change
+  added. A webhook or rule that needs all of them has to read the card (card #483).
 
 ### Fixed
 
