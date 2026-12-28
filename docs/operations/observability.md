@@ -51,6 +51,8 @@ format (version 0.0.4). `POST` and other methods return `405`.
 | `kanbanos_outbox_events_consumed_total` | counter | -- | worker outbox consumption |
 | `kanbanos_outbox_consume_duration_seconds` | histogram | -- | worker outbox consumption |
 | `kanbanos_outbox_unpublished_events` | gauge | -- | outbox backlog, sampled on the worker's due-date tick |
+| `kanbanos_event_step_failures_total` | counter | `step` | failed attempts to handle a part of an event |
+| `kanbanos_event_steps_given_up` | gauge | -- | parts of events that are not tried any more, sampled on the worker's due-date tick |
 | `kanbanos_worker_due_scan_runs_total` | counter | -- | worker due-date scan |
 | `kanbanos_db_pool_connections` | gauge | `state` (`total`, `idle`, `acquired`, `max`, `constructing`) | pgx pool, read at scrape time |
 | `kanbanos_db_pool_acquires_total` | counter | -- | pgx pool |

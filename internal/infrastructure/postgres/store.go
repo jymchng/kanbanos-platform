@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -29,7 +30,8 @@ type txKey struct{}
 
 // Store owns the pgx pool and provides the TxRunner implementation.
 type Store struct {
-	pool *waitingPool
+	schemaComplete atomic.Bool // see MissingSchema
+	pool           *waitingPool
 }
 
 // Option adjusts the pool configuration before it connects.

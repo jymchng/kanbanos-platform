@@ -77,7 +77,7 @@ tracked in `schema_migrations`; each migration runs in a transaction.
 
 | Check | Command | Expected |
 |-------|---------|----------|
-| API + DB | `curl -s http://localhost:8080/api/v1/health` | HTTP 200 with service/database status |
+| API + DB | `curl -s http://localhost:8080/api/v1/health` | HTTP 200 with `"status":"ok"`; `degraded` is HTTP 200 too, see [failures](#5-common-failures) |
 | Login | `curl -s -X POST http://localhost:8080/api/v1/auth/login -H 'Content-Type: application/json' -d '{"tenant_slug":"acme","username":"alice","password":"password123"}'` | A JWT (demo credentials, development only) |
 | Worker | `docker compose logs worker` | `worker started`, then no repeating errors |
 | Outbox lag | `psql "$DATABASE_URL" -c "SELECT count(*) FROM domain_events WHERE published_at IS NULL;"` | Small/steady, not monotonically growing |
@@ -94,6 +94,7 @@ your orchestrator.
 | `connect failed` / `postgres ping failed` | Bad DSN, DB down, wrong service name | Check `DATABASE_URL`, wait for the healthcheck, `pg_isready -U kanbanos` |
 | `flag provided but not defined: -seed` | Compose/Makefile pass a flag the runner lacks | Drop it; `up` already applies `000002`, or use the override |
 | Server/worker never start after compose up | The `migrate` service failed and they wait for its success | Migrate as above, then `up -d --no-deps server worker` |
+| Worker ends at startup, or health is `degraded`, and the log says `the database lacks tables or columns that this version needs` | The migrations did not run, or not all of them | Run them (`cmd/migrate up`), then start the worker. `missing` in the log names what is lacking. The worker refuses to start because every event would fail; meanwhile events wait in the outbox. The server starts, since most of it works. More than needed is fine, so an older version runs on a newer schema |
 | Login 401 | Wrong slug/user/password, inactive identity, revoked credential | Check the tenant slug and `GET /identities/{id}/credentials` |
 | 403 with a reason | Policy denial: RBAC miss, ABAC deny, out-of-scope membership | Read `reason`/`matched_rules`; check roles, memberships, `GET /policies/rules` |
 | 409 `concurrency_conflict` | Stale `expected_version` | Reload and retry with the current version |
@@ -133,9 +134,12 @@ PostgreSQL is the only state. The full strategy is in
 - The worker waits for outbox notifications, polls every
   `WORKER_POLL_INTERVAL` (2s) as a fallback and runs a due-date scan every
   minute. Restarts are safe; multiple workers are safe.
-- A handler error is logged and the batch is still marked published. When
-  automations or notifications go missing, read worker logs -- outbox lag
-  alone will not reveal it.
+- When automations, notifications or webhooks go missing, look at "What did not
+  run" in the settings, or for all tenants at
+  `SELECT tenant_id, step, event_type, status, count(*), max(last_error) FROM
+  event_step_failures GROUP BY 1, 2, 3, 4;`. The full errors are in the worker's
+  log as `event step failed`. Fix the cause, then use "Try again". Outbox lag
+  does not reveal such failures. Alert on `kanbanos_event_steps_given_up > 0`.
 - `psql "$DATABASE_URL" -f scripts/foreign-references.sql` lists workspace,
   board, node and task ids that do not belong to the tenant of their row. New
   requests cannot store them; older rows are left alone. It only reads. For a row

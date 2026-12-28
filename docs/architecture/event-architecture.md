@@ -59,15 +59,37 @@ same. See [Webhook and email delivery](#webhook-and-email-delivery) and
 [agent events](../api/agent-events.md). The one-minute scans (stale cards,
 digests) are not events and do not use this transaction.
 
-**Failures.** A consumer that fails is logged and the event is still marked
-published: it is not retried, and its error neither stops the other consumers
-nor affects other events. Inside the handler each statement fails on its own (a
-savepoint, see `event_tx.go`), so what was written before the error stays, and a
-failed automation action is recorded on its run. A nested `InTx`, such as a
-workflow transition, is undone as a whole. This is a deliberate simplicity trade-off -- events drive
-automations/notifications, not billing.
+**Failures.** The handler runs four steps (`cmd/worker/steps.go`), and each
+consists of parts that fail one by one: one automation rule, one recipient of a
+notification, the webhook queue, the agent subscriptions. A part that fails is
+undone, stored in `event_step_failures` in the same transaction, and tried again
+on its own; the rest of the event is done and never repeated. Within a part each
+statement still fails on its own (a savepoint, see `event_tx.go`), and a nested
+`InTx`, such as a workflow transition, is undone as a whole. A rule whose
+*action* fails has not failed in this sense: that is recorded on its run, which
+has its own alerts and retry.
 
-An event fails as a whole when its database connection is lost or PostgreSQL
+- The worker looks for parts that are due every 30 poll intervals (1 minute by
+  default). It tries a part 8 times, with pauses of 1, 4, 16 and 64 minutes, then
+  about 4 and twice 6 hours, about 18 hours in all. Each attempt is one
+  transaction with the row locked, so a worker that stops leaves nothing, and two
+  workers never try the same part.
+- After the last attempt the row stays with the status `given_up` until somebody
+  starts it again or removes it: `/failed-steps`, "What did not run" in the
+  settings, and a notice at the top of the web app for tenant administrators. A
+  metric counts them (`kanbanos_event_steps_given_up`).
+- **A late part comes after later events**, also of the same card. It uses what
+  is true when it runs: a rule checks its conditions again, and a notification
+  respects the mutes, preferences and quiet hours of that moment. A rule that
+  was switched off since does not run.
+- An agent subscription that has acknowledged later events moves its stored
+  cursor back to a late one, so that the agent gets it, and the later ones again.
+- What administrators see leaves out values from the failed event. The full
+  error is in the worker's log (`event step failed`).
+
+If a failure cannot even be stored, the event fails as a whole.
+
+An event also fails as a whole when its database connection is lost or PostgreSQL
 reports a deadlock. Nothing of it is kept; the worker logs its seq, id and type
 and tries it again after one poll interval. After three failures it is set aside
 for 30 poll intervals (1 minute by default), so that other cards' events go
@@ -79,7 +101,8 @@ undone as a whole and tried again after one poll interval, but it does not count
 as failed and is never set aside: the event is fine, the pool was exhausted.
 
 **Rule for consumers:** use the context you are given. A write outside it, or a
-call to another system, can be repeated.
+call to another system, can be repeated. Write only within `event.Part`: a retry
+calls the whole step again and skips the parts it is not about.
 
 ## Waking the worker
 

@@ -60,6 +60,7 @@ import { useRouteAnnouncement } from "./useRouteAnnouncement";
 import { useThemePreference } from "@/lib/useTheme";
 import { nextThemePreference } from "@/lib/theme";
 import type { CommandItem } from "./commandPalette";
+import { FailedStepsNotice } from "./FailedStepsNotice";
 import { OfflineBanner } from "./OfflineBanner";
 import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
 import { snapshotKey } from "@/features/board/useRescheduleCard";
@@ -714,6 +715,7 @@ export default function AppShell() {
         </header>
 
         <OfflineBanner />
+        <FailedStepsNotice workspaceId={workspaceId} />
 
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none" onClick={closeMenus}>
           <ErrorBoundary>

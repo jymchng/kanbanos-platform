@@ -265,18 +265,27 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 	}
 	for i := range defs {
 		def := &defs[i]
-		events := []devent.Event{evt}
-		if def.Trigger.Type == dautomation.TriggerWIPLimitExceeded {
-			if events, err = s.exceeded(ctx, def, evt); err != nil {
-				return err
-			}
-		} else if !triggerMatches(string(def.Trigger.Type), evt.Type) {
+		if def.Trigger.Type != dautomation.TriggerWIPLimitExceeded && !triggerMatches(string(def.Trigger.Type), evt.Type) {
 			continue
 		}
-		for _, evt := range events {
-			if err := s.react(ctx, def, evt); err != nil {
-				return err
-			}
+		if err := devent.Part(ctx, def.ID, func(ctx context.Context) error { return s.handleFor(ctx, def, evt) }); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// handleFor handles an event for one rule.
+func (s *Service) handleFor(ctx context.Context, def *dautomation.Definition, evt devent.Event) (err error) {
+	events := []devent.Event{evt}
+	if def.Trigger.Type == dautomation.TriggerWIPLimitExceeded {
+		if events, err = s.exceeded(ctx, def, evt); err != nil {
+			return err
+		}
+	}
+	for _, evt := range events {
+		if err := s.react(ctx, def, evt); err != nil {
+			return err
 		}
 	}
 	return nil

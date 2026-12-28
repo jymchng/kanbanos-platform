@@ -78,7 +78,7 @@ func repositories(store *postgres.Store) []any {
 		postgres.NewActivityRepo(store), postgres.NewAgentEventRepo(store), postgres.NewAgentMessageRepo(store),
 		postgres.NewAgentRepo(store), postgres.NewAnalyticsRepo(store), postgres.NewAutomationRepo(store),
 		postgres.NewNotificationRepo(store), postgres.NewAuditRepo(store), postgres.NewBoardRepo(store),
-		postgres.NewConfigRepo(store), postgres.NewCycleRepo(store), postgres.NewEntityRepo(store),
+		postgres.NewConfigRepo(store), postgres.NewCycleRepo(store), postgres.NewEntityRepo(store), postgres.NewEventStepRepo(store),
 		postgres.NewFeatureFlagRepo(store), postgres.NewHierarchyRepo(store), postgres.NewIdentityRepo(store),
 		postgres.NewPolicyRepo(store), postgres.NewSavedSearchRepo(store), postgres.NewTagRepo(store),
 		postgres.NewTaskRepo(store), postgres.NewTaskTypeRepo(store), postgres.NewTaskVersionRepo(store),

@@ -120,6 +120,7 @@ resources. The permission must come from a tenant-scoped membership.
 | `GET /workspaces`, `GET /workspaces/{id}` | authentication | own tenant only |
 | `POST /workspaces` | `configure` | |
 | `/webhooks`, `/webhooks/{id}`, `/webhooks/{id}/test`, `/webhooks/deliveries[/{id}]` | `configure` | reads too: deliveries carry event payloads and receiver responses |
+| `GET /failed-steps`, `POST /failed-steps/retry`, `POST /failed-steps/dismiss` | `configure` | tenant |
 | `GET /notification-rules`, `POST /notification-rules` | authentication | own rules; another owner's need `configure` |
 
 **No granting above yourself.** A membership can only carry roles whose

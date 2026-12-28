@@ -504,8 +504,7 @@ func NewDispatcher(store FanOutStore, logger *slog.Logger, opts DispatcherOption
 	}
 }
 
-// Emit delivers one domain event to every matching subscription. Errors do
-// not stop the outbox: the worker logs them and goes on.
+// Emit delivers one domain event to every matching subscription.
 func (d *Dispatcher) Emit(ctx context.Context, evt devent.Event) error {
 	n, err := d.store.FanOut(ctx, evt)
 	if err != nil {

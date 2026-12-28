@@ -127,10 +127,11 @@ func TestDigestThatFailsDuringAnEventIsSentLater(t *testing.T) {
 	evt := assignment(ctx, t, store, tasks[0], title, seedHumanID)
 
 	failing := digestService(store, sendingWorks).WithAlerts(noAlerts{})
-	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, evt devent.Event) {
+	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, evt devent.Event) error {
 		if err := failing.HandleEvent(ctx, evt); err != nil {
 			t.Error(err)
 		}
+		return nil
 	})
 	if err != nil || got == nil || got.ID != evt.ID {
 		t.Fatalf("ConsumeNext = %v, %v", got, err)
