@@ -136,6 +136,17 @@ describe("wsClient", () => {
     expect(received).toEqual([1, 2, 3, 4]);
   });
 
+  it("marks an event about something that is out of sight now", () => {
+    const seen: (boolean | undefined)[] = [];
+    const off = wsClient.onEvent((evt) => seen.push(evt.removed));
+    wsClient.connect("token");
+    FakeSocket.instances[0].serverOpen();
+    FakeSocket.instances[0].serverSend({ ...event(1), removed: true });
+    FakeSocket.instances[0].serverSend(event(2));
+    expect(seen).toEqual([true, undefined]);
+    off();
+  });
+
   it("surfaces a replay-window notice with the cursor the server confirmed", () => {
     const notices: unknown[] = [];
     wsClient.onReplayWindowExceeded((notice) => notices.push(notice));

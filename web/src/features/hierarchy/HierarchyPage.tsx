@@ -165,7 +165,7 @@ export default function HierarchyPage() {
       setChildLoaded(new Set(items.map((n) => n.id)));
       const aboveLinked = linkedNode && !reload ? map[linkedNode]?.path.split("/").filter(Boolean) ?? [] : [];
       setExpanded(
-        (cur) => new Set([...items.filter((n) => (reload ? cur.has(n.id) : n.depth === 0)).map((n) => n.id), ...aboveLinked]),
+        (cur) => new Set([...items.filter((n) => (reload ? cur.has(n.id) : !n.parent_id || !map[n.parent_id])).map((n) => n.id), ...aboveLinked]),
       );
       shownWorkspace.current = wsId;
       setSelectedId((cur) => (cur && map[cur] ? cur : items[0]?.id ?? null));
@@ -225,7 +225,8 @@ export default function HierarchyPage() {
     const m: Record<string, string[]> = {};
     const roots: string[] = [];
     for (const n of Object.values(nodes)) {
-      if (n.depth === 0 || !n.parent_id) {
+      // The parent may be one that this person cannot read.
+      if (!n.parent_id || !nodes[n.parent_id]) {
         roots.push(n.id);
         continue;
       }
@@ -636,7 +637,9 @@ function NodeDetail(props: {
           <span className="text-slate-500">Path:</span>
           {ancestors.map((a) => (
             <span key={a.id} className="flex items-center gap-1">
-              <span className="rounded bg-slate-900 px-1.5 py-0.5 text-slate-300">{a.name}</span>
+              <span className={"rounded bg-slate-900 px-1.5 py-0.5 " + (a.hidden ? "italic text-slate-400" : "text-slate-300")}>
+                {a.hidden ? "Hidden" : a.name}
+              </span>
               <span className="text-slate-600">/</span>
             </span>
           ))}

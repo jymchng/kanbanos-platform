@@ -47,10 +47,11 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
   webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
 - A tenant can limit which cards, boards and nodes people and agents read to what
-  their roles cover. The setting is off by default. `GET /tenants/{id}/reading`
-  shows beforehand who would lose sight of how much, and
-  `PUT /tenants/{id}/reading` turns it on and off; both need a tenant-wide
-  `configure` role. Something hidden answers like something that does not exist,
+  their roles cover. The setting is off by default. **Settings › Who can read
+  cards** and `GET /tenants/{id}/reading` show beforehand who would lose sight of
+  how much; the switch there and `PUT /tenants/{id}/reading` turn it on and off.
+  Both need a tenant-wide `configure` role. A card says which of its assignees
+  cannot see it (`assignees_without_access`). Something hidden answers like something that does not exist,
   in lists, search, notifications, email, agent events and live updates. Webhooks
   and entities are not limited. Includes migrations 000056 and 000061. See
   [limiting who reads cards](docs/operations/limited-reading.md) (card #383).

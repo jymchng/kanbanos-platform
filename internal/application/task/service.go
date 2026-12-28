@@ -365,6 +365,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	if err != nil {
 		return nil, err
 	}
+	s.noteWithoutAccess(ctx, created)
 	return created, nil
 }
 
@@ -446,6 +447,7 @@ func (s *Service) Get(ctx context.Context, tenantID, taskID string) (*dtask.Task
 		return nil, err
 	}
 	t.CommentStats = &stats
+	s.noteWithoutAccess(ctx, t)
 	return t, nil
 }
 
@@ -1028,6 +1030,7 @@ func (s *Service) Update(ctx context.Context, tenantID, taskID string, in dtask.
 		}
 		return nil, err
 	}
+	s.noteWithoutAccess(ctx, t)
 	return t, nil
 }
 

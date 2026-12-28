@@ -176,6 +176,8 @@ administrator should know before turning it on, see
   [event architecture](event-architecture.md#limited-reading-on-the-socket).
 - Rules that protect the board count every card: WIP limits, open subtasks and
   blockers. Their messages name no hidden card.
+- `GET`, create and update of a single card name the assignees who cannot read it
+  (`assignees_without_access`). It is a warning; the assignment is stored.
 - With the setting off, a request makes no extra query. With it on, it loads the
   caller's memberships and roles if it has not done so already, and makes one more
   query when a membership is on a node.

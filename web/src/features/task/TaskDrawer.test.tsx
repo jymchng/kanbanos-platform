@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskComment } from "@/lib/api";
 import { ToastProvider } from "@/components/feedback/Toast";
+import { forgetRemovedCard } from "@/features/realtime/removedCards";
 import TaskDrawer from "./TaskDrawer";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -85,6 +86,17 @@ function renderDrawer(onClose: () => void = vi.fn()) {
 }
 
 describe("TaskDrawer data loading", () => {
+  it("says that a card is not available any more when it is gone", async () => {
+    const { client, onClose } = renderDrawer();
+    await screen.findByText("Drawer performance");
+    vi.mocked(getTask).mockRejectedValue(new ApiError("task not found", "not_found", 404));
+    forgetRemovedCard(client, { type: "task.updated", aggregate_id: "task-1", removed: true });
+    expect((await screen.findByRole("alert")).textContent).toContain("This card is not available any more");
+    expect(screen.queryByText("Drawer performance")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
   // The first import of a tab's code can take longer than findBy waits.
   beforeAll(async () => {
     await Promise.all([import("./TaskThread"), import("./TaskActivity"), import("./TaskTimeline"), import("./HandoffTimeline")]);
