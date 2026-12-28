@@ -5,8 +5,15 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-28
+
 ### Upgrade notes
 
+- **Update the server and the worker together.** The server only queues automation
+  alerts now, and only the new worker sends them (card #476).
+- **Agents: a release or a result can now be refused.** Releasing a card that the
+  agent does not hold, and reporting on an execution that has ended, answer `409
+  conflict`. Stop the work and read the card again (cards #475 and #481).
 - Migration `000059_agent_work_counters` corrects the agents' active-task
   counters once. It also cancels open executions of cards that the agent no
   longer holds, and all but the newest open execution of an agent for one card.
