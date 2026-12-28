@@ -58,6 +58,7 @@ var withoutTenant = map[string]string{
 	"NotificationRepo.ClaimEmailDeliveries":    "worker: deliveries of all tenants",
 	"NotificationRepo.CompleteEmailDelivery":   "worker: deliveries of all tenants",
 	"AutomationRepo.InTx":                      "runs the caller's function in a transaction",
+	"NotificationRepo.PruneDeliveries":         "retention, all tenants by age",
 	"NotificationRepo.CreateAlertDeliveries":   "engine: alert of a loaded automation",
 	"NotificationRepo.ClaimAlertDeliveries":    "worker: alerts of all tenants",
 	"NotificationRepo.CompleteAlertDelivery":   "worker: alerts of all tenants",
