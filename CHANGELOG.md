@@ -25,6 +25,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Added
 
+- `npm run smoke` in `web/` does ten everyday tasks in a real browser against a
+  throwaway database, for a check before a release (card #413).
 - Ctrl K (Cmd K) finds every card of the workspace, not only recently opened
   ones: by number (`12` or `#12`), title, type, priority, state, tag or assignee.
   Cards that wait in triage say so. The new parameter `GET /tasks?find=` answers

@@ -57,6 +57,28 @@ migrations first). Without it the stdio test skips, so `go test ./...` needs
 no database. E2E scenarios will run against
 `docker compose up postgres migrate server worker` + seeded data.
 
+## Everyday smoke test
+
+One command does ten everyday tasks in Chromium against the real server: create a
+card, find it with Ctrl K, comment, attach an image, link, move, assign, filter,
+accept in triage, open the notifications. It also fails on a page error or a 5xx
+answer.
+
+```bash
+createdb smoke     # a throwaway database; the test writes to it
+cd web && npm ci
+DATABASE_URL="postgres://kanbanos:kanbanos@localhost:5432/smoke?sslmode=disable" npm run smoke
+dropdb smoke
+```
+
+It builds the server and the web app, applies the migrations, starts both on free
+ports and stops them at the end. It needs Go, Node 22.12 or later and Chromium or
+Chrome; set `CHROME_PATH` if it is not found. `SMOKE_DIST=dist` uses a finished web
+build. A failed task leaves a picture in the temporary directory. The worker is not
+started, so the delivery of notifications is not covered.
+
+Run it before a release. It is not a CI gate.
+
 ## E2E acceptance scenarios A-H (from the PRD)
 
 Design intent for `tests/e2e`, each expressed as REST/MCP calls against the
