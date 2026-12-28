@@ -128,6 +128,7 @@ export function ReadingCard({ tenantId }: { tenantId: string }) {
               <li>Something hidden is left out of lists, counts, search, notifications and emails. A link to it says that it does not exist.</li>
               <li>A card on no board and no node stays readable for everybody with a role in its workspace.</li>
               <li>Webhooks still send every event, and entities stay readable for everybody.</li>
+              <li>A policy rule that denies view still applies to a single record only, not to lists.</li>
               <li>A page that is open keeps what it shows until it is loaded again.</li>
               <li>You can turn this off again at any time, even if you cannot see any card yourself.</li>
             </ul>
