@@ -105,7 +105,7 @@ func TestReadPaths(t *testing.T) {
 	bin := buildServer(ctx, t)
 	tenant, ownNode, ownBoard, ownCard := id.NewID(), id.NewID(), id.NewID(), id.NewID()
 	t.Cleanup(func() { deleteTenant(t, store, tenant) })
-	mustExec(ctx, t, store, strings.NewReplacer(":owner", tenant, ":absent", id.NewID()).Replace(tenantSweepSQL))
+	mustExec(ctx, t, store, strings.NewReplacer(":owner", tenant, ":absent", id.NewID(), ":unassigned", id.NewID()).Replace(tenantSweepSQL))
 	// Every record and reference above has the tenant's id, the person too.
 	mustExec(ctx, t, store, `UPDATE memberships SET resource_type='hierarchy_node', resource_id=$2, workspace_id=NULL, role_keys=jsonb_build_array($1::text)
 		WHERE tenant_id::text=$1`, tenant, ownNode)
