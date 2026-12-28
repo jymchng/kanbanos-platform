@@ -11,6 +11,7 @@ import (
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	"github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -107,12 +108,21 @@ func (r *AgentRepo) IncrementActiveTasks(ctx context.Context, tenantID, agentID 
 	return ct.RowsAffected() > 0, nil
 }
 
-func (r *AgentRepo) DecrementActiveTasks(ctx context.Context, tenantID, agentID string) error {
-	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
-                UPDATE agent_profiles SET active_tasks = GREATEST(active_tasks - 1, 0)
+func (r *AgentRepo) RecountActiveTasks(ctx context.Context, tenantID, agentID string) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                UPDATE agent_profiles SET active_tasks = (
+                        SELECT count(DISTINCT task_id) FROM agent_executions
+                        WHERE tenant_id=$1 AND agent_id=$2 AND status IN ('running','queued'))
                 WHERE tenant_id=$1 AND id=$2`, tenantID, agentID)
-	return wrapQuery(err, "decrement agent tasks")
+	return wrapQuery(err, "recount agent tasks")
+}
+
+// LockAgent takes the profile row. NO KEY leaves inserts that refer to the
+// agent alone.
+func (r *AgentRepo) LockAgent(ctx context.Context, tenantID, agentID string) error {
+	_, err := r.store.db(ctx).Exec(ctx,
+		`SELECT 1 FROM agent_profiles WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, agentID)
+	return wrapQuery(err, "lock agent")
 }
 
 func (r *AgentRepo) CountRunningExecutions(ctx context.Context, tenantID, agentID string) (int, error) {
@@ -214,6 +224,24 @@ func (r *AgentRepo) UpdateExecution(ctx context.Context, e *dagent.Execution) er
 		return errNotFound("agent execution")
 	}
 	return wrapQuery(err, "update agent execution")
+}
+
+func (r *AgentRepo) OpenExecution(ctx context.Context, tenantID, agentID, taskID string) (*dagent.Execution, error) {
+	e, err := scanExecution(r.store.db(ctx).QueryRow(ctx, `SELECT `+execCols+` FROM agent_executions
+                WHERE tenant_id=$1 AND agent_id=$2 AND task_id=$3 AND status IN ('running','queued')
+                ORDER BY created_at DESC, id DESC LIMIT 1`, tenantID, agentID, taskID))
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, nil
+	}
+	return e, err
+}
+
+func (r *AgentRepo) CancelOpenExecutions(ctx context.Context, tenantID, agentID, taskID string) error {
+	_, err := r.store.db(ctx).Exec(ctx, `
+                UPDATE agent_executions SET status='cancelled', finished_at=now(), updated_at=now()
+                WHERE tenant_id=$1 AND agent_id=$2 AND task_id=$3 AND status IN ('running','queued')`,
+		tenantID, agentID, taskID)
+	return wrapQuery(err, "cancel agent executions")
 }
 
 func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appagent.ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error) {

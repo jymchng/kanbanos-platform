@@ -612,7 +612,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "claim_task",
-			Description: "Atomically claim an unassigned task for the authenticated agent and start an execution record. Fails with concurrency_conflict when another actor claimed it first. Checks capability and concurrency limits.",
+			Description: "Atomically claim an unassigned task for the authenticated agent and start an execution record. Fails with concurrency_conflict when another actor claimed it first. A task you already work on is returned with its running execution. Checks capability and concurrency limits.",
 			InputSchema: schema(map[string]any{
 				"task_id":          strProp("task id"),
 				"expected_version": numProp("version from get_task"),
@@ -633,7 +633,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "release_task",
-			Description: "Release a claimed task back to the pool (e.g. when unable to complete it).",
+			Description: "Release a claimed task back to the pool (e.g. when unable to complete it) and cancel its open execution. Fails with conflict when you do not hold the task.",
 			InputSchema: schema(map[string]any{
 				"task_id":          strProp("task id"),
 				"expected_version": numProp("version from get_task"),
@@ -925,7 +925,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "complete_agent_execution",
-			Description: "Close an execution record as completed with output references. Use the execution id returned by claim_task.",
+			Description: "Close an execution record as completed with output references. Use the execution id returned by claim_task. Fails with conflict when it is already finished.",
 			InputSchema: schema(map[string]any{
 				"execution_id": strProp("execution id from claim_task"),
 				"output_refs":  strSliceProp("artifact references"),
@@ -948,7 +948,7 @@ func BuildTools(d ToolDeps) []Tool {
 		},
 		Tool{
 			Name:        "fail_agent_execution",
-			Description: "Close an execution record as failed with an error description.",
+			Description: "Close an execution record as failed with an error description. Fails with conflict when it is already finished.",
 			InputSchema: schema(map[string]any{
 				"execution_id": strProp("execution id from claim_task"),
 				"error":        strProp("what went wrong"),
