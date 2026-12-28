@@ -142,6 +142,16 @@ process refuses to start when the column is set by hand (see below).
   and for changes. A link from a visible card to a hidden one keeps its type, has
   no id, and is marked `"hidden": true`. The `parent_id` and
   `duplicate_of_task_id` of a visible card stay, as bare ids.
+- Boards and nodes work the same way. Who may read a board may read everything on
+  it. A role on a node does not cover the nodes above it: `ancestors` lists those
+  with their id and `"hidden": true`, and search results and memberships leave out
+  their names. Saved views and card templates of a hidden board are hidden too.
+- `GET /activity` shows events about cards, boards, nodes and cycles in the scope,
+  and events about people and settings. An event of any other type is left out until
+  `readableAuditEvents` knows how to check it.
+- A rule whose board is hidden from the reader says that the board does not exist.
+- A role that may create cards in a place without a `view` permission there can
+  still do so. Any other refused change of a hidden record is "not found".
 - Rules that protect the board count every card: WIP limits, open subtasks and
   blockers. Their messages name no hidden card.
 - With the setting off, a request makes no extra query. With it on, it loads the

@@ -134,7 +134,7 @@ func seedBoardReadFixture(tb testing.TB, ctx context.Context, store *postgres.St
 			return err
 		}},
 		{"activity", func(ctx context.Context) error {
-			_, _, err := fixture.activity.BoardFeed(ctx, seedTenantID, boardID, pagination.PageRequest{Limit: 20}, false)
+			_, _, err := fixture.activity.BoardFeed(ctx, seedTenantID, boardID, dpolicy.ReadScope{All: true}, pagination.PageRequest{Limit: 20}, false)
 			return err
 		}},
 		{"dependencies", func(ctx context.Context) error {

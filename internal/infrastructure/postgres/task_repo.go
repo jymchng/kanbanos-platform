@@ -1673,11 +1673,17 @@ func (r *TaskRepo) GetTemplate(ctx context.Context, tenantID, templateID string)
 		`SELECT `+cardTemplateCols+` FROM card_templates WHERE tenant_id=$1 AND id=$2`, tenantID, templateID))
 }
 
-func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string) ([]dtask.CardTemplate, error) {
+func (r *TaskRepo) ListTemplates(ctx context.Context, tenantID, workspaceID string, scope policy.ReadScope) ([]dtask.CardTemplate, error) {
+	args := []any{tenantID, workspaceID}
+	readable := ""
+	if !scope.All {
+		readable = ` AND (board_id IS NULL OR EXISTS (SELECT 1 FROM board_definitions b WHERE b.tenant_id=card_templates.tenant_id AND b.id=card_templates.board_id` +
+			ReadableBoards(scope, "b", &args) + `))`
+	}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT `+cardTemplateCols+` FROM card_templates
-		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)
-		ORDER BY active DESC, name`, tenantID, workspaceID)
+		WHERE tenant_id=$1 AND ($2='' OR workspace_id=$2::uuid)`+readable+`
+		ORDER BY active DESC, name`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list card templates")
 	}

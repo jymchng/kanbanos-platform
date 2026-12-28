@@ -2,10 +2,12 @@ package activity_test
 
 import (
 	"context"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"testing"
 
 	appactivity "github.com/kanbanos/platform/internal/application/activity"
 	dactivity "github.com/kanbanos/platform/internal/domain/activity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -17,7 +19,7 @@ type fakeActivityRepo struct {
 	skipCount bool
 }
 
-func (f *fakeActivityRepo) BoardFeed(_ context.Context, _, boardID string, page pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
+func (f *fakeActivityRepo) BoardFeed(_ context.Context, _, boardID string, _ dpolicy.ReadScope, page pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
 	f.boardID = boardID
 	f.page = page
 	f.skipCount = skipCount
@@ -29,7 +31,7 @@ func TestBoardFeedNormalizesPagination(t *testing.T) {
 		entries: []dactivity.Entry{{ID: "e1", Kind: dactivity.KindComment}},
 		total:   1,
 	}
-	svc := appactivity.NewService(repo)
+	svc := appactivity.NewService(repo, policytest.AllowAll{})
 	page, err := svc.BoardFeed(context.Background(), "t1", "b1", pagination.PageRequest{Limit: 500, Offset: -2}, true)
 	if err != nil {
 		t.Fatalf("BoardFeed: %v", err)
@@ -49,7 +51,7 @@ func TestBoardFeedNormalizesPagination(t *testing.T) {
 }
 
 func TestBoardFeedEmptyIsAnEmptySlice(t *testing.T) {
-	svc := appactivity.NewService(&fakeActivityRepo{})
+	svc := appactivity.NewService(&fakeActivityRepo{}, policytest.AllowAll{})
 	page, err := svc.BoardFeed(context.Background(), "t1", "b1", pagination.PageRequest{}, false)
 	if err != nil {
 		t.Fatalf("BoardFeed: %v", err)

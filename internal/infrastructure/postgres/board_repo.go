@@ -6,6 +6,7 @@ import (
 	"time"
 
 	dboard "github.com/kanbanos/platform/internal/domain/board"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
@@ -93,7 +94,7 @@ func (r *BoardRepo) GetDefinitionByKey(ctx context.Context, tenantID, workspaceI
 		`SELECT `+boardCols+` FROM board_definitions WHERE tenant_id=$1 AND workspace_id=$2 AND key=$3`, tenantID, workspaceID, key))
 }
 
-func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error) {
+func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND archived_at IS NULL`
 	args := []any{tenantID}
@@ -105,6 +106,7 @@ func (r *BoardRepo) ListDefinitions(ctx context.Context, tenantID, workspaceID, 
 		args = append(args, "%"+likeEscaper.Replace(query)+"%")
 		where += ` AND name ILIKE $` + itoaArg(len(args))
 	}
+	where += ReadableBoards(scope, "board_definitions", &args)
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM board_definitions WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count boards")
@@ -189,13 +191,17 @@ func (r *BoardRepo) GetView(ctx context.Context, tenantID, viewID string) (*dboa
 		FROM board_views WHERE tenant_id=$1 AND id=$2`, tenantID, viewID))
 }
 
-func (r *BoardRepo) ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error) {
+func (r *BoardRepo) ListViews(ctx context.Context, tenantID, ownerID string, boardID *string, scope dpolicy.ReadScope) ([]dboard.SavedView, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND (owner_id=$2 OR sharing IN ('workspace','tenant'))`
 	args := []any{tenantID, ownerID}
 	if boardID != nil {
 		args = append(args, *boardID)
 		where += ` AND board_id=$` + itoaArg(len(args))
+	}
+	if !scope.All {
+		where += ` AND (board_id IS NULL OR EXISTS (SELECT 1 FROM board_definitions b WHERE b.tenant_id=board_views.tenant_id AND b.id=board_views.board_id` +
+			ReadableBoards(scope, "b", &args) + `))`
 	}
 	rows, err := db.Query(ctx, `
 		SELECT id, tenant_id, board_id, owner_id, name, view_type, config, sharing, shared_with, created_at, updated_at

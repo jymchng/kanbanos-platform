@@ -108,13 +108,13 @@ type AlertDispatcher interface {
 // Service implements automation use cases.
 type Service struct {
 	repo     Repository
-	enforcer apppolicy.Enforcer
+	enforcer apppolicy.Reader
 	executor ActionExecutor
 	alerts   AlertDispatcher
 	loads    BoardLoads
 }
 
-func NewService(repo Repository, enforcer apppolicy.Enforcer, executor ActionExecutor) *Service {
+func NewService(repo Repository, enforcer apppolicy.Reader, executor ActionExecutor) *Service {
 	return &Service{repo: repo, enforcer: enforcer, executor: executor}
 }
 
