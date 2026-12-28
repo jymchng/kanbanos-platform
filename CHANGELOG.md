@@ -5,6 +5,29 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- If you serve the web app with your own proxy instead of the shipped image, add
+  the header `X-KanbanOS-Web-Build` to the API answers, so that open tabs notice
+  an update. [Production deployment](docs/deployment/production.md) says how
+  (card #492).
+
+### Added
+
+- An open tab says when a newer web app is served, in a row at the top with a
+  "Reload" button. It warns while typed text would be lost, and never reloads by
+  itself. Tabs that were opened before this release do not know it yet: reload
+  them once (card #492).
+
+### Fixed
+
+- After an update, a page, tab or dialog whose file was replaced offers a reload.
+  Before, "This view crashed" took its place, and a dialog could take the whole
+  app and unsaved text with it (card #492).
+- Browsers ask for `index.html` again on every visit and keep the other files of
+  the web app, so that a visit after an update does not start the old one
+  (card #492).
+
 ## [1.5.0] - 2026-12-28
 
 ### Upgrade notes

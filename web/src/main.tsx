@@ -6,11 +6,13 @@ import App from "./App";
 import { ErrorBoundary } from "./components/feedback/ErrorBoundary";
 import { ToastProvider } from "./components/feedback/Toast";
 import { isAbortError } from "./lib/api";
+import { watchTypedText } from "./lib/unsavedText";
 import { initTheme } from "./lib/theme";
 import "./index.css";
 
 // Apply the stored light/dark/system preference before the first paint.
 initTheme();
+watchTypedText();
 
 const queryClient = new QueryClient({
   defaultOptions: {

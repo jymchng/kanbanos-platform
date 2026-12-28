@@ -14,7 +14,9 @@ The root [Dockerfile](../../Dockerfile) is a two-stage build:
 The web image ([web/Dockerfile](../../web/Dockerfile)) is separate: a
 `node:22-alpine` stage runs `npm install && npm run build`, then `nginx:alpine`
 serves `dist/` with [web/nginx.conf](../../web/nginx.conf) (SPA fallback, and
-proxying `/api/` plus the upgraded `/api/v1/ws` to `server:8080`).
+proxying `/api/` plus the upgraded `/api/v1/ws` to `server:8080`). The build
+stage writes the id of the web build into `nginx.conf`, which repeats it on every
+API answer.
 
 ## Compose services
 

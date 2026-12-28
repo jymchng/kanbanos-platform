@@ -1,4 +1,5 @@
-import { lazy, Suspense } from "react";
+import { Suspense } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { Navigate, Route, Routes } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import AppShell from "@/features/shell/AppShell";
@@ -8,7 +9,7 @@ import { localizedPage } from "@/lib/localizedPage";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { Spinner } from "@/components/ui/Spinner";
 
-const LoginPage = lazy(() => import("@/features/auth/LoginPage"));
+const LoginPage = lazyPart(() => import("@/features/auth/LoginPage"));
 const HierarchyPage = localizedPage(() => import("@/features/hierarchy/HierarchyPage"));
 const HierarchyDesignerPage = localizedPage(() => import("@/features/admin/HierarchyDesignerPage"));
 const WorkflowDesignerPage = localizedPage(() => import("@/features/admin/WorkflowDesignerPage"));

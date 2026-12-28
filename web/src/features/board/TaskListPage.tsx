@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { formatDate, formatNumber } from "@/lib/format";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
@@ -22,7 +23,7 @@ import { useSearchInput } from "@/lib/useSearchInput";
 import { useTerminology } from "@/lib/terminology";
 import { wsClient } from "@/lib/ws";
 import TaskDrawer from "@/features/task/TaskDrawer";
-const CreateTaskDialog = lazy(() =>
+const CreateTaskDialog = lazyPart(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";

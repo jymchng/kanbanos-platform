@@ -1,4 +1,5 @@
-import { lazy, ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { ReactNode, Suspense, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { NavLink, Navigate, Outlet, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -31,29 +32,31 @@ import { AccountMenu } from "./AccountMenu";
 import { ErrorBoundary } from "@/components/feedback/ErrorBoundary";
 import { Select } from "@/components/ui/Select";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
-const CreateBoardDialog = lazy(() =>
+const CreateBoardDialog = lazyPart(() =>
   import("@/features/board/CreateBoardDialog").then((m) => ({ default: m.CreateBoardDialog })),
 );
-const CreateTaskDialog = lazy(() =>
+const CreateTaskDialog = lazyPart(() =>
   import("@/features/board/CreateTaskDialog").then((m) => ({ default: m.CreateTaskDialog })),
 );
 import { useCanCreateBoard } from "@/features/board/useCanCreateBoard";
 import { cn } from "@/components/ui/cn";
-const TaskCreatedToast = lazy(() =>
+const TaskCreatedToast = lazyPart(() =>
   import("@/features/board/TaskCreatedToast").then((m) => ({ default: m.TaskCreatedToast })),
+  // The card exists: say so, even without the buttons.
+  ({ task, onDismiss }) => <Toast message={`#${task.number} created`} kind="success" onDismiss={onDismiss} />,
 );
-const CardSearchPalette = lazy(() =>
+const CardSearchPalette = lazyPart(() =>
   import("./CardSearchPalette").then((m) => ({ default: m.CardSearchPalette })),
 );
 import { useCommandPaletteHotkey } from "./useCommandPaletteHotkey";
-const PrefetchSettingsDialog = lazy(() =>
+const PrefetchSettingsDialog = lazyPart(() =>
   import("./PrefetchSettingsDialog").then((m) => ({ default: m.PrefetchSettingsDialog })),
 );
 import { MAIN_CONTENT_ID, SkipToContent } from "./SkipToContent";
-const ShortcutCheatSheet = lazy(() =>
+const ShortcutCheatSheet = lazyPart(() =>
   import("./ShortcutCheatSheet").then((m) => ({ default: m.ShortcutCheatSheet })),
 );
-const TourOverlay = lazy(() => import("./TourOverlay").then((m) => ({ default: m.TourOverlay })));
+const TourOverlay = lazyPart(() => import("./TourOverlay").then((m) => ({ default: m.TourOverlay })));
 import { useTour } from "./useTour";
 import { shortcutsEnabled, useGlobalShortcuts } from "./useGlobalShortcuts";
 import { useRouteAnnouncement } from "./useRouteAnnouncement";
@@ -61,6 +64,7 @@ import { useThemePreference } from "@/lib/useTheme";
 import { nextThemePreference } from "@/lib/theme";
 import type { CommandItem } from "./commandPalette";
 import { FailedStepsNotice } from "./FailedStepsNotice";
+import { NewVersionNotice } from "./NewVersionNotice";
 import { OfflineBanner } from "./OfflineBanner";
 import { fetchBoardSnapshot } from "@/features/board/boardSnapshot";
 import { snapshotKey } from "@/features/board/useRescheduleCard";
@@ -715,6 +719,7 @@ export default function AppShell() {
         </header>
 
         <OfflineBanner />
+        <NewVersionNotice />
         <FailedStepsNotice workspaceId={workspaceId} />
 
         <main id={MAIN_CONTENT_ID} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto outline-none" onClick={closeMenus}>
