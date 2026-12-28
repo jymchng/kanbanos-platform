@@ -98,9 +98,10 @@ zero and the next one too high by the same amount: repeat the run before you
 record or believe such a pair.
 
 Statistics are sampled, so on the small default shape PostgreSQL does not choose
-the same plan in every run: `inbox` reads 33 or 291 pages, `task_search` 270 or
-393. The budget holds the higher number of the two; keep it when an update records
-the lower one.
+the same plan in every run: `inbox` reads 33 or 291 pages, `list_text` 337 to 857.
+The default budget is therefore the highest of several runs. After an update,
+compare with the previous file and keep the higher number of every path that you
+did not change.
 
 ## Large shape
 
