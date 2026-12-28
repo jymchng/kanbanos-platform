@@ -942,7 +942,12 @@ last 30 days and the range is capped at 366. It requires `view` on the tenant.
 The response is `{from, to, states, summary, cards, flow}`: `cards` carries
 `lead_seconds` (created to done) and `cycle_seconds` (first transition or claim
 to done), `flow` has one point per day with counts per state, and `summary`
-aggregates completed cards. Results are cached per tenant and range for 30
+aggregates completed cards. The flow has a card where it is: a restored, reopened
+or reverted card counts in the state it went to, and a cancelled card in the
+cancelled state of its workflow, like a done card in its done state. If the
+workflow has no cancelled state, cancelling archives the card, and it leaves
+`counts` and `total` until it is restored or reopened. An archived card that was
+not cancelled stays in its state. Results are cached per tenant and range for 30
 seconds.
 
 A run stopped by loop protection has status `failed`, no `action_results` and an

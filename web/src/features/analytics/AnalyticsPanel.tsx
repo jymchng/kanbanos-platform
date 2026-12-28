@@ -122,6 +122,10 @@ export function AnalyticsPanel() {
               <div className="border-b border-slate-800 px-3 py-2 font-mono text-[10px] uppercase tracking-label text-slate-500">
                 Cumulative flow
               </div>
+              <p className="border-b border-slate-800 px-3 py-2 text-xs text-slate-400">
+                Cards in each state at the end of the day (UTC). A cancelled card counts in its workflow&apos;s cancelled
+                state. If the workflow has none, the card leaves the flow.
+              </p>
               <ScrollRegion label="Cumulative flow table" className="max-h-64 overflow-auto">
                 <table className="w-full text-left text-xs">
                   <thead className="sticky top-0 bg-slate-900 font-mono text-[10px] uppercase tracking-wide text-slate-500">

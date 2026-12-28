@@ -44,6 +44,9 @@ func TestBuildReportLeadCycleAndFlow(t *testing.T) {
 		{Day: day(1), From: "backlog", To: "in_progress", Cards: 1},
 		{Day: day(3), From: "in_progress", To: "done", Cards: 1},
 		{Day: day(-1), From: "backlog", To: "review", Cards: 1},
+		{Day: day(-2), To: "backlog", Cards: 3},
+		{Day: day(1), From: "backlog", Cards: 3}, // cancelled, without a state for it
+		{Day: day(3), To: "backlog", Cards: 1},   // and one of them restored
 	}, []danalytics.CardTiming{
 		{TaskID: "a", CreatedAt: day1.Add(9 * time.Hour), StartedAt: &started, CompletedAt: &completed},
 		{TaskID: "b", CreatedAt: completed.Add(time.Second), CompletedAt: &completed}, // clocks that differ
@@ -54,7 +57,7 @@ func TestBuildReportLeadCycleAndFlow(t *testing.T) {
 		flow = append(flow, fmt.Sprint(point.Date, point.Counts, point.Total))
 	}
 	want := []string{
-		"2026-01-01map[in_progress:1 review:1] 2", "2026-01-02map[in_progress:1 review:1] 2", "2026-01-03map[done:1 review:1] 2",
+		"2026-01-01map[in_progress:1 review:1] 2", "2026-01-02map[in_progress:1 review:1] 2", "2026-01-03map[backlog:1 done:1 review:1] 3",
 	}
 	if !slices.Equal(flow, want) {
 		t.Errorf("flow = %q, want %q", flow, want)
