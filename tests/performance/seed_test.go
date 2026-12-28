@@ -110,13 +110,16 @@ func seedDataset(ctx context.Context, tb testing.TB, conn *pgx.Conn, sh shape, n
 	exec(`
 		INSERT INTO workflow_instances (id, tenant_id, workflow_key, workflow_version, task_id, current_state, entered_at)
 		SELECT md5('perf-instance-' || number)::uuid, tenant_id, workflow_key, workflow_version, id, state_key, created_at FROM tasks`)
+	// Without statistics, the foreign key checks of the next inserts read far
+	// more than the one card they need.
+	exec(`ANALYZE tasks`)
 	// A fifth of the cards block the next card on their board. Both ends stay
 	// in the backlog, so no card used for transitions is ever blocked.
 	exec(`
 		INSERT INTO task_relationships (id, tenant_id, from_task_id, to_task_id, type_key, created_by, created_at)
-		SELECT md5('perf-rel-' || a.g)::uuid, $5, md5('perf-card-' || a.g)::uuid, md5('perf-card-' || b.g)::uuid, 'blocks', $6, a.ts
-		FROM `+numberedCards+` a JOIN `+numberedCards+` b ON b.board = a.board AND b.k = a.k + 1
-		WHERE a.k % 20 < 4`, sh.step, sh.boards, 1, n, seedTenantID, seedHumanID)
+		SELECT md5('perf-rel-' || g)::uuid, $5, md5('perf-card-' || g)::uuid, md5('perf-card-' || next)::uuid, 'blocks', $6, ts
+		FROM (SELECT *, lead(g) OVER (PARTITION BY board ORDER BY k) AS next FROM `+numberedCards+` c) s
+		WHERE k % 20 < 4 AND next IS NOT NULL`, sh.step, sh.boards, 1, n, seedTenantID, seedHumanID)
 	exec(`
 		INSERT INTO components (id, tenant_id, workspace_id, key, name) VALUES ($1, $2, $3, 'perf', 'Perf')`,
 		seedComponentID, seedTenantID, seedWorkspaceID)
