@@ -5,6 +5,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Added
+
+- "New rule" on the Automations page offers ready-made rules, for example "Tell
+  somebody when a card is overdue". Each says in a sentence what it will do and
+  asks only for what is missing; "Start from scratch" opens the empty form
+  (card #487).
+- An automation rule can be copied, also for another board. The copy is switched
+  off, and what the other board does not have, such as a state, has to be chosen
+  again (card #487).
+
 ## [1.4.0] - 2026-12-28
 
 ### Upgrade notes
@@ -28,13 +38,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 ### Added
 
 - Priority and due date can be changed in the card panel (card #484).
-- "New rule" on the Automations page offers ready-made rules, for example "Tell
-  somebody when a card is overdue". Each says in a sentence what it will do and
-  asks only for what is missing; "Start from scratch" opens the empty form
-  (card #487).
-- An automation rule can be copied, also for another board. The copy is switched
-  off, and what the other board does not have, such as a state, has to be chosen
-  again (card #487).
 
 ### Changed
 

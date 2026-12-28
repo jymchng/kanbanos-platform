@@ -3,10 +3,10 @@
  * copy. Both ask only for what is missing, and then save the rule or hand it to
  * the ordinary form.
  */
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Button, Dialog, Input, Select, Spinner, Textarea } from "@/components/ui";
+import { Button, Dialog, Input, Select, Spinner } from "@/components/ui";
 import {
   listBoards,
   listCardTemplates,
@@ -84,6 +84,9 @@ function DraftForm(props: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // The fields come after the dialog, once the choices are loaded.
+  useEffect(() => form.current?.querySelector<HTMLElement>("[data-ask] :is(input, select, textarea)")?.focus(), []);
+
   const complete = () => {
     if (props.missing.length === 0) return true;
     setError(`Still missing: ${props.missing.map((item) => item.what).join(", ")}.`);
@@ -140,7 +143,7 @@ export function NewRuleDialog(props: StartProps) {
       <ul className="space-y-2">
         {READY_MADE_RULES.map((item) => (
           <li key={item.id}>
-            <Button variant="secondary" className="h-auto w-full justify-start whitespace-normal py-2 text-left" onClick={() => setRule(item)}>
+            <Button variant="secondary" className="w-full" onClick={() => setRule(item)}>
               {item.name}
             </Button>
           </li>
@@ -153,7 +156,7 @@ export function NewRuleDialog(props: StartProps) {
 
 const ASK_WORDS: Record<Ask, string> = {
   person: "person", board: "board", wip_board: "board", days: "number of days", state: "state", type: "card type", new_type: "card type",
-  title: "title of the card", text: "comment",
+  title: "title of the card",
 };
 
 const quoted = (text?: string) => (text?.trim() ? `“${text.trim()}”` : undefined);
@@ -206,7 +209,6 @@ function Questions(props: StartProps & { rule: ReadyMadeRule; onBack: () => void
     type: quoted(cardTypes.find(([key]) => key === answers.type)?.[1]),
     new_type: quoted(cardTypes.find(([key]) => key === answers.new_type)?.[1]),
     title: quoted(answers.title),
-    text: quoted(answers.text),
     zone,
   }));
 
@@ -255,8 +257,6 @@ function Questions(props: StartProps & { rule: ReadyMadeRule; onBack: () => void
         );
       case "title":
         return <Labelled label="Title of the card"><Input maxLength={300} value={value} onChange={(e) => set(e.target.value)} /></Labelled>;
-      case "text":
-        return <Labelled label="Comment"><Textarea rows={3} value={value} onChange={(e) => set(e.target.value)} /></Labelled>;
     }
   };
 

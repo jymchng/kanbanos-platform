@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { freeKey, READY_MADE_RULES, readyMadeDraft, type Answers } from "../readyMadeRules";
 
 const ANSWERS: Answers = {
-  person: "PERSON", board: "BOARD", wip_board: "BOARD", days: "3", state: "ready", type: "bug", new_type: "task", title: "Weekly review", text: "Please add a test plan.",
+  person: "PERSON", board: "BOARD", wip_board: "BOARD", days: "3", state: "ready", type: "bug", new_type: "task", title: "Weekly review",
 };
 
 // Run `npx vitest run readyMadeRules -u` after a change of the rules, and add a scenario for a new one

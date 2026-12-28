@@ -164,31 +164,6 @@
       }
     ]
   },
-  "comment": {
-    "key": "rule_comment",
-    "name": "Comment on cards that reach a state",
-    "description": "",
-    "enabled": true,
-    "trigger": {
-      "type": "workflow_transition"
-    },
-    "conditions": [
-      {
-        "type": "field",
-        "field": "to_state",
-        "op": "equals",
-        "value": "ready"
-      }
-    ],
-    "actions": [
-      {
-        "type": "create_comment",
-        "config": {
-          "body": "Please add a test plan."
-        }
-      }
-    ]
-  },
   "every_monday": {
     "key": "rule_every_monday",
     "name": "Create a card every Monday",
@@ -212,7 +187,7 @@
         "config": {
           "title": "Weekly review",
           "board_id": "BOARD",
-          "type_key": "bug"
+          "type_key": "task"
         }
       }
     ]

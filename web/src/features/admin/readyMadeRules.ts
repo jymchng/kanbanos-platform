@@ -8,7 +8,7 @@ import { api, type AutomationDef } from "@/lib/api";
 import rules from "./readyMadeRules.json";
 
 /** What a ready-made rule asks for. */
-export type Ask = "person" | "board" | "wip_board" | "days" | "state" | "type" | "new_type" | "title" | "text";
+export type Ask = "person" | "board" | "wip_board" | "days" | "state" | "type" | "new_type" | "title";
 export type Answers = Partial<Record<Ask, string>>;
 
 /** A rule that is not saved yet, as POST /automations takes it. */

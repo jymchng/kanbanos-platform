@@ -59,7 +59,7 @@ beforeEach(() => {
   mocks.listAutomationRuns.mockResolvedValue([]);
   mocks.getAutomationCatalog.mockResolvedValue({
     triggers: ["task_stale", "due_date_exceeded", "wip_limit_exceeded", "workflow_transition"].map((type) => ({ type, about_card: true })),
-    actions: ["send_notification", "change_status", "create_comment"].map((type) => ({ type, about_card: false, required: [] })),
+    actions: ["send_notification", "change_status", "assign_user"].map((type) => ({ type, about_card: false, required: [] })),
     conditions: ["field"], operators: ["equals", "not_equals"],
   });
   mocks.listBoards.mockResolvedValue(boards);
@@ -104,6 +104,7 @@ describe("a ready-made rule", () => {
     await screen.findByText("When a card on “Team” passes its due date, Rita gets a notification.");
     click("Create rule");
     await screen.findByText(/created and enabled/);
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "New rule" })));
     expect(sent()).toEqual([expect.objectContaining({
       key: "rule_overdue", enabled: true, trigger: { type: "due_date_exceeded" },
       conditions: [{ type: "field", field: "board_id", op: "equals", value: "b1" }],
@@ -113,19 +114,20 @@ describe("a ready-made rule", () => {
 
   it("fills the ordinary form without saving", async () => {
     await open("New rule");
-    click("Comment on cards that reach a state");
-    fireEvent.change(await screen.findByLabelText("Which state?"), { target: { value: "doing" } });
-    choose("Comment", "Add a plan.");
+    click("Hand a card back to its reporter");
+    const which = await screen.findByLabelText("Which state?");
+    expect(document.activeElement).toBe(which);
+    choose("Which state?", "doing");
     click("Open in the full form");
-    expect(await screen.findByDisplayValue("Comment on cards that reach a state")).toBeTruthy();
-    expect(await screen.findByDisplayValue(/Add a plan\./)).toBeTruthy();
+    expect(await screen.findByDisplayValue("Hand a card back to its reporter")).toBeTruthy();
+    expect(screen.getByDisplayValue(/moves to “Doing”, its reporter is added/)).toBeTruthy();
     expect(sent()).toHaveLength(0);
     await waitFor(() => expect(screen.getByRole("button", { name: "Create" })).toHaveProperty("disabled", false));
     click("Create");
     await waitFor(() => expect(sent()).toEqual([expect.objectContaining({
-      key: "rule_comment", enabled: true,
+      key: "rule_to_reporter", enabled: true,
       conditions: [{ type: "field", field: "to_state", op: "equals", value: "doing" }],
-      actions: [{ type: "create_comment", config: { body: "Add a plan." } }],
+      actions: [{ type: "assign_user", config: { identity_id: "reporter" } }],
     })]));
   });
 

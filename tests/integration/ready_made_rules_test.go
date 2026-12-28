@@ -88,7 +88,7 @@ func TestReadyMadeRules(t *testing.T) {
 		_, _ = store.Exec(context.Background(), `DELETE FROM notifications WHERE recipient_id=$1`, person)
 		_, _ = store.Exec(context.Background(), `DELETE FROM identities WHERE id=$1`, person)
 	})
-	board, cards := fixtureBoard(t, ctx, store, 9)
+	board, cards := fixtureBoard(t, ctx, store, 8)
 	_, elsewhere := fixtureBoard(t, ctx, store, 3)
 	mustExec(ctx, t, store, `UPDATE board_definitions SET columns=$2::jsonb WHERE id=$1`, board,
 		`[{"key":"todo","label":"To do","state_keys":["backlog","ready"]},{"key":"doing","label":"Doing","state_keys":["implementation"],"wip_limit":1}]`)
@@ -105,10 +105,10 @@ func TestReadyMadeRules(t *testing.T) {
 		t.Helper()
 		call(seedHumanID, "human", "/tasks/"+card+"/transitions", map[string]string{"transition_key": transition})
 	}
-	create := func(kind string) string {
+	create := func(kind string, attributes map[string]string) string {
 		t.Helper()
 		card := call(seedHumanID, "human", "/tasks", map[string]any{"workspace_id": seedWorkspaceID, "board_id": board,
-			"type_key": kind, "title": "New " + kind, "attributes": map[string]string{"severity": "minor"}})
+			"type_key": kind, "title": "New " + kind, "attributes": attributes})
 		cleanupTask(t, ctx, store, card)
 		return card
 	}
@@ -121,6 +121,9 @@ func TestReadyMadeRules(t *testing.T) {
 			VALUES ($1,$2,'software_dev',1,$3,'backlog',now()-make_interval(days => $4))`, id.NewID(), seedTenantID, card, days)
 	}
 	ritas := `["` + person + `"]`
+	for _, card := range cards[4:] { // these move
+		still(card, 0, `[]`)
+	}
 
 	var bug, task, failed, fine string
 	scenarios := map[string]readyMade{
@@ -164,7 +167,7 @@ func TestReadyMadeRules(t *testing.T) {
 			effects: func() (int, int) { return told("COLUMN FULL", cards[5]), told("COLUMN FULL", cards[4]) },
 		},
 		"assign_new": {
-			provoke: func() { bug, task = create("bug"), create("task") },
+			provoke: func() { bug, task = create("bug", map[string]string{"severity": "minor"}), create("task", nil) },
 			effects: func() (int, int) { return assigned(bug), assigned(task) },
 		},
 		"to_reporter": {
@@ -176,15 +179,6 @@ func TestReadyMadeRules(t *testing.T) {
 				// The sentence says that the reporter is told too.
 				return min(assigned(cards[6]), scalar[int](ctx, t, store,
 					`SELECT count(*)::int FROM notifications WHERE recipient_id=$1 AND resource_id=$2`, person, cards[6])), assigned(cards[7])
-			},
-		},
-		"comment": {
-			provoke: func() { move(cards[8], "ready_it") },
-			effects: func() (int, int) {
-				count := func(card string) int {
-					return scalar[int](ctx, t, store, `SELECT count(*)::int FROM comments WHERE task_id=$1 AND body='Please add a test plan.'`, card)
-				}
-				return count(cards[8]), count(cards[7])
 			},
 		},
 		"every_monday": {

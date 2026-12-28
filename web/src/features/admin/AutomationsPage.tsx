@@ -343,6 +343,7 @@ export default function AutomationsPage() {
   const [deleting, setDeleting] = useState<AutomationLocal | null>(null);
   const canConfigure = useMayAdminister("configure", "automation");
   const editButton = useRef<HTMLButtonElement>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
   const rulesHeading = useRef<HTMLHeadingElement>(null);
   const [runsFor, setRunsFor] = useState<string | null>(null);
   const [alertsFor, setAlertsFor] = useState<string | null>(null);
@@ -376,10 +377,15 @@ export default function AutomationsPage() {
     setCopying(null);
     setForm({ draft });
   };
-  const created = async (msg: string, id?: string) => {
+  // The first step, which had the focus before, is gone by now.
+  const closeNew = () => {
     setShowCreate(false);
     setCopying(null);
     setForm(null);
+    window.setTimeout(() => newButton.current?.focus(), 0);
+  };
+  const created = async (msg: string, id?: string) => {
+    closeNew();
     setNotice(msg);
     if (id) setSelectedId(id);
     await loadList();
@@ -411,7 +417,7 @@ export default function AutomationsPage() {
         <h1 className="text-sm font-bold uppercase tracking-[0.12em] text-slate-200">Automations</h1>
         <div className="ml-auto flex gap-2">
           {canConfigure ? (
-            <Button variant="secondary" disabled={loading} onClick={() => setShowCreate(true)}>New rule</Button>
+            <Button ref={newButton} variant="secondary" onClick={() => setShowCreate(true)}>New rule</Button>
           ) : null}
           <Button variant="ghost" onClick={() => void loadList()}>Reload</Button>
         </div>
@@ -658,13 +664,13 @@ export default function AutomationsPage() {
       </div>
 
       {showCreate ? (
-        <NewRuleDialog takenKeys={takenKeys} onClose={() => setShowCreate(false)} onSaved={created} onForm={openForm} />
+        <NewRuleDialog takenKeys={takenKeys} onClose={closeNew} onSaved={created} onForm={openForm} />
       ) : null}
       {copying ? (
         <CopyRuleDialog rule={copying.def} takenKeys={takenKeys} onClose={() => setCopying(null)} onSaved={created} onForm={openForm} />
       ) : null}
       {form ? (
-        <CreateAutomationDialog draft={form.draft ?? undefined} onClose={() => setForm(null)} onCreated={created} />
+        <CreateAutomationDialog draft={form.draft ?? undefined} onClose={closeNew} onCreated={created} />
       ) : null}
       {editingId ? (
         <EditAutomationDialog
