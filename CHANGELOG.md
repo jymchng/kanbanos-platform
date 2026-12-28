@@ -10,13 +10,33 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Migration `000065` fills two tables for the analytics report from all past
   events. Changes to cards wait meanwhile, and reads continue: one to two minutes
   for 1,000,000 events on a busy machine (card #486).
+- Migration `000066` works out the flow figures of all cards that were ever
+  cancelled, restored, reopened or reverted again. Changes to cards wait
+  meanwhile (card #490).
+- **`make migrate-down` and `kanbanos-migrate … down` now revert a migration.**
+  Until now they applied pending ones. If a script calls them, check that it
+  means it (card #490).
 
 ### Changed
 
+- **Figures in the cumulative flow change, also for past days.** The flow did not
+  notice when a card was cancelled, restored, reopened or put back to an earlier
+  state, so cards that nobody worked on stayed in progress. Now a cancelled card
+  counts in the cancelled state of its workflow, or leaves the flow if there is
+  none, and the others count in the state they went to. Lead and cycle times of
+  all other cards stay the same (card #490).
 - The analytics report of a large tenant takes about one second instead of 8 to
   15: with 200,000 cards and 1,000,000 events its figures are kept up to date
   as cards change, instead of being worked out from every event on each request.
   The numbers are the same (card #486).
+
+### Fixed
+
+- `kanbanos-migrate` ignored a direction given as an argument and always applied
+  migrations. It now follows `up`, `down` and `status`, refuses anything else
+  before it touches the database, and prints how many migrations are applied. If
+  the last applied migration has no file in this release, `down` stops instead of
+  reverting an older one (card #490).
 
 ## [1.4.0] - 2026-12-28
 

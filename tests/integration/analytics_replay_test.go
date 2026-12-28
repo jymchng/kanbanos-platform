@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math/rand/v2"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -19,8 +21,10 @@ import (
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
-// TestAnalyticsEqualsReplay compares the report with the calculation up to
-// release 1.2.x, which is kept below: it replayed every event on each request.
+// TestAnalyticsEqualsReplay compares the report with a replay of every event in
+// Go. That is how release 1.4 calculated it; since then the flow also follows
+// cards that are cancelled, restored, reopened or reverted. The times of all
+// other cards must be those of release 1.4.
 func TestAnalyticsEqualsReplay(t *testing.T) {
 	ctx, store := requireDatabase(t)
 	tenant, cards := analyticsCards(ctx, t, store, 150)
@@ -35,8 +39,9 @@ func TestAnalyticsEqualsReplay(t *testing.T) {
 	}
 	var events []event
 	kinds := map[string]int{}
-	for _, card := range cards {
+	for i, card := range cards {
 		at := first.Add(time.Duration(random.IntN(40*24*60)) * time.Minute)
+		strange := i%2 == 0 // may be cancelled and so on
 		add := func(kind, payload string) {
 			kinds[kind]++
 			events = append(events, event{card, kind, payload, at.In(zones[random.IntN(len(zones))])})
@@ -64,14 +69,17 @@ func TestAnalyticsEqualsReplay(t *testing.T) {
 			case 3:
 				add("task.completed", []string{`{}`, `{"state_key":"` + state + `"}`}[random.IntN(2)])
 			case 4, 5:
-				add("task.reopened", `{"from_state":"done","to_state":"ready"}`)
-				if random.IntN(2) == 0 {
-					add("task.transitioned", `{"to_state":"ready"}`)
+				if strange {
+					add("task.reopened", `{"from_state":"cancelled","to_state":"`+state+`"}`)
 				}
-			case 6:
-				add("task.cancelled", `{"state_key":"cancelled"}`)
+			case 6: // the workflow has a cancelled state, or none
+				if strange {
+					add("task.cancelled", []string{`{"to_state":"cancelled","archived":false}`, `{"to_state":"` + state + `","archived":true}`}[random.IntN(2)])
+				}
 			case 7:
-				add("task.restored", `{"state_key":"backlog"}`)
+				if strange {
+					add([]string{"task.restored", "task.reverted"}[random.IntN(2)], `{"to_state":"`+state+`"}`)
+				}
 			case 8:
 				add("task.transitioned", `{}`)
 			case 9:
@@ -83,7 +91,7 @@ func TestAnalyticsEqualsReplay(t *testing.T) {
 			}
 		}
 	}
-	for _, kind := range []string{"created", "transitioned", "claimed", "completed", "reopened", "cancelled", "restored"} {
+	for _, kind := range []string{"created", "transitioned", "claimed", "completed", "reopened", "cancelled", "restored", "reverted"} {
 		if kinds["task."+kind] < 10 {
 			t.Fatalf("only %d events task.%s", kinds["task."+kind], kind)
 		}
@@ -106,12 +114,13 @@ func TestAnalyticsEqualsReplay(t *testing.T) {
 		events = events[n:]
 	}
 
-	completed := 0
-	compare := func(when string) {
+	completed, unchanged := 0, 0
+	compare := func(ctx context.Context, when string, followAll bool) {
 		t.Helper()
 		for _, days := range [][2]int{{0, 120}, {0, 0}, {10, 10}, {10, 25}, {30, 60}, {59, 90}, {-30, -10}, {200, 230}} {
 			from, to := first.AddDate(0, 0, days[0]), first.AddDate(0, 0, days[1]+1).Add(-time.Nanosecond)
-			want := replayReport(replayEvents(ctx, t, store, tenant, to), from, to)
+			events := replayEvents(ctx, t, store, tenant, to)
+			want := replayReport(events, from, to, followAll)
 			got, err := appanalytics.NewService(postgres.NewAnalyticsRepo(store), analyticsAllow{}).Report(ctx, tenant, from, to)
 			if err != nil {
 				t.Fatal(err)
@@ -120,11 +129,19 @@ func TestAnalyticsEqualsReplay(t *testing.T) {
 			if got, want := reportJSON(t, got), reportJSON(t, want); got != want {
 				t.Fatalf("%s, days %v:\n got %s\nwant %s", when, days, got, want)
 			}
+			ordinary := func(report *danalytics.Report) string {
+				timings := slices.DeleteFunc(slices.Clone(report.Cards), func(c danalytics.CardTiming) bool { return slices.Index(cards, c.TaskID)%2 == 0 })
+				unchanged += len(timings)
+				return reportJSON(t, &danalytics.Report{Cards: timings})
+			}
+			if got, want := ordinary(got), ordinary(replayReport(events, from, to, false)); got != want {
+				t.Fatalf("%s, days %v, times of release 1.4:\n got %s\nwant %s", when, days, got, want)
+			}
 		}
 	}
-	compare("after the events")
-	if completed < 100 {
-		t.Fatalf("only %d completed cards compared", completed)
+	compare(ctx, "after the events", true)
+	if completed < 100 || unchanged < 100 {
+		t.Fatalf("only %d completed cards compared, %d with release 1.4", completed, unchanged)
 	}
 	// As the migration fills the past, and over rows that are wrong.
 	mustExec(ctx, t, store, `DELETE FROM card_state_changes WHERE tenant_id = $1::uuid AND event_seq % 3 = 0`, tenant)
@@ -132,9 +149,25 @@ func TestAnalyticsEqualsReplay(t *testing.T) {
 	mustExec(ctx, t, store, `DELETE FROM card_completions WHERE tenant_id = $1::uuid AND event_seq % 2 = 0`, tenant)
 	mustExec(ctx, t, store, `INSERT INTO card_state_changes (task_id, event_seq, tenant_id, changed_at, to_state) VALUES ($1::uuid, 0, $2::uuid, $3, 'wrong')`, cards[0], tenant, first)
 	mustExec(ctx, t, store, `SELECT refresh_card_flow($1::uuid[])`, cards)
-	compare("after refresh_card_flow")
+	compare(ctx, "after refresh_card_flow", true)
+	// Migration 000066 corrects the past, and its way back restores the old figures.
+	if err := store.InTx(ctx, func(tx context.Context) error {
+		for _, direction := range []string{"down", "up"} {
+			raw, err := os.ReadFile(filepath.Join("..", "..", "migrations", "000066_card_flow_cancelled."+direction+".sql"))
+			if err != nil {
+				return err
+			}
+			if _, err := store.Exec(tx, string(raw)); err != nil {
+				return err
+			}
+			compare(tx, "after 000066 "+direction, direction == "up")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
 	mustExec(ctx, t, store, `DELETE FROM tasks WHERE id = ANY($1::uuid[])`, cards[:40])
-	compare("after deleting cards")
+	compare(ctx, "after deleting cards", true)
 }
 
 // TestAnalyticsConcurrentEvents writes two events of one card in overlapping
@@ -221,6 +254,7 @@ type replayEvent struct {
 	Type       string
 	OccurredAt time.Time
 	State      string
+	Archived   bool // cancelled in a workflow without a cancelled state
 	Number     int64
 	Title      string
 }
@@ -229,7 +263,8 @@ func replayEvents(ctx context.Context, t *testing.T, store *postgres.Store, tena
 	t.Helper()
 	rows, err := store.Query(ctx, `
 		SELECT de.aggregate_id, de.type, de.occurred_at,
-		       COALESCE(de.payload->>(CASE de.type WHEN 'task.transitioned' THEN 'to_state' ELSE 'state_key' END), ''),
+		       COALESCE(de.payload->>(CASE WHEN de.type IN ('task.created', 'task.completed') THEN 'state_key' ELSE 'to_state' END), ''),
+		       COALESCE((de.payload->>'archived')::boolean, false),
 		       CASE WHEN de.type = 'task.completed' THEN t.number ELSE 0 END,
 		       CASE WHEN de.type = 'task.completed' THEN t.title ELSE '' END
 		FROM domain_events de
@@ -237,7 +272,8 @@ func replayEvents(ctx context.Context, t *testing.T, store *postgres.Store, tena
 		WHERE de.tenant_id = $1
 		  AND de.aggregate_type = 'task'
 		  AND de.occurred_at <= $2
-		  AND de.type IN ('task.created','task.transitioned','task.claimed','task.completed','task.reopened')
+		  AND de.type IN ('task.created','task.transitioned','task.claimed','task.completed','task.reopened',
+		                  'task.cancelled','task.restored','task.reverted')
 		ORDER BY de.occurred_at ASC, de.seq ASC`, tenantID, until)
 	if err != nil {
 		t.Fatal(err)
@@ -246,7 +282,7 @@ func replayEvents(ctx context.Context, t *testing.T, store *postgres.Store, tena
 	events := []replayEvent{}
 	for rows.Next() {
 		var event replayEvent
-		if err := rows.Scan(&event.TaskID, &event.Type, &event.OccurredAt, &event.State, &event.Number, &event.Title); err != nil {
+		if err := rows.Scan(&event.TaskID, &event.Type, &event.OccurredAt, &event.State, &event.Archived, &event.Number, &event.Title); err != nil {
 			t.Fatal(err)
 		}
 		events = append(events, event)
@@ -269,8 +305,8 @@ type replayCard struct {
 // replayReport replays the task event stream and produces per-card timings and
 // a daily cumulative-flow snapshot. Events before `from` are still needed to
 // know the state at the start of the range, so callers pass everything up to
-// `to`.
-func replayReport(events []replayEvent, from, to time.Time) *danalytics.Report {
+// `to`. Without followAll the flow is that of release 1.4.
+func replayReport(events []replayEvent, from, to time.Time, followAll bool) *danalytics.Report {
 	ordered := events
 	byTime := func(a, b replayEvent) int { return a.OccurredAt.Compare(b.OccurredAt) }
 	if !slices.IsSortedFunc(ordered, byTime) {
@@ -335,6 +371,19 @@ func replayReport(events []replayEvent, from, to time.Time) *danalytics.Report {
 				card.completed = nil
 			}
 		}
+		switch event.Type {
+		case "task.cancelled", "task.restored", "task.reopened", "task.reverted":
+			if card == nil || !followAll || event.State == "" && !event.Archived {
+				return
+			}
+			counts[card.state]--
+			card.state = event.State
+			if event.Archived {
+				card.state = "" // the counts of "" are left out below
+			}
+			counts[card.state]++
+			states[card.state] = true
+		}
 	}
 
 	flow := []danalytics.FlowPoint{}
@@ -349,7 +398,7 @@ func replayReport(events []replayEvent, from, to time.Time) *danalytics.Report {
 		}
 		point := danalytics.FlowPoint{Date: day.Format("2006-01-02"), Counts: map[string]int{}}
 		for state, count := range counts {
-			if count == 0 {
+			if count == 0 || state == "" {
 				continue
 			}
 			point.Counts[state] = count
@@ -395,6 +444,7 @@ func replayReport(events []replayEvent, from, to time.Time) *danalytics.Report {
 	})
 
 	stateList := make([]string, 0, len(states))
+	delete(states, "")
 	for state := range states {
 		stateList = append(stateList, state)
 	}
