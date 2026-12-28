@@ -47,3 +47,7 @@ func TestAssignUser(t *testing.T) {
 		t.Errorf("task.assigned by %q for %v, want only the new person notified", events.published[1].ActorID, payload.AssigneeIDs)
 	}
 }
+
+func (assignOnly) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

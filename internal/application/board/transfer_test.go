@@ -8,6 +8,7 @@ import (
 
 	appboard "github.com/kanbanos/platform/internal/application/board"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
@@ -65,7 +66,7 @@ func (r *transferRepo) UpdateDefinition(_ context.Context, b *dboard.BoardDefini
 	return nil
 }
 
-func (r *transferRepo) ListViews(_ context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error) {
+func (r *transferRepo) ListViews(_ context.Context, tenantID, ownerID string, boardID *string, _ dpolicy.ReadScope) ([]dboard.SavedView, error) {
 	out := []dboard.SavedView{}
 	for _, v := range r.views {
 		if v.TenantID != tenantID {

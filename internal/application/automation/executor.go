@@ -73,6 +73,7 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 	}
 	switch action.Type {
 	case dautomation.ActionAddTag, dautomation.ActionRemoveTag:
+		ctx := systemUnlessCaller(ctx, evt.TenantID)
 		tagKey, err := cardAction(action, evt, "tag_key")
 		if err != nil {
 			return err
@@ -91,7 +92,7 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 		// retry or replay of the same action recognizes its earlier comment.
 		origin, index := actionOrigin(evt)
 		marker := fmt.Sprintf("[automation:%s:%s:%d]", def.Key, origin, index)
-		return e.tasks.AddSystemComment(ctx, evt.TenantID, evt.AggregateID, marker, body)
+		return e.tasks.AddSystemComment(systemUnlessCaller(ctx, evt.TenantID), evt.TenantID, evt.AggregateID, marker, body)
 
 	case dautomation.ActionChangeState:
 		transitionKey, err := cardAction(action, evt, "transition_key")

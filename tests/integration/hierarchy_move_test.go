@@ -324,9 +324,9 @@ func TestHierarchyRepositoryStatements(t *testing.T) {
 	stored.Name, stored.Metadata = "100% done_now", json.RawMessage(`{"a":1}`)
 	ok("UpdateNodeMeta", repo.UpdateNodeMeta(ctx, stored))
 	ok("ArchiveNode", repo.ArchiveNode(ctx, seedTenantID, node, time.Now()))
-	list, err := repo.ListChildren(ctx, seedTenantID, root, false)
+	list, err := repo.ListChildren(ctx, seedTenantID, root, false, dpolicy.ReadScope{All: true})
 	count("ListChildren", len(list), 0, err)
-	list, err = repo.ListChildren(ctx, seedTenantID, root, true)
+	list, err = repo.ListChildren(ctx, seedTenantID, root, true, dpolicy.ReadScope{All: true})
 	count("ListChildren with archived", len(list), 1, err)
 	ok("RestoreNode", repo.RestoreNode(ctx, seedTenantID, node))
 	list, err = repo.DescendantsByPath(ctx, seedTenantID, "/"+root+"/", 10)
@@ -337,7 +337,7 @@ func TestHierarchyRepositoryStatements(t *testing.T) {
 	count("CountChildren", byType["folder"], 1, err)
 	page := pagination.PageRequest{Limit: 10}
 	for query, want := range map[string]int{"": 2, "DONE": 1, "100%": 1, "0%d": 0, "done_": 1, "don_": 0, `\`: 0} {
-		found, total, err := repo.SearchNodes(ctx, seedTenantID, n.workspace, query, []string{"folder"}, page)
+		found, total, err := repo.SearchNodes(ctx, seedTenantID, n.workspace, query, []string{"folder"}, dpolicy.ReadScope{All: true}, page)
 		count(fmt.Sprintf("SearchNodes %q", query), len(found), want, err)
 		count(fmt.Sprintf("SearchNodes %q total", query), int(total), want, err)
 	}

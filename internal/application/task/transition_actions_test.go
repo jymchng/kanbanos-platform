@@ -128,3 +128,7 @@ func TestCallerActionsAreValidatedBeforeWriting(t *testing.T) {
 		}
 	})
 }
+
+func (grantEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

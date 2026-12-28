@@ -42,10 +42,10 @@ type Repository interface {
 	SetNodePosition(ctx context.Context, tenantID, nodeID string, position *int) error
 	MoveSubtree(ctx context.Context, tenantID, nodeID string, newParentID *string, oldPath, newPath string, depthDelta int) error
 
-	ListChildren(ctx context.Context, tenantID, parentID string, includeArchived bool) ([]dhierarchy.Node, error)
+	ListChildren(ctx context.Context, tenantID, parentID string, includeArchived bool, scope dpolicy.ReadScope) ([]dhierarchy.Node, error)
 	DescendantsByPath(ctx context.Context, tenantID, path string, limit int) ([]dhierarchy.Node, error)
 	NodesByIDs(ctx context.Context, tenantID string, ids []string) ([]dhierarchy.Node, error)
-	SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) ([]dhierarchy.Node, int64, error)
+	SearchNodes(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dhierarchy.Node, int64, error)
 	CountChildren(ctx context.Context, tenantID, parentID string) (map[string]int, error)
 
 	AddNodeRelationship(ctx context.Context, r dhierarchy.NodeRelationship) error
@@ -56,11 +56,11 @@ type Repository interface {
 // Service implements hierarchy use cases.
 type Service struct {
 	repo     Repository
-	enforcer apppolicy.Enforcer
+	enforcer apppolicy.Reader
 	events   common.EventPublisher
 }
 
-func NewService(repo Repository, enforcer apppolicy.Enforcer, events common.EventPublisher) *Service {
+func NewService(repo Repository, enforcer apppolicy.Reader, events common.EventPublisher) *Service {
 	return &Service{repo: repo, enforcer: enforcer, events: events}
 }
 
@@ -82,11 +82,29 @@ func (s *Service) requireRoot(ctx context.Context, action, tenantID string) erro
 
 // requireStored authorizes action on a node that already exists.
 func (s *Service) requireStored(ctx context.Context, action, tenantID, nodeID string) error {
-	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	node, err := s.node(ctx, tenantID, nodeID)
 	if err != nil {
 		return err
 	}
 	return s.require(ctx, action, node)
+}
+
+// node loads a node that the caller names. One outside the caller's read scope
+// is not found, exactly like one that does not exist, whatever the caller wants
+// to do with it.
+func (s *Service) node(ctx context.Context, tenantID, nodeID string) (*dhierarchy.Node, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	n, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.Node(n.WorkspaceID, n.ID) {
+		return nil, apperrors.NotFound("hierarchy node not found")
+	}
+	return n, nil
 }
 
 // SyncSchema materializes a published hierarchy schema document into node
@@ -254,7 +272,7 @@ func (s *Service) createNode(ctx context.Context, tenantID, actor string, in Cre
 	var parent *dhierarchy.Node
 	if in.ParentID != nil && *in.ParentID != "" {
 		var err error
-		if parent, err = s.repo.GetNode(ctx, tenantID, *in.ParentID); err != nil {
+		if parent, err = s.node(ctx, tenantID, *in.ParentID); err != nil {
 			return nil, err
 		}
 		if err := s.require(ctx, dpolicy.ActionCreate, parent); err != nil {
@@ -390,7 +408,7 @@ func (s *Service) MoveNode(ctx context.Context, tenantID, nodeID string, in Move
 }
 
 func (s *Service) moveNode(ctx context.Context, tenantID, nodeID string, in MoveInput) (*dhierarchy.MoveResult, error) {
-	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	node, err := s.node(ctx, tenantID, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -406,7 +424,7 @@ func (s *Service) moveNode(ctx context.Context, tenantID, nodeID string, in Move
 	var newParent *dhierarchy.Node
 	newParentID := deref(in.NewParentID)
 	if newParentID != "" {
-		if newParent, err = s.repo.GetNode(ctx, tenantID, newParentID); err != nil {
+		if newParent, err = s.node(ctx, tenantID, newParentID); err != nil {
 			return nil, err
 		}
 		newParentID = newParent.ID
@@ -527,12 +545,13 @@ func nodePathRoot(nodeID string) string {
 }
 
 func (s *Service) GetNode(ctx context.Context, tenantID, nodeID string) (*dhierarchy.Node, error) {
-	return s.repo.GetNode(ctx, tenantID, nodeID)
+	return s.node(ctx, tenantID, nodeID)
 }
 
-// Ancestors returns the ancestor chain from the node's materialized path.
+// Ancestors returns the ancestor chain from the node's materialized path. A
+// role on a node does not cover what is above it: those keep their id only.
 func (s *Service) Ancestors(ctx context.Context, tenantID, nodeID string) ([]dhierarchy.Node, error) {
-	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	node, err := s.node(ctx, tenantID, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -548,12 +567,31 @@ func (s *Service) Ancestors(ctx context.Context, tenantID, nodeID string) ([]dhi
 	if err != nil {
 		return nil, err
 	}
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.All {
+		readable := nodes[:0]
+		for _, n := range nodes {
+			if scope.Node(n.WorkspaceID, n.ID) {
+				readable = append(readable, n)
+			}
+		}
+		nodes = readable
+		for _, id := range ids {
+			if !slices.ContainsFunc(nodes, func(n dhierarchy.Node) bool { return n.ID == id }) {
+				nodes = append(nodes, dhierarchy.Node{ID: id, TenantID: tenantID, Hidden: true})
+			}
+		}
+	}
 	return orderAlongPath(nodes, ids), nil
 }
 
-// Descendants returns nodes under the given node (exclusive).
+// Descendants returns nodes under the given node (exclusive). Who may read the
+// node may read them all.
 func (s *Service) Descendants(ctx context.Context, tenantID, nodeID string, limit int) ([]dhierarchy.Node, error) {
-	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	node, err := s.node(ctx, tenantID, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -564,23 +602,32 @@ func (s *Service) Descendants(ctx context.Context, tenantID, nodeID string, limi
 }
 
 func (s *Service) ListChildren(ctx context.Context, tenantID, nodeID string, includeArchived bool) ([]dhierarchy.Node, error) {
-	return s.repo.ListChildren(ctx, tenantID, nodeID, includeArchived)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListChildren(ctx, tenantID, nodeID, includeArchived, scope)
 }
 
 func (s *Service) Search(ctx context.Context, tenantID, workspaceID, query string, typeKeys []string, page pagination.PageRequest) (pagination.Page[dhierarchy.Node], error) {
-	items, total, err := s.repo.SearchNodes(ctx, tenantID, workspaceID, query, typeKeys, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
 	if err != nil {
 		return pagination.Page[dhierarchy.Node]{}, err
 	}
-	if err := s.namePaths(ctx, tenantID, items); err != nil {
+	items, total, err := s.repo.SearchNodes(ctx, tenantID, workspaceID, query, typeKeys, scope, page.Normalize())
+	if err != nil {
+		return pagination.Page[dhierarchy.Node]{}, err
+	}
+	if err := s.namePaths(ctx, tenantID, scope, items); err != nil {
 		return pagination.Page[dhierarchy.Node]{}, err
 	}
 	return pagination.NewPage(items, total, page), nil
 }
 
 // namePaths fills PathNames, so that equal names can be told apart. Old data can
-// have a parent in another workspace; its name is left out.
-func (s *Service) namePaths(ctx context.Context, tenantID string, nodes []dhierarchy.Node) error {
+// have a parent in another workspace; its name is left out, and so is the name of
+// a node that the caller may not read.
+func (s *Service) namePaths(ctx context.Context, tenantID string, scope dpolicy.ReadScope, nodes []dhierarchy.Node) error {
 	above := map[string]bool{}
 	for _, n := range nodes {
 		for _, id := range splitPath(n.Path) {
@@ -598,7 +645,9 @@ func (s *Service) namePaths(ctx context.Context, tenantID string, nodes []dhiera
 	}
 	byID := map[string]dhierarchy.Node{}
 	for _, n := range found {
-		byID[n.ID] = n
+		if scope.Node(n.WorkspaceID, n.ID) {
+			byID[n.ID] = n
+		}
 	}
 	for i, n := range nodes {
 		for _, id := range splitPath(n.Path) {
@@ -619,7 +668,7 @@ func (s *Service) ListRelationshipRules(ctx context.Context, tenantID, schemaID 
 }
 
 func (s *Service) UpdateNode(ctx context.Context, tenantID, nodeID string, in UpdateNodeInput) (*dhierarchy.Node, error) {
-	node, err := s.repo.GetNode(ctx, tenantID, nodeID)
+	node, err := s.node(ctx, tenantID, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -712,8 +761,43 @@ func (s *Service) AddNodeRelationship(ctx context.Context, tenantID, actor strin
 	return rel, nil
 }
 
+// ListNodeRelationships returns the links of a node. A link to a node that the
+// caller may not read keeps its type and loses the id, like links between cards.
 func (s *Service) ListNodeRelationships(ctx context.Context, tenantID, nodeID string) ([]dhierarchy.NodeRelationship, error) {
-	return s.repo.ListNodeRelationships(ctx, tenantID, nodeID)
+	rels, err := s.repo.ListNodeRelationships(ctx, tenantID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if scope.All || len(rels) == 0 {
+		return rels, nil
+	}
+	ids := map[string]bool{}
+	for _, r := range rels {
+		ids[r.FromNodeID], ids[r.ToNodeID] = true, true
+	}
+	nodes, err := s.repo.NodesByIDs(ctx, tenantID, slices.Collect(maps.Keys(ids)))
+	if err != nil {
+		return nil, err
+	}
+	readable := map[string]bool{}
+	for _, n := range nodes {
+		readable[n.ID] = scope.Node(n.WorkspaceID, n.ID)
+	}
+	if !readable[strings.ToLower(nodeID)] {
+		return []dhierarchy.NodeRelationship{}, nil // as for a node that does not exist
+	}
+	for i := range rels {
+		for _, end := range []*string{&rels[i].FromNodeID, &rels[i].ToNodeID} {
+			if !readable[*end] {
+				*end, rels[i].Hidden = "", true
+			}
+		}
+	}
+	return rels, nil
 }
 
 // validateMetadata checks metadata against the node type's declared

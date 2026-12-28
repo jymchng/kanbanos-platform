@@ -203,3 +203,7 @@ func TestCreateDuplicateKeyConflict(t *testing.T) {
 // Ensure the service still satisfies the interfaces used by transports.
 var _ appboard.Repository = (*fakeRepo)(nil)
 var _ = pagination.PageRequest{}
+
+func (*fakeEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

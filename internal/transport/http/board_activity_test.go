@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -62,7 +63,7 @@ type countingFeed struct {
 	lastSkip bool
 }
 
-func (f *countingFeed) BoardFeed(_ context.Context, _, _ string, _ pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
+func (f *countingFeed) BoardFeed(_ context.Context, _, _ string, _ dpolicy.ReadScope, _ pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
 	f.queries++
 	f.lastSkip = skipCount
 	return nil, 0, nil
@@ -89,7 +90,7 @@ func TestBoardActivityRequiresAccessToTheBoard(t *testing.T) {
 			h := NewServer(Config{AuthSecret: "test"}, ServerDeps{
 				Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 				Boards:   appboard.NewService(feedBoards{}, nil, nil, apppolicy.NewService(feedPolicies{})),
-				Activity: appactivity.NewService(feed),
+				Activity: appactivity.NewService(feed, policytest.AllowAll{}),
 			}).Handler()
 			token, err := authx.IssueToken([]byte("test"), map[string]any{
 				authx.ClaimSub: tc.caller, authx.ClaimTenant: "t1", authx.ClaimType: "human",
@@ -117,3 +118,5 @@ func TestBoardActivityRequiresAccessToTheBoard(t *testing.T) {
 		})
 	}
 }
+
+func (feedPolicies) LimitsReading(context.Context, string) (bool, error) { return false, nil }

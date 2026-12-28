@@ -27,7 +27,7 @@ type Repository interface {
 	CreateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	GetDefinition(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error)
 	GetDefinitionByKey(ctx context.Context, tenantID, workspaceID, key string) (*dboard.BoardDefinition, error)
-	ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
+	ListDefinitions(ctx context.Context, tenantID, workspaceID, query string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dboard.BoardDefinition, int64, error)
 	UpdateDefinition(ctx context.Context, b *dboard.BoardDefinition) error
 	// UpdateDefinitionIfVersion is UpdateDefinition that fails with a
 	// concurrency conflict unless the stored version is expectedVersion; 0
@@ -39,7 +39,8 @@ type Repository interface {
 
 	CreateView(ctx context.Context, v *dboard.SavedView) error
 	GetView(ctx context.Context, tenantID, viewID string) (*dboard.SavedView, error)
-	ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error)
+	// ListViews leaves out views of boards outside the scope.
+	ListViews(ctx context.Context, tenantID, ownerID string, boardID *string, scope dpolicy.ReadScope) ([]dboard.SavedView, error)
 	UpdateView(ctx context.Context, v *dboard.SavedView) error
 	DeleteView(ctx context.Context, tenantID, viewID string) error
 
@@ -69,9 +70,7 @@ type WorkflowSource interface {
 // Enforcer is the authorization boundary (implemented by the policy
 // service). Board definitions are configuration: writes require the
 // "configure" action, reads require "view".
-type Enforcer interface {
-	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
-}
+type Enforcer = apppolicy.Reader
 
 // Service implements board use cases.
 type Service struct {
@@ -111,8 +110,12 @@ func boardResource(tenantID, boardID, workspaceID string) dpolicy.Resource {
 // opens the board to the node's members: it must be in the board's workspace
 // and the caller needs configure on it.
 func (s *Service) requireOwnerNode(ctx context.Context, tenantID, workspaceID, nodeID string) error {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return err
+	}
 	nodeWorkspace, err := s.repo.NodeWorkspace(ctx, tenantID, nodeID)
-	if apperrors.Is(err, apperrors.CodeNotFound) {
+	if apperrors.Is(err, apperrors.CodeNotFound) || err == nil && !scope.Node(nodeWorkspace, nodeID) {
 		return apperrors.Validation("owner_node_id does not reference a node in this tenant")
 	}
 	if err != nil {
@@ -287,10 +290,37 @@ func defaultAllowedViews() []dboard.ViewType {
 
 // Get returns a board definition.
 func (s *Service) Get(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.All { // hidden before forbidden
+		if _, err := s.board(ctx, tenantID, boardID); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, boardID, "")); err != nil {
 		return nil, err
 	}
 	return s.repo.GetDefinition(ctx, tenantID, boardID)
+}
+
+// board loads a board that the caller names. One outside the caller's read
+// scope is not found, exactly like one that does not exist, whatever the caller
+// wants to do with it. Everything on a readable board is readable too.
+func (s *Service) board(ctx context.Context, tenantID, boardID string) (*dboard.BoardDefinition, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.Board(b.WorkspaceID, b.ID) {
+		return nil, apperrors.NotFound("board definition not found")
+	}
+	return b, nil
 }
 
 // RequireContentAccess authorizes reading what is on a board: its tasks,
@@ -313,7 +343,11 @@ func (s *Service) List(ctx context.Context, tenantID, workspaceID, query string,
 	if err := s.require(ctx, dpolicy.ActionView, boardResource(tenantID, "", workspaceID)); err != nil {
 		return pagination.Page[dboard.BoardDefinition]{}, err
 	}
-	items, total, err := s.repo.ListDefinitions(ctx, tenantID, workspaceID, query, page.Normalize())
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[dboard.BoardDefinition]{}, err
+	}
+	items, total, err := s.repo.ListDefinitions(ctx, tenantID, workspaceID, query, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[dboard.BoardDefinition]{}, err
 	}
@@ -386,7 +420,7 @@ func (in UpdateInput) applyTo(b dboard.BoardDefinition) (*dboard.BoardDefinition
 // Update modifies a board definition. Only what changes is validated, and an
 // update that changes nothing is not written, so the version stays.
 func (s *Service) Update(ctx context.Context, tenantID, boardID string, in UpdateInput) (*dboard.BoardDefinition, error) {
-	current, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+	current, err := s.board(ctx, tenantID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -477,7 +511,7 @@ func boardDiff(submitted, current *dboard.BoardDefinition) apperrors.FieldDiff {
 }
 
 func (s *Service) Archive(ctx context.Context, tenantID, boardID string) error {
-	b, err := s.repo.GetDefinition(ctx, tenantID, boardID)
+	b, err := s.board(ctx, tenantID, boardID)
 	if err != nil {
 		return err
 	}
@@ -516,7 +550,7 @@ type SnapshotOptions struct {
 // board, because a limit applies to all work in a column. The parts that do not
 // depend on the filter (edges and pending triage) are left out.
 func (s *Service) Snapshot(ctx context.Context, tenantID string, opts SnapshotOptions) (*dboard.BoardSnapshot, error) {
-	b, err := s.repo.GetDefinition(ctx, tenantID, opts.BoardID)
+	b, err := s.board(ctx, tenantID, opts.BoardID)
 	if err != nil {
 		return nil, err
 	}
@@ -708,6 +742,19 @@ func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in Sav
 	if err := validateViewConfig(in.Config); err != nil {
 		return nil, err
 	}
+	if in.BoardID != nil && *in.BoardID != "" {
+		scope, err := s.enforcer.ReadScope(ctx, tenantID)
+		if err != nil {
+			return nil, err
+		}
+		if !scope.All {
+			if _, err := s.board(ctx, tenantID, *in.BoardID); apperrors.Is(err, apperrors.CodeNotFound) {
+				return nil, apperrors.Validation("board_id does not reference a board in this tenant")
+			} else if err != nil {
+				return nil, err
+			}
+		}
+	}
 	v := &dboard.SavedView{
 		ID:         id.NewID(),
 		TenantID:   tenantID,
@@ -728,7 +775,29 @@ func (s *Service) SaveView(ctx context.Context, tenantID, ownerID string, in Sav
 }
 
 func (s *Service) ListViews(ctx context.Context, tenantID, ownerID string, boardID *string) ([]dboard.SavedView, error) {
-	return s.repo.ListViews(ctx, tenantID, ownerID, boardID)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListViews(ctx, tenantID, ownerID, boardID, scope)
+}
+
+// view loads a view that the caller names. A view of a hidden board is hidden.
+func (s *Service) view(ctx context.Context, tenantID, viewID string) (*dboard.SavedView, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	v, err := s.repo.GetView(ctx, tenantID, viewID)
+	if err != nil || scope.All || v.BoardID == nil {
+		return v, err
+	}
+	if _, err := s.board(ctx, tenantID, *v.BoardID); apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, apperrors.NotFound("saved view not found")
+	} else if err != nil {
+		return nil, err
+	}
+	return v, nil
 }
 
 func savedViewType(v dboard.ViewType) (dboard.ViewType, error) {
@@ -756,7 +825,7 @@ type UpdateViewInput struct {
 }
 
 func (s *Service) UpdateView(ctx context.Context, tenantID, ownerID, viewID string, in UpdateViewInput) (*dboard.SavedView, error) {
-	v, err := s.repo.GetView(ctx, tenantID, viewID)
+	v, err := s.view(ctx, tenantID, viewID)
 	if err != nil {
 		return nil, err
 	}
@@ -800,7 +869,7 @@ func (s *Service) UpdateView(ctx context.Context, tenantID, ownerID, viewID stri
 }
 
 func (s *Service) DeleteView(ctx context.Context, tenantID, ownerID, viewID string) error {
-	v, err := s.repo.GetView(ctx, tenantID, viewID)
+	v, err := s.view(ctx, tenantID, viewID)
 	if err != nil {
 		return err
 	}

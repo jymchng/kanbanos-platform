@@ -2,6 +2,7 @@ package http
 
 import (
 	"context"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"io"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	daudit "github.com/kanbanos/platform/internal/domain/audit"
 	dboard "github.com/kanbanos/platform/internal/domain/board"
 	dcycle "github.com/kanbanos/platform/internal/domain/cycle"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dworkflow "github.com/kanbanos/platform/internal/domain/workflow"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -42,7 +44,7 @@ func (r *cycleRepoStub) Get(_ context.Context, _, cycleID string) (*dcycle.Cycle
 	return nil, apperrors.NotFound("cycle")
 }
 
-func (r *cycleRepoStub) ListTasks(_ context.Context, _, cycleID string) ([]dcycle.Task, error) {
+func (r *cycleRepoStub) ListTasks(_ context.Context, _, cycleID string, _ dpolicy.ReadScope) ([]dcycle.Task, error) {
 	return r.tasks[cycleID], nil
 }
 
@@ -99,7 +101,7 @@ func cycleServer(repo *cycleRepoStub) http.Handler {
 	return NewServer(Config{AuthSecret: "test"}, ServerDeps{
 		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Cycles: appcycle.NewService(repo, cycleBoards{}, cycleWorkflows{}, allowAll{}),
-		Audit:  appaudit.NewService(auditRepoStub{}),
+		Audit:  appaudit.NewService(auditRepoStub{}, policytest.AllowAll{}),
 	}).Handler()
 }
 
