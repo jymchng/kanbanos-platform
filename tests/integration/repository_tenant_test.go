@@ -87,6 +87,7 @@ var notReached = map[string]string{
 	"HierarchyRepo.InTreeTx":            "advisory lock per tenant, runs the caller's function",
 	"TaskRepo.LockTaskTree":             "advisory lock per tenant, touches no row",
 	"PolicyRepo.LimitsReading":          "false for an unknown tenant, and for one without the setting",
+	"TenantRepo.GetLimitReading":        "false for a tenant without the setting; TestLimitReadingCanAlwaysBeTurnedOff reads it",
 	"TenantRepo.GetTenant":              "returns the record of the given tenant",
 	"WorkflowRepo.CreateInstance":       "one instance per task, created in the transaction that creates the task",
 }

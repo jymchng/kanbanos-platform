@@ -60,6 +60,7 @@ Liveness probe.
 
 ```
 GET|POST /tenants            GET|PUT /tenants/{id}
+GET|PUT  /tenants/{id}/reading   limit reading to roles, with a preview of who loses what
 GET|POST /workspaces         GET /workspaces/{id}
 GET      /feature-flags      GET|PUT|DELETE /feature-flags/{key}
 ```

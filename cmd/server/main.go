@@ -176,6 +176,7 @@ func main() {
 	policySvc := apppolicy.NewService(policyRepo, apppolicy.WithReadLimits(readLimits))
 	auditService := appaudit.NewService(auditRepo, policySvc)
 	tenantSvc := apptenant.NewService(tenantRepo, policySvc)
+	readingSvc := apptenant.NewReading(tenantRepo, policySvc, auditService)
 	identitySvc := appidentity.NewService(identityRepo, policySvc)
 	// Email routing needs a recipient address; identities without one are
 	// simply skipped. This lookup is internal, not an API permission check.
@@ -266,7 +267,7 @@ func main() {
 	// HTTP server.
 	httpLimits := limits.FromEnv(logger)
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer, TransferTimeout: httpLimits.Transfer}, http.ServerDeps{
-		Logger: logger, Tenants: tenantSvc, Identities: identitySvc, Configs: configSvc,
+		Logger: logger, Tenants: tenantSvc, Reading: readingSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
 		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, FeatureFlags: featureFlagSvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,

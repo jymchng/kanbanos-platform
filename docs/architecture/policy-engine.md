@@ -123,10 +123,20 @@ shows the audit trail (actor, action, resource, before/after).
 ## Limited reading
 
 By default everybody in a tenant reads all its cards, boards and nodes, and
-roles only decide who may change them. `tenants.limit_reading` is there to limit
-reading to what a role with `view` covers. **It is not available yet:** there is
-no way to turn it on through the API or the web page. Every read path applies it,
-so a process no longer refuses to start when the column is set by hand.
+roles only decide who may change them. The tenant setting `limit_reading` limits
+reading to what a role with `view` covers. It is off by default. For what an
+administrator should know before turning it on, see
+[limiting who reads cards](../operations/limited-reading.md).
+
+- `GET /tenants/{id}/reading` returns the setting with a preview, and
+  `PUT /tenants/{id}/reading` changes it. Both need a tenant-wide `configure`
+  role and nothing else: they do not look at the caller's `ReadScope`, so whoever
+  turned the setting on can turn it off, even without a `view` role. A change is
+  in the audit trail with the old and the new value.
+- The preview (`policy.Service.PreviewReading`) applies `ReadScope` to every
+  active person and agent. It counts cards per place in SQL and compares people
+  with places, so the number of statements does not depend on the number of
+  people or cards.
 
 - The rule is `ReadScope` (`internal/domain/policy/read_scope.go`): the
   caller's memberships with a `view` role, compiled into the workspaces, nodes
@@ -177,7 +187,8 @@ so a process no longer refuses to start when the column is set by hand.
   rule yet. `TestReadPaths` calls every REST read, MCP tool and MCP resource as a
   person with one project and fails when a path is not classified, or is listed
   wrongly. `TestQueriesLimitReading` does the same for the queries themselves.
-- **If the list has entries** (it is empty now), the server, the worker and `mcp-stdio` do not
+- **If the list has entries** (it is empty now), the API refuses to turn the
+  setting on (409), the server, the worker and `mcp-stdio` do not
   start when a tenant has the setting on, and log an error every minute when it is
   turned on while they run. To recover, set `limit_reading` to `false`.
 - **How long a change takes.** Every process keeps the setting in memory. A
@@ -187,7 +198,7 @@ so a process no longer refuses to start when the column is set by hand.
   cannot be read, a process keeps the last state it knows until it can. A process
   that never read the setting does not start.
 
-What the setting will not limit:
+What the setting does not limit:
 
 - **ABAC rules** that deny `view` are checked where a single record is read and
   authorized, not in lists. Lists follow roles only.

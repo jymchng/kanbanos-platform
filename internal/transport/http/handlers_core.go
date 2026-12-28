@@ -110,6 +110,36 @@ func (s *Server) handleUpdateTenant(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, tenant)
 }
 
+// handleGetReading returns whether reading is limited to roles, and what that
+// hides from whom.
+func (s *Server) handleGetReading(w http.ResponseWriter, r *http.Request) {
+	setting, err := s.reading.Get(r.Context(), pathValue(r, "id"))
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, setting)
+}
+
+func (s *Server) handleSetReading(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		LimitReading *bool `json:"limit_reading"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, err)
+		return
+	}
+	if in.LimitReading == nil {
+		writeError(w, apperrors.Validation("limit_reading is required"))
+		return
+	}
+	if err := s.reading.Set(r.Context(), pathValue(r, "id"), *in.LimitReading); err != nil {
+		writeError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"limit_reading": *in.LimitReading})
+}
+
 func (s *Server) handleListWorkspaces(w http.ResponseWriter, r *http.Request) {
 	tenantID, err := tenantIDFrom(r)
 	if err != nil {

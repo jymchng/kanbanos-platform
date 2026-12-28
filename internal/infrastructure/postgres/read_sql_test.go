@@ -39,7 +39,8 @@ var unlimitedReads = map[string][]string{
 		"AgentEventRepo.FanOut", "AgentRepo.BoardIDsForTasks", "staleCards", "AutomationRepo.TaskAlertContext",
 		"AutomationRepo.ListDueTasks", "NotificationRepo.ListDueReminders",
 	},
-	"access report of the operator": {"PolicyRepo.StaleMemberships", "PolicyRepo.ReportResources"},
+	"counts for who may turn the limit on, names no card": {"TenantRepo.ReadingSnapshot"},
+	"access report of the operator":                       {"PolicyRepo.StaleMemberships", "PolicyRepo.ReportResources"},
 }
 
 var (
