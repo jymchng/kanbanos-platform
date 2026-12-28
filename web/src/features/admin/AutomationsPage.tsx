@@ -19,6 +19,9 @@ import { RoutingPinsPanel } from "./RoutingPinsPanel";
 import { RoutingVersionsPanel } from "./RoutingVersionsPanel";
 import { RoutingRulesPanel } from "./RoutingRulesPanel";
 import { StaleDryRun } from "./StaleDryRun";
+import { WIPDryRun } from "./WIPDryRun";
+import { WIPLimitFields } from "./WIPLimitFields";
+import { AssignFields } from "./AssignFields";
 import { Link, useParams } from "react-router-dom";
 import {
   analyzeAutomationRouting,
@@ -49,6 +52,7 @@ import type {
   RoutingSimulation,
   RoutingWarning,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import {
   AutomationRunFilters,
   EMPTY_RUN_FILTERS,
@@ -69,8 +73,11 @@ import {
 } from "./runDiff";
 import { RoutingRuleEditor } from "./RoutingRuleEditor";
 import { matrixTasks, shortRecipients, splitList, type SimulatedTask } from "./routingSimulator";
+import { CreateTaskFields } from "./CreateTaskFields";
+import { defaultSchedule, NextRuns, ScheduleFields } from "./ScheduleFields";
 import { RoutingCard } from "./RoutingCard";
 import { changedParts, mergePolicy, ruleBody, sortProblems } from "./automationEdit";
+import { NamedIdsField } from "./access/NamedIdsField";
 import { NeedsPermission, useMayAdminister } from "./tenantPermission";
 import {
   applyRoutingImport,
@@ -156,12 +163,6 @@ function unwrap<T>(res: unknown): T {
     return (res as { data: T }).data;
   }
   return res as T;
-}
-
-function errText(e: unknown): string {
-  if (e instanceof Error) return e.message;
-  if (e && typeof e === "object" && "message" in e) return String((e as { message: unknown }).message);
-  return String(e);
 }
 
 function jsonOrEmpty(v: unknown): string {
@@ -507,6 +508,9 @@ export default function AutomationsPage() {
                       {selected.trigger_config}
                     </pre>
                   ) : null}
+                  {selected.trigger_type === "scheduled" && selected.enabled ? (
+                    <NextRuns config={selected.trigger_config} />
+                  ) : null}
                 </div>
                 <div className="rounded border border-slate-800 bg-slate-900/50 p-3">
                   <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Policy</h3>
@@ -586,6 +590,7 @@ export default function AutomationsPage() {
           )}
 
           {canConfigure && selected?.trigger_type === "task_stale" ? <StaleDryRun key={selected.id} automationId={selected.id} /> : null}
+          {canConfigure && selected?.trigger_type === "wip_limit_exceeded" ? <WIPDryRun key={selected.id} automationId={selected.id} /> : null}
           {runsFor && selected ? <RunsCard key={runsFor} canConfigure={canConfigure} automationId={runsFor} name={selected.name} /> : null}
           {alertsFor && selected ? (
             <AlertsCard
@@ -1408,12 +1413,8 @@ function RoutingSimulatorCard(props: { automationId: string; name: string }) {
         <Field label="Task type">
           <Input aria-label="Simulated task type" placeholder="bug" value={typeKey} onChange={(e) => setTypeKey(e.target.value)} />
         </Field>
-        <Field label="Assignee id">
-          <Input aria-label="Simulated assignee" placeholder="UUID" value={assignee} onChange={(e) => setAssignee(e.target.value)} />
-        </Field>
-        <Field label="Board id">
-          <Input aria-label="Simulated board" placeholder="UUID" value={boardId} onChange={(e) => setBoardId(e.target.value)} />
-        </Field>
+        <NamedIdsField single kind="person" label="Assignee" ariaLabel="Simulated assignee" value={assignee} onChange={setAssignee} />
+        <NamedIdsField single kind="board" label="Board" ariaLabel="Simulated board" value={boardId} onChange={setBoardId} />
       </div>
       <Button size="sm" variant="secondary" disabled={busy} onClick={() => void simulate()}>Simulate</Button>
 
@@ -1699,6 +1700,9 @@ export function EditAutomationDialog(props: {
   );
 }
 
+/** Actions with fields of their own instead of a JSON config. */
+const PICKER_ACTIONS = ["create_task", "assign_user"];
+
 /** The rule form. Without `rule` it creates one, with it edits that one. */
 function RuleDialog(props: {
   rule?: AutomationLocal;
@@ -1862,12 +1866,17 @@ function RuleDialog(props: {
   // Actions on a card are no use after a trigger that is not about one.
   const actionsFor = (trigger: string) => {
     const aboutCard = catalog?.triggers.find((t) => t.type === trigger)?.about_card ?? true;
-    return (catalog?.actions ?? []).filter((action) => aboutCard || !action.needs_card);
+    return (catalog?.actions ?? []).filter((action) =>
+      (aboutCard || !action.needs_card) && !action.not_with?.includes(trigger));
   };
   const actionOptions = actionsFor(triggerType);
 
   const changeTrigger = (next: string) => {
     setTriggerType(next);
+    // A schedule or a WIP limit is no config for another trigger, nor the other way round.
+    if ([next, triggerType].some((type) => type === "scheduled" || type === "wip_limit_exceeded")) {
+      setTriggerConfig(next === rule?.trigger_type ? rule.trigger_config : next === "scheduled" ? defaultSchedule() : "");
+    }
     // An existing rule's actions stay, marked as not available, for the user to change.
     if (rule) return;
     const allowed = actionsFor(next);
@@ -1888,9 +1897,11 @@ function RuleDialog(props: {
   const problemOf = (action: ActionRow) => {
     const problem = stored.actionProblems.get(action);
     // That one depends on the trigger as well.
-    return triggerType !== rule?.trigger_type && problem?.includes("needs a card, but trigger") ? undefined : problem;
+    return triggerType !== rule?.trigger_type && /needs a card, but trigger|cannot be used with trigger/.test(problem ?? "") ? undefined : problem;
   };
-  const triggerProblems = triggerType === rule?.trigger_type ? stored.problems.trigger : [];
+  // Another board or column solves what is wrong with a WIP limit.
+  const triggerProblems = triggerType === rule?.trigger_type &&
+    (triggerType !== "wip_limit_exceeded" || triggerConfig === rule.trigger_config) ? stored.problems.trigger : [];
   const problemRow = triggerProblems.length > 0 ? -1 : actions.findIndex((a) => stored.actionProblems.get(a));
 
   const submit = async (over?: AutomationDef) => {
@@ -1918,7 +1929,7 @@ function RuleDialog(props: {
         name: name.trim(),
         description: description.trim(),
         trigger: { type: triggerType, ...(tConfig !== undefined ? { config: tConfig } : {}) },
-        conditions: conditions
+        conditions: (triggerType === "scheduled" ? [] : conditions)
           .filter((c) => c.type)
           .map((c) => {
             if (stored.rows.has(c)) return stored.rows.get(c);
@@ -2097,9 +2108,7 @@ function RuleDialog(props: {
           <Field label="Alert cooldown (optional, e.g. 30m)">
             <Input value={alertCooldown} onChange={(e) => setAlertCooldown(e.target.value)} />
           </Field>
-          <Field label="Alert recipients (comma-separated ids, optional)">
-            <Input value={alertRecipients} onChange={(e) => setAlertRecipients(e.target.value)} />
-          </Field>
+          <NamedIdsField kind="person" label="Alert recipients (optional)" value={alertRecipients} onChange={setAlertRecipients} />
           <Field label="Alert digest">
             <Select value={alertDigest} onChange={(e) => setAlertDigest(e.target.value)}>
               <option value="">Send immediately</option>
@@ -2110,9 +2119,7 @@ function RuleDialog(props: {
           <Field label="Escalate after failures (optional)">
             <Input type="number" min={1} value={escalationAfter} onChange={(e) => setEscalationAfter(e.target.value)} />
           </Field>
-          <Field label="Escalation recipients (comma-separated ids, optional)">
-            <Input value={escalationRecipients} onChange={(e) => setEscalationRecipients(e.target.value)} />
-          </Field>
+          <NamedIdsField kind="person" label="Escalation recipients (optional)" value={escalationRecipients} onChange={setEscalationRecipients} />
           <Field label="Escalation webhook">
             <label className="flex items-center gap-1 text-sm text-slate-300">
               <input type="checkbox" checked={escalationWebhook} onChange={(e) => setEscalationWebhook(e.target.checked)} />
@@ -2128,9 +2135,7 @@ function RuleDialog(props: {
           <Field label="Quiet hours timezone (optional)">
             <Input placeholder="UTC" value={quietTimezone} onChange={(e) => setQuietTimezone(e.target.value)} />
           </Field>
-          <Field label="Fallback recipients (comma-separated ids, optional)">
-            <Input value={alertFallback} onChange={(e) => setAlertFallback(e.target.value)} />
-          </Field>
+          <NamedIdsField kind="person" label="Fallback recipients (optional)" value={alertFallback} onChange={setAlertFallback} />
           <Field label="Alert routing rules (ordered, optional)">
             <RoutingRuleEditor
               value={alertRouting}
@@ -2271,11 +2276,22 @@ function RuleDialog(props: {
             </div>
           </Field>
         </div>
-        <Field label="Trigger config (JSON, optional)">
-          <Textarea rows={2} className="font-mono" value={triggerConfig} onChange={(e) => setTriggerConfig(e.target.value)} />
-        </Field>
+        {triggerType === "scheduled" ? (
+          <ScheduleFields value={triggerConfig} onChange={setTriggerConfig} />
+        ) : triggerType === "wip_limit_exceeded" ? (
+          <WIPLimitFields
+            value={triggerConfig}
+            onChange={setTriggerConfig}
+            describedBy={triggerProblems.length > 0 ? `${errorId}-trigger` : undefined}
+          />
+        ) : (
+          <Field label="Trigger config (JSON, optional)">
+            <Textarea rows={2} className="font-mono" value={triggerConfig} onChange={(e) => setTriggerConfig(e.target.value)} />
+          </Field>
+        )}
 
-        <div>
+        {/* Conditions are about a card or an event; a schedule has neither. */}
+        <div hidden={triggerType === "scheduled"}>
           <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-400">Conditions</h3>
           <div className="space-y-2">
             {conditions.map((c, i) => (
@@ -2375,7 +2391,7 @@ function RuleDialog(props: {
                   value={a.type}
                   onChange={(e) => {
                     const next = [...actions];
-                    next[i] = { ...a, type: e.target.value };
+                    next[i] = { type: e.target.value, config: PICKER_ACTIONS.includes(e.target.value) || PICKER_ACTIONS.includes(a.type) ? "" : a.config };
                     setActions(next);
                   }}
                 >
@@ -2386,6 +2402,21 @@ function RuleDialog(props: {
                     <option key={option.type} value={option.type}>{option.type}</option>
                   ))}
                 </Select>
+                {a.type === "create_task" ? (
+                  <CreateTaskFields
+                    label={`Action ${i + 1}: new card`}
+                    describedBy={problem ? problemId : undefined}
+                    value={a.config}
+                    onChange={(config) => setActions(actions.map((other, idx) => (idx === i ? { ...other, config } : other)))}
+                  />
+                ) : a.type === "assign_user" ? (
+                  <AssignFields
+                    label={`Action ${i + 1}: assignee`}
+                    describedBy={problem ? problemId : undefined}
+                    value={a.config}
+                    onChange={(config) => setActions(actions.map((other, idx) => (idx === i ? { ...other, config } : other)))}
+                  />
+                ) : (
                 <Textarea
                   rows={2}
                   aria-label={`Action ${i + 1} config`}
@@ -2399,6 +2430,7 @@ function RuleDialog(props: {
                     setActions(next);
                   }}
                 />
+                )}
                 <button
                   type="button"
                   className="pt-2 inline-flex min-h-6 min-w-6 items-center justify-center text-xs text-red-400 hover:text-red-300"
@@ -2407,7 +2439,7 @@ function RuleDialog(props: {
                   remove
                 </button>
                 {problem ? <Problem id={problemId} text={problem} /> : null}
-                {fields.length > 0 ? (
+                {fields.length > 0 && !PICKER_ACTIONS.includes(a.type) ? (
                   <p id={`${errorId}-action-${i}`} className="w-full text-xs text-slate-400">
                     {fields.map((field) => (
                       <span key={field.key} className="mr-3">

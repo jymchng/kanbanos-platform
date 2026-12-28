@@ -90,8 +90,8 @@ func TestAutomationTypes(t *testing.T) {
 
 	t.Run("a rule that cannot run is refused", func(t *testing.T) {
 		for name, tc := range map[string]struct{ trigger, actions, want string }{
-			"trigger":        {"scheduled", `[{"type":"add_tag","config":{"tag_key":"bug"}}]`, "workflow_transition"},
-			"action":         {"workflow_transition", `[{"type":"create_task"}]`, "assign_user"},
+			"trigger":        {"webhook_received", `[{"type":"add_tag","config":{"tag_key":"bug"}}]`, "workflow_transition"},
+			"action":         {"workflow_transition", `[{"type":"assign_agent"}]`, "assign_user"},
 			"missing config": {"workflow_transition", `[{"type":"create_comment"}]`, "requires body"},
 		} {
 			key := "types_" + strings.ReplaceAll(id.NewID(), "-", "_")
@@ -104,16 +104,16 @@ func TestAutomationTypes(t *testing.T) {
 	})
 
 	t.Run("an existing broken rule", func(t *testing.T) {
-		const actions = `[{"type":"create_task"}]`
-		ruleID := storeRule(t, "scheduled", actions)
+		const actions = `[{"type":"assign_agent"}]`
+		ruleID := storeRule(t, "webhook_received", actions)
 		code, body := call(t, http.MethodGet, "/"+ruleID, "")
 		if code != http.StatusOK || !strings.Contains(body, `"problems":["trigger type`) || !strings.Contains(body, "actions[0]: action type") {
 			t.Errorf("get = %d %s, want both problems", code, body)
 		}
-		if code, body := call(t, http.MethodPut, "/"+ruleID, rule("types", "scheduled", actions, true)); code != http.StatusBadRequest {
+		if code, body := call(t, http.MethodPut, "/"+ruleID, rule("types", "webhook_received", actions, true)); code != http.StatusBadRequest {
 			t.Errorf("saved enabled = %d %s, want 400", code, body)
 		}
-		if code, body := call(t, http.MethodPut, "/"+ruleID, rule("types", "scheduled", actions, false)); code != http.StatusOK || !strings.Contains(body, `"enabled":false`) {
+		if code, body := call(t, http.MethodPut, "/"+ruleID, rule("types", "webhook_received", actions, false)); code != http.StatusOK || !strings.Contains(body, `"enabled":false`) {
 			t.Errorf("disable = %d %s", code, body)
 		}
 		if code, body := call(t, http.MethodDelete, "/"+ruleID, ""); code != http.StatusOK {
@@ -222,7 +222,7 @@ func TestAutomationTypes(t *testing.T) {
 
 	t.Run("catalog", func(t *testing.T) {
 		code, body := call(t, http.MethodGet, "/catalog", "")
-		if code != http.StatusOK || !strings.Contains(body, `"assign_user"`) || strings.Contains(body, `"create_task"`) || strings.Contains(body, `"scheduled"`) {
+		if code != http.StatusOK || !strings.Contains(body, `"assign_user"`) || strings.Contains(body, `"assign_agent"`) || strings.Contains(body, `"webhook_received"`) {
 			t.Errorf("catalog = %d %s", code, body)
 		}
 	})

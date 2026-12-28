@@ -30,8 +30,10 @@ import {
   versionConflictDetails,
   VersionConflictDetails,
 } from "@/lib/api";
+import { errTextWithCode } from "@/lib/errors";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { TaskWorklogs } from "./TaskWorklogs";
+import { TaskAssignees } from "./TaskAssignees";
 import { TaskClassification } from "./TaskClassification";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
@@ -43,7 +45,7 @@ import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
-import { formatDate, formatDateTime, formatNumber, formatRelative, initialsOf, shortId } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatRelative, shortId } from "@/lib/format";
 import { recordRecentTask } from "@/lib/recentTasks";
 const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
 import { TaskDependencies } from "./TaskDependencies";
@@ -69,12 +71,6 @@ const TaskTimeline = lazy(() => import("./TaskTimeline").then((module) => ({ def
 /** Page size for the thread and timeline; bounded regardless of history size. */
 const THREAD_PAGE_SIZE = 20;
 const TIMELINE_PAGE_SIZE = 30;
-
-function errorText(error: unknown, fallback: string): string {
-  if (error instanceof ApiError) return `${error.message} (${error.code})`;
-  if (error instanceof Error && error.message) return error.message;
-  return fallback;
-}
 
 export interface TaskDrawerProps {
   taskId: string | null;
@@ -123,13 +119,13 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       watching ? unwatchTask(taskId as string) : watchTask(taskId as string),
     onSuccess: (data) => queryClient.setQueryData(["task-engagement", taskId], data),
     onError: (error: unknown) =>
-      toast({ variant: "error", title: "Could not change watching", description: errorText(error, "Watch failed") }),
+      toast({ variant: "error", title: "Could not change watching", description: errTextWithCode(error, "Watch failed") }),
   });
   const voteMutation = useMutation({
     mutationFn: (voted: boolean) => (voted ? unvoteTask(taskId as string) : voteTask(taskId as string)),
     onSuccess: (data) => queryClient.setQueryData(["task-engagement", taskId], data),
     onError: (error: unknown) =>
-      toast({ variant: "error", title: "Could not change vote", description: errorText(error, "Vote failed") }),
+      toast({ variant: "error", title: "Could not change vote", description: errTextWithCode(error, "Vote failed") }),
   });
 
   const transitionsQuery = useQuery({
@@ -299,7 +295,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
         setConflictOpen(true);
         return;
       }
-      toast({ variant: "error", title: "Could not save task", description: errorText(error, "Save failed") });
+      toast({ variant: "error", title: "Could not save task", description: errTextWithCode(error, "Save failed") });
     },
   });
 
@@ -332,7 +328,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
         setConflict(latestConflict);
         return;
       }
-      toast({ variant: "error", title: "Could not re-apply the edit", description: errorText(error, "Save failed") });
+      toast({ variant: "error", title: "Could not re-apply the edit", description: errTextWithCode(error, "Save failed") });
     },
   });
 
@@ -349,7 +345,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
         description: "Your draft is kept. Check it, then save again.",
       });
     } catch (error) {
-      toast({ variant: "error", title: "Could not reload the card", description: errorText(error, "Reload failed") });
+      toast({ variant: "error", title: "Could not reload the card", description: errTextWithCode(error, "Reload failed") });
     }
   }, [queryClient, taskId, toast]);
 
@@ -378,8 +374,8 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       invalidateBoard();
     },
     onError: (error: unknown) => {
-      setTransitionError(errorText(error, "Transition failed"));
-      toast({ variant: "error", title: "Transition failed", description: errorText(error, "Transition failed") });
+      setTransitionError(errTextWithCode(error, "Transition failed"));
+      toast({ variant: "error", title: "Transition failed", description: errTextWithCode(error, "Transition failed") });
     },
   });
 
@@ -396,7 +392,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       toast({ variant: "success", title: updated.milestone_id ? "Milestone assigned" : "Milestone removed" });
     },
     onError: (error: unknown) => {
-      toast({ variant: "error", title: "Could not change the milestone", description: errorText(error, "Milestone update failed") });
+      toast({ variant: "error", title: "Could not change the milestone", description: errTextWithCode(error, "Milestone update failed") });
     },
   });
 
@@ -414,7 +410,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       invalidateBoard();
     },
     onError: (error: unknown) => {
-      toast({ variant: "error", title: "Could not cancel the card", description: errorText(error, "Cancel failed") });
+      toast({ variant: "error", title: "Could not cancel the card", description: errTextWithCode(error, "Cancel failed") });
     },
   });
 
@@ -432,7 +428,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       invalidateBoard();
     },
     onError: (error: unknown) => {
-      toast({ variant: "error", title: "Could not reopen the card", description: errorText(error, "Reopen failed") });
+      toast({ variant: "error", title: "Could not reopen the card", description: errTextWithCode(error, "Reopen failed") });
     },
   });
 
@@ -476,7 +472,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
       ) : taskQuery.isError || !task ? (
         <ErrorState
           title="Could not load this task"
-          description={errorText(taskQuery.error, "The task may have been deleted or you may lack access.")}
+          description={errTextWithCode(taskQuery.error, "The task may have been deleted or you may lack access.")}
           onRetry={() => void taskQuery.refetch()}
         />
       ) : (
@@ -658,27 +654,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               ) : null}
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <div>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Assignees</p>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    {(task.assignee_ids ?? []).length === 0 ? (
-                      <span className="text-xs text-slate-500">Unassigned</span>
-                    ) : (
-                      (task.assignee_ids ?? []).map((id) => (
-                        <span
-                          key={id}
-                          title={nameOf(id)}
-                          className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-800 px-1.5 py-0.5 text-xs text-slate-300"
-                        >
-                          <span className="flex h-4 w-4 items-center justify-center rounded-full bg-indigo-600/40 text-[9px] font-semibold text-indigo-200">
-                            {initialsOf(nameOf(id))}
-                          </span>
-                          <span className="max-w-24 truncate">{nameOf(id)}</span>
-                        </span>
-                      ))
-                    )}
-                  </div>
-                </div>
+                <TaskAssignees key={task.id} task={task} nameOf={nameOf} />
                 <div>
                   <p className="text-[10px] uppercase tracking-wide text-slate-500">Tags</p>
                   <div className="mt-1 flex flex-wrap gap-1">
@@ -865,7 +841,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                   <ErrorState
                     className="py-4"
                     title="Could not load reviews"
-                    description={errorText(reviewsQuery.error, "The review list is unavailable right now.")}
+                    description={errTextWithCode(reviewsQuery.error, "The review list is unavailable right now.")}
                     onRetry={() => void reviewsQuery.refetch()}
                   />
                 ) : reviews.length === 0 ? (

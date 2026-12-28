@@ -74,6 +74,12 @@ func (e *AppError) WithDetails(details map[string]any) *AppError {
 	return e
 }
 
+// OnField names the request field the error is about, as details.field, so that
+// a form can point at it: a JSON path such as "name" or "columns[2].key".
+func (e *AppError) OnField(path string) *AppError {
+	return e.WithDetail("field", path)
+}
+
 func New(code Code, format string, args ...any) *AppError {
 	return &AppError{Code: code, Message: fmt.Sprintf(format, args...)}
 }

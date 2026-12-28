@@ -27,7 +27,7 @@ The saved-view scenarios live in [saved-views.md](saved-views.md).
 ## Keyboard accessibility (KOS-IMP-08)
 
 - [ ] Tab reaches each card; the focused card shows a visible focus ring.
-- [ ] Enter on a focused card opens the task drawer.
+- [ ] O on a focused card opens the task drawer; Enter edits its title.
 - [ ] `m` on a focused card opens the move menu; focus starts on the first option.
 - [ ] Arrow Up/Down (and Left/Right) in the move menu cycle focus; Enter performs the move; Esc closes the menu.
 - [ ] Right arrow on a focused card moves it to the next column when exactly one transition matches; left arrow moves it back.

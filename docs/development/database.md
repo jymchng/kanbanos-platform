@@ -83,6 +83,21 @@ Representative indexes from `000001_init.up.sql`:
   `CREATE INDEX CONCURRENTLY tasks_description_trgm ON tasks USING GIN
   (description gin_trgm_ops);` before migrating and check that it is valid
   (`pg_index.indisvalid`); the migration then skips the build.
+- **Board text search**: `tasks_card_text_trgm` (000053) is a trigram index on
+  the text a card shows (title, number, type, priority, state, "cancelled" and
+  tags, joined by spaces). `cardTextExpr` in `task_repo.go` must repeat the
+  indexed expression exactly. On a board with 25k of 50k cards, a search with
+  20 matches drops from about 55 ms to 2 ms per query. Terms shorter than three
+  characters, and terms that many cards match, are still answered by reading
+  cards newest first.
+  Text searches run without a prepared statement (`taskQueryArgs`): with one,
+  PostgreSQL settles on a plan that does not use the index.
+  Building it blocks writes to `tasks` (reads continue) for about 0.7 s with
+  50k cards (4 s on an overloaded machine); the index is 10 MB. It adds about 0.02 ms to an update of a card
+  (0.24 to 0.26 ms) and 0.07 ms to an insert (0.17 to 0.24 ms), and about 4 KB
+  of WAL to an insert. To avoid the pause on a large table, run the two
+  statements of the migration by hand first, with `CREATE INDEX CONCURRENTLY`,
+  and check that the index is valid.
 - **Materialized path**: `hierarchy_nodes(tenant_id, path
   text_pattern_ops)` makes `path LIKE '/prefix/%'` subtree queries
   index-range scans (see [hierarchy engine](../architecture/hierarchy-engine.md)).

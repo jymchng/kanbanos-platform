@@ -386,6 +386,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /automations/catalog", s.handleAutomationCatalog)
 	api.HandleFunc("GET /automations/routing-schema", s.handleAutomationRoutingSchema)
 	api.HandleFunc("POST /automations", s.handleCreateAutomation)
+	api.HandleFunc("POST /automations/schedule-preview", s.handlePreviewSchedule)
 	api.HandleFunc("POST /automations/routing-warnings", s.handleAnalyzeAutomationRouting)
 	api.HandleFunc("GET /automations/{id}", s.handleGetAutomation)
 	api.HandleFunc("PUT /automations/{id}", s.handleUpdateAutomation)
@@ -487,7 +488,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Ping(ctx); err != nil {
 		status = "degraded"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.1.0"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.2.0"})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {

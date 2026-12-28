@@ -174,7 +174,7 @@ func (c *client) matches(evt devent.Event) bool {
 				return true
 			}
 		case "project":
-			if evt.Type == "hierarchy.node.created" || evt.Type == "hierarchy.node.moved" {
+			if evt.Type == devent.TypeNodeMoved {
 				return true
 			}
 		case "agent_execution":

@@ -4,7 +4,7 @@ package analytics
 
 import (
 	"context"
-	"encoding/json"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -14,18 +14,21 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
-// TaskEvent is one persisted task domain event, joined with the task's
-// current number and title for display.
+// TaskEvent is one persisted task domain event. A report replays every event
+// the tenant ever had, so it holds only what the replay reads.
 type TaskEvent struct {
 	TaskID     string
-	Number     int64
-	Title      string
 	Type       string
 	OccurredAt time.Time
-	Payload    json.RawMessage
+	// State is the state the event left the task in; "" if it names none.
+	State string
+	// Number and Title are the task's current ones, for display. Only
+	// task.completed events carry them.
+	Number int64
+	Title  string
 }
 
-// Repository reads the task event stream for a tenant.
+// Repository reads the task event stream for a tenant, oldest event first.
 type Repository interface {
 	TaskEvents(ctx context.Context, tenantID string, until time.Time) ([]TaskEvent, error)
 }
@@ -189,10 +192,12 @@ type cardState struct {
 // know the state at the start of the range, so callers pass everything up to
 // `to`.
 func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
-	ordered := append([]TaskEvent(nil), events...)
-	sort.SliceStable(ordered, func(i, j int) bool {
-		return ordered[i].OccurredAt.Before(ordered[j].OccurredAt)
-	})
+	ordered := events
+	byTime := func(a, b TaskEvent) int { return a.OccurredAt.Compare(b.OccurredAt) }
+	if !slices.IsSortedFunc(ordered, byTime) {
+		ordered = slices.Clone(events)
+		slices.SortStableFunc(ordered, byTime)
+	}
 
 	cards := map[string]*cardState{}
 	counts := map[string]int{}
@@ -202,12 +207,12 @@ func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
 		card := cards[event.TaskID]
 		switch event.Type {
 		case "task.created":
-			state := payloadString(event.Payload, "state_key")
+			state := event.State
 			if state == "" {
 				state = "backlog"
 			}
 			if card == nil {
-				card = &cardState{number: event.Number, title: event.Title, state: state, created: event.OccurredAt}
+				card = &cardState{state: state, created: event.OccurredAt}
 				cards[event.TaskID] = card
 			}
 			counts[state]++
@@ -216,7 +221,7 @@ func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
 			if card == nil {
 				return
 			}
-			next := payloadString(event.Payload, "to_state")
+			next := event.State
 			if next == "" || next == card.state {
 				return
 			}
@@ -239,7 +244,8 @@ func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
 			}
 			at := event.OccurredAt
 			card.completed = &at
-			if next := payloadString(event.Payload, "state_key"); next != "" && next != card.state {
+			card.number, card.title = event.Number, event.Title
+			if next := event.State; next != "" && next != card.state {
 				counts[card.state]--
 				counts[next]++
 				card.state = next
@@ -325,18 +331,6 @@ func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
 			MedianCycleSeconds:  median(cycleSamples),
 		},
 	}
-}
-
-func payloadString(payload json.RawMessage, key string) string {
-	if len(payload) == 0 {
-		return ""
-	}
-	var values map[string]any
-	if err := json.Unmarshal(payload, &values); err != nil {
-		return ""
-	}
-	value, _ := values[key].(string)
-	return value
 }
 
 func average(values []int64) int64 {

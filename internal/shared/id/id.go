@@ -29,6 +29,10 @@ func NewID() string {
 	if _, err := rand.Read(b[:]); err != nil {
 		panic("id: crypto/rand unavailable: " + err.Error())
 	}
+	return format(b)
+}
+
+func format(b [16]byte) string {
 	b[6] = (b[6] & 0x0f) | 0x40 // version 4
 	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
 	buf := make([]byte, 36)

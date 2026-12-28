@@ -8,6 +8,9 @@ import {
   notifyRateLimit,
   rateLimitDelayMs,
 } from "./rateLimit";
+import { ApiError, toApiError } from "./errors";
+
+export { ApiError };
 
 const API_BASE = "/api/v1";
 
@@ -99,36 +102,10 @@ export function getActiveWorkspace(): string | null {
   return activeWorkspaceId;
 }
 
-export class ApiError extends Error {
-  readonly code: string;
-  readonly status: number;
-  readonly details?: unknown;
-
-  constructor(message: string, code: string, status: number, details?: unknown) {
-    super(message);
-    this.name = "ApiError";
-    this.code = code;
-    this.status = status;
-    this.details = details;
-  }
-}
-
 interface Envelope<T> {
   data?: T;
   meta?: { total?: number; limit?: number; offset?: number };
   error?: { code?: string; message?: string; details?: unknown };
-}
-
-/** The server wraps errors like any other payload: `{data: {error: {...}}}`. */
-function toApiError(status: number, payload: unknown): ApiError {
-  const envelope = payload as Envelope<Envelope<unknown> | null> | null;
-  const err = envelope?.data?.error ?? envelope?.error;
-  return new ApiError(
-    err?.message ?? `Request failed (${status})`,
-    err?.code ?? "internal_error",
-    status,
-    err?.details,
-  );
 }
 
 export interface Page<T> extends Array<T> {
@@ -280,6 +257,11 @@ async function requestRaw<T>(
 async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const { data } = await requestRaw<T>(path, options);
   return data;
+}
+
+/** One call to an endpoint without a typed wrapper; returns its unwrapped data. */
+export async function call<T>(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown): Promise<T> {
+  return request<T>(path, { method, body });
 }
 
 // Raw transport used by the `api` helper below: returns the parsed response
@@ -487,6 +469,7 @@ export interface BoardDefinition {
   default_view?: string;
   allowed_views?: string[];
   card_fields?: string[];
+  archived_at?: string | null;
 }
 
 export interface ColumnWithCards {
@@ -663,10 +646,13 @@ export interface HierarchyNode {
   description?: string;
   metadata?: Record<string, unknown>;
   path: string;
+  /** Names of the nodes above it, root first; in search results only. */
+  path_names?: string[];
   depth: number;
   position: number;
   created_at: string;
   updated_at: string;
+  archived_at?: string | null;
 }
 
 export interface ConfigDefinition {
@@ -725,6 +711,8 @@ export interface Membership {
   resource_id?: string | null;
   role_keys: string[];
   created_at: string;
+  /** What the scope is called, in lists; absent for the tenant and when it no longer exists. */
+  resource?: { name: string; path: string[]; archived: boolean };
 }
 
 export interface AgentProfile {
@@ -898,7 +886,9 @@ export interface AutomationCatalog {
     type: string;
     description: string;
     needs_card: boolean;
-    config: { key: string; description: string; required: boolean }[];
+    /** Triggers that the action must not be used with. */
+    not_with?: string[];
+    config: { key: string; description: string; required: boolean; list?: boolean }[];
   }[];
 }
 
@@ -1175,12 +1165,22 @@ export async function listWorkspaces(): Promise<Page<Workspace>> {
   return list<Workspace>("/workspaces");
 }
 
+/** Up to `limit` workspaces, for pickers. */
+export async function listWorkspacesUpTo(limit: number, signal?: AbortSignal): Promise<Page<Workspace>> {
+  return list<Workspace>("/workspaces", { query: { limit }, signal });
+}
+
 export async function getWorkspace(workspaceId: string, signal?: AbortSignal): Promise<Workspace> {
   return request<Workspace>(`/workspaces/${workspaceId}`, { signal });
 }
 
 export async function listBoards(workspaceId?: string, signal?: AbortSignal): Promise<Page<BoardDefinition>> {
   return list<BoardDefinition>("/boards", { query: { workspace_id: workspaceId }, signal });
+}
+
+/** Boards in any workspace whose name contains `q`. */
+export async function searchBoards(q: string, limit: number, signal?: AbortSignal): Promise<Page<BoardDefinition>> {
+  return list<BoardDefinition>("/boards", { query: { q: q || undefined, limit }, signal });
 }
 
 /** Card filters of the board snapshot; a list matches any of its values. */
@@ -1928,8 +1928,13 @@ export async function getHierarchyDescendants(nodeId: string): Promise<Hierarchy
   return Array.from(page);
 }
 
+export async function getHierarchyNode(nodeId: string, signal?: AbortSignal): Promise<HierarchyNode> {
+  return request<HierarchyNode>(`/hierarchy-nodes/${nodeId}`, { signal });
+}
+
+/** Without a workspace, nodes in all of them. */
 export async function searchHierarchy(
-  workspaceId: string,
+  workspaceId: string | undefined,
   q: string,
   params: { limit?: number } = {},
   signal?: AbortSignal,
@@ -2091,6 +2096,11 @@ export async function analyzeAutomationRouting(policy: {
   return result.warnings;
 }
 
+/** Checks the config of a scheduled trigger and lists its next due times. */
+export async function previewSchedule(config: object, signal?: AbortSignal): Promise<{ next_runs: string[] }> {
+  return request<{ next_runs: string[] }>("/automations/schedule-preview", { method: "POST", body: { config }, signal });
+}
+
 export async function listTags(q?: string): Promise<Page<Tag>> {
   return list<Tag>("/tags", { query: { q } });
 }
@@ -2111,9 +2121,10 @@ export async function getConfigEffective(configId: string): Promise<ConfigVersio
 }
 
 export async function listMemberships(
-  params: { workspace_id?: string; identity_id?: string } = {},
+  params: { workspace_id?: string; identity_id?: string; limit?: number } = {},
+  signal?: AbortSignal,
 ): Promise<Page<Membership>> {
-  return list<Membership>("/memberships", { query: params });
+  return list<Membership>("/memberships", { query: params, signal });
 }
 
 export async function listIdentities(
@@ -2129,7 +2140,8 @@ export async function listIdentitiesByIds(ids: string[], signal?: AbortSignal): 
 }
 
 export async function getIdentity(identityId: string, signal?: AbortSignal): Promise<Identity> {
-  return request<Identity>(`/identities/${identityId}`, { signal });
+  // The memberships next to it are left out for callers who may not see them.
+  return (await request<{ identity: Identity }>(`/identities/${identityId}`, { signal })).identity;
 }
 
 export interface IdentitySearchParams {
@@ -2979,6 +2991,29 @@ export async function dryRunStaleAutomation(automationId: string): Promise<Stale
   return request<StalePreview>(`/automations/${automationId}/dry-run`, { method: "POST" });
 }
 
+export interface WIPPreview {
+  automation_id: string;
+  /** Watched columns, and how many of them are over their limit now. */
+  total: number;
+  over: number;
+  /** At most 100 columns, the fullest first. */
+  columns: {
+    board_id: string;
+    board_name: string;
+    column_key: string;
+    column_label: string;
+    count: number;
+    limit: number;
+    over: boolean;
+  }[];
+  truncated: boolean;
+}
+
+/** Previews a wip_limit_exceeded rule; its actions are not executed. */
+export async function dryRunWIPAutomation(automationId: string): Promise<WIPPreview> {
+  return request<WIPPreview>(`/automations/${automationId}/dry-run`, { method: "POST" });
+}
+
 /** Replays every action; dryRun defaults to true so a real replay is explicit. */
 export async function replayAutomationRun(
   automationId: string,
@@ -2989,6 +3024,18 @@ export async function replayAutomationRun(
     method: "POST",
     query: dryRun ? {} : { dry_run: "false" },
   });
+}
+
+export interface GrantMembershipInput {
+  identity_id: string;
+  resource_type: string;
+  resource_id?: string;
+  workspace_id?: string;
+  role_keys: string[];
+}
+
+export async function grantMembership(input: GrantMembershipInput): Promise<Membership> {
+  return request<Membership>("/memberships", { method: "POST", body: input });
 }
 
 export async function revokeMembership(membershipId: string): Promise<void> {

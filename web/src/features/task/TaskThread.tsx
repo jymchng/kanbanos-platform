@@ -8,6 +8,7 @@ import {
   TaskComment,
   unresolveTaskComment,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { useOfflineMutation } from "@/lib/offline";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -41,10 +42,6 @@ export interface TaskThreadProps {
   hasMore: boolean;
   isLoadingMore: boolean;
   onLoadMore: () => void;
-}
-
-function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : "Failed to load comments";
 }
 
 let optimisticSeq = 0;
@@ -125,7 +122,7 @@ export function TaskThread({
           updateCommentPages(old, (comment) => (comment.id === context?.optimisticId ? null : comment)),
         );
       }
-      toast({ variant: "error", title: "Comment failed", description: errorMessage(mutationError) });
+      toast({ variant: "error", title: "Comment failed", description: errText(mutationError, "Failed to load comments") });
     },
     onSuccess: (saved, _input, context) => {
       queryClient.setQueryData<CommentPages | undefined>(commentsKey, (old) =>
@@ -162,7 +159,7 @@ export function TaskThread({
       toast({
         variant: "error",
         title: "Could not update resolution",
-        description: errorMessage(mutationError),
+        description: errText(mutationError, "Failed to load comments"),
       });
     },
     onSuccess: (saved) => {
@@ -230,7 +227,7 @@ export function TaskThread({
   if (isLoading) return <SkeletonList rows={3} />;
   if (error) {
     return (
-      <ErrorState title="Could not load the thread" description={errorMessage(error)} onRetry={onRetry} />
+      <ErrorState title="Could not load the thread" description={errText(error, "Failed to load comments")} onRetry={onRetry} />
     );
   }
 

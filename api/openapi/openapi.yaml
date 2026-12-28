@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: KanbanOS Platform API
-  version: 1.1.0
+  version: 1.2.0
   description: |
     REST API for KanbanOS, a fully configurable, AI-agent-first Kanban and work
     orchestration platform. Hierarchy schemas, workflows, task types, entity
@@ -87,7 +87,7 @@ paths:
                     type: object
                     properties:
                       status: {type: string, enum: [ok, degraded], description: "ok when the database ping succeeds."}
-                      version: {type: string, example: "1.1.0", description: "API version."}
+                      version: {type: string, example: "1.2.0", description: "API version."}
 
   /api/v1/auth/login:
     post:
@@ -258,7 +258,7 @@ paths:
     get: {tags: [hierarchy], summary: List relationship rules of a hierarchy schema, parameters: [{$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Rules declaring allowed parent-child pairings and cross-links.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/RelationshipRule'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/hierarchy/search:
-    get: {tags: [hierarchy], summary: Search hierarchy nodes, parameters: [{name: workspace_id, in: query, required: true, schema: {type: string, format: uuid}, description: "Workspace to search within."}, {name: q, in: query, schema: {type: string}, description: "Free-text match on node name."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Matching nodes with materialized paths.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    get: {tags: [hierarchy], summary: Search hierarchy nodes, parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Workspace to search within; omit to search all."}, {name: q, in: query, schema: {type: string}, description: "Free-text match on node name."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Matching nodes with materialized paths.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/HierarchyNode'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}}}
 
   /api/v1/hierarchy-nodes:
     post: {tags: [hierarchy], summary: Create hierarchy node, requestBody: {content: {application/json: {schema: {type: object, required: [schema_id, node_type_key, name], properties: {workspace_id: {type: string, format: uuid, description: "Required for a root node. With parent_id it may be left out and must otherwise be the parent's workspace."}, schema_id: {type: string, format: uuid}, node_type_key: {type: string}, parent_id: {type: string, format: uuid, nullable: true}, name: {type: string}, description: {type: string}, metadata: {type: object, additionalProperties: true, description: "Validated against the node type metadata_schema."}}}}}}, responses: {'201': {description: "Node created with computed path and depth.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/HierarchyNode'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '404': {$ref: '#/components/responses/NotFound'}, '409': {description: "Parent node type not allowed by schema rules.", content: {application/json: {schema: {$ref: '#/components/schemas/Error'}}}}}}
@@ -298,7 +298,7 @@ paths:
 
   # ----------------------------------------------------------------- boards --
   /api/v1/boards:
-    get: {tags: [boards], summary: List boards, description: "Requires view permission on boards.", parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated board definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/BoardDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+    get: {tags: [boards], summary: List boards, description: "Requires view permission on boards.", parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Filter by workspace."}, {name: q, in: query, schema: {type: string}, description: "Free-text match on board name."}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}], responses: {'200': {description: "Paginated board definitions.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/BoardDefinition'}}, meta: {$ref: '#/components/schemas/PageMeta'}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
     post: {tags: [boards], summary: Create board, description: "Requires the configure permission on boards (human or agent identities with an admin role). The key must be unique per workspace.", requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, key, name, workflow_key], properties: {workspace_id: {type: string, format: uuid}, key: {type: string}, name: {type: string}, description: {type: string}, icon: {type: string}, color: {type: string}, type_key: {type: string, description: "Board type configuration key."}, workflow_key: {type: string, description: "Workflow whose states the columns project."}, task_types: {type: array, items: {type: string}}, owner_node_id: {type: string, format: uuid}, owner_identity_id: {type: string, format: uuid}, columns: {type: array, items: {$ref: '#/components/schemas/Column'}}, swimlanes: {type: object, additionalProperties: true, description: "Swimlane mode and field_key."}, filters: {type: object, additionalProperties: true}, wip: {type: object, additionalProperties: true, description: "Board-level WIP policy (board_level, behavior, notify)."}, default_view: {type: string}, allowed_views: {type: array, items: {type: string}}, card_fields: {type: array, items: {type: string}}}}}}, responses: {'201': {description: "Board created.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/BoardDefinition'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '403': {$ref: '#/components/responses/Forbidden'}, '409': {$ref: '#/components/responses/Conflict'}}}}
 
   /api/v1/boards/{boardId}:
@@ -622,7 +622,7 @@ paths:
     delete: {tags: [tasks], summary: Delete a saved search (owner only), responses: {'200': {description: Deleted.}, '403': {$ref: '#/components/responses/Forbidden'}, '404': {$ref: '#/components/responses/NotFound'}}}
 
   /api/v1/tasks:
-    get: {tags: [tasks], summary: List tasks, description: "With board_id and no triage_state, only accepted and assigned cards are returned; newly created cards start as pending. meta.hidden_pending_triage then reports how many pending cards matching the other filters were left out. Pass triage_state=pending, or repeat triage_state for each wanted state, to include them.", parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Scope to a workspace."}, {name: board_id, in: query, schema: {type: string, format: uuid}, description: "Tasks on a board."}, {name: node_id, in: query, schema: {type: string, format: uuid}, description: "Tasks under a hierarchy node."}, {name: type, in: query, schema: {type: string}, description: "Task type key."}, {name: state, in: query, schema: {type: string}, description: "Workflow state key."}, {name: priority, in: query, schema: {type: string}, description: "Priority value."}, {name: assignee, in: query, schema: {type: string, format: uuid}, description: "Assignee identity id."}, {name: tag, in: query, schema: {type: string}, description: "Tag key."}, {name: q, in: query, schema: {type: string}, description: "Free-text title/description search, or a structured card query when it contains operators: state = done AND priority IN (high, critical) AND due < 2026-02-01. Fields: state, assignee, tag, priority, type, text, due, created, updated, blocked, parent, link. AND only; optional ORDER BY number|created|priority [ASC|DESC]."}, {name: unassigned, in: query, schema: {type: boolean}, description: "Only tasks without assignees."}, {name: blocked, in: query, schema: {type: boolean}, description: "Only tasks with (true) or without (false) an unfinished blocker. A task is blocked by an incoming blocks edge or an outgoing depends_on edge whose other task is not cancelled, archived or in a terminal workflow state."}, {name: triage_state, in: query, schema: {type: array, items: {type: string, enum: [pending, accepted, assigned, duplicate, declined]}}, style: form, explode: true, description: "Triage states to return; repeat for several. Defaults to accepted and assigned when board_id is set, and to every state otherwise."}, {name: due_before, in: query, schema: {type: string, format: date}, description: "Due date upper bound."}, {name: due_after, in: query, schema: {type: string, format: date}, description: "Due date lower bound."}, {name: count, in: query, schema: {type: string, enum: [exact]}, description: "Set to exact to force an exact total. Board listings otherwise use a planner estimate for meta.total; a short page or any narrowing filter still reports an exact total."}, {$ref: '#/components/parameters/taskSort'}, {$ref: '#/components/parameters/taskOrder'}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Paginated tasks; cursor requests return CursorMeta.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {oneOf: [{$ref: '#/components/schemas/PageMeta'}, {$ref: '#/components/schemas/CursorMeta'}]}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}}}
+    get: {tags: [tasks], summary: List tasks, description: "With board_id and no triage_state, only accepted and assigned cards are returned; newly created cards start as pending. meta.hidden_pending_triage then reports how many pending cards matching the other filters were left out. Pass triage_state=pending, or repeat triage_state for each wanted state, to include them. A parameter this endpoint does not know is ignored and named in meta.unknown_parameters.", parameters: [{name: workspace_id, in: query, schema: {type: string, format: uuid}, description: "Scope to a workspace."}, {name: board_id, in: query, schema: {type: string, format: uuid}, description: "Tasks on a board."}, {name: node_id, in: query, schema: {type: string, format: uuid}, description: "Tasks under a hierarchy node."}, {name: type, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Task type key; repeat for alternatives."}, {name: state, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Workflow state key; repeat for alternatives."}, {name: priority, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Priority value; repeat for alternatives."}, {name: assignee, in: query, schema: {type: array, items: {type: string, format: uuid}}, style: form, explode: true, description: "Assignee identity id; repeat for alternatives."}, {name: tag, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Tag key; repeat for alternatives."}, {name: q, in: query, schema: {type: string}, description: "Free-text title/description search, or a structured card query when it contains operators: state = done AND priority IN (high, critical) AND due < 2026-02-01. Fields: state, assignee, tag, priority, type, text, due, created, updated, blocked, parent, link. AND only; optional ORDER BY number|created|priority [ASC|DESC]."}, {name: unassigned, in: query, schema: {type: boolean}, description: "Only tasks without assignees."}, {name: parent_id, in: query, schema: {type: string, format: uuid}, description: "Direct subtasks of this card."}, {name: component_id, in: query, schema: {type: array, items: {type: string, format: uuid}}, style: form, explode: true, description: "Cards with this component; repeat for alternatives. An id that is not a UUID returns 400."}, {name: affects_version_id, in: query, schema: {type: array, items: {type: string, format: uuid}}, style: form, explode: true, description: "Cards that affect this version; repeat for alternatives. An id that is not a UUID returns 400."}, {name: fix_version_id, in: query, schema: {type: array, items: {type: string, format: uuid}}, style: form, explode: true, description: "Cards to be fixed in this version; repeat for alternatives. An id that is not a UUID returns 400."}, {name: milestone, in: query, schema: {type: array, items: {type: string, format: uuid}}, style: form, explode: true, description: "Cards of this milestone id; repeat for alternatives. An id that is not a UUID returns 400."}, {name: resolution, in: query, schema: {type: array, items: {type: string}}, style: form, explode: true, description: "Resolution key; repeat for alternatives."}, {name: duplicate_of, in: query, schema: {type: string, format: uuid}, description: "Cards marked as duplicates of this card."}, {name: cancelled, in: query, schema: {type: boolean}, description: "Only cancelled (true) or only not cancelled (false) cards."}, {name: include_cancelled_archived, in: query, schema: {type: boolean}, description: "Keep cancelled cards that the cancellation archived."}, {name: voted_by, in: query, schema: {type: string, format: uuid}, description: "Cards this identity voted for."}, {name: min_votes, in: query, schema: {type: integer, minimum: 0}, description: "Cards with at least this many votes."}, {name: blocked, in: query, schema: {type: boolean}, description: "Only tasks with (true) or without (false) an unfinished blocker. A task is blocked by an incoming blocks edge or an outgoing depends_on edge whose other task is not cancelled, archived or in a terminal workflow state."}, {name: triage_state, in: query, schema: {type: array, items: {type: string, enum: [pending, accepted, assigned, duplicate, declined]}}, style: form, explode: true, description: "Triage states to return; repeat for several. Defaults to accepted and assigned when board_id is set, and to every state otherwise."}, {name: due_before, in: query, schema: {type: string, format: date-time}, description: "Due date upper bound."}, {name: due_after, in: query, schema: {type: string, format: date-time}, description: "Due date lower bound."}, {name: count, in: query, schema: {type: string, enum: [exact]}, description: "Set to exact to force an exact total. Board listings otherwise use a planner estimate for meta.total; a short page or any narrowing filter still reports an exact total."}, {$ref: '#/components/parameters/taskSort'}, {$ref: '#/components/parameters/taskOrder'}, {$ref: '#/components/parameters/limit'}, {$ref: '#/components/parameters/offset'}, {$ref: '#/components/parameters/cursor'}], responses: {'200': {description: "Paginated tasks; cursor requests return CursorMeta.", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/Task'}}, meta: {oneOf: [{$ref: '#/components/schemas/PageMeta'}, {$ref: '#/components/schemas/CursorMeta'}]}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}}}
     post: {tags: [tasks], summary: Create task, requestBody: {content: {application/json: {schema: {type: object, required: [workspace_id, type_key, title], properties: {workspace_id: {type: string, format: uuid}, type_key: {type: string, example: bug}, title: {type: string}, description: {type: string}, priority: {type: string, example: high}, assignee_ids: {type: array, items: {type: string, format: uuid}}, node_id: {type: string, format: uuid}, board_id: {type: string, format: uuid}, attributes: {type: object, additionalProperties: true, description: "Typed attributes validated against the task type configuration."}, due_date: {type: string, format: date, nullable: true}}}}}}, responses: {'201': {description: "Task created with per-workspace sequence number and version 1.", content: {application/json: {schema: {type: object, properties: {data: {$ref: '#/components/schemas/Task'}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}}}
 
   /api/v1/tasks/{taskId}:
@@ -1973,10 +1973,10 @@ paths:
     parameters: [{$ref: '#/components/parameters/id'}]
     post:
       tags: [automations]
-      summary: Preview a stale-card automation
-      description: "Counts the cards a task_stale automation matches now and lists at most 100 of them, without executing its actions. Each listed match is recorded in the run history as a dry run. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
+      summary: Preview a stale-card or WIP limit automation
+      description: "Counts the cards a task_stale automation matches now and lists at most 100 of them, without executing its actions. Each listed match is recorded in the run history as a dry run. For a wip_limit_exceeded automation it lists how full the watched columns are, at most 100, and records nothing; 400 if its board is archived, deleted or has no limit on them. Takes no body. Returns 400 for any other trigger type. Requires the configure permission on automations in the tenant."
       responses:
-        '200': {description: "The matching cards.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {$ref: '#/components/schemas/AutomationStalePreview'}}}}}}
+        '200': {description: "The matching cards or the watched columns.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {oneOf: [{$ref: '#/components/schemas/AutomationStalePreview'}, {$ref: '#/components/schemas/AutomationWIPPreview'}]}}}}}}
         '400': {$ref: '#/components/responses/BadRequest'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/NotFound'}
@@ -1988,6 +1988,18 @@ paths:
       description: "The JSON Schema (draft 2020-12) of execution_policy.alert_routing. Any authenticated identity can read it."
       responses:
         '200': {description: "The JSON Schema document.", content: {application/json: {schema: {type: object, required: [data], properties: {data: {type: object, additionalProperties: true}}}}}}
+
+  /api/v1/automations/schedule-preview:
+    post:
+      tags: [automations]
+      summary: List the next due times of a schedule
+      description: "Checks the config of a scheduled trigger, saved or not. Requires configure on automations."
+      requestBody: {required: true, content: {application/json: {schema: {type: object, required: [config], properties: {config: {$ref: '#/components/schemas/AutomationSchedule'}}}}}}
+      responses:
+        '200': {description: "The next five due times, with the offset of the time zone.", content: {application/json: {schema: {type: object, properties: {data: {type: object, required: [next_runs], properties: {next_runs: {type: array, items: {type: string, format: date-time}}}}}}}}}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
 
   /api/v1/automations/routing-warnings:
     post:
@@ -2295,7 +2307,7 @@ components:
     taskSort:
       name: sort
       in: query
-      schema: {type: string, enum: [number, created_at, priority], default: number}
+      schema: {type: string, enum: [number, created_at, priority, votes], default: number}
       description: Primary task order. Ties break on id in the same direction. Priority ranks critical > high > medium > low > unset.
     taskOrder:
       name: order
@@ -2348,13 +2360,13 @@ components:
       type: object
       description: Pagination metadata attached to every list response via meta.
       required: [total, limit, offset]
-      properties: {total: {type: integer, format: int64, description: "Total records matching the filters. Board task listings may report a planner estimate unless count=exact, the page is short, or a narrowing filter is present."}, limit: {type: integer, description: "Page size applied to this response."}, offset: {type: integer, description: "Records skipped before this page."}, hidden_pending_triage: {type: integer, format: int64, description: "Board task listings only: pending-triage cards that match the other filters but were left out because the request named no triage_state. Absent when none were."}}
+      properties: {total: {type: integer, format: int64, description: "Total records matching the filters. Board task listings may report a planner estimate unless count=exact, the page is short, or a narrowing filter is present."}, limit: {type: integer, description: "Page size applied to this response."}, offset: {type: integer, description: "Records skipped before this page."}, hidden_pending_triage: {type: integer, format: int64, description: "Board task listings only: pending-triage cards that match the other filters but were left out because the request named no triage_state. Absent when none were."}, unknown_parameters: {type: array, items: {type: string}, description: "GET /tasks only: query parameters of the request that it does not know and ignored, sorted. Absent when there are none."}}
 
     CursorMeta:
       type: object
       description: Keyset pagination metadata attached to cursor-paginated responses via meta.
       required: [limit, has_more]
-      properties: {limit: {type: integer, description: "Page size applied to this response."}, has_more: {type: boolean, description: "Whether another page exists."}, next_cursor: {type: string, nullable: true, description: "Opaque cursor for the next page; null on the last page."}, hidden_pending_triage: {type: integer, format: int64, description: "Board task listings only: pending-triage cards that match the other filters but were left out because the request named no triage_state. Absent when none were."}}
+      properties: {limit: {type: integer, description: "Page size applied to this response."}, has_more: {type: boolean, description: "Whether another page exists."}, next_cursor: {type: string, nullable: true, description: "Opaque cursor for the next page; null on the last page."}, hidden_pending_triage: {type: integer, format: int64, description: "Board task listings only: pending-triage cards that match the other filters but were left out because the request named no triage_state. Absent when none were."}, unknown_parameters: {type: array, items: {type: string}, description: "GET /tasks only: query parameters of the request that it does not know and ignored, sorted. Absent when there are none."}}
 
     Tenant:
       type: object
@@ -2389,7 +2401,7 @@ components:
       type: object
       description: Role grant binding an identity to a resource scope used by RBAC/ABAC evaluation.
       required: [id, tenant_id, identity_id, resource_type, resource_id]
-      properties: {id: {type: string, format: uuid, description: "Membership identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Workspace the scope lies in. For a node or board it is read from the node or board; null when the node no longer exists."}, identity_id: {type: string, format: uuid, description: "Granted identity."}, resource_type: {type: string, enum: [tenant, workspace, hierarchy_node, board], description: "Scope kind."}, resource_id: {type: string, format: uuid, description: "Scoped resource id."}, role_keys: {type: array, items: {type: string}, description: "Roles granted in this scope, e.g. member or agent_worker."}, created_at: {type: string, format: date-time, description: "Grant timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Membership identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Workspace the scope lies in. For a node or board it is read from the node or board; null when the node no longer exists."}, identity_id: {type: string, format: uuid, description: "Granted identity."}, resource_type: {type: string, enum: [tenant, workspace, hierarchy_node, board], description: "Scope kind."}, resource_id: {type: string, format: uuid, description: "Scoped resource id."}, role_keys: {type: array, items: {type: string}, description: "Roles granted in this scope, e.g. member or agent_worker."}, created_at: {type: string, format: date-time, description: "Grant timestamp."}, resource: {type: object, description: "What the membership is on, in GET /memberships only. Left out for a tenant membership and when the resource no longer exists.", properties: {name: {type: string}, path: {type: array, items: {type: string}, description: "Names above it, from the workspace down."}, archived: {type: boolean}}}}
 
     ConfigDefinition:
       type: object
@@ -2412,7 +2424,7 @@ components:
       type: object
       description: Generic tree node using adjacency plus materialized path for subtree queries and safe reparenting.
       required: [id, tenant_id, workspace_id, schema_id, node_type_key, name]
-      properties: {id: {type: string, format: uuid, description: "Node identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, schema_id: {type: string, format: uuid, description: "Hierarchy schema configuration this node follows."}, node_type_key: {type: string, description: "Node type key within the schema."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent node; null for roots."}, name: {type: string, description: "Node name."}, description: {type: string, nullable: true, description: "Free-form description."}, metadata: {type: object, additionalProperties: true, description: "JSONB metadata validated against the node type metadata_schema."}, path: {type: string, description: "Materialized path of ancestor keys or ids."}, depth: {type: integer, description: "Zero-based depth in the tree."}, position: {type: integer, description: "Sibling ordering."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp when soft-deleted."}}
+      properties: {id: {type: string, format: uuid, description: "Node identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, description: "Owning workspace."}, schema_id: {type: string, format: uuid, description: "Hierarchy schema configuration this node follows."}, node_type_key: {type: string, description: "Node type key within the schema."}, parent_id: {type: string, format: uuid, nullable: true, description: "Parent node; null for roots."}, name: {type: string, description: "Node name."}, description: {type: string, nullable: true, description: "Free-form description."}, metadata: {type: object, additionalProperties: true, description: "JSONB metadata validated against the node type metadata_schema."}, path: {type: string, description: "Materialized path of ancestor keys or ids."}, depth: {type: integer, description: "Zero-based depth in the tree."}, position: {type: integer, description: "Sibling ordering."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}, archived_at: {type: string, format: date-time, nullable: true, description: "Archive timestamp when soft-deleted."}, path_names: {type: array, items: {type: string}, description: "Names of the nodes above it, root first. Search results only; left out for a root."}}
 
     NodeType:
       type: object
@@ -3122,13 +3134,25 @@ components:
       type: object
       description: The trigger and action types that automation rules can use.
       required: [triggers, actions]
-      properties: {triggers: {type: array, items: {type: object, required: [type, description, about_card], properties: {type: {type: string}, description: {type: string}, about_card: {type: boolean, description: "Whether the trigger's events concern a card."}}}}, actions: {type: array, items: {type: object, required: [type, description, needs_card, config], properties: {type: {type: string}, description: {type: string}, needs_card: {type: boolean, description: "Whether the action only works after a trigger about a card."}, config: {type: array, items: {type: object, required: [key, description, required], properties: {key: {type: string}, description: {type: string}, required: {type: boolean}}}}}}}}
+      properties: {triggers: {type: array, items: {type: object, required: [type, description, about_card], properties: {type: {type: string}, description: {type: string}, about_card: {type: boolean, description: "Whether the trigger's events concern a card."}}}}, actions: {type: array, items: {type: object, required: [type, description, needs_card, config], properties: {type: {type: string}, description: {type: string}, needs_card: {type: boolean, description: "Whether the action only works after a trigger about a card."}, not_with: {type: array, items: {type: string}, description: "Triggers the action must not be used with; omitted when there are none."}, config: {type: array, items: {type: object, required: [key, description, required], properties: {key: {type: string}, description: {type: string}, required: {type: boolean}, list: {type: boolean, description: "The setting is a list of strings; omitted otherwise."}}}}}}}}
+
+    AutomationSchedule:
+      type: object
+      description: "Config of a scheduled trigger. Times are wall-clock times in the time zone."
+      required: [frequency]
+      properties:
+        frequency: {type: string, enum: [daily, weekly, monthly, cron]}
+        time: {type: string, pattern: '^[0-2][0-9]:[0-5][0-9]$', description: "HH:MM; required except for cron."}
+        timezone: {type: string, description: "IANA name such as Europe/Berlin; UTC when omitted."}
+        weekdays: {type: array, items: {type: string, enum: [mon, tue, wed, thu, fri, sat, sun]}, description: "Required for weekly."}
+        day_of_month: {type: integer, minimum: 1, maximum: 31, description: "Required for monthly; a shorter month uses its last day."}
+        cron: {type: string, description: "Minute, hour, day, month, weekday; required for cron. The minute is one number."}
 
     AutomationDefinition:
       type: object
       description: Trigger/condition/action automation executed by the worker from the domain event outbox.
       required: [id, tenant_id, key, name, trigger]
-      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, problems: {type: array, items: {type: string}, description: "Why the rule cannot run; empty when it can."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, version: {type: integer, description: "Raised by every update; send it back as expected_version."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+      properties: {id: {type: string, format: uuid, description: "Automation identifier."}, tenant_id: {type: string, format: uuid, description: "Owning tenant."}, workspace_id: {type: string, format: uuid, nullable: true, description: "Owning workspace."}, key: {type: string, description: "Stable key."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, problems: {type: array, items: {type: string}, description: "Why the rule cannot run; empty when it can."}, enabled: {type: boolean, description: "Whether the automation runs."}, trigger: {type: object, additionalProperties: true, description: "Trigger with type and config, e.g. domain event task.transitioned."}, conditions: {type: array, items: {$ref: '#/components/schemas/AutomationCondition'}, description: "All conditions must pass."}, actions: {type: array, items: {type: object, additionalProperties: true}, description: "Actions with type and config executed in order."}, execution_policy: {type: object, additionalProperties: true, description: "max_runs_per_hour, debounce, stop_on_action_error."}, version: {type: integer, description: "Raised by every update; send it back as expected_version."}, created_by: {type: string, format: uuid, nullable: true, description: "Creating identity."}, updated_by: {type: string, description: "Who last saved the rule; omitted when not recorded."}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
 
     AutomationRun:
       type: object
@@ -3138,7 +3162,9 @@ components:
         id: {type: string, format: uuid}
         tenant_id: {type: string, format: uuid}
         automation_id: {type: string, format: uuid}
-        trigger_event: {type: string, description: "Event that started the run."}
+        automation_key: {type: string, description: "Key of the rule; omitted for runs from before it was recorded."}
+        saved_by: {type: string, description: "Who had last saved the rule when the run started; omitted when not recorded."}
+        trigger_event: {type: string, description: "Event that started the run; for a scheduled rule, scheduled: and the due time in UTC."}
         trigger_type: {type: string, description: "Omitted when empty."}
         task_id: {type: string, format: uuid, description: "Card the run acted on; omitted when there is none."}
         status: {type: string, enum: [running, completed, failed, skipped, dry_run]}
@@ -3282,6 +3308,37 @@ components:
         pending: {type: integer, description: "Matching cards that the automation has not run for yet."}
         matches: {type: array, maxItems: 100, description: "Pending cards first, then the others; each group oldest first.", items: {$ref: '#/components/schemas/AutomationStaleMatch'}}
         truncated: {type: boolean, description: "More cards match than are listed."}
+
+    AutomationWIPPreview:
+      type: object
+      description: "Columns a wip_limit_exceeded automation watches."
+      required: [automation_id, total, over, columns, truncated]
+      properties:
+        automation_id: {type: string, format: uuid}
+        total: {type: integer, description: "All watched columns."}
+        over: {type: integer, description: "Watched columns over their limit. The automation runs for them again only once they were back within it."}
+        columns: {type: array, maxItems: 100, description: "The furthest over their limit first.", items: {$ref: '#/components/schemas/AutomationWIPMatch'}}
+        truncated: {type: boolean, description: "More columns are watched than are listed."}
+
+    AutomationWIPMatch:
+      type: object
+      description: "One watched column."
+      required: [board_id, board_name, column_key, column_label, count, limit, over]
+      properties:
+        board_id: {type: string, format: uuid}
+        board_name: {type: string}
+        column_key: {type: string}
+        column_label: {type: string}
+        count: {type: integer, description: "Cards that count towards the limit."}
+        limit: {type: integer}
+        over: {type: boolean}
+
+    AutomationWIPTrigger:
+      type: object
+      description: "Config of a wip_limit_exceeded trigger. Without a board every column with a WIP limit counts."
+      properties:
+        board_id: {type: string, format: uuid}
+        column_key: {type: string, description: "Needs a board_id."}
 
     AutomationStaleMatch:
       type: object

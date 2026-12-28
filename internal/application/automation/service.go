@@ -64,6 +64,12 @@ type Repository interface {
 	// has not run for, in a fixed order.
 	ListDueTasks(ctx context.Context, def *dautomation.Definition, eventType string, from, until time.Time) ([]dautomation.DueTask, error)
 
+	// Columns that a wip_limit_exceeded rule has seen over their limit.
+	MarkWIPOver(ctx context.Context, tenantID, automationID string, column dautomation.WIPColumn) (bool, error)
+	ClearWIPOver(ctx context.Context, tenantID, automationID, boardID string, except []string) error
+	ListWIPOver(ctx context.Context, tenantID, automationID string) ([]dautomation.WIPColumn, error)
+	ReplaceWIPOver(ctx context.Context, tenantID, automationID string, over []dautomation.WIPColumn, save func(ctx context.Context) error) error
+
 	// Failure alerting state (one row per automation, transitioned atomically
 	// so several workers cannot notify twice).
 	RecordAlertFailure(ctx context.Context, tenantID, automationID, runID string, now time.Time) (*dautomation.AlertState, error)
@@ -74,11 +80,14 @@ type Repository interface {
 	AddAlertHistory(ctx context.Context, entry *dautomation.AlertHistory) error
 	ListAlertHistory(ctx context.Context, tenantID, automationID string, page pagination.PageRequest) ([]dautomation.AlertHistory, int64, error)
 	IncrementPendingAlert(ctx context.Context, automationID string) (int, error)
-	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time) (int, bool, error)
+	// ClaimDigest takes the pending alerts of a due digest and calls send with
+	// their number, in one transaction: if send fails, they stay pending and the
+	// digest stays due. It reports whether a digest was sent.
+	ClaimDigest(ctx context.Context, automationID string, windowStart, now time.Time, send func(ctx context.Context, count int) error) (bool, error)
 	ClaimEscalation(ctx context.Context, automationID string, now time.Time) (bool, error)
-	// ForEachPendingDigestState streams only alert states with batched
-	// notices, so the digest flusher neither walks every automation nor
-	// materialises the whole pending set.
+	// ForEachPendingDigestState calls fn for the alert states with batched
+	// notices only, so the digest flusher does not walk every automation. No
+	// database connection is held while fn runs.
 	ForEachPendingDigestState(ctx context.Context, fn func(dautomation.AlertState) error) error
 	// TaskAlertContext loads the attributes alert routing matches on.
 	TaskAlertContext(ctx context.Context, tenantID, taskID string) (*dautomation.AlertTaskContext, error)
@@ -102,6 +111,7 @@ type Service struct {
 	enforcer apppolicy.Enforcer
 	executor ActionExecutor
 	alerts   AlertDispatcher
+	loads    BoardLoads
 }
 
 func NewService(repo Repository, enforcer apppolicy.Enforcer, executor ActionExecutor) *Service {
@@ -153,7 +163,7 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
-	if err := checkRunnable(&dautomation.Definition{Trigger: in.Trigger, Actions: in.Actions}, nil); err != nil {
+	if err := checkRunnable(&dautomation.Definition{Trigger: in.Trigger, Conditions: in.Conditions, Actions: in.Actions}, nil); err != nil {
 		return nil, err
 	}
 	if err := validateConditions(in.Conditions, 0); err != nil {
@@ -177,10 +187,14 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dautomation.Defi
 		Policy:      orPolicy(in.Policy),
 		Version:     1,
 		CreatedBy:   idn.ID,
+		UpdatedBy:   idn.ID,
 		CreatedAt:   now,
 		UpdatedAt:   now,
 	}
-	if err := s.repo.CreateDefinition(ctx, a); err != nil {
+	if err := s.checkActions(ctx, a); err != nil {
+		return nil, err
+	}
+	if err := s.saveRule(ctx, a, nil, func(ctx context.Context) error { return s.repo.CreateDefinition(ctx, a) }); err != nil {
 		return nil, err
 	}
 	return a, nil
@@ -243,38 +257,45 @@ func (s *Service) HandleEvent(ctx context.Context, evt devent.Event) error {
 	if err != nil {
 		return err
 	}
-	payload := map[string]any{}
-	_ = json.Unmarshal(evt.Payload, &payload)
-	cause := evt.AutomationCause()
-
-	for _, def := range defs {
-		if !triggerMatches(string(def.Trigger.Type), evt.Type) {
-			continue
-		}
-		// Rate limit (PRD 22.5).
-		if def.Policy.MaxRunsPerHour > 0 {
-			n, err := s.repo.CountRunsSince(ctx, def.ID, time.Now().Add(-time.Hour))
-			if err != nil {
+	for i := range defs {
+		def := &defs[i]
+		events := []devent.Event{evt}
+		if def.Trigger.Type == dautomation.TriggerWIPLimitExceeded {
+			if events, err = s.exceeded(ctx, def, evt); err != nil {
 				return err
 			}
-			if n >= def.Policy.MaxRunsPerHour {
-				continue
-			}
-		}
-		if !conditionsMatch(def.Conditions, payload, evt) {
+		} else if !triggerMatches(string(def.Trigger.Type), evt.Type) {
 			continue
 		}
-		if reason := loopReason(def.Key, cause); reason != "" {
-			if err := s.recordStopped(ctx, &def, evt, reason); err != nil {
+		for _, evt := range events {
+			if err := s.react(ctx, def, evt); err != nil {
 				return err
 			}
-			continue
-		}
-		if _, err := s.executeActions(ctx, &def, evt, evt.Type, false); err != nil {
-			return err
 		}
 	}
 	return nil
+}
+
+// react runs the rule for an event that matches its trigger, unless its rate
+// limit, conditions or loop protection prevent it.
+func (s *Service) react(ctx context.Context, def *dautomation.Definition, evt devent.Event) error {
+	// Rate limit (PRD 22.5).
+	if def.Policy.MaxRunsPerHour > 0 {
+		n, err := s.repo.CountRunsSince(ctx, def.ID, time.Now().Add(-time.Hour))
+		if err != nil || n >= def.Policy.MaxRunsPerHour {
+			return err
+		}
+	}
+	payload := map[string]any{}
+	_ = json.Unmarshal(evt.Payload, &payload)
+	if !conditionsMatch(def.Conditions, payload, evt) {
+		return nil
+	}
+	if reason := loopReason(def.Key, evt.AutomationCause()); reason != "" {
+		return s.recordStopped(ctx, def, evt, reason)
+	}
+	_, err := s.executeActions(ctx, def, evt, evt.Type, false)
+	return err
 }
 
 // MaxChainDepth is how many rule runs may follow from one event that no
@@ -316,7 +337,7 @@ func newRun(def *dautomation.Definition, evt devent.Event, triggerEvent string) 
 	run := &dautomation.Run{
 		ID:           appid.NewID(),
 		TenantID:     evt.TenantID,
-		AutomationID: def.ID,
+		AutomationID: def.ID, AutomationKey: def.Key, SavedBy: def.UpdatedBy,
 		TriggerEvent: triggerEvent,
 		TriggerType:  string(def.Trigger.Type),
 		Status:       "running",
@@ -488,12 +509,13 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 			if !dautomation.DigestDue(state.LastDigestAt, now, def.Policy.AlertDigest) {
 				return
 			}
-			count, claimed, err := s.repo.ClaimDigest(ctx, def.ID,
-				dautomation.DigestWindowStart(now, def.Policy.AlertDigest), now)
-			if err != nil || !claimed || count == 0 {
-				return
+			_, err := s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, def.Policy.AlertDigest), now,
+				func(ctx context.Context, count int) error {
+					return s.sendAlert(ctx, def, run, "digest", channels, muted || quiet, count, 0)
+				})
+			if err != nil { // FlushDigests tries again
+				slog.Warn("automation digest not sent", "tenant_id", def.TenantID, "automation_id", def.ID, "error", err)
 			}
-			s.sendAlert(ctx, def, run, "digest", channels, muted || quiet, count, 0)
 			return
 		}
 
@@ -501,7 +523,7 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 		if err != nil || !claimed {
 			return
 		}
-		s.sendAlert(ctx, def, run, "failed", channels, muted || quiet, 0, state.ConsecutiveFailures)
+		_ = s.sendAlert(ctx, def, run, "failed", channels, muted || quiet, 0, state.ConsecutiveFailures)
 		return
 	}
 	if run.Status == "completed" {
@@ -513,7 +535,7 @@ func (s *Service) noteOutcome(ctx context.Context, def *dautomation.Definition, 
 		if state, err := s.repo.GetAlertState(ctx, def.TenantID, def.ID); err == nil && state != nil {
 			muted = state.Muted(now)
 		}
-		s.sendAlert(ctx, def, run, "resolved", channels, muted || quiet, 0, 0)
+		_ = s.sendAlert(ctx, def, run, "resolved", channels, muted || quiet, 0, 0)
 	}
 }
 
@@ -528,7 +550,7 @@ func (s *Service) sendAlert(
 	suppressed bool,
 	count int,
 	failures int,
-) {
+) error {
 	recipients := s.recipientsFor(ctx, def, run)
 	alert := alertFor(def, run, kind, channels, failures, recipients)
 	alert.Count = count
@@ -540,11 +562,11 @@ func (s *Service) sendAlert(
 		alert.Title = fmt.Sprintf("Automation %s still failing", def.Key)
 		alert.Body = fmt.Sprintf("Run %s is still unresolved after repeated failures.", run.ID)
 	}
-	s.recordAlertHistory(ctx, def, run, kind, channels, suppressed, recipients)
+	recorded := s.recordAlertHistory(ctx, def, run, kind, channels, suppressed, recipients)
 	if suppressed || s.alerts == nil {
-		return
+		return recorded
 	}
-	_ = s.alerts.DispatchAutomationAlert(ctx, alert)
+	return errors.Join(recorded, s.alerts.DispatchAutomationAlert(ctx, alert))
 }
 
 // maybeEscalate sends one escalation per open alert period, adding configured
@@ -574,15 +596,17 @@ func (s *Service) maybeEscalate(
 	alert := alertFor(def, run, "escalated", channels, state.ConsecutiveFailures,
 		s.recipientsFor(ctx, def, run))
 	alert.Recipients = uniqueStrings(append(alert.Recipients, def.Policy.AlertEscalationRecipients...))
-	s.recordAlertHistory(ctx, def, run, "escalated", channels, false, alert.Recipients)
+	_ = s.recordAlertHistory(ctx, def, run, "escalated", channels, false, alert.Recipients)
 	_ = s.alerts.DispatchAutomationAlert(ctx, alert)
 }
 
 // FlushDigests sends due hourly/daily digests for alerting automations. It is
 // called by the worker even when no new run happened, so a digest is not held
-// until the next failure.
+// until the next failure. A digest that cannot be sent stays due for the next
+// call and does not stop the others; the error names its automation.
 func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) {
 	sent := 0
+	var failed []error
 	err := s.repo.ForEachPendingDigestState(ctx, func(state dautomation.AlertState) error {
 		def, err := s.repo.GetDefinition(ctx, state.TenantID, state.AutomationID)
 		if err != nil {
@@ -602,24 +626,30 @@ func (s *Service) FlushDigests(ctx context.Context, now time.Time) (int, error) 
 		if !dautomation.DigestDue(state.LastDigestAt, now, digest) {
 			return nil
 		}
-		count, claimed, err := s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, digest), now)
-		if err != nil {
-			return err
-		}
-		if !claimed || count == 0 {
-			return nil
-		}
 		run := &dautomation.Run{ID: state.LastRunID}
 		if state.LastRunID != "" {
 			if loaded, err := s.repo.GetRun(ctx, def.TenantID, state.LastRunID); err == nil && loaded != nil {
 				run = loaded
 			}
 		}
-		s.sendAlert(ctx, def, run, "digest", def.Policy.AlertChannels, false, count, 0)
-		sent++
+		claimed, err := s.repo.ClaimDigest(ctx, def.ID, dautomation.DigestWindowStart(now, digest), now,
+			func(ctx context.Context, count int) error {
+				return s.sendAlert(ctx, def, run, "digest", def.Policy.AlertChannels, false, count, 0)
+			})
+		if err != nil {
+			err = fmt.Errorf("automation %q (%s): %w", def.Key, def.ID, err)
+			if ctx.Err() != nil || apperrors.Is(err, apperrors.CodeUnavailable) {
+				return err // the others would fail too, after waiting as long
+			}
+			failed = append(failed, err)
+			return nil
+		}
+		if claimed {
+			sent++
+		}
 		return nil
 	})
-	return sent, err
+	return sent, errors.Join(append(failed, err)...)
 }
 
 func quietNow(policy dautomation.ExecutionPolicy, now time.Time) bool {
@@ -649,12 +679,12 @@ func (s *Service) recordAlertHistory(
 	channels []string,
 	suppressed bool,
 	recipients []string,
-) {
+) error {
 	detail := fmt.Sprintf("automation %s %s for run %s", def.Key, kind, run.ID)
 	if suppressed {
 		detail += " (suppressed by mute or quiet hours)"
 	}
-	_ = s.repo.AddAlertHistory(ctx, &dautomation.AlertHistory{
+	return s.repo.AddAlertHistory(ctx, &dautomation.AlertHistory{
 		ID:           appid.NewID(),
 		TenantID:     def.TenantID,
 		AutomationID: def.ID,
@@ -1189,11 +1219,11 @@ func triggerMatches(trigger, eventType string) bool {
 	case "workflow_transition":
 		return eventType == devent.TypeTaskTransitioned
 	case "entity_created":
-		return eventType == devent.TypeEntityCreated || eventType == devent.TypeTaskCreated
+		return eventType == devent.TypeTaskCreated
 	case "entity_updated":
-		return eventType == devent.TypeEntityUpdated || eventType == devent.TypeTaskUpdated
+		return eventType == devent.TypeTaskUpdated
 	case "entity_archived":
-		return eventType == devent.TypeTaskArchived || eventType == devent.TypeEntityArchived
+		return eventType == devent.TypeTaskArchived
 	case "agent_execution_started":
 		return eventType == devent.TypeAgentExecStarted
 	case "agent_execution_completed":
@@ -1360,13 +1390,22 @@ func fmtEq(got, want any) bool {
 // Administrative listing.
 
 func (s *Service) Get(ctx context.Context, tenantID, automationID string) (*dautomation.Definition, error) {
-	return s.repo.GetDefinition(ctx, tenantID, automationID)
+	def, err := s.repo.GetDefinition(ctx, tenantID, automationID)
+	if err != nil {
+		return nil, err
+	}
+	return def, s.findUnmet(ctx, def)
 }
 
 func (s *Service) List(ctx context.Context, tenantID string, page pagination.PageRequest) (pagination.Page[dautomation.Definition], error) {
 	items, total, err := s.repo.ListDefinitions(ctx, tenantID, page.Normalize())
 	if err != nil {
 		return pagination.Page[dautomation.Definition]{}, err
+	}
+	for i := range items {
+		if err := s.findUnmet(ctx, &items[i]); err != nil {
+			return pagination.Page[dautomation.Definition]{}, err
+		}
 	}
 	return pagination.NewPage(items, total, page), nil
 }
@@ -1382,19 +1421,23 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	if err := validate.RequiredString("name", in.Name, 120); err != nil {
 		return nil, err
 	}
-	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Actions: in.Actions}, a); err != nil {
+	if err := checkRunnable(&dautomation.Definition{Enabled: in.Enabled, Trigger: in.Trigger, Conditions: in.Conditions, Actions: in.Actions}, a); err != nil {
 		return nil, err
 	}
 	// Like checkRunnable: a rule stored with bad conditions can still be disabled.
 	if err := validateConditions(in.Conditions, 0); err != nil && (in.Enabled || validateConditions(a.Conditions, 0) == nil) {
 		return nil, err
 	}
+	stored := *a
 	a.Name = in.Name
 	a.Description = in.Description
 	a.Enabled = in.Enabled
 	a.Trigger = in.Trigger
 	a.Conditions = in.Conditions
 	a.Actions = in.Actions
+	if err := s.checkActions(ctx, a); err != nil {
+		return nil, err
+	}
 	before := dautomation.RoutingSnapshotOf(a.Policy)
 	if in.Policy != nil {
 		if err := validateAlertPolicy(in.Policy); err != nil {
@@ -1404,6 +1447,7 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 	}
 	after := dautomation.RoutingSnapshotOf(a.Policy)
 	a.UpdatedAt = time.Now().UTC()
+	a.UpdatedBy = appctx.ActorID(ctx)
 	var entry *dautomation.RoutingAudit
 	if !before.Equal(after) {
 		entry = &dautomation.RoutingAudit{
@@ -1412,14 +1456,15 @@ func (s *Service) Update(ctx context.Context, tenantID, automationID string, in 
 			Before: before, After: after, ChangedAt: a.UpdatedAt,
 		}
 	}
-	switch {
-	case in.ExpectedVersion != 0:
-		err = s.repo.UpdateDefinitionIfUnchanged(ctx, a, in.ExpectedVersion, entry)
-	case entry != nil:
-		err = s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry)
-	default:
-		err = s.repo.UpdateDefinition(ctx, a)
-	}
+	err = s.saveRule(ctx, a, &stored, func(ctx context.Context) error {
+		switch {
+		case in.ExpectedVersion != 0:
+			return s.repo.UpdateDefinitionIfUnchanged(ctx, a, in.ExpectedVersion, entry)
+		case entry != nil:
+			return s.repo.UpdateDefinitionWithRoutingAudit(ctx, a, entry)
+		}
+		return s.repo.UpdateDefinition(ctx, a)
+	})
 	if err != nil {
 		return nil, err
 	}

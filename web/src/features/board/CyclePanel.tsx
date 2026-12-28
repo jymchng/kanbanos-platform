@@ -17,6 +17,7 @@ import {
   type CycleBurndown,
   type CycleTask,
 } from "@/lib/api";
+import { errText } from "@/lib/errors";
 import { formatNumber } from "@/lib/format";
 import { BurndownChart, VelocityChart } from "./CycleCharts";
 import { TaskLink, useReturnFocusToTaskLink } from "./TaskLink";
@@ -29,10 +30,6 @@ export interface CyclePanelProps {
   /** The card in the board's drawer, whichever part of the board opened it. */
   openTaskId: string | null;
   onOpenCard: (taskId: string) => void;
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -77,7 +74,7 @@ export function CyclePanel({ boardId, cards, onChanged, openTaskId, onOpenCard }
         current && list.some((cycle) => cycle.id === current) ? current : (list[0]?.id ?? ""),
       );
     } catch (error) {
-      setError(errorText(error));
+      setError(errText(error));
     }
   }, [boardId]);
 
@@ -85,7 +82,7 @@ export function CyclePanel({ boardId, cards, onChanged, openTaskId, onOpenCard }
     try {
       setVelocity(await getBoardVelocity(boardId));
     } catch (error) {
-      setError(errorText(error));
+      setError(errText(error));
     }
   }, [boardId]);
 
@@ -118,7 +115,7 @@ export function CyclePanel({ boardId, cards, onChanged, openTaskId, onOpenCard }
         setCycleTasks(nextTasks);
       })
       .catch((error) => {
-        if (alive) setError(errorText(error));
+        if (alive) setError(errText(error));
       });
     return () => {
       alive = false;
@@ -132,7 +129,7 @@ export function CyclePanel({ boardId, cards, onChanged, openTaskId, onOpenCard }
     try {
       await action();
     } catch (error) {
-      setError(errorText(error));
+      setError(errText(error));
     } finally {
       setBusy(false);
     }

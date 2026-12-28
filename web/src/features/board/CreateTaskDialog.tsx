@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ApiError, createTask, listBoards, listCardTemplates, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
+import { ApiError, createTask, type EntityAttribute, listBoards, listCardTemplates, listTaskTypes, searchHierarchy, Task } from "@/lib/api";
 import { useOfflineMutation } from "@/lib/offline";
 import { Dialog } from "@/components/ui/Dialog";
 import { Button } from "@/components/ui/Button";
@@ -8,7 +8,20 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Textarea } from "@/components/ui/Textarea";
+import { AttributeField, fieldValue, initialInput, isBlank, type FieldInput } from "@/features/task/AttributeField";
 import { formatNumber } from "@/lib/format";
+
+/** The attributes typed as JSON, or null while the text is not a JSON object. */
+function parseAttributes(text: string): Record<string, unknown> | null {
+  try {
+    const parsed: unknown = JSON.parse(text.trim() || "{}");
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 const PRIORITIES = ["critical", "high", "medium", "low"] as const;
 
@@ -30,9 +43,17 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
   const [boardId, setBoardId] = useState(defaultBoardId ?? "");
   const [nodeId, setNodeId] = useState("");
   const [attributesText, setAttributesText] = useState("{}");
+  // Required attributes have their own inputs; only what the user entered.
+  const [requiredEdits, setRequiredEdits] = useState<Record<string, FieldInput>>({});
+  const [missing, setMissing] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const errorId = useId();
   const titleRef = useRef<HTMLInputElement>(null);
+
+  const formRef = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (missing.size > 0) formRef.current?.querySelector<HTMLElement>("[aria-invalid]")?.focus();
+  }, [missing]);
 
   const taskTypesQuery = useQuery({
     queryKey: ["task-types"],
@@ -64,6 +85,8 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
     setBoardId(defaultBoardId ?? "");
     setNodeId("");
     setAttributesText("{}");
+    setRequiredEdits({});
+    setMissing(new Set());
     setError(null);
   }, [open, defaultBoardId]);
 
@@ -87,6 +110,8 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
     const template = (templatesQuery.data ?? []).find((entry) => entry.id === nextId);
     if (!template) return;
     setTypeKey(template.type_key);
+    setRequiredEdits({});
+    setMissing(new Set());
     if (template.priority) setPriority(template.priority);
     if (template.description) setDescription(template.description);
     if (template.board_id) setBoardId(template.board_id);
@@ -94,18 +119,19 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
       setAttributesText(JSON.stringify(template.attributes, null, 2));
     }
   };
+  const requiredAttributes = (selectedType?.attribute_schema ?? []).filter((attribute) => attribute.required);
+  const typedAttributes = parseAttributes(attributesText);
+  const requiredInput = (attribute: EntityAttribute): FieldInput =>
+    requiredEdits[attribute.key] ??
+    initialInput(attribute, typedAttributes?.[attribute.key] ?? attribute.default_value);
   const attributeKeys = (selectedType?.attribute_schema ?? []).map((attribute) => attribute.key);
 
   const createMutation = useOfflineMutation({
     mutationFn: async (): Promise<Task> => {
-      let attributes: Record<string, unknown> = {};
-      const raw = attributesText.trim();
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-          throw new Error("Attributes must be a JSON object");
-        }
-        attributes = parsed as Record<string, unknown>;
+      if (!typedAttributes) throw new Error("Attributes must be a JSON object");
+      const attributes = { ...typedAttributes };
+      for (const attribute of requiredAttributes) {
+        attributes[attribute.key] = fieldValue(attribute, requiredInput(attribute));
       }
       return createTask({
         workspace_id: workspaceId,
@@ -142,12 +168,18 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
       document.getElementById("ct-type")?.focus();
       return;
     }
+    const blank = requiredAttributes.filter((attribute) => isBlank(requiredInput(attribute)));
+    setMissing(new Set(blank.map((attribute) => attribute.key)));
+    if (blank.length > 0) {
+      setError(null);
+      return;
+    }
     createMutation.mutate();
   };
 
   return (
     <Dialog open={open} onClose={onClose} title="New Task" widthClassName="max-w-lg">
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form ref={formRef} onSubmit={handleSubmit} className="space-y-4">
         <div className="space-y-1.5">
           <label htmlFor="ct-template" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">
             Template
@@ -186,6 +218,8 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
                 setTypeKey(event.target.value);
                 // The template was validated against the previous type.
                 setTemplateId("");
+                setRequiredEdits({});
+                setMissing(new Set());
               }}
             >
               {taskTypesQuery.isLoading ? <option value="">Loading...</option> : null}
@@ -225,6 +259,17 @@ export function CreateTaskDialog({ open, onClose, workspaceId, defaultBoardId, o
             data-autofocus
           />
         </div>
+
+        {requiredAttributes.map((attribute) => (
+          <AttributeField
+            key={`${typeKey}:${attribute.key}`}
+            attr={attribute}
+            required
+            error={missing.has(attribute.key) ? `${attribute.label || attribute.key} is required` : undefined}
+            value={requiredInput(attribute)}
+            onChange={(next) => setRequiredEdits((current) => ({ ...current, [attribute.key]: next }))}
+          />
+        ))}
 
         <div className="space-y-1.5">
           <label htmlFor="ct-description" className="block font-mono text-[10px] uppercase tracking-label text-slate-500">

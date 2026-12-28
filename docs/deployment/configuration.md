@@ -77,11 +77,10 @@ because a CPU profile takes as long as it is asked to.
 The server answers `503` with code `unavailable` and `Retry-After`. In the
 worker, events stay unpublished and deliveries stay due, so both are handled
 again. An event's effects are stored together with its published mark, so
-handling it again repeats nothing, and it does not count as failed. Two things
-are not repeated: an action of a scheduled
-automation (due date, stale card) is recorded on its run as failed and can be
-retried from there, and an alert digest that was already claimed is not sent
-again. Watch
+handling it again repeats nothing, and it does not count as failed. An alert
+digest stays due. Only an action of a scheduled automation (due date, stale
+card) is not repeated: it is recorded on its run as failed and can be retried
+from there. Watch
 `kanbanos_db_pool_acquire_timeouts_total`.
 
 Worker-adjacent:

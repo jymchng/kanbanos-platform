@@ -15,7 +15,7 @@ DATABASE_URL ?= postgres://kanbanos:kanbanos@localhost:5432/kanbanos?sslmode=dis
 HTTP_ADDR    ?= :8080
 AUTH_SECRET  ?= dev-secret-change-me
 
-.PHONY: help build run worker migrate migrate-down seed test test-race vet lint tidy docker-up docker-down mcp-stdio web-install web-dev web-build
+.PHONY: help build run worker migrate migrate-down seed test test-race perf-budget vet lint tidy docker-up docker-down mcp-stdio web-install web-dev web-build
 
 help:
 	@echo "build       - compile all binaries into ./bin"
@@ -24,6 +24,7 @@ help:
 	@echo "migrate     - apply database migrations"
 	@echo "test        - run go tests"
 	@echo "test-race   - run go tests with race detector"
+	@echo "perf-budget - check pages read per API request; DATABASE_URL names a database to create"
 	@echo "vet         - go vet ./..."
 	@echo "lint        - golangci-lint (if installed)"
 	@echo "docker-up   - start postgres + server + worker + web via compose"
@@ -59,6 +60,10 @@ test:
 
 test-race:
 	$(GO) test -race ./...
+
+perf-budget:
+	KANBANOS_INTEGRATION=1 KANBANOS_PERF_BUDGET=check DATABASE_URL="$(DATABASE_URL)" \
+		$(GO) test ./tests/performance -run '^$$' -bench HotPaths -benchtime 1x -cpu 1 -timeout 30m
 
 vet:
 	$(GO) vet ./...

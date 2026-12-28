@@ -5,6 +5,9 @@ import { describe, expect, it } from "vitest";
 /** Signals of the requests started by the probe, keyed by the requested id. */
 const signals = new Map<string, AbortSignal>();
 
+/** Milliseconds until the answer; other ids stay in flight until aborted. */
+const DELAYS: Record<string, number> = { old: 150, new: 10 };
+
 /**
  * Resolves old-id requests slowly and new-id requests quickly. An aborted
  * request rejects like fetch does, so a stale response can never resolve.
@@ -12,7 +15,7 @@ const signals = new Map<string, AbortSignal>();
 function delayedRequest(id: string, signal: AbortSignal): Promise<string> {
   signals.set(id, signal);
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => resolve(`data-${id}`), id === "old" ? 150 : 10);
+    const timer = setTimeout(() => resolve(`data-${id}`), DELAYS[id] ?? 60_000);
     signal.addEventListener(
       "abort",
       () => {

@@ -21,6 +21,9 @@ import (
 
 // Repository abstracts cycle persistence.
 type Repository interface {
+	// InTx runs fn in one transaction that the repository joins through ctx.
+	InTx(ctx context.Context, fn func(ctx context.Context) error) error
+
 	Create(ctx context.Context, c *dcycle.Cycle) error
 	Get(ctx context.Context, tenantID, cycleID string) (*dcycle.Cycle, error)
 	ListByBoard(ctx context.Context, tenantID, boardID string) ([]dcycle.Cycle, error)
@@ -344,16 +347,17 @@ func (s *Service) RollForward(ctx context.Context, cycleID, targetCycleID string
 		}
 	}
 	moved := 0
-	if len(move) > 0 {
-		moved, err = s.repo.MoveTasks(ctx, c.TenantID, c.ID, target.ID, move)
-		if err != nil {
-			return nil, err
-		}
-	}
-	now := clock.Now()
 	c.Status = dcycle.StatusCompleted
-	c.UpdatedAt = now
-	if err := s.repo.Update(ctx, c); err != nil {
+	c.UpdatedAt = clock.Now()
+	err = s.repo.InTx(ctx, func(ctx context.Context) (err error) {
+		if len(move) > 0 {
+			if moved, err = s.repo.MoveTasks(ctx, c.TenantID, c.ID, target.ID, move); err != nil {
+				return err
+			}
+		}
+		return s.repo.Update(ctx, c)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &RollForwardResult{FromCycleID: c.ID, ToCycleID: target.ID, Moved: moved}, nil

@@ -275,6 +275,9 @@ func (s *Service) require(ctx context.Context, action string, res dpolicy.Resour
 
 // CreateInput is the validated input for task creation.
 type CreateInput struct {
+	// ID is set only by callers that may repeat the creation; see
+	// CreateAutomatedCard.
+	ID          string          `json:"-"`
 	WorkspaceID string          `json:"workspace_id"`
 	TemplateID  string          `json:"template_id"`
 	TypeKey     string          `json:"type_key"`
@@ -301,66 +304,15 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
 	}
-	if in.TemplateID != "" {
-		if err := s.applyCardTemplate(ctx, idn.TenantID, &in); err != nil {
-			return nil, err
-		}
-	}
-	if err := s.validatePlacement(ctx, idn.TenantID, in.WorkspaceID, in.NodeID, in.BoardID); err != nil {
-		return nil, err
-	}
-	if err := validateTitle(in.Title); err != nil {
-		return nil, err
-	}
-	if !in.Priority.Valid() {
-		return nil, apperrors.Validation("invalid priority %q", string(in.Priority))
-	}
-	tt, err := s.types.Get(ctx, idn.TenantID, in.TypeKey)
+	tt, wf, err := s.checkCreate(ctx, idn, &in)
 	if err != nil {
 		return nil, err
-	}
-	if !tt.Active {
-		return nil, apperrors.ConfigurationInvalid("task type %q is not active", in.TypeKey)
-	}
-	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionCreate, "task", dpolicy.Resource{
-		Type: "task", ID: "", TenantID: idn.TenantID, NodeID: in.NodeID, BoardID: in.BoardID,
-		Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
-		AnyMembership: true,
-	}); !dec.Allowed {
-		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
-	}
-	// That check passes with a role at one of the two places.
-	if named(in.NodeID) && named(in.BoardID) {
-		if err := s.requireDestination(ctx, dpolicy.Resource{
-			Type: "task", TenantID: idn.TenantID,
-			Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
-			AnyMembership: true,
-		}, in.NodeID, in.BoardID); err != nil {
-			return nil, err
-		}
-	}
-
-	if in.ParentID != nil && !tt.AllowChildren {
-		return nil, apperrors.ConfigurationInvalid("task type %q does not allow nesting", in.TypeKey)
-	}
-	if in.ParentID != nil {
-		if _, err := s.requireParent(ctx, idn.TenantID, *in.ParentID); err != nil {
-			return nil, err
-		}
-	}
-	if err := validateAttributes(tt.AttributeSchema, in.Attributes); err != nil {
-		return nil, err
-	}
-
-	wf, err := s.workflows.GetPublished(ctx, idn.TenantID, tt.WorkflowKey)
-	if err != nil {
-		return nil, apperrors.ConfigurationInvalid("task type %q references unpublished workflow %q", in.TypeKey, tt.WorkflowKey)
 	}
 
 	actorID := idn.ID
 	now := clock.Now()
 	t := &dtask.Task{
-		ID:              id.NewID(),
+		ID:              orDefault(in.ID, id.NewID()),
 		TenantID:        idn.TenantID,
 		WorkspaceID:     in.WorkspaceID,
 		TypeKey:         in.TypeKey,
@@ -411,6 +363,67 @@ func (s *Service) Create(ctx context.Context, in CreateInput) (*dtask.Task, erro
 		return nil, err
 	}
 	return created, nil
+}
+
+// checkCreate applies the template to in and checks everything that creating
+// the card needs, including the caller's permission.
+func (s *Service) checkCreate(ctx context.Context, idn appctx.IdentityContext, in *CreateInput) (*dtask.TaskType, *dworkflow.Definition, error) {
+	if in.TemplateID != "" {
+		if err := s.applyCardTemplate(ctx, idn.TenantID, in); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := s.validatePlacement(ctx, idn.TenantID, in.WorkspaceID, in.NodeID, in.BoardID); err != nil {
+		return nil, nil, err
+	}
+	if err := validateTitle(in.Title); err != nil {
+		return nil, nil, err
+	}
+	if !in.Priority.Valid() {
+		return nil, nil, apperrors.Validation("invalid priority %q", string(in.Priority))
+	}
+	tt, err := s.types.Get(ctx, idn.TenantID, in.TypeKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !tt.Active {
+		return nil, nil, apperrors.ConfigurationInvalid("task type %q is not active", in.TypeKey)
+	}
+	if dec := s.enforcer.Authorize(ctx, dpolicy.ActionCreate, "task", dpolicy.Resource{
+		Type: "task", ID: "", TenantID: idn.TenantID, NodeID: in.NodeID, BoardID: in.BoardID,
+		Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
+		AnyMembership: true,
+	}); !dec.Allowed {
+		return nil, nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
+	}
+	// That check passes with a role at one of the two places.
+	if named(in.NodeID) && named(in.BoardID) {
+		if err := s.requireDestination(ctx, dpolicy.Resource{
+			Type: "task", TenantID: idn.TenantID,
+			Attributes:    map[string]any{"workspace_id": in.WorkspaceID},
+			AnyMembership: true,
+		}, in.NodeID, in.BoardID); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if in.ParentID != nil && !tt.AllowChildren {
+		return nil, nil, apperrors.ConfigurationInvalid("task type %q does not allow nesting", in.TypeKey)
+	}
+	if in.ParentID != nil {
+		if _, err := s.requireParent(ctx, idn.TenantID, *in.ParentID); err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := validateAttributes(tt.AttributeSchema, in.Attributes); err != nil {
+		return nil, nil, err
+	}
+
+	wf, err := s.workflows.GetPublished(ctx, idn.TenantID, tt.WorkflowKey)
+	if err != nil {
+		return nil, nil, apperrors.ConfigurationInvalid("task type %q references unpublished workflow %q", in.TypeKey, tt.WorkflowKey)
+	}
+	return tt, wf, nil
 }
 
 func nilDenied(err error) bool {
@@ -2885,34 +2898,38 @@ func (s *Service) RequestReview(ctx context.Context, tenantID, taskID string, in
 	if err := s.require(ctx, dpolicy.ActionEdit, taskResource(t)); err != nil {
 		return nil, err
 	}
-	now := clock.Now()
 	seen := map[string]bool{}
 	normalized := []string{}
 	for _, reviewerID := range in.ReviewerIDs {
 		reviewerID = strings.TrimSpace(reviewerID)
-		if reviewerID == "" || seen[reviewerID] {
-			continue
-		}
-		seen[reviewerID] = true
-		normalized = append(normalized, reviewerID)
-		if err := s.repo.SaveReview(ctx, &dtask.ReviewRequest{
-			ID:          id.NewID(),
-			TenantID:    tenantID,
-			TaskID:      taskID,
-			RequestedBy: idn.ID,
-			ReviewerID:  reviewerID,
-			Status:      dtask.ReviewPending,
-			Note:        in.Note,
-			RequestedAt: now,
-		}); err != nil {
-			return nil, err
+		if reviewerID != "" && !seen[reviewerID] {
+			seen[reviewerID] = true
+			normalized = append(normalized, reviewerID)
 		}
 	}
-	if len(seen) == 0 {
+	if len(normalized) == 0 {
 		return nil, apperrors.Validation("reviewer_ids must contain at least one identity id")
 	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewRequested, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{"reviewer_ids": normalized}))); err != nil {
+	now := clock.Now()
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		for _, reviewerID := range normalized {
+			if err := s.repo.SaveReview(tx, &dtask.ReviewRequest{
+				ID:          id.NewID(),
+				TenantID:    tenantID,
+				TaskID:      taskID,
+				RequestedBy: idn.ID,
+				ReviewerID:  reviewerID,
+				Status:      dtask.ReviewPending,
+				Note:        in.Note,
+				RequestedAt: now,
+			}); err != nil {
+				return err
+			}
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeReviewRequested, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{"reviewer_ids": normalized})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return s.repo.ListReviews(ctx, tenantID, taskID)
@@ -2974,13 +2991,16 @@ func (s *Service) RecordReviewVerdict(ctx context.Context, tenantID, taskID stri
 	} else {
 		rr.Status = dtask.ReviewChangesRequested
 	}
-	if err := s.repo.SaveReview(ctx, rr); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeReviewVerdict, "task", taskID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{
-			"review_id": rr.ID, "reviewer_id": rr.ReviewerID, "verdict": rr.Verdict,
-		}))); err != nil {
+	err = s.tx.InTx(ctx, func(tx context.Context) error {
+		if err := s.repo.SaveReview(tx, rr); err != nil {
+			return err
+		}
+		return s.events.Publish(tx, devent.New(tenantID, devent.TypeReviewVerdict, "task", taskID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"review_id": rr.ID, "reviewer_id": rr.ReviewerID, "verdict": rr.Verdict,
+			})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return rr, nil
@@ -3041,6 +3061,9 @@ func (s *Service) Archive(ctx context.Context, tenantID, taskID string) error {
 			string(idn.Type), idn.ID, mustJSON(map[string]any{"title": t.Title, "state_key": t.StateKey})))
 	})
 }
+
+// ResourceOf describes a card to the policy engine.
+func ResourceOf(t *dtask.Task) dpolicy.Resource { return taskResource(t) }
 
 func taskResource(t *dtask.Task) dpolicy.Resource {
 	return dpolicy.Resource{

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -71,6 +72,12 @@ func TestAnalyticsReportFromPersistedEvents(t *testing.T) {
 	}
 	if report.Cards[0].CycleSeconds == nil || *report.Cards[0].CycleSeconds != int64(time.Hour/time.Second) {
 		t.Errorf("cycle = %v, want 1h", report.Cards[0].CycleSeconds)
+	}
+	if card := report.Cards[0]; card.Title != "Analytics task" || card.Number == 0 {
+		t.Errorf("card = %+v, want the task's number and title", card)
+	}
+	if states := strings.Join(report.States, ","); !strings.Contains(states, "in_progress") || !strings.Contains(states, "done") {
+		t.Errorf("states = %s, want those of the transition and the completion", states)
 	}
 	if len(report.Flow) == 0 {
 		t.Error("flow points missing")

@@ -4,6 +4,7 @@
 // undo it.
 
 import type { UpdateTaskInput, WorkflowTransition } from "@/lib/api";
+import { errText } from "@/lib/errors";
 
 export interface BulkCard {
   id: string;
@@ -77,12 +78,6 @@ export interface BulkUndoOutcome {
   error?: string;
 }
 
-function errorMessage(reason: unknown): string {
-  if (reason instanceof Error) return reason.message;
-  if (typeof reason === "string" && reason.trim()) return reason;
-  return "Unknown error";
-}
-
 async function apply(card: BulkCard, action: BulkAction, deps: BulkActionDeps): Promise<BulkUndoStep | undefined> {
   const base = { cardId: card.id, number: card.number, title: card.title };
   switch (action.type) {
@@ -136,7 +131,7 @@ export async function runBulkAction(
       number: card.number,
       title: card.title,
       ok: result.status === "fulfilled",
-      error: result.status === "rejected" ? errorMessage(result.reason) : undefined,
+      error: result.status === "rejected" ? errText(result.reason, "Unknown error") : undefined,
       undo: result.status === "fulfilled" ? result.value : undefined,
     };
   });
@@ -178,7 +173,7 @@ export async function runBulkUndo(steps: BulkUndoStep[], deps: BulkUndoDeps): Pr
       title: step.title,
       kind: step.kind,
       ok: result.status === "fulfilled",
-      error: result.status === "rejected" ? errorMessage(result.reason) : undefined,
+      error: result.status === "rejected" ? errText(result.reason, "Unknown error") : undefined,
     };
   });
 }
@@ -255,7 +250,7 @@ export async function runBulkRedo(steps: BulkUndoStep[], deps: BulkRedoDeps): Pr
       number: step.number,
       title: step.title,
       ok: result.status === "fulfilled",
-      error: result.status === "rejected" ? errorMessage(result.reason) : undefined,
+      error: result.status === "rejected" ? errText(result.reason, "Unknown error") : undefined,
     };
   });
 }

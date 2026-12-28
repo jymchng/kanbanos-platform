@@ -59,9 +59,9 @@ const pages: [string, ComponentType, string[], RegExp[]][] = [
   ["hierarchy", HierarchyDesignerPage, ["New schema", "Save draft", "Publish"], [/^Changing a schema needs the configure/]],
   ["entity types", EntityDesignerPage, ["New entity type", "Save (upsert)", "+ Add attribute"], [/^Changing entity types needs the configure/]],
   ["feature flags", FeatureFlagsPage, ["Save", "Reset"], [/^Changing a flag needs the configure/]],
-  ["agents", AgentsAdminPage, ["Register agent", "Grant", "Revoke"],
+  ["agents", AgentsAdminPage, ["Register agent", "Grant", "Revoke viewer on the whole tenant"],
     [/^Registering an agent needs the configure and manage_permissions/, /^Changing memberships needs the manage_permissions/]],
-  ["settings", SettingsPage, ["Save terminology", "Save locale", "Create user", "Grant", "Create API key"],
+  ["settings", SettingsPage, ["Save terminology", "Save locale", "Create user", "Grant", "Revoke viewer on the whole tenant", "Create API key"],
     [/^Changing labels needs the configure/, /^Changing the locale needs the configure/, /^Adding a user needs the manage_permissions/,
       /^Changing memberships needs the manage_permissions/, /^Creating an API key needs the manage_permissions/]],
 ];

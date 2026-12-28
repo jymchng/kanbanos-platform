@@ -182,7 +182,7 @@ type RegisterResult struct {
 // identity and the credential. The token is returned exactly once and only its hash is
 // stored (PRD 29.2). Memberships are granted separately so an agent can be
 // scoped to a single project without organization-wide access (PRD 16.2).
-func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in RegisterInput, tokenIssuer func(identityID string) (string, error)) (*RegisterResult, error) {
+func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in RegisterInput, tokenIssuer func(ctx context.Context, identityID string) (string, error)) (*RegisterResult, error) {
 	idn, ok := appctx.IdentityFrom(ctx)
 	if !ok {
 		return nil, apperrors.Unauthorized("authentication required")
@@ -191,7 +191,7 @@ func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in Registe
 		return nil, apperrors.Forbidden("forbidden: %s", dec.Reason)
 	}
 	if len(in.Capabilities) == 0 {
-		return nil, apperrors.Validation("an agent must declare at least one capability")
+		return nil, apperrors.Validation("an agent must declare at least one capability").OnField("capabilities")
 	}
 	if in.MaxConcurrentTasks <= 0 {
 		in.MaxConcurrentTasks = 1
@@ -202,15 +202,8 @@ func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in Registe
 	if in.MaxActiveDelegations <= 0 {
 		in.MaxActiveDelegations = 1
 	}
-	identity, err := s.identities.CreateAgentIdentity(ctx, tenantID, appidentity.RegisterUserInput{
-		Username: in.Username, DisplayName: in.DisplayName, Description: in.Description,
-	})
-	if err != nil {
-		return nil, err
-	}
 	now := clock.Now()
 	p := &dagent.Profile{
-		ID:                      identity.ID,
 		TenantID:                tenantID,
 		Provider:                in.Provider,
 		Model:                   in.Model,
@@ -226,15 +219,25 @@ func (s *Service) RegisterAgent(ctx context.Context, tenantID string, in Registe
 		CreatedAt:               now,
 		UpdatedAt:               now,
 	}
-	if err := s.repo.UpsertProfile(ctx, p); err != nil {
-		return nil, err
-	}
 	token := ""
-	if tokenIssuer != nil {
-		token, err = tokenIssuer(identity.ID)
+	err := s.tx.InTx(ctx, func(ctx context.Context) error {
+		identity, err := s.identities.CreateAgentIdentity(ctx, tenantID, appidentity.RegisterUserInput{
+			Username: in.Username, DisplayName: in.DisplayName, Description: in.Description,
+		})
 		if err != nil {
-			return nil, err
+			return err
 		}
+		p.ID = identity.ID
+		if err := s.repo.UpsertProfile(ctx, p); err != nil {
+			return err
+		}
+		if tokenIssuer != nil {
+			token, err = tokenIssuer(ctx, identity.ID)
+		}
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	_ = idn
 	return &RegisterResult{Profile: *p, Token: token}, nil
@@ -374,24 +377,26 @@ func (s *Service) Heartbeat(ctx context.Context, tenantID string, in HeartbeatIn
 		ActiveTaskCount: active, TaskIDs: taskIDs, Metadata: in.Metadata,
 		LastSeenAt: now, UpdatedAt: now,
 	}
-	if err := s.repo.UpsertPresence(ctx, p); err != nil {
-		return nil, err
-	}
-	boardIDs, err := s.repo.BoardIDsForTasks(ctx, tenantID, taskIDs)
+	err = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.UpsertPresence(ctx, p); err != nil {
+			return err
+		}
+		boardIDs, err := s.repo.BoardIDsForTasks(ctx, tenantID, taskIDs)
+		if err != nil {
+			return err
+		}
+		if err := s.repo.InsertPresenceEvent(ctx, &dagent.PresenceEvent{
+			ID: id.NewID(), TenantID: tenantID, AgentID: idn.ID, Status: status,
+			ActiveTaskCount: active, TaskIDs: taskIDs, BoardIDs: boardIDs, At: now,
+		}); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentPresence, "agent", idn.ID,
+			string(idn.Type), idn.ID, mustJSON(map[string]any{
+				"status": status, "active_task_count": active, "task_ids": taskIDs,
+			})))
+	})
 	if err != nil {
-		return nil, err
-	}
-	evt := &dagent.PresenceEvent{
-		ID: id.NewID(), TenantID: tenantID, AgentID: idn.ID, Status: status,
-		ActiveTaskCount: active, TaskIDs: taskIDs, BoardIDs: boardIDs, At: now,
-	}
-	if err := s.repo.InsertPresenceEvent(ctx, evt); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentPresence, "agent", idn.ID,
-		string(idn.Type), idn.ID, mustJSON(map[string]any{
-			"status": status, "active_task_count": active, "task_ids": taskIDs,
-		}))); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -438,7 +443,7 @@ func (s *Service) DiscoverWork(ctx context.Context, tenantID, agentID string, q 
 	}
 	matched := make([]dtask.Task, 0, len(page.Items))
 	for _, t := range page.Items {
-		ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, p.Capabilities)
+		ok, err := capabilityMatch(ctx, s.types, tenantID, t.TypeKey, p.Capabilities)
 		if err != nil {
 			return pagination.Page[dtask.Task]{}, err
 		}
@@ -449,8 +454,8 @@ func (s *Service) DiscoverWork(ctx context.Context, tenantID, agentID string, q 
 	return pagination.NewPage(matched, int64(len(matched)), pagination.PageRequest{Limit: orLimit(q.Limit)}), nil
 }
 
-func (s *Service) capabilityMatch(ctx context.Context, tenantID, typeKey string, capabilities []string) (bool, error) {
-	tt, err := s.types.Get(ctx, tenantID, typeKey)
+func capabilityMatch(ctx context.Context, types TaskTypeReader, tenantID, typeKey string, capabilities []string) (bool, error) {
+	tt, err := types.Get(ctx, tenantID, typeKey)
 	if err != nil {
 		return false, err
 	}
@@ -487,28 +492,30 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, p.Capabilities); err != nil {
+	if ok, err := capabilityMatch(ctx, s.types, tenantID, t.TypeKey, p.Capabilities); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, apperrors.Forbidden("agent %s lacks required capabilities for task type %q", agentID, t.TypeKey)
 	}
-	if ok, err := s.repo.IncrementActiveTasks(ctx, tenantID, agentID); err != nil {
-		return nil, err
-	} else if !ok {
-		return nil, apperrors.Conflict("agent %s is at its concurrent task limit (%d)", agentID, p.MaxConcurrentTasks)
-	}
-	claimed, err := s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
+	var claimed *dtask.Task
+	var exec *dagent.Execution
+	err = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if ok, err := s.repo.IncrementActiveTasks(ctx, tenantID, agentID); err != nil {
+			return err
+		} else if !ok {
+			return apperrors.Conflict("agent %s is at its concurrent task limit (%d)", agentID, p.MaxConcurrentTasks)
+		}
+		var err error
+		if claimed, err = s.tasks.ClaimForAgent(ctx, tenantID, taskID, agentID, expectedVersion); err != nil {
+			return err
+		}
+		if exec, err = s.startExecutionRecord(ctx, tenantID, agentID, taskID, nil); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecStarted, "agent_execution", exec.ID,
+			"agent", agentID, mustJSON(map[string]any{"task_id": taskID, "agent_id": agentID})))
+	})
 	if err != nil {
-		_ = s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
-		return nil, err
-	}
-	exec, err := s.startExecutionRecord(ctx, tenantID, agentID, taskID, nil)
-	if err != nil {
-		_ = s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecStarted, "agent_execution", exec.ID,
-		"agent", agentID, mustJSON(map[string]any{"task_id": taskID, "agent_id": agentID}))); err != nil {
 		return nil, err
 	}
 	return &ClaimResult{Task: *claimed, Execution: *exec}, nil
@@ -516,11 +523,16 @@ func (s *Service) ClaimTask(ctx context.Context, tenantID, taskID, agentID strin
 
 // ReleaseTask returns a claimed task and closes the execution record.
 func (s *Service) ReleaseTask(ctx context.Context, tenantID, taskID, agentID string, expectedVersion int) (*dtask.Task, error) {
-	t, err := s.tasks.ReleaseForAgent(ctx, tenantID, taskID, agentID, expectedVersion)
+	var t *dtask.Task
+	err := s.tx.InTx(ctx, func(ctx context.Context) (err error) {
+		if t, err = s.tasks.ReleaseForAgent(ctx, tenantID, taskID, agentID, expectedVersion); err != nil {
+			return err
+		}
+		return s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
+	})
 	if err != nil {
 		return nil, err
 	}
-	_ = s.repo.DecrementActiveTasks(ctx, tenantID, agentID)
 	return t, nil
 }
 
@@ -574,11 +586,14 @@ func (s *Service) AddProgress(ctx context.Context, tenantID string, in ProgressI
 	}
 	e.Logs = append(e.Logs, fmt.Sprintf("[%s] %s", clock.Now().UTC().Format("2006-01-02T15:04:05Z"), in.Log))
 	e.UpdatedAt = clock.Now()
-	if err := s.repo.UpdateExecution(ctx, e); err != nil {
-		return nil, err
-	}
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecProgress, "agent_execution", e.ID,
-		"agent", e.AgentID, mustJSON(map[string]any{"log": in.Log}))); err != nil {
+	err = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.UpdateExecution(ctx, e); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecProgress, "agent_execution", e.ID,
+			"agent", e.AgentID, mustJSON(map[string]any{"log": in.Log})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -607,12 +622,17 @@ func (s *Service) CompleteExecution(ctx context.Context, tenantID string, in Com
 	e.TokenUsage = in.TokenUsage
 	e.CostInfo = in.CostInfo
 	e.UpdatedAt = now
-	if err := s.repo.UpdateExecution(ctx, e); err != nil {
-		return nil, err
-	}
-	_ = s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID)
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecCompleted, "agent_execution", e.ID,
-		"agent", e.AgentID, mustJSON(map[string]any{"task_id": e.TaskID}))); err != nil {
+	err = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.UpdateExecution(ctx, e); err != nil {
+			return err
+		}
+		if err := s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecCompleted, "agent_execution", e.ID,
+			"agent", e.AgentID, mustJSON(map[string]any{"task_id": e.TaskID})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -634,12 +654,17 @@ func (s *Service) FailExecution(ctx context.Context, tenantID string, in FailExe
 	e.FinishedAt = &now
 	e.Error = in.Error
 	e.UpdatedAt = now
-	if err := s.repo.UpdateExecution(ctx, e); err != nil {
-		return nil, err
-	}
-	_ = s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID)
-	if err := s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecFailed, "agent_execution", e.ID,
-		"agent", e.AgentID, mustJSON(map[string]any{"error": in.Error, "task_id": e.TaskID}))); err != nil {
+	err = s.tx.InTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.UpdateExecution(ctx, e); err != nil {
+			return err
+		}
+		if err := s.repo.DecrementActiveTasks(ctx, tenantID, e.AgentID); err != nil {
+			return err
+		}
+		return s.events.Publish(ctx, devent.New(tenantID, devent.TypeAgentExecFailed, "agent_execution", e.ID,
+			"agent", e.AgentID, mustJSON(map[string]any{"error": in.Error, "task_id": e.TaskID})))
+	})
+	if err != nil {
 		return nil, err
 	}
 	return e, nil
@@ -677,7 +702,7 @@ func (s *Service) Delegate(ctx context.Context, tenantID string, in DelegationIn
 	if err != nil {
 		return nil, err
 	}
-	if ok, err := s.capabilityMatch(ctx, tenantID, t.TypeKey, delegate.Capabilities); err != nil {
+	if ok, err := capabilityMatch(ctx, s.types, tenantID, t.TypeKey, delegate.Capabilities); err != nil {
 		return nil, err
 	} else if !ok {
 		return nil, apperrors.Forbidden("delegate agent lacks required capabilities for task type %q", t.TypeKey)
@@ -770,7 +795,8 @@ func (s *Service) CreateHandoff(ctx context.Context, tenantID, taskID string, in
 		CreatedBy:      idn.ID,
 		CreatedAt:      clock.Now(),
 	}
-	if err := s.recordHandoff(ctx, h); err != nil {
+	err = s.tx.InTx(ctx, func(ctx context.Context) error { return s.recordHandoff(ctx, h) })
+	if err != nil {
 		return nil, err
 	}
 	return h, nil

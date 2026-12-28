@@ -19,6 +19,8 @@ type memRepo struct {
 	writes  int
 }
 
+func (*memRepo) InTx(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) }
+
 func (r *memRepo) write() error { r.writes++; return nil }
 
 func (r *memRepo) CreateTenant(context.Context, *dtenant.Tenant) error { return r.write() }
