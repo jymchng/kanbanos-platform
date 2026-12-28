@@ -3,8 +3,10 @@ package websocket
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
+	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 )
 
@@ -187,6 +189,18 @@ func (h *Hub) pumpEvents(ctx context.Context, t *tail) error {
 		if err != nil {
 			return err
 		}
+		limited := map[string][]devent.Event{} // by tenant
+		for _, evt := range events {
+			if _, known := limited[evt.TenantID]; !known {
+				limits, err := h.limitsReading(ctx, evt.TenantID)
+				if err != nil {
+					return err
+				}
+				if limits {
+					limited[evt.TenantID] = []devent.Event{}
+				}
+			}
+		}
 		t.expire(started)
 		fresh := 0
 		for _, evt := range events {
@@ -198,9 +212,25 @@ func (h *Hub) pumpEvents(ctx context.Context, t *tail) error {
 			if len(clients) == 0 {
 				continue
 			}
+			if waiting, limits := limited[evt.TenantID]; limits {
+				limited[evt.TenantID] = append(waiting, evt)
+				continue
+			}
 			frame := eventFrame(evt)
 			for _, c := range clients {
 				c.deliver(evt, frame)
+			}
+		}
+		for tenantID, events := range limited {
+			if len(events) == 0 {
+				continue
+			}
+			if slices.ContainsFunc(events, func(evt devent.Event) bool { return evt.Type == devent.TypeNodeMoved }) {
+				h.ReloadScopes() // before any of these events is checked
+			}
+			batch := &limitedBatch{events: events, places: h.placesOf(ctx, tenantID, events)}
+			for _, c := range h.tenantClients(tenantID) {
+				c.hand(batch)
 			}
 		}
 		if fresh < tailBatchSize {
@@ -240,12 +270,23 @@ func (h *Hub) pumpNotifications(ctx context.Context, t *tail) error {
 			return err
 		}
 		for _, n := range items {
+			clients := connected[dnotification.Recipient{TenantID: n.TenantID, IdentityID: n.RecipientID}]
+			limits, err := h.limitsReading(ctx, n.TenantID)
+			if err != nil {
+				return err
+			}
 			t.sent[n.ID] = n.CreatedAt
+			if limits {
+				for _, c := range clients {
+					c.hand(&limitedBatch{notifications: []dnotification.Notification{n}})
+				}
+				continue
+			}
 			frame, err := json.Marshal(map[string]any{"type": "notification", "payload": n})
 			if err != nil {
 				continue
 			}
-			for _, c := range connected[dnotification.Recipient{TenantID: n.TenantID, IdentityID: n.RecipientID}] {
+			for _, c := range clients {
 				c.enqueue(frame)
 			}
 		}

@@ -66,6 +66,7 @@ services:
       DATABASE_URL: postgres://kanbanos:kanbanos@postgres:5432/kanbanos?sslmode=disable
       AUTH_SECRET: ${AUTH_SECRET:-dev-secret-change-me}
       WEBHOOK_ALLOWED_CIDRS: ${WEBHOOK_ALLOWED_CIDRS:-}
+      DELIVERY_RETENTION: ${DELIVERY_RETENTION:-2160h}
       METRICS_ADDR: ":9090"
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}

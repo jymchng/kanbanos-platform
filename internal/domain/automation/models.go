@@ -245,6 +245,7 @@ type Alert struct {
 	Title               string   `json:"title"`
 	Body                string   `json:"body"`
 	Link                string   `json:"link"`
+	RuleLink            string   `json:"rule_link,omitempty"` // for who may not read the card of the run; webhooks do not get it
 	Channels            []string `json:"channels"`
 	Recipients          []string `json:"recipients"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`

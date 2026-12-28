@@ -1,0 +1,1 @@
+DROP INDEX IF EXISTS automation_alert_deliveries_finished_idx;

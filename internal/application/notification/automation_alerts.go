@@ -135,8 +135,22 @@ func (s *Service) completeAlert(ctx context.Context, d *dautomation.AlertDeliver
 // sendAlert hands an alert to its channel. In-app and email reuse the existing
 // notification preference plumbing; webhook goes through the delivery queue and
 // endpoint event subscriptions. All of them carry the id of the delivery.
+//
+// The alert is about the rule, so everybody the rule names gets it, but a
+// recipient who may not read the card of the run now is not told which run it
+// was.
 func (s *Service) sendAlert(ctx context.Context, d *dautomation.AlertDelivery, now time.Time) error {
 	alert := d.Alert
+	body := alert.Body + " " + alert.Link
+	if d.Recipient != "" && alert.TaskID != "" {
+		readable, err := s.mayReceive(ctx, alert.TenantID, d.Recipient, "task", alert.TaskID)
+		if err != nil {
+			return err
+		}
+		if !readable {
+			body = alert.RuleLink
+		}
+	}
 	switch d.Channel {
 	case "in_app":
 		return s.repo.CreateNotification(ctx, &dnotification.Notification{
@@ -146,14 +160,14 @@ func (s *Service) sendAlert(ctx context.Context, d *dautomation.AlertDelivery, n
 			Channel:      dnotification.ChannelInApp,
 			Type:         "automation_" + alert.Kind,
 			Title:        alert.Title,
-			Body:         alert.Body + " " + alert.Link,
+			Body:         body,
 			ResourceType: "automation",
 			ResourceID:   alert.AutomationID,
 			CreatedAt:    now,
 		})
 	case "email":
 		return s.enqueueEmail(ctx, d.ID, alert.TenantID, d.Recipient, "automation."+alert.Kind,
-			"automation_"+alert.Kind, alert.Title, alert.Body+" "+alert.Link, "automation", alert.AutomationID)
+			"automation_"+alert.Kind, alert.Title, body, "automation", alert.AutomationID)
 	case "webhook":
 		payload, _ := json.Marshal(map[string]any{
 			"automation_id":        alert.AutomationID,

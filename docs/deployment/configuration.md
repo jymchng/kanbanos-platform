@@ -89,6 +89,7 @@ Worker-adjacent:
 |----------|---------|-----------|-------------|
 | `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook, email and automation alert deliveries, and for events when no notification arrives. Events normally wake it at once. |
 | `AGENT_MESSAGE_RETENTION` | `24h` | worker | Go duration. How long agent messages are kept after they were sent, once they are acknowledged or expired. Also how long an idempotency key is remembered. |
+| `DELIVERY_RETENTION` | `2160h` (90 days) | worker | Go duration. How long email, webhook and automation alert deliveries are kept after they were delivered, given up or cancelled. The worker deletes older ones every minute, at most 10,000 per table and minute. Deliveries that still have to be sent are never deleted. `0` keeps everything. An invalid value stops the worker at startup. |
 | `WEBHOOK_ALLOWED_CIDRS` | empty | worker | Comma-separated CIDR ranges that webhook deliveries may reach although they are not public, for example `10.20.0.0/16,fd00:1::/32`. By default loopback, private, link-local, carrier-grade NAT, multicast and reserved addresses are refused. List only the receivers' ranges: whoever can configure webhooks can make the worker call any port there and read up to 4 KiB of the answer. An invalid value stops the worker at startup. |
 
 Webhook deliveries connect directly: `HTTP_PROXY` and `HTTPS_PROXY` are ignored.

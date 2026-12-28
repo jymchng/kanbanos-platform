@@ -124,9 +124,9 @@ shows the audit trail (actor, action, resource, before/after).
 
 By default everybody in a tenant reads all its cards, boards and nodes, and
 roles only decide who may change them. `tenants.limit_reading` is there to limit
-reading to what a role with `view` covers. **It is not available yet:** not every
-read path applies it, so there is no way to turn it on through the API, and a
-process refuses to start when the column is set by hand (see below).
+reading to what a role with `view` covers. **It is not available yet:** there is
+no way to turn it on through the API or the web page. Every read path applies it,
+so a process no longer refuses to start when the column is set by hand.
 
 - The rule is `ReadScope` (`internal/domain/policy/read_scope.go`): the
   caller's memberships with a `view` role, compiled into the workspaces, nodes
@@ -152,6 +152,18 @@ process refuses to start when the column is set by hand (see below).
 - A rule whose board is hidden from the reader says that the board does not exist.
 - A role that may create cards in a place without a `view` permission there can
   still do so. Any other refused change of a hidden record is "not found".
+- **Messages** follow the card, board, node or execution they are about. Those
+  about something hidden or deleted are not listed, counted, marked as read or
+  acknowledged, and appear again when access returns. Messages about no record
+  stay. This covers the inbox, email deliveries, agent events and pushes,
+  automation runs and executions; presence leaves out the ids of hidden cards.
+- **Email** is checked before every attempt to send, as the recipient. When the
+  recipient may no longer read what it is about, it becomes `cancelled`.
+- **Automation alerts and digests** are about a rule, so all its recipients get
+  them. Those who may not read the card of the run when the alert is sent, which
+  can be hours after the run, get the title and a link to the rule, but no run.
+- **The WebSocket** checks every event and notification for each connection; see
+  [event architecture](event-architecture.md#limited-reading-on-the-socket).
 - Rules that protect the board count every card: WIP limits, open subtasks and
   blockers. Their messages name no hidden card.
 - With the setting off, a request makes no extra query. With it on, it loads the
@@ -165,7 +177,7 @@ process refuses to start when the column is set by hand (see below).
   rule yet. `TestReadPaths` calls every REST read, MCP tool and MCP resource as a
   person with one project and fails when a path is not classified, or is listed
   wrongly. `TestQueriesLimitReading` does the same for the queries themselves.
-- **While the list has entries,** the server, the worker and `mcp-stdio` do not
+- **If the list has entries** (it is empty now), the server, the worker and `mcp-stdio` do not
   start when a tenant has the setting on, and log an error every minute when it is
   turned on while they run. To recover, set `limit_reading` to `false`.
 - **How long a change takes.** Every process keeps the setting in memory. A

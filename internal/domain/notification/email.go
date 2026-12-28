@@ -42,4 +42,7 @@ type EmailDelivery struct {
 	DeliveredAt   *time.Time          `json:"delivered_at,omitempty"`
 	CreatedAt     time.Time           `json:"created_at"`
 	UpdatedAt     time.Time           `json:"updated_at"`
+	// What the email is about; it decides who may still receive and list it.
+	ResourceType string `json:"-"`
+	ResourceID   string `json:"-"`
 }

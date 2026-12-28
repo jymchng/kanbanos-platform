@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 )
 
@@ -94,7 +95,7 @@ func TestBatchIsSentWithBoundedConcurrencyInsideItsLease(t *testing.T) {
 		repo := &recorder{webhooks: webhookBatch(20)}
 		slow := &receiver{delay: DefaultWebhookConfig().HTTPTimeout}
 		start := time.Now()
-		n, err := NewService(repo, nil, slow.option()).DeliverDueWebhooks(context.Background(), 20)
+		n, err := NewService(repo, policytest.AllowAll{}, slow.option()).DeliverDueWebhooks(context.Background(), 20)
 		if n != 20 || err != nil || len(repo.recorded) != 20 {
 			t.Errorf("delivered %d (%v), recorded %d; want 20", n, err, len(repo.recorded))
 		}
@@ -120,7 +121,7 @@ func TestBatchLimitEndsBeforeTheLeaseAndIsRecorded(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo := &recorder{emails: []dnotification.EmailDelivery{{ID: "a", MaxAttempts: 5}, {ID: "b", MaxAttempts: 5}}}
 		start := time.Now()
-		if _, err := NewService(repo, nil, WithEmailSender(hangingSender{})).DeliverDueEmails(context.Background(), 20); err != nil {
+		if _, err := NewService(repo, policytest.AllowAll{}, WithEmailSender(hangingSender{})).DeliverDueEmails(context.Background(), 20); err != nil {
 			t.Fatal(err)
 		}
 		if took := time.Since(start); took+deliveryRecordTimeout >= claimLease {
@@ -138,7 +139,7 @@ func TestShutdownFinishesDeliveriesInFlightAndStartsNoMore(t *testing.T) {
 		slow := &receiver{delay: 3 * time.Second}
 		ctx, cancel := context.WithCancel(context.Background())
 		time.AfterFunc(time.Second, cancel)
-		n, err := NewService(repo, nil, slow.option()).DeliverDueWebhooks(ctx, 20)
+		n, err := NewService(repo, policytest.AllowAll{}, slow.option()).DeliverDueWebhooks(ctx, 20)
 		if n != webhookConcurrency || err != nil || slow.started != webhookConcurrency {
 			t.Errorf("delivered %d of %d started (%v), want %d", n, slow.started, err, webhookConcurrency)
 		}
@@ -153,7 +154,7 @@ func TestShutdownFinishesDeliveriesInFlightAndStartsNoMore(t *testing.T) {
 func TestShutdownCutsOffHangingDeliveriesWithoutCountingAnAttempt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo := &recorder{webhooks: webhookBatch(2), emails: []dnotification.EmailDelivery{{ID: "mail", MaxAttempts: 1}}}
-		svc := NewService(repo, nil, (&receiver{delay: time.Hour}).option(), WithEmailSender(hangingSender{}))
+		svc := NewService(repo, policytest.AllowAll{}, (&receiver{delay: time.Hour}).option(), WithEmailSender(hangingSender{}))
 		for name, deliver := range map[string]func(context.Context, int) (int, error){
 			"webhook": svc.DeliverDueWebhooks, "email": svc.DeliverDueEmails,
 		} {

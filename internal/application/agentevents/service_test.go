@@ -27,6 +27,10 @@ func (f *fakeEnforcer) Authorize(_ context.Context, action, resourceType string,
 	return dpolicy.Decision{Allowed: false, Reason: f.reason}
 }
 
+func (f *fakeEnforcer) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
+
 type fakeRepo struct {
 	subs       map[string]devent.Subscription
 	order      []string
@@ -55,7 +59,7 @@ func newFakeRepo() *fakeRepo {
 	return &fakeRepo{subs: map[string]devent.Subscription{}}
 }
 
-func (f *fakeRepo) CreateSubscription(_ context.Context, sub *devent.Subscription) error {
+func (f *fakeRepo) CreateSubscription(_ context.Context, sub *devent.Subscription, _ dpolicy.ReadScope) error {
 	if sub.Delivery != nil {
 		f.targetsSet++
 		sub.Delivery.Generation = f.targetsSet
@@ -97,7 +101,7 @@ func (f *fakeRepo) ListSubscriptions(_ context.Context, tenantID, identityID str
 	return out, total, nil
 }
 
-func (f *fakeRepo) UpdateSubscription(_ context.Context, sub *devent.Subscription, change SubscriptionChange) error {
+func (f *fakeRepo) UpdateSubscription(_ context.Context, sub *devent.Subscription, change SubscriptionChange, _ dpolicy.ReadScope) error {
 	if _, ok := f.subs[sub.ID]; !ok {
 		return apperrors.NotFound("subscription not found")
 	}
@@ -123,7 +127,7 @@ func (f *fakeRepo) LatestEventSeq(_ context.Context, _ string) (int64, error) {
 	return f.latest, nil
 }
 
-func (f *fakeRepo) ListDeliveries(_ context.Context, _, subscriptionID string, cursor int64, limit int) ([]devent.Delivery, error) {
+func (f *fakeRepo) ListDeliveries(_ context.Context, _, subscriptionID string, cursor int64, _ dpolicy.ReadScope, limit int) ([]devent.Delivery, error) {
 	f.listLimit = limit
 	out := []devent.Delivery{}
 	for _, d := range f.deliveries {
@@ -137,7 +141,7 @@ func (f *fakeRepo) ListDeliveries(_ context.Context, _, subscriptionID string, c
 	return out, nil
 }
 
-func (f *fakeRepo) AckDelivery(_ context.Context, _, identityID, deliveryID string) (*devent.Delivery, error) {
+func (f *fakeRepo) AckDelivery(_ context.Context, _, identityID, deliveryID string, _ dpolicy.ReadScope) (*devent.Delivery, error) {
 	f.ackedID = deliveryID
 	f.ackedBy = identityID
 	for i := range f.deliveries {
@@ -156,7 +160,7 @@ func (f *fakeRepo) AckDelivery(_ context.Context, _, identityID, deliveryID stri
 	return nil, apperrors.NotFound("delivery not found")
 }
 
-func (f *fakeRepo) SubscriptionStats(_ context.Context, _, _ string) (int64, int64, error) {
+func (f *fakeRepo) SubscriptionStats(_ context.Context, _, _ string, _ dpolicy.ReadScope) (int64, int64, error) {
 	return f.pending, f.lag, nil
 }
 

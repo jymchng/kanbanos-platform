@@ -244,7 +244,7 @@ func (r *AgentRepo) CancelOpenExecutions(ctx context.Context, tenantID, agentID,
 	return wrapQuery(err, "cancel agent executions")
 }
 
-func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appagent.ExecutionFilter, page pagination.PageRequest) ([]dagent.Execution, int64, error) {
+func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appagent.ExecutionFilter, scope policy.ReadScope, page pagination.PageRequest) ([]dagent.Execution, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1`
 	args := []any{tenantID}
@@ -260,6 +260,7 @@ func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appag
 		args = append(args, f.Status)
 		where += ` AND status=$` + itoaArg(len(args))
 	}
+	where += readableTaskRef(scope, "agent_executions", &args)
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM agent_executions WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count executions")
@@ -460,7 +461,7 @@ func scanPresence(row pgxRow) (*dagent.Presence, error) {
 	return &p, nil
 }
 
-func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error) {
+func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSince time.Time, status *dagent.Status, scope policy.ReadScope, page pagination.PageRequest) ([]dagent.Presence, int64, error) {
 	db := r.store.db(ctx)
 	where := `p.tenant_id=$1 AND p.last_seen_at >= $2`
 	args := []any{tenantID, activeSince}
@@ -473,13 +474,14 @@ func (r *AgentRepo) ListPresence(ctx context.Context, tenantID string, activeSin
 		return nil, 0, wrapQuery(err, "count agent presence")
 	}
 	args = append(args, page.Limit, page.Offset)
+	limitArg, offsetArg := itoaArg(len(args)-1), itoaArg(len(args))
 	rows, err := db.Query(ctx, `
                 SELECT p.agent_id, p.tenant_id, COALESCE(i.display_name,''), COALESCE(i.username,''),
-                       p.status, p.active_task_count, p.task_ids, p.metadata, p.last_seen_at, p.updated_at
+                       p.status, p.active_task_count, `+readableTaskIDs(scope, "p.task_ids", "p.tenant_id", &args)+`, p.metadata, p.last_seen_at, p.updated_at
                 FROM agent_presence p
                 LEFT JOIN identities i ON i.id = p.agent_id AND i.tenant_id = p.tenant_id
                 WHERE `+where+`
-                ORDER BY p.last_seen_at DESC LIMIT $`+itoaArg(len(args)-1)+` OFFSET $`+itoaArg(len(args)), args...)
+                ORDER BY p.last_seen_at DESC LIMIT $`+limitArg+` OFFSET $`+offsetArg, args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list agent presence")
 	}

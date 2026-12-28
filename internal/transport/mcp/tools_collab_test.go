@@ -8,6 +8,7 @@ import (
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	"github.com/kanbanos/platform/internal/shared/id"
 )
@@ -67,14 +68,14 @@ type inboxRepo struct {
 	tenantID, recipient string
 }
 
-func (r *inboxRepo) CountInbox(_ context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error) {
+func (r *inboxRepo) CountInbox(_ context.Context, tenantID, recipientID string, _ dpolicy.ReadScope) (dnotification.InboxCounts, error) {
 	r.tenantID, r.recipient = tenantID, recipientID
 	return dnotification.InboxCounts{Unread: 2}, nil
 }
 
 func TestInboxCountsUsesTheAuthenticatedIdentity(t *testing.T) {
 	repo := &inboxRepo{}
-	srv := NewServer(Deps{Tools: BuildTools(ToolDeps{Notifications: appnotification.NewService(repo, nil)})})
+	srv := NewServer(Deps{Tools: BuildTools(ToolDeps{Notifications: appnotification.NewService(repo, allowAll{})})})
 	callerID, tenantID := id.NewID(), id.NewID()
 	ctx := appctx.WithIdentity(context.Background(), appctx.IdentityContext{ID: callerID, TenantID: tenantID})
 
@@ -106,22 +107,22 @@ func (r *eventRepo) GetSubscription(context.Context, string, string) (*devent.Su
 	return r.sub, nil
 }
 
-func (r *eventRepo) ListDeliveries(_ context.Context, _, _ string, cursor int64, _ int) ([]devent.Delivery, error) {
+func (r *eventRepo) ListDeliveries(_ context.Context, _, _ string, cursor int64, _ dpolicy.ReadScope, _ int) ([]devent.Delivery, error) {
 	r.cursor = cursor
 	return nil, nil
 }
 
-func (r *eventRepo) AckDelivery(_ context.Context, _, identityID, deliveryID string) (*devent.Delivery, error) {
+func (r *eventRepo) AckDelivery(_ context.Context, _, identityID, deliveryID string, _ dpolicy.ReadScope) (*devent.Delivery, error) {
 	r.ackedBy, r.ackedID = identityID, deliveryID
 	return &devent.Delivery{ID: deliveryID}, nil
 }
 
-func (r *eventRepo) UpdateSubscription(_ context.Context, _ *devent.Subscription, change appagentevents.SubscriptionChange) error {
+func (r *eventRepo) UpdateSubscription(_ context.Context, _ *devent.Subscription, change appagentevents.SubscriptionChange, _ dpolicy.ReadScope) error {
 	r.lastChange = change
 	return nil
 }
 
-func (r *eventRepo) SubscriptionStats(context.Context, string, string) (int64, int64, error) {
+func (r *eventRepo) SubscriptionStats(context.Context, string, string, dpolicy.ReadScope) (int64, int64, error) {
 	return 0, 0, nil
 }
 

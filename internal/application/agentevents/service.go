@@ -42,20 +42,22 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // Repository abstracts subscription and delivery persistence. Every method
 // is tenant-scoped; identity checks are part of the query contract.
 type Repository interface {
-	CreateSubscription(ctx context.Context, sub *devent.Subscription) error
+	CreateSubscription(ctx context.Context, sub *devent.Subscription, scope dpolicy.ReadScope) error
 	GetSubscription(ctx context.Context, tenantID, subscriptionID string) (*devent.Subscription, error)
 	ListSubscriptions(ctx context.Context, tenantID, identityID string, page pagination.PageRequest) ([]devent.Subscription, int64, error)
 	// UpdateSubscription saves the filters, status and expiry. The cursor and
 	// the push target are written only when change says so, because the pusher
 	// updates them concurrently.
-	UpdateSubscription(ctx context.Context, sub *devent.Subscription, change SubscriptionChange) error
+	UpdateSubscription(ctx context.Context, sub *devent.Subscription, change SubscriptionChange, scope dpolicy.ReadScope) error
 	CountPushTargets(ctx context.Context, tenantID, identityID, exceptID string) (int, error)
 	DeleteSubscription(ctx context.Context, tenantID, subscriptionID, identityID string) error
 
 	LatestEventSeq(ctx context.Context, tenantID string) (int64, error)
-	ListDeliveries(ctx context.Context, tenantID, subscriptionID string, cursor int64, limit int) ([]devent.Delivery, error)
-	AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string) (*devent.Delivery, error)
-	SubscriptionStats(ctx context.Context, tenantID, subscriptionID string) (pending, lag int64, err error)
+	// Events about cards, boards and nodes outside the scope are left out and
+	// not counted, and cannot be acknowledged.
+	ListDeliveries(ctx context.Context, tenantID, subscriptionID string, cursor int64, scope dpolicy.ReadScope, limit int) ([]devent.Delivery, error)
+	AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string, scope dpolicy.ReadScope) (*devent.Delivery, error)
+	SubscriptionStats(ctx context.Context, tenantID, subscriptionID string, scope dpolicy.ReadScope) (pending, lag int64, err error)
 }
 
 // SubscriptionChange names the optional parts of an update.
@@ -77,6 +79,7 @@ type FanOutStore interface {
 // Enforcer is the authorization boundary (implemented by application/policy).
 type Enforcer interface {
 	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
+	ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error)
 }
 
 // Service implements subscription use cases for the agent-facing API.
@@ -183,7 +186,11 @@ func (s *Service) Create(ctx context.Context, tenantID string, in CreateInput) (
 		ExpiresAt:  expires,
 		Delivery:   target,
 	}
-	if err := s.repo.CreateSubscription(ctx, sub); err != nil {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.CreateSubscription(ctx, sub, scope); err != nil {
 		return nil, err
 	}
 	created, err := s.repo.GetSubscription(ctx, tenantID, sub.ID)
@@ -203,13 +210,17 @@ func (s *Service) List(ctx context.Context, tenantID string, page pagination.Pag
 	if err := s.authorize(ctx, tenantID, dpolicy.ActionView); err != nil {
 		return pagination.Page[devent.Subscription]{}, err
 	}
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return pagination.Page[devent.Subscription]{}, err
+	}
 	req := page.Normalize()
 	items, total, err := s.repo.ListSubscriptions(ctx, tenantID, idn.ID, req)
 	if err != nil {
 		return pagination.Page[devent.Subscription]{}, err
 	}
 	for i := range items {
-		items[i].PendingDeliveries, items[i].LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, items[i].ID)
+		items[i].PendingDeliveries, items[i].LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, items[i].ID, scope)
 	}
 	return pagination.NewPage(items, total, req), nil
 }
@@ -223,7 +234,11 @@ func (s *Service) Get(ctx context.Context, tenantID, subscriptionID string) (*de
 	if err != nil {
 		return nil, err
 	}
-	sub.PendingDeliveries, sub.LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, sub.ID)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	sub.PendingDeliveries, sub.LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, sub.ID, scope)
 	return sub, nil
 }
 
@@ -282,7 +297,11 @@ func (s *Service) Update(ctx context.Context, tenantID, subscriptionID string, i
 	}
 	sub.UpdatedAt = now
 	change := SubscriptionChange{Cursor: in.Cursor != nil, Delivery: in.Delivery.Set, Board: in.BoardID != nil, Task: in.TaskID != nil}
-	if err := s.repo.UpdateSubscription(ctx, sub, change); err != nil {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.repo.UpdateSubscription(ctx, sub, change, scope); err != nil {
 		return nil, err
 	}
 	updated, err := s.repo.GetSubscription(ctx, tenantID, sub.ID)
@@ -292,7 +311,7 @@ func (s *Service) Update(ctx context.Context, tenantID, subscriptionID string, i
 	if in.Delivery.Set {
 		s.revealSecret(updated, sub.Delivery)
 	}
-	updated.PendingDeliveries, updated.LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, sub.ID)
+	updated.PendingDeliveries, updated.LagEvents, _ = s.repo.SubscriptionStats(ctx, tenantID, sub.ID, scope)
 	return updated, nil
 }
 
@@ -330,7 +349,11 @@ func (s *Service) Events(ctx context.Context, tenantID, subscriptionID string, c
 	if limit > MaxPollLimit {
 		limit = MaxPollLimit
 	}
-	items, err := s.repo.ListDeliveries(ctx, tenantID, sub.ID, cursor, limit+1)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	items, err := s.repo.ListDeliveries(ctx, tenantID, sub.ID, cursor, scope, limit+1)
 	if err != nil {
 		return nil, err
 	}
@@ -354,7 +377,11 @@ func (s *Service) Ack(ctx context.Context, tenantID, deliveryID string) (*devent
 	if err := s.authorize(ctx, tenantID, dpolicy.ActionExecute, dpolicy.ActionEdit); err != nil {
 		return nil, err
 	}
-	return s.repo.AckDelivery(ctx, tenantID, idn.ID, deliveryID)
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.AckDelivery(ctx, tenantID, idn.ID, deliveryID, scope)
 }
 
 // owned loads a subscription and enforces identity isolation: another
