@@ -15,17 +15,25 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   `webhook_deliveries`, which blocks writes to that table while it is built. Run
   it before starting the new server and worker. Alerts are now sent by the
   worker only; the server just queues them (card #476).
-
 - **The worker now deletes old finished deliveries.** From its first minute on it
   removes email, webhook and automation alert deliveries that were delivered,
   given up or cancelled more than 90 days ago, at most 10,000 per table and
   minute. They also disappear from the delivery lists and, for alerts that were
   given up, from the run history. To keep everything, set `DELIVERY_RETENTION=0`
-  before you start the new worker. Migration `000062` adds an index on
-  the new alert table (card #480).
+  before you start the new worker. Migration
+  `000062` adds an index on the alert table (card #480).
 
 ### Added
 
+- Ctrl K (Cmd K) finds every card of the workspace, not only recently opened
+  ones: by number (`12` or `#12`), title, type, priority, state, tag or assignee.
+  Cards that wait in triage say so. The new parameter `GET /tasks?find=` answers
+  it with one page and no total, so it stays fast on large boards (card #413).
+- After you create a card, a message offers **Open**, and **Put on board** when
+  the card waits in triage (card #413).
+- The "..." menu of a board card has **Open**, **Move** and **Assign**, also on
+  phones, where cards cannot be dragged. Closing a dialog opened from it returns
+  the focus to the menu button (card #413).
 - `DELIVERY_RETENTION` sets how long finished email, webhook and automation alert
   deliveries are kept (card #480).
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
@@ -55,6 +63,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - **Quiet hours hold automation alerts back instead of dropping them.** Alerts,
   escalations and digests are sent once when quiet hours end, also when the rule
   has recovered meanwhile (card #476).
+
+### Security
+
+- The web build tools are updated together: Vite 8, Vitest 5, the React plugin 6
+  and ESLint 10. This closes the open alerts for Vite, Vitest, Tinypool,
+  launch-editor and esbuild. They affected development and tests, not the built
+  app, which looks and works as before and supports the same browsers. Building
+  the web app now needs Node 22.22.2 or later; CI also runs ESLint (card #477).
 
 ## [1.2.0] - 2026-12-25
 

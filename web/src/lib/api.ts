@@ -1377,6 +1377,8 @@ export type TaskListParams = {
   assignee?: string[];
   tag?: string[];
   q?: string;
+  /** Quick lookup for a picker: number, title and the other text a card shows. */
+  find?: string;
   unassigned?: boolean;
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
