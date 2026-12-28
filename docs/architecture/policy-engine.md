@@ -139,6 +139,10 @@ process refuses to start when the column is set by hand (see below).
 - With the setting off, a request makes no extra query. With it on, it loads the
   caller's memberships and roles if it has not done so already, and makes one more
   query when a membership is on a node.
+- With the setting on, a read without an identity is refused (`unauthorized`).
+  Authorization takes a missing identity for the platform itself; `ReadScope` does
+  not, so that a path that loses its caller shows nothing. Background work that
+  reads on behalf of the tenant passes an identity of type `system`.
 - **Read paths.** `policy.PendingReadPaths` lists the paths that do not apply the
   rule yet. `TestReadPaths` calls every REST read, MCP tool and MCP resource as a
   person with one project and fails when a path is not classified, or is listed

@@ -19,7 +19,7 @@ var unlimitedReads = map[string][]string{
 	"pending": {
 		"boardFeedCount", "boardFeedPage", "feedFloor", "AgentEventRepo.PendingPushes", "AgentRepo.ListFiledCards", "BoardRepo.GetDefinition",
 		"BoardRepo.ListDefinitions", "CycleRepo.ListTasks", "HierarchyRepo.GetNode", "HierarchyRepo.ListChildren",
-		"HierarchyRepo.DescendantsByPath", "HierarchyRepo.NodesByIDs", "HierarchyRepo.SearchNodes",
+		"HierarchyRepo.DescendantsByPath", "HierarchyRepo.NodesByIDs", "HierarchyRepo.SearchNodes", "membershipResource",
 		"blockedTaskExpr", "TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState",
 		"TaskRepo.listTaskPage", "estimateTaskCount", "TaskRepo.ListCursor", "TaskRepo.ListBoardDependencies", "TaskRepo.ReviewQueue",
 	},
@@ -30,7 +30,7 @@ var unlimitedReads = map[string][]string{
 	},
 	"locates a record for authorization": {
 		"PolicyRepo.Placement", "PolicyRepo.NodesAndBoardsBelow", "TagRepo.TargetResource", "TaskRepo.BoardWorkspace",
-		"TaskRepo.BoardOwnerNode", "nodeWorkspace", "membershipWorkspace",
+		"TaskRepo.BoardOwnerNode", "TaskRepo.ActiveBoardWorkspace", "nodeWorkspace", "membershipWorkspace",
 	},
 	"worker, on behalf of the tenant": {
 		"AgentEventRepo.FanOut", "AgentRepo.BoardIDsForTasks", "staleCards", "AutomationRepo.TaskAlertContext",

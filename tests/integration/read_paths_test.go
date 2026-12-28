@@ -34,13 +34,13 @@ var exemptReadPaths = map[string][]string{
 	},
 	"people, roles and settings of the tenant, no cards": {
 		"GET /agent/capabilities", "GET /agent/endpoints", "GET /agent/topics", "GET /agents", "GET /agents/{id}",
-		"GET /automations", "GET /automations/catalog", "GET /automations/routing-schema", "GET /automations/{id}",
+		"GET /automations/catalog", "GET /automations/routing-schema",
 		"GET /automations/{id}/alert-state", "GET /automations/{id}/alerts", "GET /components", "GET /configurations",
 		"GET /configurations/export", "GET /configurations/{id}", "GET /configurations/{id}/diff",
 		"GET /configurations/{id}/effective", "GET /configurations/{id}/validate", "GET /configurations/{id}/versions",
 		"GET /configurations/{id}/versions/{version}", "GET /feature-flags", "GET /feature-flags/{key}",
 		"GET /hierarchy-schemas/{schemaID}/node-types", "GET /hierarchy-schemas/{schemaID}/rules", "GET /identities",
-		"GET /identities/{id}", "GET /identities/{id}/credentials", "GET /memberships", "GET /policies/rules", "GET /roles",
+		"GET /identities/{id}", "GET /identities/{id}/credentials", "GET /policies/rules", "GET /roles",
 		"GET /health", "GET /tag-categories", "GET /tags", "GET /task-types", "GET /tenants", "GET /tenants/{id}", "GET /versions",
 		"GET /workflows", "GET /workflows/{key}", "GET /workspaces", "GET /workspaces/{id}",
 		"resource platform://workflows/{workflow_key}", "resource platform://workspaces", "tool get_agent",
@@ -96,11 +96,15 @@ func TestReadPaths(t *testing.T) {
 	// Entities are not limited; the link to a node is all that would differ.
 	mustExec(ctx, t, store, `UPDATE entities SET hierarchy_node_id=NULL WHERE tenant_id=$1`, tenant)
 	mustExec(ctx, t, store, `INSERT INTO hierarchy_nodes (id, tenant_id, workspace_id, schema_id, node_type_key, name, path, created_by)
-		VALUES ($1::uuid,$2::uuid,$2::uuid,$2::uuid,$2::text,'Own project',$1::text||'/','test')`, ownNode, tenant)
+		VALUES ($1::uuid,$2::uuid,$2::uuid,$2::uuid,$2::text,'Own project',$2::text||'/'||$1::text||'/','test')`, ownNode, tenant)
 	mustExec(ctx, t, store, `INSERT INTO board_definitions (id, tenant_id, workspace_id, key, name, workflow_key, owner_node_id, created_by)
 		VALUES ($1::uuid,$2::uuid,$2::uuid,$1::text,'Own board',$2::text,$3,'test')`, ownBoard, tenant, ownNode)
 	mustExec(ctx, t, store, `INSERT INTO tasks (id, tenant_id, workspace_id, number, type_key, title, workflow_key, workflow_version, state_key, creator_id, board_id)
 		VALUES ($1,$2::uuid,$2::uuid,999,$2::text,'Own card',$2::text,1,$2::text,'test',$3)`, ownCard, tenant, ownBoard)
+
+	// A rule whose problem names the hidden board.
+	mustExec(ctx, t, store, `UPDATE automation_definitions SET trigger=jsonb_build_object('type','wip_limit_exceeded','config',jsonb_build_object('board_id',$1::text))
+		WHERE tenant_id::text=$1`, tenant)
 
 	limit := func(on bool) {
 		mustExec(ctx, t, store, `UPDATE tenants SET limit_reading=$2 WHERE id=$1`, tenant, on)
@@ -253,7 +257,7 @@ func readEverything(ctx context.Context, t *testing.T, url, mcpURL, tenant strin
 				continue
 			}
 			path := pathVariable.ReplaceAllString(strings.TrimPrefix(route, "GET "), tenant)
-			out[route] = send(http.MethodGet, url+"/api/v1"+path+"?workspace_id="+tenant+"&subscription_id="+tenant+"&target_type=task&target_id="+tenant+"&q="+tenant[:8], nil)
+			out[route] = send(http.MethodGet, url+"/api/v1"+path+"?workspace_id="+tenant+"&subscription_id="+tenant+"&identity_id="+tenant+"&target_type=task&target_id="+tenant+"&q="+tenant[:8], nil)
 		}
 	}
 	if len(out) < 100 {
