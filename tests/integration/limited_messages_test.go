@@ -22,6 +22,7 @@ import (
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	"github.com/kanbanos/platform/internal/shared/authx"
@@ -148,6 +149,13 @@ func TestLimitedInbox(t *testing.T) {
 	check("off", all, groups)
 	r.limit(t, true)
 	check("on", len(shown), len(shown)-1)
+
+	repo, seeded := postgres.NewNotificationRepo(r.store), dpolicy.ReadScope{Workspaces: []string{seedWorkspaceID}}
+	for tenantID, want := range map[string]bool{seedTenantID: true, id.NewID(): false} {
+		if ok, err := repo.ReadableResource(r.ctx, tenantID, seeded, "task", r.own.ID); ok != want || err != nil {
+			t.Errorf("tenant %s may read the card = %v, %v, want %v", tenantID, ok, err, want)
+		}
+	}
 
 	sameRefusal(t, "mark read", inbox.MarkRead(r.as, seedTenantID, r.reader, secret),
 		inbox.MarkRead(r.as, seedTenantID, r.reader, r.missing), secret, r.missing)
