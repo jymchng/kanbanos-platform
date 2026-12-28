@@ -12,7 +12,7 @@ The root [Dockerfile](../../Dockerfile) is a two-stage build:
    `ENTRYPOINT ["/app/kanbanos-server"]` (services override the entrypoint).
 
 The web image ([web/Dockerfile](../../web/Dockerfile)) is separate: a
-`node:20-alpine` stage runs `npm install && npm run build`, then `nginx:alpine`
+`node:22-alpine` stage runs `npm install && npm run build`, then `nginx:alpine`
 serves `dist/` with [web/nginx.conf](../../web/nginx.conf) (SPA fallback, and
 proxying `/api/` plus the upgraded `/api/v1/ws` to `server:8080`).
 

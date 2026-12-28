@@ -1042,6 +1042,12 @@ function RunsCard(props: { canConfigure: boolean; automationId: string; name: st
                         {r.error}
                       </div>
                     ) : null}
+                    {r.undelivered_alerts?.map((a, index) => (
+                      <div key={index} className="mt-1 max-w-xs break-words text-amber-300" title={a.recipient}>
+                        {a.kind} alert not delivered by {a.channel === "in_app" ? "in-app notification" : a.channel}
+                        {a.recipient ? ` to ${a.recipient.slice(0, 8)}` : ""}: {a.reason}
+                      </div>
+                    ))}
                   </td>
                 </tr>
                 {diff?.child.id === r.id ? (

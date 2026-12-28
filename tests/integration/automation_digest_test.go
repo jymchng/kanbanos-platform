@@ -17,8 +17,8 @@ import (
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
-// digestAlerts sends alerts for real and then calls after, which can fail the
-// sending when part of it is already written.
+// digestAlerts queues alerts for real and then calls after, which can fail the
+// queueing when part of it is already written.
 type digestAlerts struct {
 	next  appautomation.AlertDispatcher
 	after func(dautomation.Alert) error
@@ -72,12 +72,12 @@ func cleanDigests(t *testing.T, store *postgres.Store, rule string) {
 	})
 }
 
-// digestsOf returns the titles of the rule's stored digests, and how many the
+// digestsOf returns the titles of the rule's queued digests, and how many the
 // alert history lists.
 func digestsOf(ctx context.Context, t *testing.T, store *postgres.Store, rule string) string {
 	t.Helper()
 	return scalar[string](ctx, t, store, `SELECT concat(
-		(SELECT string_agg(split_part(title, ' for ', 1), ', ') FROM notifications WHERE resource_id=$1::text),
+		(SELECT string_agg(split_part(alert->>'title', ' for ', 1), ', ') FROM automation_alert_deliveries WHERE automation_id=$1::uuid),
 		'; history ', (SELECT count(*) FROM automation_alert_history WHERE automation_id=$1::uuid AND kind='digest'),
 		'; pending ', (SELECT pending_alerts FROM automation_alert_state WHERE automation_id=$1::uuid))`, rule)
 }
@@ -195,7 +195,7 @@ func TestTwoWorkersSendOneDigest(t *testing.T) {
 	if _, err := digestService(second, sendingWorks).FlushDigests(ctx, time.Now().UTC().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM notifications WHERE resource_id=$1 AND title LIKE '1 alert(s)%'`, rule); n != 1 {
+	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM automation_alert_deliveries WHERE automation_id=$1 AND alert->>'title' LIKE '1 alert(s)%'`, rule); n != 1 {
 		t.Errorf("digests with the kept alert = %d, want 1", n)
 	}
 }

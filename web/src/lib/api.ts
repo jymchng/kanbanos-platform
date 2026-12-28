@@ -1377,6 +1377,8 @@ export type TaskListParams = {
   assignee?: string[];
   tag?: string[];
   q?: string;
+  /** Quick lookup for a picker: number, title and the other text a card shows. */
+  find?: string;
   unassigned?: boolean;
   cancelled?: boolean;
   include_cancelled_archived?: boolean;
@@ -2780,6 +2782,8 @@ export interface AutomationRun {
   actor_id?: string;
   started_at?: string;
   finished_at?: string | null;
+  /** Alerts about the run that were given up after the last try. */
+  undelivered_alerts?: { kind: string; channel: string; recipient?: string; reason: string }[];
 }
 
 export interface AutomationRunParams {

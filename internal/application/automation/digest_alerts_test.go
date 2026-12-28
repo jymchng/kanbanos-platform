@@ -93,7 +93,8 @@ func TestEscalationFiresOncePerOpenState(t *testing.T) {
 	}
 }
 
-func TestQuietHoursSuppressSendButKeepHistory(t *testing.T) {
+// The notification service holds the queued alert back.
+func TestQuietHoursQueueTheAlert(t *testing.T) {
 	repo := &fakeAutoRepo{
 		enabled: []dautomation.Definition{alertDef(dautomation.ExecutionPolicy{
 			AlertChannels: []string{"in_app"}, AlertAfterFailures: 1,
@@ -108,11 +109,11 @@ func TestQuietHoursSuppressSendButKeepHistory(t *testing.T) {
 	if err := svc.HandleEvent(context.Background(), transitionEvent(`{"to_state":"done"}`)); err != nil {
 		t.Fatalf("HandleEvent: %v", err)
 	}
-	if len(dispatcher.alerts) != 0 {
-		t.Errorf("quiet hours dispatched: %+v", dispatcher.alerts)
+	if len(dispatcher.alerts) != 1 {
+		t.Errorf("queued alerts = %+v, want one", dispatcher.alerts)
 	}
-	if len(repo.alertHistory) != 1 || !repo.alertHistory[0].Suppressed {
-		t.Errorf("history = %+v, want one suppressed entry", repo.alertHistory)
+	if len(repo.alertHistory) != 1 || repo.alertHistory[0].Suppressed {
+		t.Errorf("history = %+v, want one entry that is not suppressed", repo.alertHistory)
 	}
 	if repo.alertState == nil || repo.alertState.ConsecutiveFailures != 1 {
 		t.Errorf("state = %+v, want the failure recorded", repo.alertState)

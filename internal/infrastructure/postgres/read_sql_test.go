@@ -28,8 +28,8 @@ var unlimitedReads = map[string][]string{
 		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates", "blockedTaskExpr",
 	},
 	"limited by buildTaskWhere, or checked by the task service": {
-		"TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState", "TaskRepo.listTaskPage", "estimateTaskCount",
-		"TaskRepo.ListCursor",
+		"TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState", "TaskRepo.listTaskPage", "TaskRepo.findTasks", "estimateTaskCount",
+		"TaskRepo.ListCursor", "AgentRepo.CreateExecution",
 	},
 	"locates a record for authorization": {
 		"PolicyRepo.Placement", "PolicyRepo.NodesAndBoardsBelow", "TagRepo.TargetResource", "TaskRepo.BoardWorkspace",

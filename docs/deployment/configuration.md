@@ -77,8 +77,8 @@ because a CPU profile takes as long as it is asked to.
 The server answers `503` with code `unavailable` and `Retry-After`. In the
 worker, events stay unpublished and deliveries stay due, so both are handled
 again. An event's effects are stored together with its published mark, so
-handling it again repeats nothing, and it does not count as failed. An alert
-digest stays due. Only an action of a scheduled automation (due date, stale
+handling it again repeats nothing, and it does not count as failed. Automation
+alerts and digests stay due. Only an action of a scheduled automation (due date, stale
 card) is not repeated: it is recorded on its run as failed and can be retried
 from there. Watch
 `kanbanos_db_pool_acquire_timeouts_total`.
@@ -87,7 +87,7 @@ Worker-adjacent:
 
 | Variable | Default | Consumers | Description |
 |----------|---------|-----------|-------------|
-| `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook and email deliveries, and for events when no notification arrives. Events normally wake it at once. |
+| `WORKER_POLL_INTERVAL` | `2s` | worker | Go duration. How often the worker checks for due webhook, email and automation alert deliveries, and for events when no notification arrives. Events normally wake it at once. |
 | `AGENT_MESSAGE_RETENTION` | `24h` | worker | Go duration. How long agent messages are kept after they were sent, once they are acknowledged or expired. Also how long an idempotency key is remembered. |
 | `WEBHOOK_ALLOWED_CIDRS` | empty | worker | Comma-separated CIDR ranges that webhook deliveries may reach although they are not public, for example `10.20.0.0/16,fd00:1::/32`. By default loopback, private, link-local, carrier-grade NAT, multicast and reserved addresses are refused. List only the receivers' ranges: whoever can configure webhooks can make the worker call any port there and read up to 4 KiB of the answer. An invalid value stops the worker at startup. |
 
