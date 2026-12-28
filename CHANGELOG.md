@@ -47,8 +47,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Fixed
 
-- The triage inbox shows card titles on phones; they were cut to their first
-  letter (card #413).
+- The triage inbox shows card titles on phones; they were cut to their first few
+  letters (card #413).
 - An agent's active-task counter and executions stay right when cards are
   claimed and released, also with parallel requests. Claiming a card twice
   returns the running execution and changes nothing. A release cancels the open
