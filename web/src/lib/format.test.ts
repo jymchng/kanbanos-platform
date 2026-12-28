@@ -115,7 +115,9 @@ describe("tenant locale", () => {
 
   it("reuses formatters per locale", () => {
     const NumberFormat = Intl.NumberFormat;
-    const construct = vi.spyOn(Intl, "NumberFormat").mockImplementation((...args) => new NumberFormat(...args));
+    const construct = vi.spyOn(Intl, "NumberFormat").mockImplementation(function (...args) {
+      return new NumberFormat(...args);
+    });
     setLocale("sv-SE");
     formatNumber(1);
     formatNumber(2);

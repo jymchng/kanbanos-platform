@@ -19,9 +19,64 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      # Packages that need each other's new versions, majors included: one
+      # package alone does not install. The first group that matches wins.
+      web-build-tools:
+        patterns:
+          - "vite"
+          - "vitest"
+          - "@vitejs/*"
+          - "@vitest/*"
+          - "@types/node"
+      web-lint-tools:
+        patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "eslint-plugin-*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+          - "typescript"
+      web-react:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
       web-minor-patch:
         patterns: ["*"]
         update-types: ["minor", "patch"]
+      # Groups cover version updates only unless they say otherwise.
+      web-build-tools-security:
+        patterns:
+          - "vite"
+          - "vitest"
+          - "@vitejs/*"
+          - "@vitest/*"
+          - "@types/node"
+        applies-to: security-updates
+      web-lint-tools-security:
+        patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "eslint-plugin-*"
+          - "typescript-eslint"
+          - "@typescript-eslint/*"
+          - "typescript"
+        applies-to: security-updates
+      web-react-security:
+        patterns:
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+        applies-to: security-updates
+    ignore:
+      # typescript-eslint supports TypeScript below 6.1 only.
+      - dependency-name: "typescript"
+        versions: [">=6.1.0"]
+      # Tailwind 4 needs the theme and the PostCSS setup migrated first.
+      - dependency-name: "tailwindcss"
+        versions: [">=4.0.0"]
 
   - package-ecosystem: github-actions
     directory: "/"
