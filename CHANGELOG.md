@@ -5,6 +5,19 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000065` fills two tables for the analytics report from all past
+  events. Changes to cards wait meanwhile, and reads continue: one to two minutes
+  for 1,000,000 events on a busy machine (card #486).
+
+### Changed
+
+- The analytics report of a large tenant takes about one second instead of 8 to
+  15: with 200,000 cards and 1,000,000 events its figures are kept up to date
+  as cards change, instead of being worked out from every event on each request.
+  The numbers are the same (card #486).
+
 ## [1.4.0] - 2026-12-28
 
 ### Upgrade notes

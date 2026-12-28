@@ -97,6 +97,7 @@ var notReached = map[string]string{
 var sweepArguments = map[string]map[int]any{
 	"AgentEventRepo.CountPushTargets": {3: id.NewID()}, // the subscription to leave out
 	"AgentEventRepo.PendingPushes":    {3: []string{}}, // the deliveries to leave out
+	"AnalyticsRepo.Completions":       {2: time.Now().Add(-time.Hour)},
 	"AutomationRepo.ListDueTasks":     {3: time.Now().Add(-time.Hour), 4: time.Now().Add(time.Hour)},
 	"AutomationRepo.ListStaleTasks":   {4: (*dautomation.StaleTask)(nil), 5: 50},
 	"TagRepo.TargetResource":          {2: "task"},

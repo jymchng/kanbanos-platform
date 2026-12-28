@@ -22,7 +22,7 @@ var unlimitedReads = map[string][]string{
 		"HierarchyRepo.DescendantsByPath", "TaskRepo.ListBoardDependencies",
 	},
 	"the hierarchy service leaves out the names of hidden nodes": {"HierarchyRepo.NodesByIDs"},
-	"needs a tenant-wide view role, which reads everything":      {"AnalyticsRepo.TaskEvents", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
+	"needs a tenant-wide view role, which reads everything":      {"AnalyticsRepo.Completions", "milestoneRollup", "TaskRepo.MilestoneTasks", "TaskRepo.WorklogRollup"},
 	"enforces a rule for changes and must count every card": {
 		"BoardRepo.HasCards", "BoardRepo.GetDefinitionByKey", "HierarchyRepo.SetNodePosition", "HierarchyRepo.CountChildren",
 		"TaskRepo.MilestoneClosedTaskIDs", "TaskRepo.SetClassification", "TaskRepo.CountByStates", "TaskRepo.SubtaskStates", "blockedTaskExpr", "blockedTask",

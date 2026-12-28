@@ -1,9 +1,10 @@
 // Package analytics computes lead/cycle time and cumulative flow from the
-// persisted task events, with a short-lived per-tenant cache.
+// card flow that PostgreSQL derives from the task events, with a short-lived per-tenant cache.
 package analytics
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sort"
 	"sync"
@@ -14,23 +15,22 @@ import (
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
-// TaskEvent is one persisted task domain event. A report replays every event
-// the tenant ever had, so it holds only what the replay reads.
-type TaskEvent struct {
-	TaskID     string
-	Type       string
-	OccurredAt time.Time
-	// State is the state the event left the task in; "" if it names none.
-	State string
-	// Number and Title are the task's current ones, for display. Only
-	// task.completed events carry them.
-	Number int64
-	Title  string
+// StateChange counts the cards that went from one state to another on one day.
+type StateChange struct {
+	Day   time.Time // start of the day, UTC
+	From  string    // "" if the cards were created
+	To    string
+	Cards int
 }
 
-// Repository reads the task event stream for a tenant, oldest event first.
+// Repository reads what a tenant's task events come to. Both leave out what
+// happened after `to`: a card reopened later still counts as completed.
 type Repository interface {
-	TaskEvents(ctx context.Context, tenantID string, until time.Time) ([]TaskEvent, error)
+	// StateChanges returns every change up to `to`.
+	StateChanges(ctx context.Context, tenantID string, to time.Time) ([]StateChange, error)
+	// Completions returns the cards completed in [from, to], the latest first,
+	// without LeadSeconds and CycleSeconds.
+	Completions(ctx context.Context, tenantID string, from, to time.Time) ([]danalytics.CardTiming, error)
 }
 
 // Enforcer authorizes tenant-scoped reads.
@@ -108,11 +108,15 @@ func (s *Service) Report(ctx context.Context, tenantID string, from, to time.Tim
 	if report, ok := s.get(key); ok {
 		return report, nil
 	}
-	events, err := s.repo.TaskEvents(ctx, tenantID, to)
+	changes, err := s.repo.StateChanges(ctx, tenantID, to)
 	if err != nil {
 		return nil, err
 	}
-	report := BuildReport(events, from, to)
+	cards, err := s.repo.Completions(ctx, tenantID, from, to)
+	if err != nil {
+		return nil, err
+	}
+	report := buildReport(changes, cards, from, to)
 	s.put(key, report)
 	return report, nil
 }
@@ -178,95 +182,33 @@ func (s *Service) put(key string, report *danalytics.Report) {
 	s.cache[key] = cacheEntry{report: report, at: now}
 }
 
-type cardState struct {
-	number    int64
-	title     string
-	state     string
-	created   time.Time
-	started   *time.Time
-	completed *time.Time
-}
-
-// BuildReport replays the task event stream and produces per-card timings and
-// a daily cumulative-flow snapshot. Events before `from` are still needed to
-// know the state at the start of the range, so callers pass everything up to
-// `to`.
-func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
-	ordered := events
-	byTime := func(a, b TaskEvent) int { return a.OccurredAt.Compare(b.OccurredAt) }
-	if !slices.IsSortedFunc(ordered, byTime) {
-		ordered = slices.Clone(events)
-		slices.SortStableFunc(ordered, byTime)
-	}
-
-	cards := map[string]*cardState{}
+// buildReport adds the changes up to a daily cumulative-flow snapshot and works
+// out each card's lead and cycle time. Changes before `from` are still needed to
+// know the counts at the start of the range.
+func buildReport(changes []StateChange, cards []danalytics.CardTiming, from, to time.Time) *danalytics.Report {
+	fromDay, toDay := startOfDay(from), startOfDay(to)
 	counts := map[string]int{}
+	byDay := map[time.Time][]StateChange{}
 	states := map[string]bool{}
-
-	apply := func(event TaskEvent) {
-		card := cards[event.TaskID]
-		switch event.Type {
-		case "task.created":
-			state := event.State
-			if state == "" {
-				state = "backlog"
-			}
-			if card == nil {
-				card = &cardState{state: state, created: event.OccurredAt}
-				cards[event.TaskID] = card
-			}
-			counts[state]++
-			states[state] = true
-		case "task.transitioned":
-			if card == nil {
-				return
-			}
-			next := event.State
-			if next == "" || next == card.state {
-				return
-			}
-			if card.started == nil {
-				at := event.OccurredAt
-				card.started = &at
-			}
-			counts[card.state]--
-			counts[next]++
-			card.state = next
-			states[next] = true
-		case "task.claimed":
-			if card != nil && card.started == nil {
-				at := event.OccurredAt
-				card.started = &at
-			}
-		case "task.completed":
-			if card == nil {
-				return
-			}
-			at := event.OccurredAt
-			card.completed = &at
-			card.number, card.title = event.Number, event.Title
-			if next := event.State; next != "" && next != card.state {
-				counts[card.state]--
-				counts[next]++
-				card.state = next
-				states[next] = true
-			}
-		case "task.reopened":
-			if card != nil {
-				card.completed = nil
-			}
+	apply := func(change StateChange) {
+		counts[change.To] += change.Cards
+		if change.From != "" {
+			counts[change.From] -= change.Cards
+		}
+	}
+	for _, change := range changes {
+		states[change.To] = true
+		if day := startOfDay(change.Day); day.Before(fromDay) {
+			apply(change)
+		} else {
+			byDay[day] = append(byDay[day], change)
 		}
 	}
 
 	flow := []danalytics.FlowPoint{}
-	fromDay := startOfDay(from)
-	toDay := startOfDay(to)
-	index := 0
 	for day := fromDay; !day.After(toDay); day = day.AddDate(0, 0, 1) {
-		dayEnd := day.AddDate(0, 0, 1)
-		for index < len(ordered) && ordered[index].OccurredAt.Before(dayEnd) {
-			apply(ordered[index])
-			index++
+		for _, change := range byDay[day] {
+			apply(change)
 		}
 		point := danalytics.FlowPoint{Date: day.Format("2006-01-02"), Counts: map[string]int{}}
 		for state, count := range counts {
@@ -279,52 +221,26 @@ func BuildReport(events []TaskEvent, from, to time.Time) *danalytics.Report {
 		flow = append(flow, point)
 	}
 
-	timings := []danalytics.CardTiming{}
-	leadSamples := []int64{}
-	cycleSamples := []int64{}
-	for taskID, card := range cards {
-		if card.completed == nil || card.completed.Before(from) || card.completed.After(to) {
-			continue
-		}
-		timing := danalytics.CardTiming{
-			TaskID: taskID, Number: card.number, Title: card.title,
-			CreatedAt: card.created, StartedAt: card.started, CompletedAt: card.completed,
-		}
-		if !card.created.IsZero() {
-			lead := int64(card.completed.Sub(card.created).Seconds())
-			if lead < 0 {
-				lead = 0
-			}
-			timing.LeadSeconds = &lead
-			leadSamples = append(leadSamples, lead)
-		}
-		if card.started != nil {
-			cycle := int64(card.completed.Sub(*card.started).Seconds())
-			if cycle < 0 {
-				cycle = 0
-			}
-			timing.CycleSeconds = &cycle
+	leadSamples := make([]int64, 0, len(cards))
+	cycleSamples := make([]int64, 0, len(cards))
+	for i := range cards {
+		card := &cards[i]
+		lead := max(0, int64(card.CompletedAt.Sub(card.CreatedAt).Seconds()))
+		card.LeadSeconds = &lead
+		leadSamples = append(leadSamples, lead)
+		if card.StartedAt != nil {
+			cycle := max(0, int64(card.CompletedAt.Sub(*card.StartedAt).Seconds()))
+			card.CycleSeconds = &cycle
 			cycleSamples = append(cycleSamples, cycle)
 		}
-		timings = append(timings, timing)
 	}
-	sort.Slice(timings, func(i, j int) bool {
-		if timings[i].CompletedAt.Equal(*timings[j].CompletedAt) {
-			return timings[i].Number > timings[j].Number
-		}
-		return timings[i].CompletedAt.After(*timings[j].CompletedAt)
-	})
 
-	stateList := make([]string, 0, len(states))
-	for state := range states {
-		stateList = append(stateList, state)
-	}
-	sort.Strings(stateList)
-
+	stateList := slices.AppendSeq([]string{}, maps.Keys(states))
+	slices.Sort(stateList)
 	return &danalytics.Report{
-		From: from, To: to, States: stateList, Flow: flow, Cards: timings,
+		From: from, To: to, States: stateList, Flow: flow, Cards: cards,
 		Summary: danalytics.Summary{
-			Completed:           len(timings),
+			Completed:           len(cards),
 			AverageLeadSeconds:  average(leadSamples),
 			AverageCycleSeconds: average(cycleSamples),
 			MedianLeadSeconds:   median(leadSamples),

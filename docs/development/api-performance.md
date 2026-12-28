@@ -76,7 +76,7 @@ a figure for that machine, not the server's capacity.
 `buffers/op` is how many 8 kB pages PostgreSQL read for one request, from memory
 or disk. It hardly depends on what else the machine does, so on a busy machine
 compare it before you compare times. It does not show time spent in the server
-itself: `analytics` reads few pages and is slow.
+itself.
 
 ## Budget check
 
@@ -155,8 +155,25 @@ factor of two without any change.
 | `worker_events` | 62 | 66 | - | - | - | - |
 
 What remains high reads every card it counts: an exact total over a workspace of
-200,000 cards costs about 15,000 pages, in every `list*` row. `analytics` spends
-its time in the server and in transferring events, not in reading pages.
+200,000 cards costs about 15,000 pages, in every `list*` row.
+
+### Analytics after card #486
+
+`analytics` replayed every event of the tenant on each request. Median of 7 runs
+on this shape, load average 15-19: query 5.0 s, transfer 0.9 s, decoding 0.8 s,
+calculation 1.3 s, JSON 0.3 s. A replay in SQL alone took 5.9 s, because it still
+sorts every event by card, so the replayed steps are now stored (see
+[database](database.md)). Alternating requests to both servers on one database,
+load average 30:
+
+| | Pages | p50 ms | p95 ms | Server memory |
+|---|---:|---:|---:|---:|
+| before | 49,203 | 15,404 | 18,292 | 255 MB |
+| after | 5,432 | 1,003 | 1,217 | 21 MB |
+
+In the default shape it reads 235 pages instead of 2,471. The price is paid by
+changes: an event that the report needs takes 1-2 ms longer to write, and
+`transition` reads 177 pages instead of 117 (large: 224 instead of 139).
 
 ## Baseline
 
