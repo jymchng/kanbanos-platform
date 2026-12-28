@@ -6,6 +6,7 @@ import (
 
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
+	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
 // ReadLimits tells which tenants limit reading to roles. An error means that
@@ -22,14 +23,22 @@ func WithReadLimits(limits ReadLimits) Option {
 
 // ReadScope resolves what the caller may read in the tenant. It costs nothing
 // while the tenant does not limit reading. An error means that the caller may
-// read nothing.
+// read nothing. That includes a missing identity: unlike Authorize, ReadScope
+// does not take it for the system, so that a path which forgets the caller
+// shows nothing. Work of the platform itself passes ActorSystem.
 func (s *Service) ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error) {
 	limited, err := s.limited(ctx, tenantID)
 	if err != nil {
 		return dpolicy.ReadScope{}, err
 	}
+	if !limited {
+		return dpolicy.ReadScope{All: true}, nil
+	}
 	idn, ok := appctx.IdentityFrom(ctx)
-	if !limited || !ok || idn.Type == appctx.ActorSystem {
+	if !ok {
+		return dpolicy.ReadScope{}, apperrors.Unauthorized("authentication required")
+	}
+	if idn.Type == appctx.ActorSystem {
 		return dpolicy.ReadScope{All: true}, nil
 	}
 	return s.resolveReadScope(ctx, tenantID, idn.ID)

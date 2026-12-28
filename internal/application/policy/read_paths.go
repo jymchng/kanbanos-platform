@@ -19,6 +19,8 @@ var PendingReadPaths = []string{
 	"GET /hierarchy-nodes/{id}", "GET /hierarchy-nodes/{id}/ancestors", "GET /hierarchy-nodes/{id}/children",
 	"GET /hierarchy-nodes/{id}/descendants", "GET /hierarchy-nodes/{id}/relationships", "GET /hierarchy/search",
 	"GET /activity",
+	// They name the boards and nodes of rules and roles.
+	"GET /automations", "GET /automations/{id}", "GET /memberships",
 	"GET /card-templates", "GET /card-templates/{id}", "GET /views",
 	"tool list_boards", "tool get_board", "tool list_hierarchy_children", "tool get_hierarchy_ancestors",
 	"tool get_hierarchy_descendants", "tool get_hierarchy_node", "tool search_hierarchy",
