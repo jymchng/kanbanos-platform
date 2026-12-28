@@ -120,6 +120,15 @@ func TestTaskListRefusesMalformedIDs(t *testing.T) {
 	}
 }
 
+func TestTaskFindHasOnePage(t *testing.T) {
+	for _, extra := range []string{"cursor=x", "offset=10", "sort=priority"} {
+		_, err := taskFilterFromQuery(httptest.NewRequest("GET", "/api/v1/tasks?find=login&"+extra, nil))
+		if err == nil || !strings.Contains(err.Error(), "find returns one page") {
+			t.Errorf("find with %s: %v", extra, err)
+		}
+	}
+}
+
 func TestTaskListNamesUnknownParameters(t *testing.T) {
 	cursor := "&cursor=" + pagination.NumberCursor{Number: 8, ID: "9f8e7d6c-0000-4000-8000-000000000008"}.Encode()
 	for query, want := range map[string]any{

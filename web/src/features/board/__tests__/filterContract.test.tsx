@@ -38,7 +38,7 @@ describe("filters sent to the API", () => {
   // The compiler keeps these lists complete.
   const taskList: Record<keyof TaskListParams, true> = {
     workspace_id: true, board_id: true, node_id: true, type: true, state: true, priority: true, assignee: true,
-    tag: true, q: true, unassigned: true, cancelled: true, include_cancelled_archived: true, blocked: true,
+    tag: true, q: true, find: true, unassigned: true, cancelled: true, include_cancelled_archived: true, blocked: true,
     component_id: true, affects_version_id: true, fix_version_id: true, triage_state: true, resolution: true,
     duplicate_of: true, milestone: true, due_before: true, due_after: true, voted_by: true, min_votes: true,
     sort: true, order: true, limit: true, offset: true,

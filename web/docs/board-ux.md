@@ -37,6 +37,15 @@ The saved-view scenarios live in [saved-views.md](saved-views.md).
 - [ ] After a keyboard move (or a failed one) focus returns to the moved card in its column.
 - [ ] The card's accessible name includes its number, title and state.
 
+## Everyday shortcuts (card #413)
+
+- [ ] After creating a card a message offers Open; for a card that waits in triage and has a board also Put on board, which makes it appear on the board.
+- [ ] Open keeps the board or task list the user is on, with its filters.
+- [ ] Ctrl K finds a card that was never opened, by number (`12`, `#12`) and by part of its title; Enter opens it.
+- [ ] A failed card search shows an error with Retry, not "Nothing found".
+- [ ] The "..." menu of a card has Open, Move, Assign and Cancel card. Closing the dialog of Assign or Cancel returns focus to the menu button.
+- [ ] On a phone, Move in that menu moves the card (dragging needs a mouse).
+
 ## Filters and search (KOS-IMP-09)
 
 - [ ] The search box filters by title, number, tag, type, priority, state and assignee name.

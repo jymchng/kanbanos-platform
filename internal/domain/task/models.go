@@ -513,8 +513,11 @@ type Filter struct {
 	// OrUnassigned widens AssigneeIDs to cards nobody is assigned to. CardText
 	// matches the text a card shows (title, number, type, priority, state,
 	// tags, assignee names), unlike Search, which reads descriptions.
-	OrUnassigned      bool     `json:"-"`
-	CardText          string   `json:"-"`
+	OrUnassigned bool   `json:"-"`
+	CardText     string `json:"-"`
+	// Find looks cards up for a picker: like CardText, with "#12" for one
+	// number, but without a total and with a bounded cost.
+	Find              string   `json:"-"`
 	ComponentIDs      []string `json:"-"`
 	AffectsVersionIDs []string `json:"-"`
 	FixVersionIDs     []string `json:"-"`
