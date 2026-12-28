@@ -46,7 +46,7 @@ const NO_IDS: string[] = [];
 export function useReturnFocusToTaskLink(
   openId: string | null,
   ids: string[] = NO_IDS,
-  emptyRef?: RefObject<HTMLElement>,
+  emptyRef?: RefObject<HTMLElement | null>,
 ) {
   const last = useRef<{ id: string; index: number; open: boolean } | null>(null);
   useEffect(() => {
