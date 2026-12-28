@@ -1,4 +1,5 @@
-import { lazy, type ComponentType } from "react";
+import type { ComponentType } from "react";
+import { lazyPart } from "./lazyPart";
 import { useLocale } from "./locale";
 
 /**
@@ -10,7 +11,7 @@ import { useLocale } from "./locale";
  * call `useLocale()` themselves (checked by formatGuard.test.ts).
  */
 export function localizedPage(load: () => Promise<{ default: ComponentType }>): ComponentType {
-  const Page = lazy(load);
+  const Page = lazyPart(load);
   return function LocalizedPage() {
     useLocale();
     return <Page />;

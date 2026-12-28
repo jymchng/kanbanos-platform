@@ -42,6 +42,6 @@ describe("formatting guard", () => {
 
   it("loads every page of the shell through localizedPage", () => {
     const app = readFileSync(join(ROOT, "App.tsx"), "utf8");
-    expect(app.match(/= lazy\(.*/g)).toEqual([expect.stringContaining("LoginPage")]);
+    expect(app.match(/= lazyPart\(.*/g)).toEqual([expect.stringContaining("LoginPage")]);
   });
 });

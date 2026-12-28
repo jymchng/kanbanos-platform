@@ -10,7 +10,8 @@
  * someone else's is refused. A live preview strip renders each column with
  * its color.
  */
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { useParams } from "react-router-dom";
 import {
   api,
@@ -34,7 +35,7 @@ import { Input } from "@/components/ui/Input";
 import { Select } from "@/components/ui/Select";
 import { Spinner } from "@/components/ui/Spinner";
 import { Toast, type ToastKind } from "@/components/ui/Toast";
-const CreateBoardDialog = lazy(() =>
+const CreateBoardDialog = lazyPart(() =>
   import("@/features/board/CreateBoardDialog").then((m) => ({ default: m.CreateBoardDialog })),
 );
 import { BoardTemplateGallery } from "@/features/board/BoardTemplateGallery";

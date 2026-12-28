@@ -1,4 +1,5 @@
-import { DragEvent, MouseEvent as ReactMouseEvent, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { DragEvent, MouseEvent as ReactMouseEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { useParams, useSearchParams } from "react-router-dom";
 import { drawerTaskFromParams, withDrawerTask } from "./boardTaskParam";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -35,7 +36,7 @@ import { useFeatureFlag } from "@/lib/featureFlags";
 import { useDebouncedValue } from "@/lib/useDebouncedValue";
 import { BOARD_CARD_HELP } from "./boardCardShortcuts";
 import { copyText } from "@/lib/clipboard";
-const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
+const TaskDrawer = lazyPart(() => import("@/features/task/TaskDrawer"));
 import { CancelTaskDialog } from "@/features/task/CancelTaskDialog";
 import { CreateTaskDialog } from "@/features/board/CreateTaskDialog";
 import { AssignCardDialog } from "./AssignCardDialog";
@@ -59,9 +60,9 @@ import { useRedoWindow } from "./useRedoWindow";
 import { useActionHistory } from "./useActionHistory";
 import { useHistoryShortcuts } from "./useHistoryShortcuts";
 import { BoardColumn } from "./BoardColumn";
-const BoardListView = lazy(() => import("./BoardListView").then((m) => ({ default: m.BoardListView })));
-const WorkloadView = lazy(() => import("./WorkloadView").then((m) => ({ default: m.WorkloadView })));
-const DependencyGraphView = lazy(() => import("./DependencyGraphView").then((m) => ({ default: m.DependencyGraphView })));
+const BoardListView = lazyPart(() => import("./BoardListView").then((m) => ({ default: m.BoardListView })));
+const WorkloadView = lazyPart(() => import("./WorkloadView").then((m) => ({ default: m.WorkloadView })));
+const DependencyGraphView = lazyPart(() => import("./DependencyGraphView").then((m) => ({ default: m.DependencyGraphView })));
 import { GRAPH_FILTER_PARAM_KEYS } from "./dependencyGraphFilters";
 import { GRAPH_SNAPSHOT_PARAM_KEYS } from "./dependencySnapshot";
 import { BoardSkeleton } from "./BoardSkeleton";
@@ -93,7 +94,7 @@ import { FilterPresets } from "./FilterPresets";
 import { ColumnPreferencesMenu } from "./ColumnPreferencesMenu";
 import { useColumnPreferences } from "./useColumnPreferences";
 import { visibleItems } from "./columnPreferences";
-const SwimlaneBoard = lazy(() => import("./SwimlaneBoard").then((m) => ({ default: m.SwimlaneBoard })));
+const SwimlaneBoard = lazyPart(() => import("./SwimlaneBoard").then((m) => ({ default: m.SwimlaneBoard })));
 import { readSwimlane, SwimlaneGroup, writeSwimlane } from "./swimlanes";
 import { agingPreset, AgingThresholds, readAgingThresholds, writeAgingThresholds } from "./aging";
 import { readWipThresholds, WipThresholds, writeWipThresholds } from "./wipWarnings";
@@ -104,7 +105,7 @@ import {
   writePresentation,
   BoardViewMode,
 } from "./boardViews";
-const CalendarView = lazy(() => import("@/features/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
+const CalendarView = lazyPart(() => import("@/features/calendar/CalendarView").then((m) => ({ default: m.CalendarView })));
 
 const PRIORITIES = ["critical", "high", "medium", "low"];
 

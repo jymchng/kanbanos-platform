@@ -1,4 +1,5 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -33,7 +34,7 @@ import {
   type TriageDraft,
 } from "./triageHelpers";
 
-const TaskDrawer = lazy(() => import("@/features/task/TaskDrawer"));
+const TaskDrawer = lazyPart(() => import("@/features/task/TaskDrawer"));
 
 interface Decision {
   action: TriageAction;

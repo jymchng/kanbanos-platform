@@ -1,4 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazyPart } from "@/lib/lazyPart";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -51,7 +52,7 @@ import { useToast } from "@/components/feedback/Toast";
 import { formatDate, formatDateTime, formatNumber, formatRelative } from "@/lib/format";
 import { isUuidV4 } from "@/lib/uuid";
 import { recordRecentTask } from "@/lib/recentTasks";
-const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
+const TaskThread = lazyPart(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
 import { TaskDependencies } from "./TaskDependencies";
 import { CancelTaskDialog } from "./CancelTaskDialog";
 import { ReopenTaskDialog } from "./ReopenTaskDialog";
@@ -61,7 +62,7 @@ import { TransitionDialog } from "./TransitionDialog";
 import { RevertTaskDialog } from "./RevertTaskDialog";
 import type { TimelineEntry } from "./taskDetailHelpers";
 import { VersionConflictDialog } from "./VersionConflictDialog";
-const HandoffTimeline = lazy(() =>
+const HandoffTimeline = lazyPart(() =>
   import("./HandoffTimeline").then((module) => ({ default: module.HandoffTimeline })),
 );
 import { useTaskHandoffs, useTaskReviews } from "./useTaskCollaboration";
@@ -69,8 +70,8 @@ import { verdictVariant, flattenCommentPages, referencedIdentityIds } from "./ta
 
 // The activity timeline is only rendered on its tab, so keep it out of the
 // drawer's initial chunk as well.
-const TaskActivity = lazy(() => import("./TaskActivity").then((module) => ({ default: module.TaskActivity })));
-const TaskTimeline = lazy(() => import("./TaskTimeline").then((module) => ({ default: module.TaskTimeline })));
+const TaskActivity = lazyPart(() => import("./TaskActivity").then((module) => ({ default: module.TaskActivity })));
+const TaskTimeline = lazyPart(() => import("./TaskTimeline").then((module) => ({ default: module.TaskTimeline })));
 
 /** Page size for the thread and timeline; bounded regardless of history size. */
 const THREAD_PAGE_SIZE = 20;
