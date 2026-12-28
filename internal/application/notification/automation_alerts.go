@@ -23,9 +23,21 @@ func hasChannel(channels []string, want string) bool {
 // DispatchAutomationAlert delivers an automation failure or recovery notice on
 // the channels the rule configured. In-app and email reuse the existing
 // notification preference plumbing; webhook goes through the delivery queue and
-// endpoint event subscriptions.
+// endpoint event subscriptions. The notice is about the rule, so everybody the
+// rule names gets it, but who may not read the card of the run is not told
+// which run it was.
 func (s *Service) DispatchAutomationAlert(ctx context.Context, alert dautomation.Alert) error {
 	for _, recipient := range alert.Recipients {
+		body := alert.Body + " " + alert.Link
+		if alert.TaskID != "" {
+			readable, err := s.mayReceive(ctx, alert.TenantID, recipient, "task", alert.TaskID)
+			if err != nil {
+				return err
+			}
+			if !readable {
+				body = alert.RuleLink
+			}
+		}
 		if hasChannel(alert.Channels, "in_app") {
 			notification := &dnotification.Notification{
 				ID:           appid.NewID(),
@@ -34,7 +46,7 @@ func (s *Service) DispatchAutomationAlert(ctx context.Context, alert dautomation
 				Channel:      dnotification.ChannelInApp,
 				Type:         "automation_" + alert.Kind,
 				Title:        alert.Title,
-				Body:         alert.Body + " " + alert.Link,
+				Body:         body,
 				ResourceType: "automation",
 				ResourceID:   alert.AutomationID,
 				CreatedAt:    clock.Now(),
@@ -45,7 +57,7 @@ func (s *Service) DispatchAutomationAlert(ctx context.Context, alert dautomation
 		}
 		if hasChannel(alert.Channels, "email") {
 			if err := s.enqueueEmail(ctx, appid.NewID(), alert.TenantID, recipient, "automation."+alert.Kind,
-				"automation_"+alert.Kind, alert.Title, alert.Body+" "+alert.Link,
+				"automation_"+alert.Kind, alert.Title, body,
 				"automation", alert.AutomationID); err != nil {
 				return err
 			}

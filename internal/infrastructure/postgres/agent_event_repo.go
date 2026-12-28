@@ -7,6 +7,7 @@ import (
 
 	appagentevents "github.com/kanbanos/platform/internal/application/agentevents"
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	"github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -27,10 +28,7 @@ const subscriptionCols = `id, tenant_id, identity_id, name, event_types, board_i
                 CASE WHEN delivery_state='connected' AND (delivery_lease_until IS NULL OR delivery_lease_until < now())
                      THEN 'retrying' ELSE delivery_state END`
 
-const deliveryCols = `id, subscription_id, tenant_id, event_seq, event_id, event_type, aggregate_type, aggregate_id, actor_type, actor_id, payload, occurred_at, delivered_at, acked_at`
-
-// deliveryColsD qualifies every column for statements that join the delivery
-// table with its subscription (unqualified id/tenant_id would be ambiguous).
+// deliveryColsD qualifies every column with the alias d of the delivery table.
 const deliveryColsD = `d.id, d.subscription_id, d.tenant_id, d.event_seq, d.event_id, d.event_type, d.aggregate_type, d.aggregate_id, d.actor_type, d.actor_id, d.payload, d.occurred_at, d.delivered_at, d.acked_at`
 
 func scanSubscription(row pgxRow) (*devent.Subscription, error) {
@@ -63,17 +61,17 @@ func scanDelivery(row pgxRow) (*devent.Delivery, error) {
 	return &d, nil
 }
 
-func (r *AgentEventRepo) CreateSubscription(ctx context.Context, sub *devent.Subscription) error {
+func (r *AgentEventRepo) CreateSubscription(ctx context.Context, sub *devent.Subscription, scope policy.ReadScope) error {
 	return r.store.InTx(ctx, func(ctx context.Context) error {
-		if err := r.insertSubscription(ctx, sub); err != nil || sub.Delivery == nil {
+		if err := r.insertSubscription(ctx, sub, scope); err != nil || sub.Delivery == nil {
 			return err
 		}
 		return r.setPushTarget(ctx, sub)
 	})
 }
 
-func (r *AgentEventRepo) insertSubscription(ctx context.Context, sub *devent.Subscription) error {
-	if err := r.store.requireReferences(ctx, sub.TenantID,
+func (r *AgentEventRepo) insertSubscription(ctx context.Context, sub *devent.Subscription, scope policy.ReadScope) error {
+	if err := r.store.requireReadable(ctx, sub.TenantID, scope,
 		reference{aBoard, "board_id", sub.BoardID}, reference{aTask, "task_id", sub.TaskID}); err != nil {
 		return err
 	}
@@ -120,7 +118,7 @@ func (r *AgentEventRepo) ListSubscriptions(ctx context.Context, tenantID, identi
 	return out, total, wrapQuery(rows.Err(), "list agent event subscriptions")
 }
 
-func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription, change appagentevents.SubscriptionChange) error {
+func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Subscription, change appagentevents.SubscriptionChange, scope policy.ReadScope) error {
 	return r.store.InTx(ctx, func(ctx context.Context) error {
 		// A filter that stays may name a board or task that is gone.
 		var refs []reference
@@ -130,7 +128,7 @@ func (r *AgentEventRepo) UpdateSubscription(ctx context.Context, sub *devent.Sub
 		if change.Task {
 			refs = append(refs, reference{aTask, "task_id", sub.TaskID})
 		}
-		if err := r.store.requireReferences(ctx, sub.TenantID, refs...); err != nil {
+		if err := r.store.requireReadable(ctx, sub.TenantID, scope, refs...); err != nil {
 			return err
 		}
 		if err := r.updateSubscription(ctx, sub, change.Cursor); err != nil {
@@ -185,11 +183,12 @@ func (r *AgentEventRepo) LatestEventSeq(ctx context.Context, tenantID string) (i
 	return seq, wrapQuery(err, "latest event seq")
 }
 
-func (r *AgentEventRepo) ListDeliveries(ctx context.Context, tenantID, subscriptionID string, cursor int64, limit int) ([]devent.Delivery, error) {
-	rows, err := r.store.db(ctx).Query(ctx, `SELECT `+deliveryCols+`
-                FROM agent_event_deliveries
-                WHERE tenant_id=$1 AND subscription_id=$2 AND event_seq > $3
-                ORDER BY event_seq ASC LIMIT $4`, tenantID, subscriptionID, cursor, limit)
+func (r *AgentEventRepo) ListDeliveries(ctx context.Context, tenantID, subscriptionID string, cursor int64, scope policy.ReadScope, limit int) ([]devent.Delivery, error) {
+	args := []any{tenantID, subscriptionID, cursor, limit}
+	rows, err := r.store.db(ctx).Query(ctx, `SELECT `+readableDeliveryCols(scope, &args)+`
+                FROM agent_event_deliveries d
+                WHERE d.tenant_id=$1 AND d.subscription_id=$2 AND d.event_seq > $3`+readableDeliveries(scope, &args)+`
+                ORDER BY d.event_seq ASC LIMIT $4`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list agent event deliveries")
 	}
@@ -207,7 +206,9 @@ func (r *AgentEventRepo) ListDeliveries(ctx context.Context, tenantID, subscript
 
 // AckDelivery acknowledges a delivery owned by identityID and advances the
 // subscription cursor. Acking twice is idempotent.
-func (r *AgentEventRepo) AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string) (*devent.Delivery, error) {
+func (r *AgentEventRepo) AckDelivery(ctx context.Context, tenantID, identityID, deliveryID string, scope policy.ReadScope) (*devent.Delivery, error) {
+	args := []any{deliveryID, tenantID, identityID}
+	cols, readable := readableDeliveryCols(scope, &args), readableDeliveries(scope, &args)
 	var out *devent.Delivery
 	err := r.store.InTx(ctx, func(txCtx context.Context) error {
 		db := r.store.db(txCtx)
@@ -215,18 +216,17 @@ func (r *AgentEventRepo) AckDelivery(ctx context.Context, tenantID, identityID, 
                         UPDATE agent_event_deliveries d SET acked_at=now()
                         FROM agent_event_subscriptions s
                         WHERE d.id=$1 AND d.tenant_id=$2 AND s.id=d.subscription_id
-                          AND s.identity_id=$3 AND d.acked_at IS NULL
-                        RETURNING `+deliveryColsD, deliveryID, tenantID, identityID))
+                          AND s.identity_id=$3 AND d.acked_at IS NULL`+readable+`
+                        RETURNING `+cols, args...))
 		if err != nil {
 			if !isNotFound(err) {
 				return err
 			}
 			// Already acknowledged (or raced): return it if the caller owns it.
-			d, err = scanDelivery(db.QueryRow(txCtx, `SELECT `+deliveryColsD+`
+			d, err = scanDelivery(db.QueryRow(txCtx, `SELECT `+cols+`
                                 FROM agent_event_deliveries d
                                 JOIN agent_event_subscriptions s ON s.id=d.subscription_id
-                                WHERE d.id=$1 AND d.tenant_id=$2 AND s.identity_id=$3`,
-				deliveryID, tenantID, identityID))
+                                WHERE d.id=$1 AND d.tenant_id=$2 AND s.identity_id=$3`+readable, args...))
 			if err != nil {
 				return err
 			}
@@ -248,15 +248,16 @@ func (r *AgentEventRepo) AckDelivery(ctx context.Context, tenantID, identityID, 
 
 // SubscriptionStats returns unacked deliveries and lag (newest delivery
 // sequence minus the acknowledged cursor).
-func (r *AgentEventRepo) SubscriptionStats(ctx context.Context, tenantID, subscriptionID string) (int64, int64, error) {
+func (r *AgentEventRepo) SubscriptionStats(ctx context.Context, tenantID, subscriptionID string, scope policy.ReadScope) (int64, int64, error) {
+	args := []any{tenantID, subscriptionID}
 	var cursor, newest, pending int64
 	err := r.store.db(ctx).QueryRow(ctx, `
                 SELECT s.cursor, COALESCE(MAX(d.event_seq),0),
                        COUNT(d.id) FILTER (WHERE d.acked_at IS NULL)
                 FROM agent_event_subscriptions s
-                LEFT JOIN agent_event_deliveries d ON d.subscription_id=s.id
+                LEFT JOIN agent_event_deliveries d ON d.subscription_id=s.id`+readableDeliveries(scope, &args)+`
                 WHERE s.tenant_id=$1 AND s.id=$2
-                GROUP BY s.cursor`, tenantID, subscriptionID).Scan(&cursor, &newest, &pending)
+                GROUP BY s.cursor`, args...).Scan(&cursor, &newest, &pending)
 	if err != nil {
 		return 0, 0, wrapQuery(err, "subscription stats")
 	}

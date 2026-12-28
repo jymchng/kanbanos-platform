@@ -8,6 +8,7 @@ import (
 	appagent "github.com/kanbanos/platform/internal/application/agent"
 	dagent "github.com/kanbanos/platform/internal/domain/agent"
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -51,7 +52,7 @@ func (f *fakePresenceRepo) InsertPresenceEvent(_ context.Context, e *dagent.Pres
 	return nil
 }
 
-func (f *fakePresenceRepo) ListPresence(_ context.Context, _ string, activeSince time.Time, _ *dagent.Status, page pagination.PageRequest) ([]dagent.Presence, int64, error) {
+func (f *fakePresenceRepo) ListPresence(_ context.Context, _ string, activeSince time.Time, _ *dagent.Status, _ dpolicy.ReadScope, page pagination.PageRequest) ([]dagent.Presence, int64, error) {
 	f.listSince = activeSince
 	f.listPage = page
 	if f.presence == nil {

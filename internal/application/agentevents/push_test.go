@@ -166,19 +166,19 @@ func (f *fakePushStore) ReleasePushLease(_ context.Context, t PushTarget, owner 
 	return nil
 }
 
-func (f *fakePushStore) PendingPushes(_ context.Context, t PushTarget, exclude []string, limit int) ([]PendingPush, error) {
+func (f *fakePushStore) PendingPushes(_ context.Context, t PushTarget, scope dpolicy.ReadScope, exclude []string, limit int) ([]PendingPush, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	var out []PendingPush
 	for _, p := range f.deliveries {
-		if len(out) < limit && p.Delivery.SubscriptionID == t.SubscriptionID && !f.acked[p.Delivery.ID] && !slices.Contains(exclude, p.Delivery.ID) {
+		if len(out) < limit && p.Delivery.SubscriptionID == t.SubscriptionID && scope.Board("", p.TaskID) && !f.acked[p.Delivery.ID] && !slices.Contains(exclude, p.Delivery.ID) {
 			out = append(out, p)
 		}
 	}
 	return out, nil
 }
 
-func (f *fakePushStore) AckDelivery(_ context.Context, _, _, deliveryID string) (*devent.Delivery, error) {
+func (f *fakePushStore) AckDelivery(_ context.Context, _, _, deliveryID string, _ dpolicy.ReadScope) (*devent.Delivery, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.acked[deliveryID] = true
@@ -190,6 +190,7 @@ func (f *fakePushStore) AckDelivery(_ context.Context, _, _, deliveryID string) 
 type taskEnforcer struct {
 	mu     sync.Mutex
 	hidden map[string]bool
+	boards []string // set in a tenant that limits reading; a card's id is its board
 	err    error
 }
 
@@ -207,6 +208,17 @@ func (e *taskEnforcer) Authorize(ctx context.Context, action, _ string, res dpol
 		return dpolicy.Decision{Reason: "not asked as the subscriber"}
 	}
 	return dpolicy.Decision{Allowed: e.err == nil && !e.hidden[res.ID], Err: e.err}
+}
+
+// ReadScope covers the cards that are not hidden; the store applies it.
+func (e *taskEnforcer) ReadScope(ctx context.Context, _ string) (dpolicy.ReadScope, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	idn, ok := appctx.IdentityFrom(ctx)
+	if !ok || !strings.HasPrefix(idn.ID, "agent-") {
+		return dpolicy.ReadScope{}, errors.New("not asked as the subscriber")
+	}
+	return dpolicy.ReadScope{All: len(e.boards) == 0, Boards: slices.Clone(e.boards)}, nil
 }
 
 // testListener is an agent. It records received events and acknowledges them
@@ -507,6 +519,34 @@ func TestPushFollowsCurrentPermissions(t *testing.T) {
 		if got := l.next(t); got != want {
 			t.Fatalf("after the permission returned: got %s, want %s", got, want)
 		}
+	}
+}
+
+// The scope is asked for again before every send.
+func TestPushFollowsTheReadScope(t *testing.T) {
+	store, path := newFakePushStore(), filepath.Join(socketDir(t), "a.sock")
+	l := startListener(t, path, secretOf("s1", 1), true)
+	store.add("s1", path)
+	enforcer := allowAll()
+	setBoards := func(boards ...string) {
+		enforcer.mu.Lock()
+		defer enforcer.mu.Unlock()
+		enforcer.boards = boards
+	}
+	setBoards("a")
+	startPusher(t, store, enforcer, PusherOptions{})
+	hidden := store.publish("s1", "b")
+	if got, want := store.publish("s1", "a"), l.next(t); got != want {
+		t.Fatalf("got %s, want %s", want, got)
+	}
+	setBoards("a", "b")
+	if got := l.next(t); got != hidden {
+		t.Fatalf("after the role was granted: got %s, want %s", got, hidden)
+	}
+	setBoards("b")
+	store.publish("s1", "a")
+	if got, want := store.publish("s1", "b"), l.next(t); got != want {
+		t.Fatalf("after the role was withdrawn: got %s, want %s", want, got)
 	}
 }
 

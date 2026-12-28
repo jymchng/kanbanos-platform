@@ -10,10 +10,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - Groundwork for a tenant setting that limits which cards, boards and nodes a
   person can read to what their roles cover. Nothing changes yet and the setting
   cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
-  `tenants.limit_reading` is set by hand. Includes migration 000056. See
+  `tenants.limit_reading` is set by hand. Includes migrations 000056 and 000061. See
   [limited reading](docs/architecture/policy-engine.md#limited-reading). Cards,
-  their lists, links and changes already follow it; boards, nodes, notifications
-  and event streams do not yet (card #383).
+  their lists, links and changes already follow it, and so do notifications,
+  email, agent events, automation runs and live updates; boards, nodes and
+  activity do not yet (card #383).
+- `task.updated` events carry `old_board_id` when the card changed its board
+  (card #383).
 
 ## [1.2.0] - 2026-12-25
 

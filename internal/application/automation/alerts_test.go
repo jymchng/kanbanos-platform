@@ -3,6 +3,7 @@ package automation_test
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,7 +67,7 @@ func TestFailureAlertThresholdCooldownAndRecovery(t *testing.T) {
 	if alert.Kind != "failed" || alert.ConsecutiveFailures != 2 || alert.Channels[0] != "in_app" {
 		t.Errorf("alert = %+v", alert)
 	}
-	if alert.Link == "" || alert.RunID == "" {
+	if alert.Link == "" || alert.RuleLink == "" || strings.Contains(alert.RuleLink, alert.RunID) || alert.RunID == "" {
 		t.Errorf("alert must carry a run link: %+v", alert)
 	}
 

@@ -14,6 +14,7 @@ import (
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	devent "github.com/kanbanos/platform/internal/domain/event"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -205,7 +206,7 @@ func (f *fakeAutoRepo) FinishRun(_ context.Context, r *dautomation.Run) error {
 	}
 	return nil
 }
-func (f *fakeAutoRepo) GetRun(_ context.Context, tenantID, runID string) (*dautomation.Run, error) {
+func (f *fakeAutoRepo) GetRun(_ context.Context, tenantID, runID string, _ dpolicy.ReadScope) (*dautomation.Run, error) {
 	r, ok := f.runs[runID]
 	if !ok || r.TenantID != tenantID {
 		return nil, apperrors.NotFound("run %q not found", runID)
@@ -345,7 +346,7 @@ func (f *fakeAutoRepo) TaskAlertContext(context.Context, string, string) (*dauto
 func (f *fakeAutoRepo) CountRunsSince(context.Context, string, time.Time) (int, error) {
 	return f.runsSince, nil
 }
-func (f *fakeAutoRepo) ListRuns(_ context.Context, _ string, _ string, filter dautomation.RunFilter, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
+func (f *fakeAutoRepo) ListRuns(_ context.Context, _ string, _ string, filter dautomation.RunFilter, _ dpolicy.ReadScope, page pagination.PageRequest) ([]dautomation.Run, int64, error) {
 	f.lastFilter = filter
 	f.lastPage = page
 	return []dautomation.Run{}, 0, nil

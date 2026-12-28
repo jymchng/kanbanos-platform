@@ -233,6 +233,7 @@ type Alert struct {
 	Title               string   `json:"title"`
 	Body                string   `json:"body"`
 	Link                string   `json:"link"`
+	RuleLink            string   `json:"-"` // for who may not read the card of the run
 	Channels            []string `json:"channels"`
 	Recipients          []string `json:"recipients"`
 	ConsecutiveFailures int      `json:"consecutive_failures"`

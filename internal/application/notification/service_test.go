@@ -7,6 +7,7 @@ import (
 
 	appnotification "github.com/kanbanos/platform/internal/application/notification"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
@@ -45,6 +46,7 @@ type fakeRepo struct {
 	emails          []dnotification.EmailDelivery
 	claimedEmails   []dnotification.EmailDelivery
 	completedEmails []fakeEmailCompletion
+	hidden          map[string]bool // cards outside every scope
 }
 
 // fakeCompletion records one delivery outcome written back by the service.
@@ -60,24 +62,29 @@ func (r *fakeRepo) CreateNotification(_ context.Context, n *dnotification.Notifi
 	return nil
 }
 
-func (r *fakeRepo) ListNotifications(_ context.Context, _, recipientID string, filter dnotification.InboxFilter, _ pagination.PageRequest) ([]dnotification.Notification, int64, error) {
+func (r *fakeRepo) ListNotifications(_ context.Context, _, recipientID string, filter dnotification.InboxFilter, _ dpolicy.ReadScope, _ pagination.PageRequest) ([]dnotification.Notification, int64, error) {
 	r.lastFilter = filter
 	r.lastListRecv = recipientID
 	return []dnotification.Notification{{ID: "n1", RecipientID: recipientID}}, 1, nil
 }
 
-func (r *fakeRepo) MarkRead(_ context.Context, _, recipientID, notificationID string, _ time.Time) error {
+func (r *fakeRepo) MarkRead(_ context.Context, _, recipientID, notificationID string, _ dpolicy.ReadScope, _ time.Time) error {
 	r.lastReadRecv = recipientID
 	r.markedRead = append(r.markedRead, notificationID)
 	return nil
 }
 
-func (r *fakeRepo) MarkAllRead(_ context.Context, _, _ string, _ time.Time) (int64, error) {
+func (r *fakeRepo) MarkAllRead(_ context.Context, _, _ string, _ dpolicy.ReadScope, _ time.Time) (int64, error) {
 	return r.markAll, nil
 }
 
-func (r *fakeRepo) CountInbox(_ context.Context, _, _ string) (dnotification.InboxCounts, error) {
+func (r *fakeRepo) CountInbox(_ context.Context, _, _ string, _ dpolicy.ReadScope) (dnotification.InboxCounts, error) {
 	return r.counts, nil
+}
+
+// ReadableResource knows the cards that the test hides.
+func (r *fakeRepo) ReadableResource(_ context.Context, _ string, _ dpolicy.ReadScope, _, resourceID string) (bool, error) {
+	return !r.hidden[resourceID], nil
 }
 
 func (r *fakeRepo) UpsertRule(context.Context, *dnotification.Rule) error { return nil }
@@ -201,7 +208,7 @@ func (r *fakeRepo) CompleteEmailDelivery(_ context.Context, id string, result ap
 	return nil
 }
 
-func (r *fakeRepo) GetEmailDelivery(_ context.Context, _, deliveryID string) (*dnotification.EmailDelivery, error) {
+func (r *fakeRepo) GetEmailDelivery(_ context.Context, _, deliveryID string, _ dpolicy.ReadScope) (*dnotification.EmailDelivery, error) {
 	for _, d := range r.emails {
 		if d.ID == deliveryID {
 			cp := d
@@ -211,7 +218,7 @@ func (r *fakeRepo) GetEmailDelivery(_ context.Context, _, deliveryID string) (*d
 	return nil, apperrors.NotFound("email delivery")
 }
 
-func (r *fakeRepo) ListEmailDeliveries(_ context.Context, _, recipientID string, _ pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error) {
+func (r *fakeRepo) ListEmailDeliveries(_ context.Context, _, recipientID string, _ dpolicy.ReadScope, _ pagination.PageRequest) ([]dnotification.EmailDelivery, int64, error) {
 	var out []dnotification.EmailDelivery
 	for _, d := range r.emails {
 		if d.RecipientID == recipientID {
@@ -221,7 +228,7 @@ func (r *fakeRepo) ListEmailDeliveries(_ context.Context, _, recipientID string,
 	return out, int64(len(out)), nil
 }
 
-func (r *fakeRepo) ListSince(_ context.Context, _, _ string, since time.Time, _ int) ([]dnotification.Notification, error) {
+func (r *fakeRepo) ListSince(_ context.Context, _, _ string, since time.Time, _ dpolicy.ReadScope, _ int) ([]dnotification.Notification, error) {
 	var out []dnotification.Notification
 	for _, n := range r.sinceItems {
 		if !n.CreatedAt.Before(since) {
@@ -231,13 +238,13 @@ func (r *fakeRepo) ListSince(_ context.Context, _, _ string, since time.Time, _ 
 	return out, nil
 }
 
-func (r *fakeRepo) MarkGroupRead(_ context.Context, _, recipientID, resourceType, resourceID string, _ time.Time) (int64, error) {
+func (r *fakeRepo) MarkGroupRead(_ context.Context, _, recipientID, resourceType, resourceID string, _ dpolicy.ReadScope, _ time.Time) (int64, error) {
 	r.lastListRecv = recipientID
 	r.lastGroup = resourceType + "/" + resourceID
 	return r.groupMarked, nil
 }
 
-func (r *fakeRepo) ListGroups(_ context.Context, _, recipientID string) ([]dnotification.InboxGroup, error) {
+func (r *fakeRepo) ListGroups(_ context.Context, _, recipientID string, _ dpolicy.ReadScope) ([]dnotification.InboxGroup, error) {
 	r.lastListRecv = recipientID
 	return r.groups, nil
 }

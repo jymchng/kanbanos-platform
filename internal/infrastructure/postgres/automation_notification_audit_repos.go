@@ -12,6 +12,7 @@ import (
 	daudit "github.com/kanbanos/platform/internal/domain/audit"
 	dautomation "github.com/kanbanos/platform/internal/domain/automation"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
@@ -348,6 +349,7 @@ func (r *AutomationRepo) ListRuns(
 	ctx context.Context,
 	tenantID, automationID string,
 	filter dautomation.RunFilter,
+	scope dpolicy.ReadScope,
 	page pagination.PageRequest,
 ) ([]dautomation.Run, int64, error) {
 	db := r.store.db(ctx)
@@ -375,6 +377,7 @@ func (r *AutomationRepo) ListRuns(
 	if filter.To != nil {
 		add(` AND started_at < $%d`, *filter.To)
 	}
+	where += readableTaskRef(scope, "automation_runs", &args)
 
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM automation_runs WHERE `+where, args...).Scan(&total); err != nil {
@@ -424,9 +427,10 @@ func scanRun(row pgxRow) (*dautomation.Run, error) {
 	return &run, nil
 }
 
-func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string) (*dautomation.Run, error) {
+func (r *AutomationRepo) GetRun(ctx context.Context, tenantID, runID string, scope dpolicy.ReadScope) (*dautomation.Run, error) {
+	args := []any{tenantID, runID}
 	return scanRun(r.store.db(ctx).QueryRow(ctx,
-		`SELECT `+runCols+` FROM automation_runs WHERE tenant_id=$1 AND id=$2`, tenantID, runID))
+		`SELECT `+runCols+` FROM automation_runs WHERE tenant_id=$1 AND id=$2`+readableTaskRef(scope, "automation_runs", &args), args...))
 }
 
 func scanAlertState(row pgxRow) (*dautomation.AlertState, error) {
@@ -712,7 +716,7 @@ func (r *NotificationRepo) CreateNotification(ctx context.Context, n *dnotificat
 	return wrapQuery(err, "create notification")
 }
 
-func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error) {
+func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dnotification.Notification, int64, error) {
 	db := r.store.db(ctx)
 	where := `tenant_id=$1 AND recipient_id=$2`
 	args := []any{tenantID, recipientID}
@@ -732,6 +736,7 @@ func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, reci
 	if filter.UnreadOnly && filter.Category != dnotification.InboxUnread {
 		where += ` AND read=FALSE`
 	}
+	where += readableResource(scope, "notifications", &args)
 	var total int64
 	if err := db.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE `+where, args...).Scan(&total); err != nil {
 		return nil, 0, wrapQuery(err, "count notifications")
@@ -758,35 +763,37 @@ func (r *NotificationRepo) ListNotifications(ctx context.Context, tenantID, reci
 	return out, total, wrapQuery(rows.Err(), "notification row")
 }
 
-func (r *NotificationRepo) MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, at time.Time) error {
-	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$4
-		WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3`, tenantID, recipientID, notificationID, at)
+func (r *NotificationRepo) MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, scope dpolicy.ReadScope, at time.Time) error {
+	args := []any{tenantID, recipientID, notificationID, at}
+	ct, err := r.store.db(ctx).Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$4
+		WHERE tenant_id=$1 AND recipient_id=$2 AND id=$3`+readableResource(scope, "notifications", &args), args...)
 	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("notification")
 	}
 	return wrapQuery(err, "mark notification read")
 }
 
-func (r *NotificationRepo) MarkAllRead(ctx context.Context, tenantID, recipientID string, at time.Time) (int64, error) {
-	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$3
-		WHERE tenant_id=$1 AND recipient_id=$2 AND read=FALSE`, tenantID, recipientID, at)
+func (r *NotificationRepo) MarkAllRead(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope, at time.Time) (int64, error) {
+	args := []any{tenantID, recipientID, at}
+	ct, err := r.store.db(ctx).Exec(ctx, `UPDATE notifications SET read=TRUE, read_at=$3
+		WHERE tenant_id=$1 AND recipient_id=$2 AND read=FALSE`+readableResource(scope, "notifications", &args), args...)
 	return ct.RowsAffected(), wrapQuery(err, "mark all notifications read")
 }
 
-func (r *NotificationRepo) CountInbox(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error) {
+func (r *NotificationRepo) CountInbox(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope) (dnotification.InboxCounts, error) {
 	var counts dnotification.InboxCounts
+	args := []any{
+		tenantID, recipientID,
+		[]string{dnotification.EventMentioned, dnotification.EventCommentCreated},
+		dnotification.EventAssigned, dnotification.EventApprovalReq,
+	}
 	err := r.store.db(ctx).QueryRow(ctx, `
 		SELECT count(*),
 		       count(*) FILTER (WHERE read=FALSE),
 		       count(*) FILTER (WHERE type = ANY($3)),
 		       count(*) FILTER (WHERE type = $4),
 		       count(*) FILTER (WHERE type = $5)
-		FROM notifications WHERE tenant_id=$1 AND recipient_id=$2`,
-		tenantID, recipientID,
-		[]string{dnotification.EventMentioned, dnotification.EventCommentCreated},
-		dnotification.EventAssigned, dnotification.EventApprovalReq).
+		FROM notifications WHERE tenant_id=$1 AND recipient_id=$2`+readableResource(scope, "notifications", &args), args...).
 		Scan(&counts.Total, &counts.Unread, &counts.Mentioned, &counts.Assigned, &counts.ReviewRequested)
 	return counts, wrapQuery(err, "count inbox")
 }
@@ -899,12 +906,13 @@ func (r *NotificationRepo) ListWebhooks(ctx context.Context, tenantID string) ([
 
 // ListSince returns notifications at or after since, oldest first, for the
 // live inbox stream.
-func (r *NotificationRepo) ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error) {
+func (r *NotificationRepo) ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, scope dpolicy.ReadScope, limit int) ([]dnotification.Notification, error) {
+	args := []any{tenantID, recipientID, since, limit}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT id, tenant_id, recipient_id, channel, type, title, body, resource_type, resource_id, read, read_at, created_at
 		FROM notifications
-		WHERE tenant_id=$1 AND recipient_id=$2 AND created_at >= $3
-		ORDER BY created_at ASC, id ASC LIMIT $4`, tenantID, recipientID, since, limit)
+		WHERE tenant_id=$1 AND recipient_id=$2 AND created_at >= $3`+readableResource(scope, "notifications", &args)+`
+		ORDER BY created_at ASC, id ASC LIMIT $4`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list notifications since")
 	}
@@ -924,23 +932,24 @@ func (r *NotificationRepo) ListSince(ctx context.Context, tenantID, recipientID 
 }
 
 // MarkGroupRead marks every unread notification in one resource group read.
-func (r *NotificationRepo) MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string, at time.Time) (int64, error) {
+func (r *NotificationRepo) MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string, scope dpolicy.ReadScope, at time.Time) (int64, error) {
+	args := []any{tenantID, recipientID, resourceType, resourceID, at}
 	ct, err := r.store.db(ctx).Exec(ctx, `
 		UPDATE notifications SET read=TRUE, read_at=$5
-		WHERE tenant_id=$1 AND recipient_id=$2 AND resource_type=$3 AND resource_id=$4 AND read=FALSE`,
-		tenantID, recipientID, resourceType, resourceID, at)
+		WHERE tenant_id=$1 AND recipient_id=$2 AND resource_type=$3 AND resource_id=$4 AND read=FALSE`+readableResource(scope, "notifications", &args), args...)
 	return ct.RowsAffected(), wrapQuery(err, "mark notification group read")
 }
 
 // ListGroups aggregates a recipient's notifications by resource.
-func (r *NotificationRepo) ListGroups(ctx context.Context, tenantID, recipientID string) ([]dnotification.InboxGroup, error) {
+func (r *NotificationRepo) ListGroups(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope) ([]dnotification.InboxGroup, error) {
+	args := []any{tenantID, recipientID}
 	rows, err := r.store.db(ctx).Query(ctx, `
 		SELECT resource_type, resource_id, count(*),
 		       count(*) FILTER (WHERE read=FALSE), max(created_at)
 		FROM notifications
-		WHERE tenant_id=$1 AND recipient_id=$2 AND resource_id <> ''
+		WHERE tenant_id=$1 AND recipient_id=$2 AND resource_id <> ''`+readableResource(scope, "notifications", &args)+`
 		GROUP BY resource_type, resource_id
-		ORDER BY max(created_at) DESC`, tenantID, recipientID)
+		ORDER BY max(created_at) DESC`, args...)
 	if err != nil {
 		return nil, wrapQuery(err, "list notification groups")
 	}

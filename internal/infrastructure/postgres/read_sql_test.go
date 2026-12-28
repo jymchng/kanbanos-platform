@@ -16,7 +16,8 @@ import (
 // nodes without ReadableCards, ReadableBoards or ReadableNodes, by reason. The
 // first group shrinks with policy.PendingReadPaths.
 var unlimitedReads = map[string][]string{
-	"pending, messages": {"AgentEventRepo.PendingPushes"},
+	"limited by readableDeliveries": {"AgentEventRepo.PendingPushes"},
+	"asked by the hub, which compares the places with the scope of each connection": {"Store.EventPlaces"},
 	"pending, boards and nodes": {
 		"boardFeedCount", "boardFeedPage", "feedFloor", "BoardRepo.GetDefinition",
 		"BoardRepo.ListDefinitions", "CycleRepo.ListTasks", "HierarchyRepo.GetNode", "HierarchyRepo.ListChildren",

@@ -15,6 +15,7 @@ import (
 
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/authx"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	"github.com/kanbanos/platform/internal/shared/dbwait"
@@ -54,6 +55,14 @@ type Source interface {
 	// NotificationsFor returns, oldest first, up to limit notifications of
 	// the recipients created at or after since, without those in exclude.
 	NotificationsFor(ctx context.Context, recipients []dnotification.Recipient, since time.Time, exclude []string, limit int) ([]dnotification.Notification, error)
+
+	// The rest is asked only for tenants that limit reading.
+
+	// EventPlaces returns, by sequence number, where the events' records are.
+	EventPlaces(ctx context.Context, tenantID string, seqs []int64) (map[int64]dpolicy.EventPlace, error)
+	// ReadableNotifications returns those of the ids that are about something
+	// in the scope.
+	ReadableNotifications(ctx context.Context, tenantID string, scope dpolicy.ReadScope, ids []string) ([]string, error)
 }
 
 // Authenticator verifies that a token's credential is still valid.
@@ -71,6 +80,8 @@ type Hub struct {
 	credentialCheck time.Duration
 	poll            time.Duration
 
+	scoping
+
 	// started wakes Run when a connection arrives.
 	started chan struct{}
 	// startMu serializes startTail.
@@ -87,10 +98,12 @@ type Hub struct {
 }
 
 // NewHub creates a hub. Run must be running for anything to be delivered.
-func NewHub(logger *slog.Logger, secret string, identities Authenticator, source Source) *Hub {
+// Without a limiter no tenant limits reading.
+func NewHub(logger *slog.Logger, secret string, identities Authenticator, source Source, limiter Limiter) *Hub {
 	return &Hub{
 		logger: logger, secret: secret, identities: identities, source: source,
 		credentialCheck: credentialCheckPeriod, poll: pollFallback,
+		scoping: scoping{limiter: limiter, scopeAge: maxScopeAge, scopeSlots: make(chan struct{}, scopeLoads)},
 		started: make(chan struct{}, 1),
 		clients: make(map[string]map[*client]struct{}),
 	}
@@ -139,6 +152,9 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request) {
 	var workers sync.WaitGroup
 	workers.Go(func() { c.writeLoop(ctx) })
 	workers.Go(func() { h.watchCredential(ctx, c) })
+	if h.limiter != nil {
+		workers.Go(func() { h.limitLoop(ctx, c) })
+	}
 	h.register(c)
 	h.readLoop(ctx, c)
 	h.unregister(c)

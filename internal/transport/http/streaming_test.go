@@ -40,7 +40,7 @@ func (oneDelivery) GetSubscription(_ context.Context, tenantID, id string) (*dev
 	return &devent.Subscription{ID: id, TenantID: tenantID, IdentityID: "alice"}, nil
 }
 
-func (oneDelivery) ListDeliveries(_ context.Context, _, _ string, cursor int64, _ int) ([]devent.Delivery, error) {
+func (oneDelivery) ListDeliveries(_ context.Context, _, _ string, cursor int64, _ dpolicy.ReadScope, _ int) ([]devent.Delivery, error) {
 	if cursor >= 7 {
 		return nil, nil
 	}
@@ -53,7 +53,7 @@ func TestStreamingThroughTheFullHandlerChain(t *testing.T) {
 	const secret = "test"
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	metrics := observability.NewMetrics()
-	hub := websocket.NewHub(logger, secret, nil, nil)
+	hub := websocket.NewHub(logger, secret, nil, nil, nil)
 	tracer := observability.NewTracer(observability.Config{Exporter: discardSpans{}})
 	if !tracer.Enabled() {
 		t.Skip("tracing is disabled by the environment")
@@ -129,4 +129,8 @@ func TestStreamingThroughTheFullHandlerChain(t *testing.T) {
 		}
 		t.Fatalf("stream ended without an event: %v", lines.Err())
 	})
+}
+
+func (allowAll) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
 }

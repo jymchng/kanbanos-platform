@@ -4,8 +4,11 @@ import (
 	"context"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
+	"github.com/kanbanos/platform/internal/domain/policy"
 )
 
 // The reads behind the WebSocket hub (transport/websocket.Source). They never
@@ -97,4 +100,57 @@ func (s *Store) NotificationsFor(ctx context.Context, recipients []dnotification
 		out = append(out, n)
 	}
 	return out, wrapQuery(rows.Err(), "tail notifications")
+}
+
+// ReadScopesChannel is notified, by triggers, when what somebody may read may
+// have changed while a tenant limits reading.
+const ReadScopesChannel = "kanbanos_read_scopes"
+
+// EventPlaces returns, by sequence number, where the records of a tenant's
+// events are now and where an event moved them from.
+func (s *Store) EventPlaces(ctx context.Context, tenantID string, seqs []int64) (map[int64]policy.EventPlace, error) {
+	rows, err := s.pool.Query(ctx, `
+                SELECT d.seq,
+                       CASE WHEN ref.task_id <> '' THEN 'task' WHEN ref.board_id <> '' THEN 'board'
+                            WHEN d.aggregate_type='hierarchy_node' THEN 'hierarchy_node' ELSE '' END,
+                       COALESCE(t.id, b.id, n.id) IS NOT NULL,
+                       COALESCE(t.workspace_id, b.workspace_id, n.workspace_id)::text,
+                       COALESCE(t.node_id, n.id)::text, COALESCE(t.board_id, b.id)::text,
+                       d.payload ? 'old_board_id' OR d.payload ? 'old_parent_id',
+                       COALESCE(d.payload->>'old_board_id', d.payload->>'old_parent_id')
+                FROM domain_events d`+eventRef("d")+`
+                LEFT JOIN tasks t ON t.tenant_id=d.tenant_id AND t.id=`+uuidOrNull("ref.task_id")+`
+                LEFT JOIN board_definitions b ON ref.task_id='' AND b.tenant_id=d.tenant_id AND b.id=`+uuidOrNull("ref.board_id")+`
+                LEFT JOIN hierarchy_nodes n ON d.aggregate_type='hierarchy_node' AND n.tenant_id=d.tenant_id AND n.id=`+uuidOrNull("d.aggregate_id")+`
+                WHERE d.tenant_id=$1 AND d.seq = ANY($2::bigint[])`, tenantID, seqs)
+	if err != nil {
+		return nil, wrapQuery(err, "event places")
+	}
+	defer rows.Close()
+	out := make(map[int64]policy.EventPlace, len(seqs))
+	for rows.Next() {
+		var seq int64
+		var at policy.EventPlace
+		var workspace, node, board, from *string
+		if err := rows.Scan(&seq, &at.Type, &at.Found, &workspace, &node, &board, &at.Moved, &from); err != nil {
+			return nil, wrapQuery(err, "event place row")
+		}
+		at.WorkspaceID, at.NodeID, at.BoardID, at.From = deref(workspace), deref(node), deref(board), deref(from)
+		out[seq] = at
+	}
+	return out, wrapQuery(rows.Err(), "event places")
+}
+
+// ReadableNotifications returns those of a tenant's notifications that are
+// about something in the scope.
+func (s *Store) ReadableNotifications(ctx context.Context, tenantID string, scope policy.ReadScope, ids []string) ([]string, error) {
+	args := []any{tenantID, ids}
+	rows, err := s.pool.Query(ctx, `
+                SELECT id::text FROM notifications WHERE tenant_id=$1 AND id = ANY($2::uuid[])`+
+		readableResource(scope, "notifications", &args), args...)
+	if err != nil {
+		return nil, wrapQuery(err, "readable notifications")
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	return out, wrapQuery(err, "readable notifications")
 }

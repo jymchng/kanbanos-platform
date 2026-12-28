@@ -27,13 +27,16 @@ type Repository interface {
 
 	// CreateNotification does nothing when the id is already stored.
 	CreateNotification(ctx context.Context, n *dnotification.Notification) error
-	ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
-	ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error)
-	MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, at time.Time) error
-	MarkAllRead(ctx context.Context, tenantID, recipientID string, at time.Time) (int64, error)
-	MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string, at time.Time) (int64, error)
-	CountInbox(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error)
-	ListGroups(ctx context.Context, tenantID, recipientID string) ([]dnotification.InboxGroup, error)
+	ListNotifications(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]dnotification.Notification, int64, error)
+	ListSince(ctx context.Context, tenantID, recipientID string, since time.Time, scope dpolicy.ReadScope, limit int) ([]dnotification.Notification, error)
+	MarkRead(ctx context.Context, tenantID, recipientID, notificationID string, scope dpolicy.ReadScope, at time.Time) error
+	MarkAllRead(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope, at time.Time) (int64, error)
+	MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string, scope dpolicy.ReadScope, at time.Time) (int64, error)
+	CountInbox(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope) (dnotification.InboxCounts, error)
+	ListGroups(ctx context.Context, tenantID, recipientID string, scope dpolicy.ReadScope) ([]dnotification.InboxGroup, error)
+	// ReadableResource reports whether the scope covers what a notification or
+	// an email is about.
+	ReadableResource(ctx context.Context, tenantID string, scope dpolicy.ReadScope, resourceType, resourceID string) (bool, error)
 
 	UpsertRule(ctx context.Context, r *dnotification.Rule) error
 	DeleteRule(ctx context.Context, tenantID, ruleID string) error
@@ -73,7 +76,7 @@ func WithTaskWatchers(source TaskWatcherSource) Option {
 // delivery channels (see webhook.go and email.go).
 type Service struct {
 	repo          Repository
-	enforcer      apppolicy.Enforcer
+	enforcer      apppolicy.Reader
 	webhook       WebhookConfig
 	httpClient    *http.Client
 	email         EmailConfig
@@ -85,7 +88,7 @@ type Service struct {
 // NewService constructs the notification service. The enforcer guards webhook
 // management and other identities' rules. Options tune webhook delivery; the
 // defaults are production settings.
-func NewService(repo Repository, enforcer apppolicy.Enforcer, opts ...Option) *Service {
+func NewService(repo Repository, enforcer apppolicy.Reader, opts ...Option) *Service {
 	s := &Service{repo: repo, enforcer: enforcer, webhook: DefaultWebhookConfig()}
 	for _, opt := range opts {
 		opt(s)
@@ -340,27 +343,40 @@ func (s *Service) requireConfigure(ctx context.Context, tenantID, resourceType s
 // requireRecipient enforces that inbox operations are performed by, and for,
 // the authenticated identity in its own tenant. Notifications are personal:
 // no policy role grants access to someone else's inbox.
-func requireRecipient(ctx context.Context, tenantID, recipientID string) error {
+//
+// It returns what the identity may read: messages about anything else are left
+// out as if they did not exist.
+func (s *Service) requireRecipient(ctx context.Context, tenantID, recipientID string) (dpolicy.ReadScope, error) {
 	idn, err := requireIdentity(ctx, tenantID)
 	if err != nil {
-		return err
+		return dpolicy.ReadScope{}, err
 	}
 	if idn.ID != recipientID {
-		return apperrors.Forbidden("the inbox is scoped to the authenticated identity")
+		return dpolicy.ReadScope{}, apperrors.Forbidden("the inbox is scoped to the authenticated identity")
 	}
-	return nil
+	return s.enforcer.ReadScope(ctx, tenantID)
+}
+
+// mayReceive reports whether a recipient may read what a message is about now.
+func (s *Service) mayReceive(ctx context.Context, tenantID, recipientID, resourceType, resourceID string) (bool, error) {
+	scope, err := s.enforcer.ReadScope(apppolicy.AsRecipient(ctx, tenantID, recipientID), tenantID)
+	if err != nil || scope.All {
+		return err == nil, err
+	}
+	return s.repo.ReadableResource(ctx, tenantID, scope, resourceType, resourceID)
 }
 
 // List returns one page of an identity's notifications. The filter
 // categories are all|unread|mentioned|assigned|review_requested.
 func (s *Service) List(ctx context.Context, tenantID, recipientID string, filter dnotification.InboxFilter, page pagination.PageRequest) (pagination.Page[dnotification.Notification], error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return pagination.Page[dnotification.Notification]{}, err
 	}
 	if !filter.Valid() {
 		return pagination.Page[dnotification.Notification]{}, apperrors.Validation("unknown inbox filter %q", filter.Category)
 	}
-	items, total, err := s.repo.ListNotifications(ctx, tenantID, recipientID, filter, page.Normalize())
+	items, total, err := s.repo.ListNotifications(ctx, tenantID, recipientID, filter, scope, page.Normalize())
 	if err != nil {
 		return pagination.Page[dnotification.Notification]{}, err
 	}
@@ -369,60 +385,66 @@ func (s *Service) List(ctx context.Context, tenantID, recipientID string, filter
 
 // Counts returns the unread and per-category totals for the identity.
 func (s *Service) Counts(ctx context.Context, tenantID, recipientID string) (dnotification.InboxCounts, error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return dnotification.InboxCounts{}, err
 	}
-	return s.repo.CountInbox(ctx, tenantID, recipientID)
+	return s.repo.CountInbox(ctx, tenantID, recipientID, scope)
 }
 
 // MarkRead marks one notification read. The recipient scope is part of the
 // update predicate, so a caller cannot touch another identity's inbox.
 func (s *Service) MarkRead(ctx context.Context, tenantID, recipientID, notificationID string) error {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return err
 	}
-	return s.repo.MarkRead(ctx, tenantID, recipientID, notificationID, clock.Now())
+	return s.repo.MarkRead(ctx, tenantID, recipientID, notificationID, scope, clock.Now())
 }
 
 // MarkAllRead marks every unread notification of the identity read and
 // returns how many rows changed.
 func (s *Service) MarkAllRead(ctx context.Context, tenantID, recipientID string) (int64, error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return 0, err
 	}
-	return s.repo.MarkAllRead(ctx, tenantID, recipientID, clock.Now())
+	return s.repo.MarkAllRead(ctx, tenantID, recipientID, scope, clock.Now())
 }
 
 // Groups aggregates the identity's notifications by resource (task/thread)
 // so the inbox can render collapsible groups with their own unread counts.
 func (s *Service) Groups(ctx context.Context, tenantID, recipientID string) ([]dnotification.InboxGroup, error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return nil, err
 	}
-	return s.repo.ListGroups(ctx, tenantID, recipientID)
+	return s.repo.ListGroups(ctx, tenantID, recipientID, scope)
 }
 
 // MarkGroupRead marks every unread notification in one resource group read.
 func (s *Service) MarkGroupRead(ctx context.Context, tenantID, recipientID, resourceType, resourceID string) (int64, error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return 0, err
 	}
 	if resourceType == "" || resourceID == "" {
 		return 0, apperrors.Validation("resource_type and resource_id are required")
 	}
-	return s.repo.MarkGroupRead(ctx, tenantID, recipientID, resourceType, resourceID, clock.Now())
+	return s.repo.MarkGroupRead(ctx, tenantID, recipientID, resourceType, resourceID, scope, clock.Now())
 }
 
 // Since returns the identity's notifications created at or after since in
 // ascending order. It backs the live stream, which polls this method.
 func (s *Service) Since(ctx context.Context, tenantID, recipientID string, since time.Time, limit int) ([]dnotification.Notification, error) {
-	if err := requireRecipient(ctx, tenantID, recipientID); err != nil {
+	scope, err := s.requireRecipient(ctx, tenantID, recipientID)
+	if err != nil {
 		return nil, err
 	}
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
-	return s.repo.ListSince(ctx, tenantID, recipientID, since, limit)
+	return s.repo.ListSince(ctx, tenantID, recipientID, since, scope, limit)
 }
 
 type UpsertRuleInput struct {

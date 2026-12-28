@@ -142,6 +142,18 @@ process refuses to start when the column is set by hand (see below).
   and for changes. A link from a visible card to a hidden one keeps its type, has
   no id, and is marked `"hidden": true`. The `parent_id` and
   `duplicate_of_task_id` of a visible card stay, as bare ids.
+- **Messages** follow the card, board, node or execution they are about. Those
+  about something hidden or deleted are not listed, counted, marked as read or
+  acknowledged, and appear again when access returns. Messages about no record
+  stay. This covers the inbox, email deliveries, agent events and pushes,
+  automation runs and executions; presence leaves out the ids of hidden cards.
+- **Email** is checked before every attempt to send, as the recipient. When the
+  recipient may no longer read what it is about, it becomes `cancelled`.
+- **Automation alerts and digests** are about a rule, so all its recipients get
+  them. Those who may not read the card of the run get the title and a link to
+  the rules, but no run.
+- **The WebSocket** checks every event and notification for each connection; see
+  [event architecture](event-architecture.md#limited-reading-on-the-socket).
 - Rules that protect the board count every card: WIP limits, open subtasks and
   blockers. Their messages name no hidden card.
 - With the setting off, a request makes no extra query. With it on, it loads the
