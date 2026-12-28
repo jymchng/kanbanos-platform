@@ -169,6 +169,10 @@ secret + `webhook_deliveries` queue), `000011_agent_event_subscriptions`
 
 - New migrations: `migrations/000NNN_name.up.sql` + `.down.sql`, applied in
   lexical order, tracked in `schema_migrations`.
+- After a migration that adds or removes a table or column, update
+  `internal/infrastructure/postgres/schema.txt`, which server and worker compare
+  with the database at start: `UPDATE_SCHEMA_LIST=1 go test ./tests/integration
+  -run TestSchemaListMatchesTheMigrations` on a freshly migrated database.
 - Never edit `000001`/`000002`; they ship as the verified baseline
   ([AGENTS.md](../../AGENTS.md)).
 - The runner is a small Go binary (`cmd/migrate`), not a third-party tool --

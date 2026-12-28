@@ -196,8 +196,8 @@ func TestStoppingMidBatchDoesNotRepeatEffects(t *testing.T) {
 	}
 }
 
-// A failure keeps its present meaning: the consumer that failed is logged and
-// not retried, and everything else happens once.
+// The recipient that fails is kept to be tried again (see event_steps_test.go),
+// and everything else happens once.
 func TestFailingEventNeitherRepeatsNorBlocksOthers(t *testing.T) {
 	ctx, store := requireDatabase(t)
 	_, tasks := fixtureBoard(t, ctx, store, 3)

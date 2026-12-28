@@ -66,6 +66,8 @@ BEGIN
                     ('domain_events', 'aggregate_type', '''task'''),
                     ('domain_events', 'type', '''task.created'''),
                     ('email_deliveries', 'status', '''delivered'''),
+                    ('event_step_failures', 'status', '''given_up'''),
+                    ('event_step_failures', 'event_seq', format('(SELECT max(seq) FROM domain_events WHERE tenant_id=%L)', owner)),
                     ('hierarchy_nodes', 'path', quote_literal('root/' || owner)),
                     ('identities', 'type', '''agent'''),
                     ('notifications', 'channel', '''in_app'''),

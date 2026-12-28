@@ -54,7 +54,9 @@ Returns the authenticated identity (identity resolved from the JWT).
 
 ### GET /health (public)
 
-Liveness probe.
+Liveness probe with `status` and `version`. `status` is `degraded` when the
+database does not answer or lacks a table or column that this version needs. The
+answer is HTTP 200 all the same, because such a server mostly works.
 
 ## Tenants and workspaces
 
@@ -645,6 +647,8 @@ GET|POST /webhooks               GET|PATCH|DELETE /webhooks/{id}
 POST     /webhooks/{id}/test
 GET      /webhooks/deliveries?endpoint_id=&limit=&offset=
 GET      /webhooks/deliveries/{id}
+GET      /failed-steps           # what the worker could not do, by step and event type
+POST     /failed-steps/retry     POST /failed-steps/dismiss
 GET      /email/deliveries?limit=&offset=
 GET      /email/deliveries/{id}
 GET      /inbox/groups           POST /inbox/groups/{resourceType}/{resourceId}/read
@@ -891,6 +895,18 @@ mark-read), a live SSE stream (`/inbox/stream`), per-identity type/channel
 preferences (`/notification-preferences`) and mute/snooze of a task or
 thread (`/notification-mutes`). See [agent-inbox.md](agent-inbox.md) for the
 full flow.
+
+**Failed steps.** The worker handles an event in steps: `automation`,
+`notification`, `webhook` and `agent_events`. A part that fails is
+[tried again](../architecture/event-architecture.md#skip-locked-consumption) for
+about 18 hours. `GET /failed-steps` returns
+`{failures: [{step, event_type, given_up, retrying, last_error, first_at,
+last_at}], missing_schema}`; `last_error` leaves out values, and `missing_schema`
+names tables and columns that the database lacks.
+`POST /failed-steps/retry` and `POST /failed-steps/dismiss` take
+`{step, event_type}`, each optional, and return `{count}`. They concern the parts
+that were given up: the first starts them again, the second deletes them, so they
+never run.
 
 **Webhooks.** `POST /webhooks` registers an outgoing endpoint and returns
 `{endpoint, secret}`; the HMAC-SHA256 secret is shown once and never again.

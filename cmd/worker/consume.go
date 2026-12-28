@@ -25,11 +25,12 @@ type consumer struct {
 	metrics      *observability.Metrics
 	tracer       *observability.Tracer
 	logger       *slog.Logger
-	handle       func(ctx context.Context, evt devent.Event, failed func(consumer string, err error))
+	handle       func(ctx context.Context, evt devent.Event) error
 	notifyPushes func(ctx context.Context, fromSeq int64) error
 
 	// failures holds the events that could not be handled as a whole: the
-	// database connection was lost, or there was a deadlock. After
+	// database connection was lost, there was a deadlock, or a step failed and
+	// even that could not be stored. After
 	// maxEventFailures the event is left alone for setAsideFor and then tried
 	// again, without end. Each worker counts for itself and forgets on restart,
 	// which costs a few more attempts but never loses the event.
@@ -84,14 +85,14 @@ func (c *consumer) consumeBatch(ctx context.Context) (int, error) {
 	var err error
 	for consumed < outboxBatchSize {
 		var evt *devent.Event
-		evt, err = c.store.ConsumeNext(batchCtx, skip, func(ctx context.Context, evt devent.Event) {
+		evt, err = c.store.ConsumeNext(batchCtx, skip, func(ctx context.Context, evt devent.Event) error {
 			if batchSpan == nil { // idle polls leave no trace
 				batchCtx, batchSpan = c.tracer.Start(batchCtx, "outbox.consume_batch", observability.SpanKindConsumer)
 			}
 			if parent, ok := observability.SpanContextFromContext(batchCtx); ok {
 				ctx = observability.ContextWithSpanContext(ctx, parent)
 			}
-			c.process(ctx, evt)
+			return c.process(ctx, evt)
 		})
 		if err != nil && evt != nil && ctx.Err() == nil {
 			c.failed(evt, clock.Now(), err)
@@ -124,7 +125,7 @@ func (c *consumer) consumeBatch(ctx context.Context) (int, error) {
 	return consumed, err
 }
 
-func (c *consumer) process(ctx context.Context, evt devent.Event) {
+func (c *consumer) process(ctx context.Context, evt devent.Event) error {
 	ctx, span := c.tracer.Start(ctx, "outbox.process "+evt.Type, observability.SpanKindConsumer,
 		observability.String("event.id", evt.ID),
 		observability.String("event.type", evt.Type),
@@ -135,10 +136,8 @@ func (c *consumer) process(ctx context.Context, evt devent.Event) {
 	if evt.WorkspaceID != nil {
 		span.SetAttribute("workspace.id", *evt.WorkspaceID)
 	}
-	c.handle(ctx, evt, func(consumer string, err error) {
-		if ctx.Err() == nil {
-			c.logger.Error(consumer+" failed", "event", evt.Type, "error", err)
-		}
-		span.RecordError(err)
-	})
+	return c.handle(context.WithValue(ctx, eventSpanKey{}, span), evt)
 }
+
+// eventSpanKey holds the span of the event, on which failed steps are recorded.
+type eventSpanKey struct{}

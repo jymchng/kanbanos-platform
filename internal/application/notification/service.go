@@ -11,6 +11,7 @@ import (
 	"time"
 
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/clock"
@@ -166,10 +167,12 @@ func (s *Service) DispatchEvent(ctx context.Context, evt map[string]any, tenantI
 		} else if i >= addressed && notifType == dnotification.EventAssigned && card != "" {
 			title = card + " has new assignees" // the rest only watch the card
 		}
-		err := s.notify(ctx, message{
-			id: appid.NewID(), tenantID: tenantID, recipient: recipient,
-			eventType: eventType, notifType: notifType, title: title, body: bodyFor(eventType, evt),
-			resourceType: resourceType, resourceID: resourceID,
+		err := devent.Part(ctx, recipient, func(ctx context.Context) error {
+			return s.notify(ctx, message{
+				id: appid.NewID(), tenantID: tenantID, recipient: recipient,
+				eventType: eventType, notifType: notifType, title: title, body: bodyFor(eventType, evt),
+				resourceType: resourceType, resourceID: resourceID,
+			})
 		})
 		if err != nil {
 			return err
