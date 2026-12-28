@@ -5,6 +5,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Changed
+
+- The web app is checked with TypeScript 6. `web/tsconfig.json` has
+  no `baseUrl` any more and names the Node types; the `@/` paths work as before
+  (card #485).
+
 ### Upgrade notes
 
 - Migration `000057` builds three indexes for the board's activity feed and
