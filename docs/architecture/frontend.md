@@ -1,6 +1,6 @@
 # Frontend Architecture
 
-The web UI is implemented: a React 18 + TypeScript SPA under `web/`, built
+The web UI is implemented: a React 19 + TypeScript SPA under `web/`, built
 with Vite and Tailwind, talking to the same `/api/v1` REST and WebSocket
 surfaces as every other client. It uses the "Reading Room" visual design
 (typography, color tokens and layout) introduced in the redesign. It is a
@@ -12,7 +12,7 @@ manual UI checklists live in [`web/docs/`](../../web/docs/board-ux.md).
 
 ## Stack and structure
 
-React 18 + TypeScript (strict) + Vite (Node 22), TanStack Query for server
+React 19 + TypeScript (strict) + Vite (Node 22), TanStack Query for server
 state, React Router for routing, Tailwind for styling.
 
 ```

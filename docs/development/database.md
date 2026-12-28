@@ -22,6 +22,7 @@ managed by `cmd/migrate`.
 | Agents | `agent_profiles`, `agent_capabilities`, `agent_executions`, `agent_delegations`, `agent_presence`, `agent_presence_events` | executions carry `logs/token_usage/cost_info` jsonb; presence is heartbeat state plus an append-only event log |
 | Automation | `automation_definitions`, `automation_runs` | `trigger/conditions/actions/execution_policy` jsonb |
 | Events | `domain_events`, `event_subscriptions` | outbox with `seq` + `published_at` |
+| Analytics | `card_state_changes`, `card_completions` | derived from `domain_events` by a trigger (below) |
 | Notifications | `notifications`, `notification_rules` | in-app inbox (recipient/type and partial-unread indexes from 000003) |
 | Integrations | `webhook_endpoints`, `webhook_deliveries` | signed delivery with retry/backoff, dead-letter records |
 | Audit / MCP | `audit_events`, `mcp_sessions`, `mcp_tool_invocations`, `mcp_resource_access` | full MCP call audit |
@@ -117,6 +118,17 @@ Representative indexes from `000001_init.up.sql`:
 - **Plans per board**: task queries with a board or a text run without a kept
   plan (`taskQueryArgs`). PostgreSQL would otherwise settle on one plan for a
   board of average size, which reads and sorts every card of a large one.
+- **Analytics**: `card_state_changes` has one row for each event that changed a
+  card's state, `card_completions` one for each completion with the card's
+  creation, start and next reopening. `GET /analytics` counts the first per day
+  and lists the second, instead of replaying every event of the tenant. The
+  trigger `domain_events_card_flow` calls `refresh_card_flow(uuid[])` in the
+  transaction that writes an event: it locks the card, replays its events in the
+  order of `occurred_at` and writes the rows that differ. So a late event, a
+  reopening or a second completion also corrects older rows, and a deleted card
+  takes its rows along. `domain_events` stays the source: after changing or
+  deleting events by hand, run
+  `SELECT refresh_card_flow(ARRAY(SELECT id FROM tasks WHERE tenant_id = '…'))`.
 - **Outbox**: partial index `domain_events(seq) WHERE published_at IS NULL`
   keeps the consumer's fetch cheap as the table grows.
 - **Uniqueness**: `identities(tenant_id, username)` / `(tenant_id, email)`

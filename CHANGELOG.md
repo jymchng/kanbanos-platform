@@ -5,6 +5,12 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Migration `000065` fills two tables for the analytics report from all past
+  events. Changes to cards wait meanwhile, and reads continue: one to two minutes
+  for 1,000,000 events on a busy machine (card #486).
+
 ### Added
 
 - "New rule" on the Automations page offers ready-made rules, for example "Tell
@@ -14,6 +20,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 - An automation rule can be copied, also for another board. The copy is switched
   off, and what the other board does not have, such as a state, has to be chosen
   again (card #487).
+
+### Changed
+
+- The analytics report of a large tenant takes about one second instead of 8 to
+  15: with 200,000 cards and 1,000,000 events its figures are kept up to date
+  as cards change, instead of being worked out from every event on each request.
+  The numbers are the same (card #486).
+- The web app runs on React 19. The start page downloads 22 KiB more (gzip, 24 %),
+  because React itself grew by that much (card #485).
+- The web app is checked with TypeScript 6. `web/tsconfig.json` has
+  no `baseUrl` any more and names the Node types; the `@/` paths work as before
+  (card #485).
 
 ## [1.4.0] - 2026-12-28
 
