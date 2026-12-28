@@ -21,6 +21,8 @@ export interface DomainEvent {
   payload?: Record<string, unknown>;
   occurred_at?: string;
   seq?: number;
+  /** The card or node is out of this person's sight from now on. */
+  removed?: boolean;
 }
 
 export type SubscriptionType = "board" | "task" | "project" | "agent_execution" | "all";
@@ -176,6 +178,7 @@ class WsClient {
         this.lastSeq = message.seq;
         event.seq = message.seq;
       }
+      if (message.removed === true) event.removed = true;
       for (const listener of this.eventListeners) {
         try {
           listener(event);

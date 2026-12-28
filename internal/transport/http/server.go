@@ -51,6 +51,7 @@ type Server struct {
 	config        Config
 	logger        *slog.Logger
 	tenants       *apptenant.Service
+	reading       *apptenant.Reading
 	identities    *appidentity.Service
 	configs       *appconfig.Service
 	hierarchy     *apphierarchy.Service
@@ -81,6 +82,7 @@ type Server struct {
 type ServerDeps struct {
 	Logger        *slog.Logger
 	Tenants       *apptenant.Service
+	Reading       *apptenant.Reading
 	Identities    *appidentity.Service
 	Configs       *appconfig.Service
 	Hierarchy     *apphierarchy.Service
@@ -110,7 +112,7 @@ type ServerDeps struct {
 func NewServer(config Config, deps ServerDeps) *Server {
 	return &Server{
 		config: config, logger: deps.Logger,
-		tenants: deps.Tenants, identities: deps.Identities, configs: deps.Configs,
+		tenants: deps.Tenants, reading: deps.Reading, identities: deps.Identities, configs: deps.Configs,
 		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
 		tasks: deps.Tasks, boards: deps.Boards, cycles: deps.Cycles, tags: deps.Tags, entities: deps.Entities,
 		featureFlags: deps.FeatureFlags,
@@ -142,6 +144,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /tenants", s.handleCreateTenant)
 	api.HandleFunc("GET /tenants/{id}", s.handleGetTenant)
 	api.HandleFunc("PUT /tenants/{id}", s.handleUpdateTenant)
+	api.HandleFunc("GET /tenants/{id}/reading", s.handleGetReading)
+	api.HandleFunc("PUT /tenants/{id}/reading", s.handleSetReading)
 	api.HandleFunc("GET /workspaces", s.handleListWorkspaces)
 	api.HandleFunc("POST /workspaces", s.handleCreateWorkspace)
 	api.HandleFunc("GET /workspaces/{id}", s.handleGetWorkspace)
@@ -488,7 +492,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if err := s.store.Ping(ctx); err != nil {
 		status = "degraded"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.2.0"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.3.0"})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {

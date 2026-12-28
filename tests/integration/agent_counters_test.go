@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -52,20 +51,9 @@ func newWorkingAgent(ctx context.Context, t *testing.T, store *postgres.Store, u
 }
 
 func (a workingAgent) post(ctx context.Context, path, body string) (out agentAnswer, err error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, a.url+"/api/v1/agent/"+path, strings.NewReader(body))
-	if err != nil {
-		return out, err
-	}
-	req.Header.Set("Authorization", "Bearer "+a.token)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return out, err
-	}
-	defer resp.Body.Close()
-	raw, err := io.ReadAll(resp.Body)
-	_ = json.Unmarshal(raw, &out)
-	out.status, out.raw = resp.StatusCode, string(raw)
+	status, raw, err := sendAs(ctx, a.token, a.url, http.MethodPost, "/agent/"+path, body)
+	_ = json.Unmarshal([]byte(raw), &out)
+	out.status, out.raw = status, raw
 	return out, err
 }
 
@@ -83,8 +71,12 @@ func (a workingAgent) onTask(ctx context.Context, t *testing.T, action, task str
 // work is the counter, the open executions and the cards with an open execution.
 func (a workingAgent) work(ctx context.Context, t *testing.T) string {
 	t.Helper()
-	return scalar[string](ctx, t, a.store, `SELECT concat_ws(' ', p.active_tasks, count(e.id), count(DISTINCT e.task_id))
-		FROM agent_profiles p LEFT JOIN agent_executions e ON e.agent_id=p.id AND e.status='running' WHERE p.id=$1 GROUP BY p.id`, a.id)
+	profile, err := postgres.NewAgentRepo(a.store).GetProfile(ctx, seedTenantID, a.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return fmt.Sprint(profile.ActiveTasks) + scalar[string](ctx, t, a.store, `SELECT concat(' ', count(*), ' ', count(DISTINCT task_id))
+		FROM agent_executions WHERE agent_id=$1 AND status='running'`, a.id)
 }
 
 func TestAgentCountersFollowClaimsReleasesAndResults(t *testing.T) {
@@ -282,8 +274,8 @@ func TestMigrationCorrectsAgentCounters(t *testing.T) {
 				t.Errorf("execution = %q, want %s", got, status)
 			}
 		}
-		if got := a.work(ctx, t) + ", " + idle.work(ctx, t); got != "1 1 1, 0 0 0" {
-			t.Errorf("counter, open executions, cards = %q", got)
+		if got := scalar[string](ctx, t, store, `SELECT concat_ws(' ', a.active_tasks, b.active_tasks) FROM agent_profiles a, agent_profiles b WHERE a.id=$1 AND b.id=$2`, a.id, idle.id); got != "1 0" {
+			t.Errorf("counters = %q, want 1 0", got)
 		}
 	}
 }

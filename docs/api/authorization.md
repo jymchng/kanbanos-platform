@@ -115,6 +115,7 @@ resources. The permission must come from a tenant-scoped membership.
 | `POST /agents` | `configure` and `manage_permissions` | creates an identity and a credential |
 | `GET /tenants`, `GET /tenants/{id}` | authentication | own tenant only; any other is `404` |
 | `PUT /tenants/{id}` | `configure` | own tenant only; any other is `404` |
+| `GET /tenants/{id}/reading`, `PUT /tenants/{id}/reading` | `configure` | the limit on reading, and what it hides from whom; own tenant only |
 | `POST /tenants` | system actor | always `403` through REST |
 | `GET /workspaces`, `GET /workspaces/{id}` | authentication | own tenant only |
 | `POST /workspaces` | `configure` | |

@@ -356,6 +356,8 @@ export interface Task {
   state_key: string;
   priority?: string;
   assignee_ids?: string[];
+  /** Assignees who cannot read the card; only while the tenant limits reading. */
+  assignees_without_access?: string[];
   reporter_id?: string;
   creator_id?: string;
   board_id?: string | null;
@@ -437,6 +439,8 @@ export interface TaskRelationship {
   tenant_id: string;
   from_task_id: string;
   to_task_id: string;
+  /** The other card may not be read, so its id is empty. */
+  hidden?: boolean;
   type_key: string;
   created_by: string;
   created_at: string;
@@ -646,6 +650,8 @@ export interface HierarchyNode {
   description?: string;
   metadata?: Record<string, unknown>;
   path: string;
+  /** An ancestor that may not be read: only its id is known. */
+  hidden?: boolean;
   /** Names of the nodes above it, root first; in search results only. */
   path_names?: string[];
   depth: number;
@@ -1159,6 +1165,40 @@ export interface TenantSettings {
 /** The caller's own tenant; every authenticated member may read it. */
 export async function getTenant(tenantId: string): Promise<TenantSettings> {
   return request<TenantSettings>(`/tenants/${tenantId}`);
+}
+
+/** What limited reading hides, or would hide, from one person or agent. */
+export interface ReadingLoss {
+  identity_id: string;
+  name: string;
+  type: string;
+  cards: number;
+  boards: number;
+  nodes: number;
+  /** Hidden cards that are assigned to them. */
+  assigned_cards: number;
+  sees_nothing: boolean;
+}
+
+export interface ReadingSetting {
+  limit_reading: boolean;
+  preview: {
+    cards: number;
+    boards: number;
+    nodes: number;
+    people: number;
+    sees_all: number;
+    affected: ReadingLoss[];
+  };
+}
+
+/** Needs a tenant-wide `configure` role, like the change. */
+export async function getReading(tenantId: string, signal?: AbortSignal): Promise<ReadingSetting> {
+  return request<ReadingSetting>(`/tenants/${tenantId}/reading`, { signal });
+}
+
+export async function setReading(tenantId: string, limitReading: boolean): Promise<void> {
+  await request(`/tenants/${tenantId}/reading`, { method: "PUT", body: { limit_reading: limitReading } });
 }
 
 export async function listWorkspaces(): Promise<Page<Workspace>> {

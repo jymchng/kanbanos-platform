@@ -77,6 +77,9 @@ updates:
       # Tailwind 4 needs the theme and the PostCSS setup migrated first.
       - dependency-name: "tailwindcss"
         versions: [">=4.0.0"]
+      # Its major version is that of the Node the app is built with.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: "/"

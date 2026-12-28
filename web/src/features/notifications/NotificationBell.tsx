@@ -131,8 +131,8 @@ export function NotificationBell() {
                   liveStatus === "live"
                     ? "Receiving notifications live"
                     : liveStatus === "polling"
-                      ? "Live stream unavailable; refreshing every 30s"
-                      : "Connecting to the notification stream"
+                      ? "Live connection unavailable; refreshing every 30s"
+                      : "Waiting for the live connection"
                 }
                 className="flex items-center gap-1 text-[10px] text-slate-500"
               >

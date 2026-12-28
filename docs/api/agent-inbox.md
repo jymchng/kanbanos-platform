@@ -156,10 +156,12 @@ written by the worker), sends a heartbeat comment every 15s, and closes with
 an `event: error` frame if the database fails. Clients reconnect with the
 standard `Last-Event-ID` header (the `id` of the last event) or
 `?since=RFC3339`; duplicates at the same timestamp are expected and harmless
-because clients refresh by query. The web app consumes the stream
-with an authenticated `fetch` (no token in the URL), reconnects with
-exponential backoff (1s to 30s), and falls back to polling every 30s after
-three consecutive failures.
+because clients refresh by query.
+
+The web app does not use this stream: it takes notifications from its WebSocket
+(`type: "notification"`), because an open request per tab uses up the six
+connections that a browser allows per host without HTTP/2. The endpoint is for
+other clients of the API.
 
 ## When notifications are produced
 

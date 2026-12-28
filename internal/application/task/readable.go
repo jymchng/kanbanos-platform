@@ -3,8 +3,10 @@ package task
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 
+	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -27,6 +29,23 @@ func (s *Service) card(ctx context.Context, tenantID, taskID string) (*dtask.Tas
 		return nil, apperrors.NotFound("task not found")
 	}
 	return t, nil
+}
+
+// noteWithoutAccess names the assignees who cannot read the card, as a warning.
+// It never fails what the caller asked for. While the tenant does not limit
+// reading, everybody's scope is known without a query.
+func (s *Service) noteWithoutAccess(ctx context.Context, t *dtask.Task) {
+	t.AssigneesWithoutAccess = nil
+	for _, assignee := range t.AssigneeIDs {
+		scope, err := s.enforcer.ReadScope(apppolicy.AsRecipient(ctx, t.TenantID, assignee), t.TenantID)
+		if err != nil {
+			slog.Warn("could not check whether an assignee can read the card", "task_id", t.ID, "error", err)
+			return
+		}
+		if !scope.Card(t.WorkspaceID, valueOf(t.NodeID), valueOf(t.BoardID)) {
+			t.AssigneesWithoutAccess = append(t.AssigneesWithoutAccess, assignee)
+		}
+	}
 }
 
 // RequireReadable is for reads about a card that do not load it. While the

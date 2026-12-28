@@ -123,3 +123,15 @@ it("opens on the node that a link names, with the nodes above it expanded", asyn
   expect(screen.getByRole("heading", { name: "Node child" })).toBeTruthy();
   expect(row("Node inner")).toBeUndefined();
 });
+
+it("shows a node whose parents may not be read, and names those Hidden", async () => {
+  stored = [node("inner", ["root", "right"]), node("deep", ["root", "right", "inner"])];
+  vi.mocked(api.getHierarchyAncestors).mockResolvedValue([
+    { id: "root", hidden: true }, { id: "right", name: "Node right" },
+  ] as never);
+  render(<MemoryRouter><HierarchyPage /></MemoryRouter>);
+  await waitFor(() => expect(row("Node inner")).toBeTruthy(), { timeout: 5000 });
+  expect(row("Node deep")).toBeTruthy(); // its branch is open, like that of a root
+  const path = (await screen.findByText("Path:")).parentElement!;
+  expect(path.textContent).toBe("Path:Hidden/Node right/Node inner");
+});

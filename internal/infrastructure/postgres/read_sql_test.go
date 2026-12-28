@@ -29,7 +29,7 @@ var unlimitedReads = map[string][]string{
 	},
 	"limited by buildTaskWhere, or checked by the task service": {
 		"TaskRepo.Get", "TaskRepo.exactTaskCount", "TaskRepo.CountPerState", "TaskRepo.listTaskPage", "TaskRepo.findTasks", "estimateTaskCount",
-		"TaskRepo.ListCursor",
+		"TaskRepo.ListCursor", "AgentRepo.CreateExecution",
 	},
 	"locates a record for authorization": {
 		"PolicyRepo.Placement", "PolicyRepo.NodesAndBoardsBelow", "TagRepo.TargetResource", "TaskRepo.BoardWorkspace",
@@ -39,7 +39,8 @@ var unlimitedReads = map[string][]string{
 		"AgentEventRepo.FanOut", "AgentRepo.BoardIDsForTasks", "staleCards", "AutomationRepo.TaskAlertContext",
 		"AutomationRepo.ListDueTasks", "NotificationRepo.ListDueReminders",
 	},
-	"access report of the operator": {"PolicyRepo.StaleMemberships", "PolicyRepo.ReportResources"},
+	"counts for who may turn the limit on, names no card": {"TenantRepo.ReadingSnapshot"},
+	"access report of the operator":                       {"PolicyRepo.StaleMemberships", "PolicyRepo.ReportResources"},
 }
 
 var (

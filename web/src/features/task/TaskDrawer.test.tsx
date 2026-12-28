@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskComment } from "@/lib/api";
 import { ToastProvider } from "@/components/feedback/Toast";
+import { forgetRemovedCard } from "@/features/realtime/removedCards";
 import TaskDrawer from "./TaskDrawer";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -85,6 +86,17 @@ function renderDrawer(onClose: () => void = vi.fn()) {
 }
 
 describe("TaskDrawer data loading", () => {
+  it("says that a card is not available any more when it is gone", async () => {
+    const { client, onClose } = renderDrawer();
+    await screen.findByText("Drawer performance");
+    vi.mocked(getTask).mockRejectedValue(new ApiError("task not found", "not_found", 404));
+    forgetRemovedCard(client, { type: "task.updated", aggregate_id: "task-1", removed: true });
+    expect((await screen.findByRole("alert")).textContent).toContain("This card is not available any more");
+    expect(screen.queryByText("Drawer performance")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(onClose).toHaveBeenCalled();
+  });
+
   // The first import of a tab's code can take longer than findBy waits.
   beforeAll(async () => {
     await Promise.all([import("./TaskThread"), import("./TaskActivity"), import("./TaskTimeline"), import("./HandoffTimeline")]);
@@ -139,7 +151,7 @@ describe("TaskDrawer data loading", () => {
     await user.click(await screen.findByRole("tab", { name: /Handoffs/ }));
     await waitFor(() => expect(listTaskHandoffs).toHaveBeenCalledTimes(1));
 
-    await user.click(await screen.findByRole("tab", { name: "Thread" }));
+    await user.click(await screen.findByRole("tab", { name: "Comments" }));
     await waitFor(() => expect(listTaskComments).toHaveBeenCalledTimes(1));
     expect(vi.mocked(listTaskComments).mock.calls[0][1]).toMatchObject({ limit: 20, cursor: null });
     expect(listTaskHistory).not.toHaveBeenCalled();
@@ -156,7 +168,7 @@ describe("TaskDrawer data loading", () => {
     const user = userEvent.setup();
     const { client } = renderDrawer();
 
-    await user.click(await screen.findByRole("tab", { name: "Thread" }));
+    await user.click(await screen.findByRole("tab", { name: "Comments" }));
     await waitFor(() => expect(listTaskComments).toHaveBeenCalledTimes(1));
 
     // BoardPage invalidates only the board snapshot on task/board websocket
@@ -269,6 +281,17 @@ describe("TaskDrawer data loading", () => {
     expect((await screen.findAllByRole("dialog")).length).toBeGreaterThan(1);
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("offers the moves above the tabs, whichever tab is open", async () => {
+    const user = userEvent.setup();
+    vi.mocked(getTaskTransitions).mockResolvedValue([{ key: "start", from: "ready", to: "doing", label: "Start" }]);
+    renderDrawer();
+    const move = await screen.findByRole("button", { name: "Start" });
+    const tab = screen.getByRole("tab", { name: "Comments" });
+    expect(move.compareDocumentPosition(tab) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await user.click(tab);
+    expect(screen.getByRole("button", { name: "Start" })).toBeTruthy();
   });
 
   it("collects a resolution before a terminal transition", async () => {

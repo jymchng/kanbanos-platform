@@ -1,4 +1,4 @@
-import { Suspense, lazy, useMemo, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -10,6 +10,7 @@ import {
   type TriageBatch,
 } from "@/lib/api";
 import { AssigneePicker } from "@/features/board/AssigneePicker";
+import { CardPicker } from "@/features/task/CardPicker";
 import { drawerTaskFromParams, withDrawerTask } from "@/features/board/boardTaskParam";
 import { TaskLink, useReturnFocusToTaskLink } from "@/features/board/TaskLink";
 import { Badge, priorityVariant } from "@/components/ui/Badge";
@@ -19,7 +20,6 @@ import { Button } from "@/components/ui/Button";
 import { Dialog } from "@/components/ui/Dialog";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { ErrorState } from "@/components/ui/ErrorState";
-import { Input } from "@/components/ui/Input";
 import { Skeleton } from "@/components/ui/Skeleton";
 import { Textarea } from "@/components/ui/Textarea";
 import { formatDateTime, formatNumber } from "@/lib/format";
@@ -76,6 +76,30 @@ export default function TriagePage() {
     onError: (error: Error) => setNotice(error.message),
   });
 
+  // Accept needs no further answer, so the button of a card decides at once.
+  const [accepting, setAccepting] = useState<string[]>([]);
+  const accept = useMutation({
+    mutationFn: async (card: Task) => {
+      const { results } = await triageTasks({ action: "accept", task_ids: [card.id] });
+      if (!results[0]?.task) throw new Error(results[0]?.error ?? "The server did not accept the card");
+    },
+    onMutate: (card) => {
+      setNotice(null);
+      setAccepting((ids) => [...ids, card.id]);
+    },
+    onSuccess: (_, card) => {
+      setNotice(`#${card.number} accepted.${card.board_id ? " It is on its board now." : ""}`);
+      setSelected((ids) => ids.filter((id) => id !== card.id));
+    },
+    onError: (error: Error, card) => setNotice(`#${card.number} was not accepted: ${error.message}`),
+    onSettled: async (_data, _error, card) => {
+      void queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      void queryClient.invalidateQueries({ queryKey: ["board-snapshot"] });
+      await queryClient.invalidateQueries({ queryKey: ["triage", workspaceId] });
+      setAccepting((ids) => ids.filter((id) => id !== card.id));
+    },
+  });
+
   const cards = useMemo(() => inbox.data ?? [], [inbox.data]);
   const cardIds = useMemo(() => cards.map((card) => card.id), [cards]);
   // The open card is part of the URL, so its link also works in a new tab.
@@ -90,6 +114,20 @@ export default function TriagePage() {
   };
   const headingRef = useRef<HTMLHeadingElement>(null);
   useReturnFocusToTaskLink(openTaskId, cardIds, headingRef);
+  // A decided card leaves the list and takes the focus with it. The next card
+  // gets it, so a keyboard user can go on.
+  const listRef = useRef<HTMLUListElement>(null);
+  const shownIds = useRef<string[]>([]);
+  const focusedId = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    const index = shownIds.current.indexOf(focusedId.current ?? "");
+    shownIds.current = cardIds;
+    if (index < 0 || cardIds.includes(focusedId.current ?? "")) return;
+    focusedId.current = undefined;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-first-action]");
+    (rows?.[Math.min(index, rows.length - 1)] ?? headingRef.current)?.focus();
+  }, [cardIds]);
   const allSelected = cardIds.length > 0 && cardIds.every((id) => selected.includes(id));
   const validation = decision ? triageValidationError(decision.action, draft) : null;
 
@@ -168,7 +206,15 @@ export default function TriagePage() {
           description="Every incoming card has been triaged. New unassigned cards will appear here."
         />
       ) : (
-        <ul {...listIntent} className="divide-y divide-slate-800 rounded border border-slate-800">
+        <ul
+          {...listIntent}
+          ref={listRef}
+          onClickCapture={(event) => {
+            // Links have their own way back, see useReturnFocusToTaskLink.
+            const button = (event.target as HTMLElement).closest("button");
+            focusedId.current = button?.closest<HTMLElement>("li")?.dataset.prefetchId;
+          }}
+          className="divide-y divide-slate-800 rounded border border-slate-800">
           {cards.map((card: Task) => (
             <li key={card.id} data-prefetch-id={card.id} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
               <input
@@ -191,9 +237,18 @@ export default function TriagePage() {
                   {card.assignee_ids?.length ? ` · ${formatNumber(card.assignee_ids.length)} assignee(s)` : " · unassigned"}
                 </p>
               </div>
-              <div className="flex flex-wrap gap-1">
-                <Button size="sm" variant="primary" onClick={() => openDecision("accept", [card.id])}>
-                  Accept
+              {/* On a phone the buttons get their own line, or the title has no room. */}
+              <div className="flex w-full flex-wrap gap-1 ps-7 sm:w-auto sm:ps-0">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-first-action
+                  aria-disabled={accepting.includes(card.id)}
+                  onClick={() => {
+                    if (!accepting.includes(card.id)) accept.mutate(card);
+                  }}
+                >
+                  {accepting.includes(card.id) ? "Accepting…" : "Accept"}
                 </Button>
                 <Button size="sm" variant="secondary" onClick={() => openDecision("assign", [card.id])}>
                   Assign
@@ -230,16 +285,12 @@ export default function TriagePage() {
             ) : null}
 
             {decision.action === "duplicate" ? (
-              <label className="block text-xs text-slate-400">
-                Original task id
-                <Input
-                  data-autofocus
-                  className="mt-1"
-                  value={draft.duplicateOfTaskId}
-                  onChange={(event) => setDraft((d) => ({ ...d, duplicateOfTaskId: event.target.value }))}
-                  placeholder="00000000-0000-0000-0000-000000000000"
-                />
-              </label>
+              <CardPicker
+                workspaceId={workspaceId}
+                label="Original card"
+                excludeIds={decision.taskIds}
+                onChange={(taskId) => setDraft((d) => ({ ...d, duplicateOfTaskId: taskId }))}
+              />
             ) : null}
 
             <label className="block text-xs text-slate-400">

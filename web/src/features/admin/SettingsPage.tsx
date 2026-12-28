@@ -33,6 +33,7 @@ import {
   Spinner,
 } from "@/components/ui";
 import { AccessCard } from "./access/AccessCard";
+import { ReadingCard } from "./access/ReadingCard";
 import { SaveConflictDialog } from "./SaveConflictDialog";
 import { conflictRows, type FieldTexts } from "./saveConflict";
 import { NeedsPermission, useMayAdminister, useMayRead } from "./tenantPermission";
@@ -330,6 +331,8 @@ export default function SettingsPage() {
           <CredentialsCard key={`credentials-${selectedMember.id}`} member={selectedMember} onError={setError} onNotice={setNotice} />
         </div>
       ) : null}
+
+      {tenant && !loading ? <ReadingCard tenantId={tenant.id} /> : null}
 
       {conflict && tenant ? (
         <SaveConflictDialog

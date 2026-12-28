@@ -129,6 +129,10 @@ it today:
 ## Style gates
 
 - `gofmt -l .` must be empty; `go vet ./...` clean.
+- A trigger on `tasks` (migration `000063`) cancels an agent's open execution
+  when the agent is taken off the card or the card is cancelled, archived or
+  deleted, so no writer of cards has to know about executions. Lock order:
+  agent profile, card, execution; only a claim locks the profile.
 - Tables and columns in `migrations/000001_init.up.sql` mirror domain
   structs; new columns require a new migration, never edits to 000001/000002.
 - Time via `clock.Now()`; IDs via `id.NewID()`; no `time.Now()` in services.
