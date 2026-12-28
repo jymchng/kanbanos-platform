@@ -5,6 +5,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-28
+
 ### Upgrade notes
 
 - Migration `000057` builds three indexes for the board's activity feed and
