@@ -1,6 +1,6 @@
 # Releases
 
-The current release is **1.4.0** of 2026-12-28 (see
+The current release is **1.5.0** of 2026-12-28 (see
 [CHANGELOG.md](../CHANGELOG.md)). Read its upgrade notes before you upgrade
 from an earlier release.
 
@@ -14,6 +14,7 @@ one.
 
 | Version | Date | Highlights |
 | --- | --- | --- |
+| 1.5.0 | 2026-12-28 | Failed notifications, rules and webhooks are tried again and shown to administrators, ready-made automation rules, a fast analytics report, and React 19. |
 | 1.4.0 | 2026-12-28 | Whoever is assigned to a new card is told, notifications name their card, priority and due date in the card panel, and large boards that read much less. |
 | 1.3.0 | 2026-12-28 | Search every card with Ctrl K, faster everyday steps, an optional limit on who reads which cards, alerts that are tried again, and no hang with many open tabs. |
 | 1.2.0 | 2026-12-25 | Recurring cards, automation rules on WIP limits, access and recipients picked by name, the server's reason on refused changes, all-or-nothing writes, indexed text search, faster analytics and working task list filters. |
@@ -22,7 +23,7 @@ one.
 
 ## Tag scheme
 
-Except for `v1.1.0`, `v1.2.0`, `v1.3.0` and `v1.4.0`, the tags listed below point at the **same snapshot
+Except for `v1.1.0`, `v1.2.0`, `v1.3.0`, `v1.4.0` and `v1.5.0`, the tags listed below point at the **same snapshot
 commit**, because this repository preserves a single
 delivered snapshot rather than a replayed history. The phase and component
 tags are annotated markers for navigation -- they indicate which part of the
@@ -31,6 +32,7 @@ own content.
 
 | Tag | Meaning |
 | --- | --- |
+| `v1.5.0` | The 1.5.0 release, on the commit it was built from. |
 | `v1.4.0` | The 1.4.0 release, on the commit it was built from. |
 | `v1.3.0` | The 1.3.0 release, on the commit it was built from. |
 | `v1.2.0` | The 1.2.0 release, on the commit it was built from. |

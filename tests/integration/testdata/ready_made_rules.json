@@ -1,0 +1,213 @@
+{
+  "overdue": {
+    "key": "rule_overdue",
+    "name": "Tell somebody when a card is overdue",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "due_date_exceeded"
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "board_id",
+        "op": "equals",
+        "value": "BOARD"
+      }
+    ],
+    "actions": [
+      {
+        "type": "send_notification",
+        "config": {
+          "identity_id": "PERSON"
+        }
+      }
+    ]
+  },
+  "overdue_anywhere": {
+    "key": "rule_overdue",
+    "name": "Tell somebody when a card is overdue",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "due_date_exceeded"
+    },
+    "conditions": [],
+    "actions": [
+      {
+        "type": "send_notification",
+        "config": {
+          "identity_id": "PERSON"
+        }
+      }
+    ]
+  },
+  "not_moving": {
+    "key": "rule_not_moving",
+    "name": "Tell the assignee when a card does not move",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "task_stale",
+      "config": {
+        "threshold": "72h",
+        "board_id": "BOARD"
+      }
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "assignee_ids",
+        "op": "not_equals",
+        "value": []
+      }
+    ],
+    "actions": [
+      {
+        "type": "send_notification"
+      }
+    ]
+  },
+  "not_moving_anywhere": {
+    "key": "rule_not_moving",
+    "name": "Tell the assignee when a card does not move",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "task_stale",
+      "config": {
+        "threshold": "72h"
+      }
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "assignee_ids",
+        "op": "not_equals",
+        "value": []
+      }
+    ],
+    "actions": [
+      {
+        "type": "send_notification"
+      }
+    ]
+  },
+  "column_full": {
+    "key": "rule_column_full",
+    "name": "Warn when a column is over its limit",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "wip_limit_exceeded",
+      "config": {
+        "board_id": "BOARD"
+      }
+    },
+    "conditions": [],
+    "actions": [
+      {
+        "type": "send_notification",
+        "config": {
+          "identity_id": "PERSON"
+        }
+      }
+    ]
+  },
+  "assign_new": {
+    "key": "rule_assign_new",
+    "name": "Assign new cards of a type",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "entity_created"
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "type_key",
+        "op": "equals",
+        "value": "bug"
+      }
+    ],
+    "actions": [
+      {
+        "type": "assign_user",
+        "config": {
+          "identity_id": "PERSON"
+        }
+      }
+    ]
+  },
+  "to_reporter": {
+    "key": "rule_to_reporter",
+    "name": "Hand a card back to its reporter",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "workflow_transition"
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "to_state",
+        "op": "equals",
+        "value": "ready"
+      }
+    ],
+    "actions": [
+      {
+        "type": "assign_user",
+        "config": {
+          "identity_id": "reporter"
+        }
+      }
+    ]
+  },
+  "every_monday": {
+    "key": "rule_every_monday",
+    "name": "Create a card every Monday",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "scheduled",
+      "config": {
+        "frequency": "weekly",
+        "weekdays": [
+          "mon"
+        ],
+        "time": "09:00",
+        "timezone": "Europe/Berlin"
+      }
+    },
+    "conditions": [],
+    "actions": [
+      {
+        "type": "create_task",
+        "config": {
+          "title": "Weekly review",
+          "board_id": "BOARD",
+          "type_key": "task"
+        }
+      }
+    ]
+  },
+  "agent_failed": {
+    "key": "rule_agent_failed",
+    "name": "Tell somebody when an agent fails",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "agent_execution_failed"
+    },
+    "conditions": [],
+    "actions": [
+      {
+        "type": "send_notification",
+        "config": {
+          "identity_id": "PERSON"
+        }
+      }
+    ]
+  }
+}

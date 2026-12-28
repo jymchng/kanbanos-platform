@@ -499,7 +499,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	if missing, err := s.store.MissingSchema(ctx); err != nil || len(missing) > 0 || s.store.Ping(ctx) != nil {
 		status = "degraded"
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.4.0"})
+	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.5.0"})
 }
 
 func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
