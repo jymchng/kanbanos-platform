@@ -227,3 +227,7 @@ func TestAssignFollowsThePoliciesOfItsOwner(t *testing.T) {
 		})
 	}
 }
+
+func (*recordingEngines) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}

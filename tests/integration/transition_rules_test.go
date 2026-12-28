@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +62,7 @@ func TestTransitionRulesOverREST(t *testing.T) {
 	policies := apppolicy.NewService(postgres.NewPolicyRepo(store))
 	tasks := apptask.NewService(postgres.NewTaskRepo(store), workflows, nil, policies, postgres.NewOutboxPublisher(store), store, nil)
 	srv := httptest.NewServer(httpserver.NewServer(httpserver.Config{AuthSecret: authSecret}, httpserver.ServerDeps{
-		Logger: quietLogger(), Tasks: tasks, Workflows: workflows, Audit: appaudit.NewService(postgres.NewAuditRepo(store)),
+		Logger: quietLogger(), Tasks: tasks, Workflows: workflows, Audit: appaudit.NewService(postgres.NewAuditRepo(store), policytest.AllowAll{}),
 	}).Handler())
 	defer srv.Close()
 

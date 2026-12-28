@@ -4,6 +4,7 @@ import (
 	"context"
 
 	dactivity "github.com/kanbanos/platform/internal/domain/activity"
+	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/shared/pagination"
 )
 
@@ -101,7 +102,15 @@ board_cards AS MATERIALIZED (
 const feedTop = `
         ORDER BY occurred_at DESC, id DESC LIMIT $3)`
 
-const boardFeedPage = `
+// boardFeedPage takes the condition that limits the cards an agent is said to
+// be busy with, which can be on other boards.
+func boardFeedPage(readable string) string {
+	presenceTasks := `pe.task_ids`
+	if readable != "" {
+		presenceTasks = `(SELECT COALESCE(jsonb_agg(b.id), '[]') FROM jsonb_array_elements_text(pe.task_ids) b(id)
+                WHERE EXISTS (SELECT 1 FROM tasks r WHERE r.tenant_id=pe.tenant_id AND r.id::text=b.id` + readable + `))`
+	}
+	return `
 WITH ` + feedFloor + `, feed AS (
         (SELECT de.id::text AS id, 'task_event'::text AS kind, de.type AS action,
                t.id::text AS task_id, t.title AS task_title,
@@ -113,7 +122,7 @@ WITH ` + feedFloor + `, feed AS (
                   AND type NOT IN ('comment.created','comment.resolved','comment.unresolved','task.transitioned')
                   AND occurred_at >= (SELECT at FROM page_floor)
                 ORDER BY domain_events.occurred_at DESC, domain_events.id::text DESC LIMIT $3) de ON t.id=de.aggregate_id::uuid` +
-	feedTaskOfRow + feedTop + `
+		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT c.id::text || ':created' AS id, 'comment', 'comment.created', t.id::text AS task_id, t.title,
                c.author_id, c.author_type, '',
@@ -124,7 +133,7 @@ WITH ` + feedFloor + `, feed AS (
                 SELECT * FROM task_comments` + feedRowsOfBoard + `
                   AND created_at >= (SELECT at FROM page_floor)
                 ORDER BY task_comments.created_at DESC, task_comments.id::text DESC LIMIT $3) c ON t.id=c.task_id` +
-	feedTaskOfRow + feedTop + `
+		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT c.id::text || ':resolved' AS id, 'comment', 'comment.resolved', t.id::text AS task_id, t.title,
                c.resolved_by, 'human', '',
@@ -135,7 +144,7 @@ WITH ` + feedFloor + `, feed AS (
                 SELECT * FROM task_comments` + feedRowsOfBoard + `
                   AND resolved_at >= (SELECT at FROM page_floor)
                 ORDER BY task_comments.resolved_at DESC, task_comments.id::text DESC LIMIT $3) c ON t.id=c.task_id` +
-	feedTaskOfRow + feedTop + `
+		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT h.id::text AS id, 'transition', 'task.transitioned', t.id::text AS task_id, t.title,
                h.actor_id, h.actor_type, '',
@@ -147,26 +156,27 @@ WITH ` + feedFloor + `, feed AS (
                 SELECT * FROM workflow_transition_history w` + feedRowsOfBoard + `
                   AND w.at >= (SELECT at FROM page_floor)
                 ORDER BY w.at DESC, w.id::text DESC LIMIT $3) h ON t.id=h.task_id` +
-	feedTaskOfRow + feedTop + `
+		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT pe.id::text AS id, 'presence', 'agent.presence', '', '',
                pe.agent_id::text, 'agent', COALESCE(i.display_name, i.username, ''),
                pe.status || ' (' || pe.active_task_count::text || ' active)',
                jsonb_build_object('status', pe.status, 'active_task_count', pe.active_task_count,
-                                  'task_ids', pe.task_ids),
+                                  'task_ids', ` + presenceTasks + `),
                pe.at AS occurred_at` +
-	feedPresence + `
+		feedPresence + `
           AND pe.at >= (SELECT at FROM page_floor)` + feedTop + `
 )
 SELECT id, kind, action, task_id, task_title, actor_id, actor_type, actor_name,
        summary, payload, occurred_at
 FROM feed ORDER BY occurred_at DESC, id DESC LIMIT $4 OFFSET $5`
+}
 
 // BoardFeed returns one page of the merged feed. skipCount trades the exact
 // COUNT(*) for a lower-bound total: the page itself proves offset+len rows
 // exist, and a full page proves there may be one more, which keeps offset
 // pagination moving. A short page is the end, so its total is exact.
-func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, page pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
+func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, scope dpolicy.ReadScope, page pagination.PageRequest, skipCount bool) ([]dactivity.Entry, int64, error) {
 	db := r.store.db(ctx)
 	var total int64
 	if !skipCount {
@@ -174,8 +184,9 @@ func (r *ActivityRepo) BoardFeed(ctx context.Context, tenantID, boardID string, 
 			return nil, 0, wrapQuery(err, "count board activity")
 		}
 	}
-	rows, err := db.Query(ctx, boardFeedPage,
-		tenantID, boardID, page.Offset+page.Limit, page.Limit, page.Offset)
+	args := []any{tenantID, boardID, page.Offset + page.Limit, page.Limit, page.Offset}
+	readable := ReadableCards(scope, "r", &args)
+	rows, err := db.Query(ctx, boardFeedPage(readable), args...)
 	if err != nil {
 		return nil, 0, wrapQuery(err, "list board activity")
 	}

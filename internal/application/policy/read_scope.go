@@ -15,6 +15,12 @@ type ReadLimits interface {
 	Limited(tenantID string) (bool, error)
 }
 
+// Reader is an Enforcer that also resolves what the caller may read.
+type Reader interface {
+	Enforcer
+	ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error)
+}
+
 // WithReadLimits gives the service the tenants' setting from memory. Without it
 // ReadScope asks the repository, one more query per request.
 func WithReadLimits(limits ReadLimits) Option {

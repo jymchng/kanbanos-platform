@@ -41,10 +41,10 @@ type Repository interface {
 // Service implements tag use cases.
 type Service struct {
 	repo     Repository
-	enforcer apppolicy.Enforcer
+	enforcer apppolicy.Reader
 }
 
-func NewService(repo Repository, enforcer apppolicy.Enforcer) *Service {
+func NewService(repo Repository, enforcer apppolicy.Reader) *Service {
 	return &Service{repo: repo, enforcer: enforcer}
 }
 
@@ -58,11 +58,42 @@ func (s *Service) requireEditTarget(ctx context.Context, tenantID, targetType, t
 	if err := validate.OneOf("target_type", targetType, string(dtag.TargetTask), string(dtag.TargetEntity), string(dtag.TargetHierarchyNode)); err != nil {
 		return err
 	}
-	res, err := s.repo.TargetResource(ctx, tenantID, targetType, targetID)
+	res, err := s.target(ctx, tenantID, targetType, targetID)
 	if err != nil {
 		return err
 	}
 	return apppolicy.Require(ctx, s.enforcer, dpolicy.ActionEdit, res)
+}
+
+// target finds a tagged record that the caller names. A card or node outside
+// the caller's read scope is not found, exactly like one that does not exist.
+func (s *Service) target(ctx context.Context, tenantID, targetType, targetID string) (dpolicy.Resource, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return dpolicy.Resource{}, err
+	}
+	res, err := s.repo.TargetResource(ctx, tenantID, targetType, targetID)
+	if err != nil {
+		return dpolicy.Resource{}, err
+	}
+	workspaceID, _ := res.Attributes["workspace_id"].(string)
+	place := func(id *string) string {
+		if id == nil {
+			return ""
+		}
+		return *id
+	}
+	switch dtag.TargetType(targetType) {
+	case dtag.TargetTask:
+		if !scope.Card(workspaceID, place(res.NodeID), place(res.BoardID)) {
+			return dpolicy.Resource{}, apperrors.NotFound("task not found")
+		}
+	case dtag.TargetHierarchyNode:
+		if !scope.Node(workspaceID, res.ID) {
+			return dpolicy.Resource{}, apperrors.NotFound("hierarchy node not found")
+		}
+	}
+	return res, nil
 }
 
 type CreateCategoryInput struct {
@@ -213,6 +244,18 @@ func (s *Service) UntagTarget(ctx context.Context, tenantID, tagKey, targetType,
 }
 
 func (s *Service) TagsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]string, error) {
+	scope, err := s.enforcer.ReadScope(ctx, tenantID)
+	if err != nil {
+		return nil, err
+	}
+	if !scope.All {
+		// Whatever is no record has no tags, and neither has a hidden one.
+		if _, err := s.target(ctx, tenantID, targetType, targetID); apperrors.Is(err, apperrors.CodeNotFound) {
+			return []string{}, nil
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	bindings, err := s.repo.ListBindingsForTarget(ctx, tenantID, targetType, targetID)
 	if err != nil {
 		return nil, err
