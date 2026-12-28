@@ -79,6 +79,12 @@ export function TaskAssignees({ task, nameOf }: { task: Task; nameOf: (id: strin
           {open ? "Done" : "Change assignees"}
         </Button>
       </div>
+      {task.assignees_without_access?.length ? (
+        <p role="status" className="mt-1 break-words text-xs text-amber-300">
+          {task.assignees_without_access.map(nameOf).join(", ")} cannot see this card: no role covers it. An administrator can give
+          access in the settings.
+        </p>
+      ) : null}
       <AssigneePicker open={open} selectedIds={assigned} onToggle={toggle} />
     </div>
   );

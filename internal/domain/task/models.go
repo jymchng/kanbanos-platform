@@ -139,6 +139,10 @@ type Task struct {
 	// computed by the repository and is not persisted on the task row.
 	Blocked bool `json:"blocked,omitempty"`
 
+	// AssigneesWithoutAccess are the assignees who cannot read the card because
+	// the tenant limits reading to roles. Set on a single card, never stored.
+	AssigneesWithoutAccess []string `json:"assignees_without_access,omitempty"`
+
 	// Classification catalogs (card #166).
 	ComponentIDs      []string `json:"component_ids,omitempty"`
 	AffectsVersionIDs []string `json:"affects_version_ids,omitempty"`

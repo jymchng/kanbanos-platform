@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +13,9 @@ import (
 
 	appaudit "github.com/kanbanos/platform/internal/application/audit"
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
+	apptask "github.com/kanbanos/platform/internal/application/task"
 	apptenant "github.com/kanbanos/platform/internal/application/tenant"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	"github.com/kanbanos/platform/internal/shared/id"
@@ -188,7 +191,7 @@ func TestReadingPreviewOfALargeTenant(t *testing.T) {
 				CASE WHEN i%3=0 THEN md5($1::text||i%190)::uuid END, jsonb_build_array(md5($1::text||'p'||i%500)::uuid)
 			FROM generate_series(1,50000) i`,
 	} {
-		mustExec(ctx, t, store, sql, tenant)
+		mustExec(ctx, t, store, strings.ReplaceAll(sql, "$1", "'"+tenant+"'::uuid"))
 	}
 	mustExec(ctx, t, store, `ANALYZE`)
 	policy, repo := apppolicy.NewService(postgres.NewPolicyRepo(store)), postgres.NewTenantRepo(store)
@@ -216,4 +219,45 @@ func TestReadingPreviewOfALargeTenant(t *testing.T) {
 	}
 	slices.Sort(took)
 	t.Logf("preview: median %v, slowest %v", took[len(took)/2], took[len(took)-1])
+}
+
+// TestAssigneesWithoutAccess: a card says which assignees cannot read it, and
+// says nothing, without a further query, while the tenant does not limit reading.
+func TestAssigneesWithoutAccess(t *testing.T) {
+	d := newDestinations(t)
+	limit := func(on bool) {
+		mustExec(context.Background(), t, d.store, `UPDATE tenants SET limit_reading=$2 WHERE id=$1`, seedTenantID, on)
+	}
+	t.Cleanup(func() { limit(false) })
+	card := d.card(t, projectNode, "")
+	admin := d.as(t, [3]string{"tenant", "", "tenant_admin"})
+	inside, _ := appctx.IdentityFrom(d.as(t, [3]string{"hierarchy_node", projectNode, "viewer"}))
+	outside, _ := appctx.IdentityFrom(d.as(t, [3]string{"board", d.website, "viewer"}))
+	assign := []string{inside.ID, outside.ID}
+	for _, on := range []bool{false, true} {
+		limit(on)
+		var want []string
+		if on {
+			want = []string{outside.ID}
+		}
+		saved, err := d.tasks.Update(admin, seedTenantID, card.ID, dtask.UpdateInput{AssigneeIDs: &assign, ExpectedVersion: card.Version})
+		if err != nil {
+			t.Fatal(err)
+		}
+		card = saved
+		read, err := d.tasks.Get(admin, seedTenantID, card.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		created, err := d.tasks.Create(admin, apptask.CreateInput{WorkspaceID: seedWorkspaceID, TypeKey: "task", Title: "destination check",
+			Priority: "medium", NodeID: optional(projectNode), AssigneeIDs: assign})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for what, got := range map[string]*dtask.Task{"update": saved, "get": read, "create": created} {
+			if !slices.Equal(got.AssigneesWithoutAccess, want) {
+				t.Errorf("limited %v, %s: without access = %v, want %v", on, what, got.AssigneesWithoutAccess, want)
+			}
+		}
+	}
 }

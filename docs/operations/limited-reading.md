@@ -18,7 +18,8 @@ shown or sent.
 
 ## Before turning it on
 
-`GET /tenants/{id}/reading` tells who would lose sight of how many cards, boards
+Open **Settings** and look at **Who can read cards**, or call
+`GET /tenants/{id}/reading`. Both tell who would lose sight of how many cards, boards
 and nodes, and how many of the hidden cards are assigned to them. Start with those
 who have hidden assigned cards, and with those who would see nothing at all: give
 them a role where they work. Roles are checked at once, so you can look again
@@ -26,7 +27,7 @@ after each change.
 
 ## Turning it on and off
 
-`PUT /tenants/{id}/reading` with `{"limit_reading": true}` or `false`. It needs a
+Use the switch in **Settings**, or `PUT /tenants/{id}/reading` with `{"limit_reading": true}` or `false`. It needs a
 tenant-wide role with `configure`. That role is also enough to turn it off again,
 even when it lets its holder read nothing. All processes follow within seconds;
 turning it off brings everything back, including the notifications that were
@@ -38,7 +39,8 @@ hidden. The audit trail records both.
   anywhere in its workspace. Put it on a board or node to limit who reads it.
 - A page that is open when access is taken away keeps what it shows until it is
   loaded again.
-- Somebody may be assigned to a card that they cannot see.
+- Somebody may be assigned to a card that they cannot see. The card then says so
+  below its assignees, and the API names them in `assignees_without_access`.
 - A link to a hidden card or node stays visible as a link to something hidden.
 - Limits on work in progress, open subtasks and blockers count hidden cards too.
 

@@ -469,6 +469,12 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           <Skeleton className="h-24 w-full" />
           <SkeletonText lines={4} />
         </div>
+      ) : taskQuery.error instanceof ApiError && taskQuery.error.status === 404 ? (
+        <ErrorState
+          title="This card is not available any more"
+          description="It was deleted, or it is where you have no access."
+          action={<Button variant="secondary" onClick={onClose}>Close</Button>}
+        />
       ) : taskQuery.isError || !task ? (
         <ErrorState
           title="Could not load this task"

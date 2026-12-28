@@ -130,6 +130,7 @@ export function TaskTimeline({ taskId, enabled, nameOf }: TaskTimelineProps) {
                       {formatRelative(entry.at)}
                     </span>
                   </div>
+                  {entry.meta?.hidden ? <p className="mt-0.5 text-xs italic text-slate-400">Hidden card</p> : null}
                   {entry.detail ? (
                     <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-slate-400 [overflow-wrap:anywhere]">
                       {entry.detail}
