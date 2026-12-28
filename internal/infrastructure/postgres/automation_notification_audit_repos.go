@@ -1096,7 +1096,7 @@ func readableAuditEvents(scope dpolicy.ReadScope, args *[]any) string {
 		WHEN 'hierarchy_node' THEN EXISTS (SELECT 1 FROM hierarchy_nodes` + same + ReadableNodes(scope, "r", args) + `)
 		WHEN 'cycle' THEN EXISTS (SELECT 1 FROM cycles` + same + ` AND EXISTS (
 			SELECT 1 FROM board_definitions b WHERE b.id=r.board_id` + ReadableBoards(scope, "b", args) + `))
-		ELSE resource_type IN ('agent', 'configuration', 'identity', 'membership', 'saved_search') END`
+		ELSE resource_type IN ('agent', 'configuration', 'identity', 'membership', 'saved_search', 'tenant') END`
 }
 
 func (r *AuditRepo) List(ctx context.Context, tenantID string, f appaudit.Filter, scope dpolicy.ReadScope, page pagination.PageRequest) ([]daudit.Event, int64, error) {

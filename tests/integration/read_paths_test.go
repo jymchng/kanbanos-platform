@@ -50,6 +50,7 @@ var exemptReadPaths = map[string][]string{
 	"needs a tenant-wide role": {
 		"GET /analytics", "GET /automations/{id}/routing-audit", "GET /automations/{id}/routing-audit/export",
 		"GET /milestones", "GET /milestones/{id}", "GET /milestones/{id}/release-notes",
+		"GET /tenants/{id}/reading",
 		"GET /webhooks", "GET /webhooks/deliveries", "GET /webhooks/deliveries/{id}", "GET /webhooks/{id}",
 		"GET /worklogs/rollup",
 	},

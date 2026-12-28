@@ -16,13 +16,14 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
   webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
-- Groundwork for a tenant setting that limits which cards, boards and nodes a
-  person can read to what their roles cover. Nothing changes yet: the setting
-  cannot be turned on in the API or on the web page. Cards, their lists, links
-  and changes already follow it, and so do boards, hierarchy nodes, cycles,
-  search, activity, notifications, email, agent events, automation runs and live
-  updates. Includes migrations 000056 and 000061. See
-  [limited reading](docs/architecture/policy-engine.md#limited-reading) (card #383).
+- A tenant can limit which cards, boards and nodes people and agents read to what
+  their roles cover. The setting is off by default. `GET /tenants/{id}/reading`
+  shows beforehand who would lose sight of how much, and
+  `PUT /tenants/{id}/reading` turns it on and off; both need a tenant-wide
+  `configure` role. Something hidden answers like something that does not exist,
+  in lists, search, notifications, email, agent events and live updates. Webhooks
+  and entities are not limited. Includes migrations 000056 and 000061. See
+  [limiting who reads cards](docs/operations/limited-reading.md) (card #383).
 - `task.updated` events carry `old_board_id` when the card changed its board
   (card #383).
 
