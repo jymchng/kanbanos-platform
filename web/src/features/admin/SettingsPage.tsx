@@ -34,6 +34,7 @@ import {
 } from "@/components/ui";
 import { AccessCard } from "./access/AccessCard";
 import { ReadingCard } from "./access/ReadingCard";
+import { FailedStepsCard } from "./FailedStepsCard";
 import { SaveConflictDialog } from "./SaveConflictDialog";
 import { conflictRows, type FieldTexts } from "./saveConflict";
 import { NeedsPermission, useMayAdminister, useMayRead } from "./tenantPermission";
@@ -269,6 +270,8 @@ export default function SettingsPage() {
 
       {error ? <Banner kind="error" text={error} /> : null}
       {notice ? <Banner kind="notice" text={notice} /> : null}
+
+      <FailedStepsCard />
 
       {loading ? (
         <Card className="p-4">

@@ -86,7 +86,7 @@ paths:
                   data:
                     type: object
                     properties:
-                      status: {type: string, enum: [ok, degraded], description: "ok when the database ping succeeds."}
+                      status: {type: string, enum: [ok, degraded], description: "degraded when the database does not answer or lacks a table or column that this version needs. The answer is 200 in any case."}
                       version: {type: string, example: "1.4.0", description: "API version."}
 
   /api/v1/auth/login:
@@ -2162,6 +2162,16 @@ paths:
   /api/v1/inbox/read-all:
     post: {tags: [notifications], summary: Mark all of the caller's unread notifications read, responses: {'200': {description: "Number of rows marked read.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {marked_read: {type: integer}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
 
+  # --------------------------------------------------------- failed steps --
+  /api/v1/failed-steps:
+    get: {tags: [notifications], summary: List what the worker could not do, description: "Parts of events that failed, such as a rule or a notification, by step and event type. Needs a tenant-wide configure role.", responses: {'200': {description: "The failures, those that need a person first.", content: {application/json: {schema: {type: object, properties: {data: {type: object, required: [failures, missing_schema], properties: {failures: {type: array, items: {$ref: '#/components/schemas/StepFailures'}}, missing_schema: {type: array, items: {type: string}, description: "Tables and columns that the database lacks, e.g. \"table notification_mutes\"."}}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/failed-steps/retry:
+    post: {tags: [notifications], summary: Try failed steps again, description: "Starts the parts again that the worker has given up. Needs a tenant-wide configure role.", requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/StepSelection'}}}}, responses: {'200': {description: "How many were started again.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {count: {type: integer}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
+  /api/v1/failed-steps/dismiss:
+    post: {tags: [notifications], summary: Remove failed steps, description: "Deletes the parts that the worker has given up. They never run. Needs a tenant-wide configure role.", requestBody: {required: true, content: {application/json: {schema: {$ref: '#/components/schemas/StepSelection'}}}}, responses: {'200': {description: "How many were removed.", content: {application/json: {schema: {type: object, properties: {data: {type: object, properties: {count: {type: integer}}}}}}}}, '400': {$ref: '#/components/responses/BadRequest'}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
+
   # ------------------------------------------------------------- webhooks --
   /api/v1/webhooks:
     get: {tags: [webhooks], summary: List webhook endpoints, responses: {'200': {description: "The tenant's endpoints (secrets omitted).", content: {application/json: {schema: {type: object, properties: {data: {type: array, items: {$ref: '#/components/schemas/WebhookEndpoint'}}}}}}}, '401': {$ref: '#/components/responses/Unauthorized'}, '403': {$ref: '#/components/responses/Forbidden'}}}
@@ -2378,6 +2388,25 @@ components:
       description: Top-level isolation boundary; every query in the platform is tenant-scoped.
       required: [id, slug, name]
       properties: {id: {type: string, format: uuid, description: "Tenant identifier."}, version: {type: integer, description: "Raised by every update; send it back as expected_version when updating."}, slug: {type: string, description: "URL-safe unique slug used at login, e.g. acme or helix."}, name: {type: string, description: "Display name."}, description: {type: string, nullable: true, description: "Free-form description."}, status: {type: string, enum: [active, archived], description: "Lifecycle status."}, config: {$ref: '#/components/schemas/TenantConfig'}, created_at: {type: string, format: date-time, description: "Creation timestamp."}, updated_at: {type: string, format: date-time, description: "Last update timestamp."}}
+
+    StepFailures:
+      type: object
+      required: [step, event_type, given_up, retrying, last_error, first_at, last_at]
+      properties:
+        step: {type: string, enum: [automation, notification, webhook, agent_events]}
+        event_type: {type: string, example: task.assigned}
+        given_up: {type: integer, description: "Parts that are not tried any more until somebody starts them again."}
+        retrying: {type: integer, description: "Parts that are still tried again by themselves."}
+        last_error: {type: string, description: "The latest error without values; the full one is in the worker's log."}
+        first_at: {type: string, format: date-time}
+        last_at: {type: string, format: date-time}
+
+    StepSelection:
+      type: object
+      description: "Leave a field out to select all."
+      properties:
+        step: {type: string, enum: [automation, notification, webhook, agent_events]}
+        event_type: {type: string}
 
     ReadingPreview:
       type: object

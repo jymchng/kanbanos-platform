@@ -1201,6 +1201,35 @@ export async function setReading(tenantId: string, limitReading: boolean): Promi
   await request(`/tenants/${tenantId}/reading`, { method: "PUT", body: { limit_reading: limitReading } });
 }
 
+/** Parts of events that the worker could not handle, by step and event type. */
+export interface StepFailures {
+  step: string;
+  event_type: string;
+  given_up: number;
+  retrying: number;
+  last_error: string;
+  first_at: string;
+  last_at: string;
+}
+
+export interface FailedSteps {
+  failures: StepFailures[];
+  /** Tables and columns that the database lacks. */
+  missing_schema: string[];
+}
+
+/** Needs a tenant-wide `configure` role, like the changes. */
+export async function getFailedSteps(signal?: AbortSignal): Promise<FailedSteps> {
+  return request<FailedSteps>("/failed-steps", { signal });
+}
+
+export async function changeFailedSteps(
+  action: "retry" | "dismiss",
+  { step, event_type }: Pick<StepFailures, "step" | "event_type">,
+): Promise<{ count: number }> {
+  return request<{ count: number }>(`/failed-steps/${action}`, { method: "POST", body: { step, event_type } });
+}
+
 export async function listWorkspaces(): Promise<Page<Workspace>> {
   return list<Workspace>("/workspaces");
 }

@@ -88,10 +88,10 @@ Full reference: [configuration.md](configuration.md).
 - Migrate: exit code 0 marks the one-shot service complete; dependents gate
   on `service_completed_successfully`.
 - Server: `GET /api/v1/health` is the application liveness probe (public,
-  no auth). Wire it into your orchestrator; the compose file does not add an
+  no auth). It is HTTP 200 also with the status `degraded`. Wire it into your orchestrator; the compose file does not add an
   HTTP healthcheck for the server yet.
 - Worker: no HTTP endpoint; liveness = process alive + "worker started" log
-  line (JSON on stdout).
+  line (JSON on stdout). It ends with an error when the migrations have not run.
 
 ## Data persistence
 

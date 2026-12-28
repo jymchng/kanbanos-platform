@@ -66,6 +66,9 @@ type Event struct {
 	Payload       json.RawMessage `json:"payload,omitempty"`
 	OccurredAt    time.Time       `json:"occurred_at"`
 	Seq           int64           `json:"seq,omitempty"` // global sequence for replay
+	// Late is set when the worker tries a failed step again, so that later
+	// events may have been handled already.
+	Late bool `json:"-"`
 }
 
 // New constructs an event envelope with defaults filled.

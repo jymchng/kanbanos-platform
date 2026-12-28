@@ -317,9 +317,22 @@ func (r *AgentEventRepo) FanOut(ctx context.Context, evt devent.Event) (int, err
 		if err != nil {
 			return delivered, wrapQuery(err, "insert agent event delivery")
 		}
-		if ct.RowsAffected() > 0 {
-			delivered++
+		if ct.RowsAffected() == 0 {
+			continue
 		}
+		delivered++
+		if !evt.Late {
+			continue
+		}
+		// An agent that has acknowledged later events would never see this one.
+		// It gets those again too: delivery is at least once.
+		if _, err := db.Exec(ctx, `UPDATE agent_event_subscriptions SET cursor=$2
+			WHERE id=$1 AND cursor >= $3 AND created_at <= $4`, sub.ID, evt.Seq-1, evt.Seq, evt.OccurredAt); err != nil {
+			return delivered, wrapQuery(err, "rewind subscription cursor")
+		}
+	}
+	if evt.Late && delivered > 0 {
+		return delivered, r.NotifyPushes(ctx, evt.Seq)
 	}
 	return delivered, nil
 }

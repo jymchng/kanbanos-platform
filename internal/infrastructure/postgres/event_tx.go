@@ -23,14 +23,16 @@ import (
 //
 // Within the handler, statements fail on their own as they would outside a
 // transaction: one that fails is undone and the handler may go on. Nested InTx
-// calls stay atomic. A deadlock is different, because running the event again is
-// likely to succeed: it fails the whole event. So does a handler that asked for
-// another connection and got none in time (an unavailable error).
+// calls stay atomic, and InPart undoes several statements together. A deadlock is
+// different, because running the event again is likely to succeed: it fails the
+// whole event. So does a handler that asked for
+// another connection and got none in time (an unavailable error), and one that
+// returns an error.
 //
 // Only the oldest unpublished event of an aggregate can be claimed, so a card's
 // events are handled in order. No worker waits for another: while that event is
 // locked or skipped, the card's later ones are passed over.
-func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(context.Context, devent.Event)) (*devent.Event, error) {
+func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(context.Context, devent.Event) error) (*devent.Event, error) {
 	conn, err := s.pool.Acquire(ctx)
 	if err != nil {
 		return nil, wrapQuery(err, "begin event")
@@ -73,12 +75,15 @@ func (s *Store) ConsumeNext(ctx context.Context, skip []int64, handler func(cont
 	}
 	var deadlock error
 	ctx, wait := dbwait.Watch(ctx)
-	handler(context.WithValue(ctx, txKey{}, &eventTx{tx: tx, deadlock: &deadlock}), evt)
+	handleErr := handler(context.WithValue(ctx, txKey{}, &eventTx{tx: tx, deadlock: &deadlock}), evt)
 	if deadlock != nil {
 		return &evt, wrapQuery(deadlock, "handle event")
 	}
 	if wait.TimedOut() {
 		return &evt, apperrors.Unavailable("no database connection to handle the event")
+	}
+	if handleErr != nil {
+		return &evt, wrapQuery(handleErr, "handle event")
 	}
 	if _, err := tx.Exec(ctx, `UPDATE domain_events SET published_at=now() WHERE seq=$1`, evt.Seq); err != nil {
 		return &evt, wrapQuery(err, "mark event published")
@@ -103,6 +108,42 @@ type eventTx struct {
 	nested bool
 	// deadlock is the event's first deadlock. No statement runs after it.
 	deadlock *error
+	// part is set inside InPart.
+	part *partState
+}
+
+// partState tells what InPart has to undo.
+type partState struct {
+	// wrote is set once the savepoint at the start of the part is covered by a
+	// later one of the same name.
+	wrote bool
+}
+
+// InPart runs fn within the transaction of ctx. When fn fails, everything it
+// wrote is undone and the transaction can go on. Unlike in a nested InTx, a
+// statement that fails within fn is undone on its own, so fn may go on too.
+//
+// It costs no statement unless fn fails: the savepoint that covers the next
+// statement is where the part starts. The first write leaves it in place and
+// sets another one on top instead of moving it forward.
+func (s *Store) InPart(ctx context.Context, fn func(ctx context.Context) error) error {
+	event, ok := ctx.Value(txKey{}).(*eventTx)
+	if !ok || event.nested || event.part != nil {
+		return s.InTx(ctx, fn)
+	}
+	part := *event
+	part.part = &partState{}
+	err := fn(context.WithValue(ctx, txKey{}, &part))
+	if err == nil {
+		return nil
+	}
+	undo := "ROLLBACK TO SAVEPOINT " + eventSavepoint
+	if part.part.wrote {
+		undo = "RELEASE SAVEPOINT " + eventSavepoint + "; " + undo
+	}
+	// If this fails the connection is lost, and the next statement reports it.
+	_, _ = event.tx.Exec(ctx, undo)
+	return err
 }
 
 func (t *eventTx) settle(ctx context.Context, sql string, err error) error {
@@ -128,6 +169,11 @@ const deadlockDetected = "40P01"
 
 // keep makes everything done so far survive a later failure.
 func (t *eventTx) keep(ctx context.Context) error {
+	if t.part != nil && !t.part.wrote {
+		_, err := t.tx.Exec(ctx, "SAVEPOINT "+eventSavepoint)
+		t.part.wrote = err == nil
+		return err
+	}
 	_, err := t.tx.Exec(ctx, "RELEASE SAVEPOINT "+eventSavepoint+"; SAVEPOINT "+eventSavepoint)
 	return err
 }

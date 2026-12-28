@@ -17,6 +17,7 @@ import (
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
 	appcycle "github.com/kanbanos/platform/internal/application/cycle"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
+	"github.com/kanbanos/platform/internal/application/eventsteps"
 	appfeatureflag "github.com/kanbanos/platform/internal/application/featureflag"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
@@ -65,6 +66,7 @@ type Server struct {
 	featureFlags  *appfeatureflag.Service
 	agents        *appagent.Service
 	agentEvents   *appagentevents.Service
+	eventSteps    *eventsteps.Service
 	agentMessages *appagentmsg.Service
 	activity      *appactivity.Service
 	analytics     *appanalytics.Service
@@ -96,6 +98,7 @@ type ServerDeps struct {
 	FeatureFlags  *appfeatureflag.Service
 	Agents        *appagent.Service
 	AgentEvents   *appagentevents.Service
+	EventSteps    *eventsteps.Service
 	AgentMessages *appagentmsg.Service
 	Activity      *appactivity.Service
 	Analytics     *appanalytics.Service
@@ -116,7 +119,7 @@ func NewServer(config Config, deps ServerDeps) *Server {
 		hierarchy: deps.Hierarchy, workflows: deps.Workflows, taskTypes: deps.TaskTypes,
 		tasks: deps.Tasks, boards: deps.Boards, cycles: deps.Cycles, tags: deps.Tags, entities: deps.Entities,
 		featureFlags: deps.FeatureFlags,
-		agents:       deps.Agents, agentEvents: deps.AgentEvents, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
+		agents:       deps.Agents, agentEvents: deps.AgentEvents, eventSteps: deps.EventSteps, agentMessages: deps.AgentMessages, activity: deps.Activity, analytics: deps.Analytics, automations: deps.Automations, notifications: deps.Notifications,
 		audit: deps.Audit, search: deps.Search, savedSearches: deps.SavedSearches, policies: deps.Policies,
 		store: deps.Store, hub: deps.Hub,
 	}
@@ -426,6 +429,9 @@ func (s *Server) Handler() http.Handler {
 	// Outgoing webhooks: endpoint CRUD + enable/disable, a queued test
 	// delivery, and the delivery record log. HTTP delivery itself runs in
 	// the worker, never in a handler.
+	api.HandleFunc("GET /failed-steps", s.handleListFailedSteps)
+	api.HandleFunc("POST /failed-steps/retry", s.handleRetryFailedSteps)
+	api.HandleFunc("POST /failed-steps/dismiss", s.handleDismissFailedSteps)
 	api.HandleFunc("GET /webhooks", s.handleListWebhooks)
 	api.HandleFunc("POST /webhooks", s.handleCreateWebhook)
 	api.HandleFunc("GET /webhooks/{id}", s.handleGetWebhook)
@@ -484,12 +490,13 @@ func (s *Server) Handler() http.Handler {
 	return handler
 }
 
-// handleHealth reports service and database status.
+// handleHealth reports service and database status. It answers 200 in any case:
+// a server with a problem mostly works and must not be restarted for it.
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := contextWithTimeout(r)
 	defer cancel()
 	status := "ok"
-	if err := s.store.Ping(ctx); err != nil {
+	if missing, err := s.store.MissingSchema(ctx); err != nil || len(missing) > 0 || s.store.Ping(ctx) != nil {
 		status = "degraded"
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"status": status, "version": "1.4.0"})

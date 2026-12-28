@@ -6,7 +6,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"os"
@@ -24,7 +23,6 @@ import (
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	apptask "github.com/kanbanos/platform/internal/application/task"
 	appworkflow "github.com/kanbanos/platform/internal/application/workflow"
-	devent "github.com/kanbanos/platform/internal/domain/event"
 	dnotification "github.com/kanbanos/platform/internal/domain/notification"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	"github.com/kanbanos/platform/internal/infrastructure/postgres"
@@ -57,6 +55,12 @@ func main() {
 		os.Exit(1)
 	}
 	defer store.Close()
+	// Without its tables the worker could only fail. Events wait for it in the
+	// outbox, so refusing to start loses nothing.
+	if missing, err := store.MissingSchema(ctx); err != nil || len(missing) > 0 {
+		logger.Error(postgres.SchemaAdvice, "missing", missing, "error", err)
+		os.Exit(1)
+	}
 	readLimits, err := store.NewReadLimits(ctx, logger)
 	if err != nil {
 		logger.Error("read limits", "error", err)
@@ -192,29 +196,11 @@ func main() {
 	defer startDelivery(ctx, "automation alert", pollInterval, notificationSvc.DeliverDueAlerts, logger)()
 	defer startPusher(ctx, policySvc, agentEventRepo, listener, logger)()
 
-	// handleEvent writes only through ctx, the event's transaction. A consumer
-	// that fails is logged and neither stops the others nor is retried.
-	handleEvent := func(ctx context.Context, evt devent.Event, failed func(consumer string, err error)) {
-		// Automation engine (PRD 22).
-		if err := automationSvc.HandleEvent(ctx, evt); err != nil {
-			failed("automation handling", err)
-		}
-		// Notification routing (PRD 23).
-		var payload map[string]any
-		_ = json.Unmarshal(evt.Payload, &payload)
-		if err := notificationSvc.DispatchEvent(ctx, payload, evt.TenantID, evt.Type, evt.AggregateType, evt.AggregateID); err != nil {
-			failed("notification dispatch", err)
-		}
-		// Webhook fan-out (KOS-IMP-19): only queues deliveries, startDelivery
-		// sends them.
-		if err := notificationSvc.EnqueueWebhookEvent(ctx, evt); err != nil {
-			failed("webhook enqueue", err)
-		}
-		// Agent event subscriptions (KOS-IMP-28).
-		if err := agentEventDispatcher.Emit(ctx, evt); err != nil {
-			failed("agent event fan-out", err)
-		}
-	}
+	stepRepo := postgres.NewEventStepRepo(store)
+	steps := newEventSteps(stepRepo, metrics, logger, automationSvc, notificationSvc, agentEventDispatcher)
+	// Once a minute is often enough for pauses of minutes, and keeps an idle
+	// worker idle.
+	defer startDelivery(ctx, "event step", 30*pollInterval, steps.RetryDue, logger)()
 
 	(&loop{
 		batchSize:    outboxBatchSize,
@@ -262,10 +248,13 @@ func main() {
 			if backlog, err := store.OutboxBacklog(ctx); err == nil {
 				metrics.SetOutboxBacklog(backlog)
 			}
+			if n, err := stepRepo.CountGivenUpSteps(ctx); err == nil {
+				metrics.SetGivenUpEventSteps(n)
+			}
 		},
 		consume: (&consumer{
 			store: store, metrics: metrics, tracer: tracer, logger: logger,
-			handle: handleEvent, notifyPushes: agentEventRepo.NotifyPushes,
+			handle: steps.Handle, notifyPushes: agentEventRepo.NotifyPushes,
 			setAsideFor: 30 * pollInterval,
 		}).consumeBatch,
 	}).run(ctx)

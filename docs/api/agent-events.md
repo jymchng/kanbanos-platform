@@ -82,6 +82,11 @@ does not duplicate them).
 - **Ack** `POST /agent/events/{id}/ack` marks one delivery processed and
   advances the subscription cursor to its sequence. Acking twice is
   idempotent.
+- **Late events.** When the worker could not store an event's deliveries at once,
+  they follow later, with a lower sequence than events you have already seen.
+  Your stored cursor then moves back to it, so you get the later ones again: skip
+  an `event_id` you have processed. A cursor you keep yourself misses such an
+  event; continue from the stored one now and then.
 - **Nack** is "do not ack": the delivery stays pending and is returned again
   by replay.
 

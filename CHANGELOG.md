@@ -7,6 +7,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ### Upgrade notes
 
+- The worker does not start any more when the database lacks a table or column
+  that it needs, and its log names what is missing. Run the migrations before you
+  start it; events wait meanwhile. The server starts, but `GET /health` answers
+  `degraded` (still with HTTP 200) and administrators see a notice (card #489).
 - Migration `000065` fills two tables for the analytics report from all past
   events. Changes to cards wait meanwhile, and reads continue: one to two minutes
   for 1,000,000 events on a busy machine (card #486).
@@ -17,6 +21,16 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   Until now they applied pending ones. If a script calls them, check that it
   means it. They have no default database any more: name it with `DATABASE_URL`
   or `-database` (card #490).
+
+### Added
+
+- When a rule, a notification, a webhook or an agent subscription cannot be
+  handled for an event, the worker tries that part again, 8 times within about 18
+  hours. Before, it was logged and lost. After that, tenant administrators see a
+  notice at the top of the web app and can try it again under "What did not run"
+  in the settings, or with `/failed-steps`. New metrics:
+  `kanbanos_event_step_failures_total` and `kanbanos_event_steps_given_up`. A
+  part that is done late can come after later events (card #489).
 
 ### Changed
 

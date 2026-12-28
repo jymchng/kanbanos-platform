@@ -23,7 +23,7 @@ func TestEventHandlerStatementsFailAlone(t *testing.T) {
 		return err
 	}
 	evt := assignment(ctx, t, store, id.NewID(), "probe")
-	done, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, got devent.Event) {
+	done, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, got devent.Event) error {
 		if got.ID != evt.ID {
 			t.Errorf("event = %s, want %s", got.ID, evt.ID)
 		}
@@ -69,6 +69,7 @@ func TestEventHandlerStatementsFailAlone(t *testing.T) {
 		if err := insert(ctx, "nested"); err == nil {
 			t.Error("a duplicate was accepted")
 		}
+		return nil
 	})
 	if done == nil || err != nil {
 		t.Fatalf("ConsumeNext = %v, %v", done, err)
@@ -76,7 +77,7 @@ func TestEventHandlerStatementsFailAlone(t *testing.T) {
 	if got := scalar[string](ctx, t, store, `SELECT string_agg(name, ' ' ORDER BY name) FROM event_tx_probe`); got != "first nested returning" {
 		t.Errorf("stored = %q", got)
 	}
-	if again, err := store.ConsumeNext(ctx, nil, func(context.Context, devent.Event) { t.Error("event handled twice") }); again != nil || err != nil {
+	if again, err := store.ConsumeNext(ctx, nil, func(context.Context, devent.Event) error { t.Error("event handled twice"); return nil }); again != nil || err != nil {
 		t.Errorf("second ConsumeNext = %v, %v; want nothing to do", again, err)
 	}
 }
@@ -96,9 +97,10 @@ func TestBusyCardIsPassedOverAndKeepsItsOrder(t *testing.T) {
 	defer stopHolder()
 	holding, ended := make(chan string, 1), make(chan error, 1)
 	go func() {
-		_, err := store.ConsumeNext(holderCtx, nil, func(ctx context.Context, evt devent.Event) {
+		_, err := store.ConsumeNext(holderCtx, nil, func(ctx context.Context, evt devent.Event) error {
 			holding <- evt.ID
 			<-ctx.Done()
+			return nil
 		})
 		ended <- err
 	}()
@@ -111,10 +113,11 @@ func TestBusyCardIsPassedOverAndKeepsItsOrder(t *testing.T) {
 	defer cancel()
 	next := func(during func()) string {
 		t.Helper()
-		evt, err := store.ConsumeNext(short, nil, func(context.Context, devent.Event) {
+		evt, err := store.ConsumeNext(short, nil, func(context.Context, devent.Event) error {
 			if during != nil {
 				during()
 			}
+			return nil
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -167,7 +170,7 @@ func TestDeadlockedEventIsHandledAgain(t *testing.T) {
 		}
 	}
 	released := make(chan error, 1)
-	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) {
+	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) error {
 		if err := add(ctx, "ours"); err != nil {
 			t.Error(err)
 		}
@@ -189,6 +192,7 @@ func TestDeadlockedEventIsHandledAgain(t *testing.T) {
 		if err := add(ctx, "ours"); err == nil {
 			t.Error("a statement ran after the deadlock")
 		}
+		return nil
 	})
 	if err == nil || got == nil || got.ID != evt.ID {
 		t.Fatalf("ConsumeNext = %v, %v; want the event and an error", got, err)
@@ -196,9 +200,10 @@ func TestDeadlockedEventIsHandledAgain(t *testing.T) {
 	if err := <-released; err != nil {
 		t.Fatal(err)
 	}
-	if got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) {
+	if got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) error {
 		_ = add(ctx, "ours")
 		_ = add(ctx, "theirs")
+		return nil
 	}); err != nil || got == nil || got.ID != evt.ID {
 		t.Fatalf("second ConsumeNext = %v, %v; want the same event", got, err)
 	}
@@ -219,9 +224,10 @@ func TestEventStaysOpenWhenItsHandlerGetsNoConnection(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) {
+	got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) error {
 		write(ctx)
 		_, _ = store.FetchBatch(ctx, 1) // uses the pool, not the event's transaction
+		return nil
 	})
 	if got == nil || !apperrors.Is(err, apperrors.CodeUnavailable) {
 		t.Fatalf("ConsumeNext = %v, %v; want the event and an unavailable error", got, err)
@@ -229,7 +235,7 @@ func TestEventStaysOpenWhenItsHandlerGetsNoConnection(t *testing.T) {
 	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM domain_events WHERE id=$1 AND published_at IS NULL AND actor_id::text<>$2`, evt.ID, effect); n != 1 {
 		t.Error("the event was published or kept a partial effect")
 	}
-	if got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) { write(ctx) }); got == nil || err != nil {
+	if got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, _ devent.Event) error { write(ctx); return nil }); got == nil || err != nil {
 		t.Fatalf("second attempt = %v, %v", got, err)
 	}
 }

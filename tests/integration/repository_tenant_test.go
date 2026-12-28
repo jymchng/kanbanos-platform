@@ -54,6 +54,14 @@ var withoutTenant = map[string]string{
 	"AutomationRepo.IncrementPendingAlert":     "engine: id of a loaded automation",
 	"AutomationRepo.ClaimDigest":               "engine: id of a loaded automation",
 	"AutomationRepo.ClaimEscalation":           "engine: id of a loaded automation",
+	"EventStepRepo.InPart":                     "runs the caller's function in a transaction",
+	"EventStepRepo.InSteps":                    "runs the caller's function in a transaction",
+	"EventStepRepo.MissingSchema":              "the tables of the database, no rows",
+	"EventStepRepo.KeepStepFailure":            "worker: the event determines the tenant",
+	"EventStepRepo.ClaimStepFailure":           "worker: events of all tenants",
+	"EventStepRepo.PostponeStepFailure":        "worker: events of all tenants",
+	"EventStepRepo.DeleteStepFailure":          "worker: events of all tenants",
+	"EventStepRepo.CountGivenUpSteps":          "metric: events of all tenants",
 	"NotificationRepo.ListDueReminders":        "worker: due cards of all tenants",
 	"NotificationRepo.ClaimEmailDeliveries":    "worker: deliveries of all tenants",
 	"NotificationRepo.CompleteEmailDelivery":   "worker: deliveries of all tenants",
@@ -239,12 +247,13 @@ func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 	rowsSQL, otherRowsSQL := rowsOf(owner), rowsOf(other)
 	referencesSQL := scalar[string](ctx, t, store, `
 		SELECT 'SELECT COALESCE(string_agg(ref, '', '' ORDER BY ref), '''') FROM (' || string_agg(format(
-			'SELECT %L AS ref FROM %s c JOIN %s p ON p.id = c.%I WHERE c.tenant_id = %L AND p.tenant_id = %L',
-			child.relname || '.' || a.attname, child.oid::regclass, parent.oid::regclass, a.attname, $1::text, $2::text), ' UNION ALL ') || ') s'
+			'SELECT %L AS ref FROM %s c JOIN %s p ON p.%I = c.%I WHERE c.tenant_id = %L AND p.tenant_id = %L',
+			child.relname || '.' || a.attname, child.oid::regclass, parent.oid::regclass, key.attname, a.attname, $1::text, $2::text), ' UNION ALL ') || ') s'
 		FROM pg_constraint f
 		JOIN pg_class child ON child.oid = f.conrelid
 		JOIN pg_class parent ON parent.oid = f.confrelid
 		JOIN pg_attribute a ON a.attrelid = f.conrelid AND a.attnum = f.conkey[1]
+		JOIN pg_attribute key ON key.attrelid = f.confrelid AND key.attnum = f.confkey[1]
 		WHERE f.contype = 'f' AND child.relnamespace = 'public'::regnamespace AND cardinality(f.conkey) = 1
 		  AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = child.oid AND attname = 'tenant_id')
 		  AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = parent.oid AND attname = 'tenant_id')`, other, owner)

@@ -463,15 +463,16 @@ func TestAlertThatCannotBeQueuedLeavesTheEventAlone(t *testing.T) {
 				if err := postgres.NewOutboxPublisher(store).Publish(ctx, evt); err != nil {
 					t.Fatal(err)
 				}
-				got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, evt devent.Event) {
+				got, err := store.ConsumeNext(ctx, nil, func(ctx context.Context, evt devent.Event) error {
 					if err := rules.HandleEvent(ctx, evt); err != nil {
 						t.Error(err)
 					}
+					return nil
 				})
 				if err != nil || got == nil || got.ID != evt.ID {
 					t.Fatalf("ConsumeNext = %v, %v", got, err)
 				}
-				if again, err := store.ConsumeNext(ctx, nil, func(context.Context, devent.Event) { t.Error("the event was handled twice") }); again != nil || err != nil {
+				if again, err := store.ConsumeNext(ctx, nil, func(context.Context, devent.Event) error { t.Error("the event was handled twice"); return nil }); again != nil || err != nil {
 					t.Errorf("second ConsumeNext = %v, %v; want nothing to do", again, err)
 				}
 				return evt

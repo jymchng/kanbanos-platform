@@ -57,6 +57,8 @@ type Metrics struct {
 	outboxLatency  *histogram
 	dueScanRuns    *counter
 	outboxBacklog  *gauge
+	stepFailures   *counterVec
+	stepsGivenUp   *gauge
 
 	mu        sync.Mutex
 	dbPool    func() DBPoolStats
@@ -103,6 +105,13 @@ func NewMetrics() *Metrics {
 		outboxBacklog: newGauge(
 			"kanbanos_outbox_unpublished_events",
 			"Events waiting in the outbox at the last worker check."),
+		stepFailures: newCounterVec(
+			"kanbanos_event_step_failures_total",
+			"Failed attempts to handle a part of an event, by step.",
+			"step"),
+		stepsGivenUp: newGauge(
+			"kanbanos_event_steps_given_up",
+			"Parts of events that the worker no longer tries, at its last check."),
 		startTime: time.Now(),
 	}
 }
@@ -162,6 +171,22 @@ func (m *Metrics) IncDueScan() {
 	m.dueScanRuns.Inc()
 }
 
+// IncEventStepFailure counts a failed attempt to handle a part of an event.
+func (m *Metrics) IncEventStepFailure(step string) {
+	if m == nil {
+		return
+	}
+	m.stepFailures.With(step).Inc()
+}
+
+// SetGivenUpEventSteps records how many parts of events wait for a person.
+func (m *Metrics) SetGivenUpEventSteps(n int64) {
+	if m == nil {
+		return
+	}
+	m.stepsGivenUp.Set(float64(n))
+}
+
 // SetOutboxBacklog records the current number of unpublished events.
 func (m *Metrics) SetOutboxBacklog(n int64) {
 	if m == nil {
@@ -187,6 +212,8 @@ func (m *Metrics) Gather() string {
 	m.outboxLatency.write(&b)
 	m.dueScanRuns.write(&b)
 	m.outboxBacklog.write(&b)
+	m.stepFailures.write(&b)
+	m.stepsGivenUp.write(&b)
 	m.writeDBPool(&b)
 	m.writeRuntime(&b)
 	return b.String()

@@ -25,6 +25,7 @@ import (
 	appconfig "github.com/kanbanos/platform/internal/application/configuration"
 	appcycle "github.com/kanbanos/platform/internal/application/cycle"
 	appentity "github.com/kanbanos/platform/internal/application/entity"
+	"github.com/kanbanos/platform/internal/application/eventsteps"
 	appfeatureflag "github.com/kanbanos/platform/internal/application/featureflag"
 	apphierarchy "github.com/kanbanos/platform/internal/application/hierarchy"
 	appidentity "github.com/kanbanos/platform/internal/application/identity"
@@ -118,6 +119,12 @@ func main() {
 	}
 	defer store.Close()
 	logger.Info("database connected")
+	// Most of the board works without some table, and this process is the one
+	// that can tell people about it, so it starts (see handleHealth).
+	missing, err := store.MissingSchema(ctx)
+	if err != nil || len(missing) > 0 {
+		logger.Error(postgres.SchemaAdvice, "missing", missing, "error", err)
+	}
 	readLimits, err := store.NewReadLimits(ctx, logger)
 	if err != nil {
 		logger.Error("read limits", "error", err)
@@ -270,7 +277,7 @@ func main() {
 	srv := http.NewServer(http.Config{AuthSecret: cfg.AuthSecret, Metrics: metrics, Tracer: tracer, TransferTimeout: httpLimits.Transfer}, http.ServerDeps{
 		Logger: logger, Tenants: tenantSvc, Reading: readingSvc, Identities: identitySvc, Configs: configSvc,
 		Hierarchy: hierarchySvc, Workflows: workflowSvc, TaskTypes: taskTypeSvc, Tasks: taskSvc,
-		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, FeatureFlags: featureFlagSvc, Agents: agentSvc, AgentEvents: agentEventSvc, AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
+		Boards: boardSvc, Cycles: cycleSvc, Tags: tagSvc, Entities: entitySvc, FeatureFlags: featureFlagSvc, Agents: agentSvc, AgentEvents: agentEventSvc, EventSteps: eventsteps.NewService(postgres.NewEventStepRepo(store), policySvc), AgentMessages: agentMessageSvc, Activity: activitySvc, Analytics: analyticsSvc,
 		Automations: automationSvc, Notifications: notificationSvc, Audit: auditService,
 		Search: searchSvc, SavedSearches: savedSearchSvc, Policies: policySvc, Store: store, Hub: hub,
 	})
