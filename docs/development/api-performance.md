@@ -97,6 +97,11 @@ PostgreSQL counts pages with a delay. On a busy machine a path can come out near
 zero and the next one too high by the same amount: repeat the run before you
 record or believe such a pair.
 
+Statistics are sampled, so on the small default shape PostgreSQL does not choose
+the same plan in every run: `inbox` reads 33 or 291 pages, `task_search` 270 or
+393. The budget holds the higher number of the two; keep it when an update records
+the lower one.
+
 ## Large shape
 
 Recorded 2026-12-28, one client, load average 20-30 on the machine described
