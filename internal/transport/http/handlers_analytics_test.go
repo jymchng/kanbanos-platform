@@ -11,15 +11,21 @@ import (
 	"time"
 
 	appanalytics "github.com/kanbanos/platform/internal/application/analytics"
+	danalytics "github.com/kanbanos/platform/internal/domain/analytics"
 	"github.com/kanbanos/platform/internal/shared/authx"
 )
 
 type analyticsRepo struct {
-	events []appanalytics.TaskEvent
+	changes []appanalytics.StateChange
+	cards   []danalytics.CardTiming
 }
 
-func (r *analyticsRepo) TaskEvents(context.Context, string, time.Time) ([]appanalytics.TaskEvent, error) {
-	return r.events, nil
+func (r *analyticsRepo) StateChanges(context.Context, string, time.Time) ([]appanalytics.StateChange, error) {
+	return r.changes, nil
+}
+
+func (r *analyticsRepo) Completions(context.Context, string, time.Time, time.Time) ([]danalytics.CardTiming, error) {
+	return r.cards, nil
 }
 
 func TestParseDateParam(t *testing.T) {
@@ -48,10 +54,11 @@ func TestParseDateParam(t *testing.T) {
 
 func TestAnalyticsEndpointReturnsTenantReport(t *testing.T) {
 	at := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
-	repo := &analyticsRepo{events: []appanalytics.TaskEvent{
-		{TaskID: "t1", Number: 1, Title: "Task", Type: "task.created", OccurredAt: at, State: "backlog"},
-		{TaskID: "t1", Number: 1, Title: "Task", Type: "task.completed", OccurredAt: at.Add(time.Hour), State: "done"},
-	}}
+	done := at.Add(time.Hour)
+	repo := &analyticsRepo{
+		changes: []appanalytics.StateChange{{Day: at, To: "backlog", Cards: 1}, {Day: at, From: "backlog", To: "done", Cards: 1}},
+		cards:   []danalytics.CardTiming{{TaskID: "t1", Number: 1, Title: "Task", CreatedAt: at, CompletedAt: &done}},
+	}
 	h := NewServer(Config{AuthSecret: "test"}, ServerDeps{
 		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Analytics: appanalytics.NewService(repo, allowAll{}),

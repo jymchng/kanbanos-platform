@@ -11,6 +11,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   that it needs, and its log names what is missing. Run the migrations before you
   start it; events wait meanwhile. The server starts, but `GET /health` answers
   `degraded` (still with HTTP 200) and administrators see a notice (card #489).
+- Migration `000065` fills two tables for the analytics report from all past
+  events. Changes to cards wait meanwhile, and reads continue: one to two minutes
+  for 1,000,000 events on a busy machine (card #486).
 
 ### Added
 
@@ -21,6 +24,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   in the settings, or with `/failed-steps`. New metrics:
   `kanbanos_event_step_failures_total` and `kanbanos_event_steps_given_up`. A
   part that is done late can come after later events (card #489).
+
+### Changed
+
+- The analytics report of a large tenant takes about one second instead of 8 to
+  15: with 200,000 cards and 1,000,000 events its figures are kept up to date
+  as cards change, instead of being worked out from every event on each request.
+  The numbers are the same (card #486).
+- The web app runs on React 19. The start page downloads 22 KiB more (gzip, 24 %),
+  because React itself grew by that much (card #485).
+- The web app is checked with TypeScript 6. `web/tsconfig.json` has
+  no `baseUrl` any more and names the Node types; the `@/` paths work as before
+  (card #485).
 
 ## [1.4.0] - 2026-12-28
 

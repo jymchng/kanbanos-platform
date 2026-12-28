@@ -161,7 +161,7 @@ The `make seed` target and the compose `migrate` service still pass a
 
 ### Web UI
 
-The React 18 + TypeScript (strict) frontend under `web/` is implemented and
+The React 19 + TypeScript (strict) frontend under `web/` is implemented and
 builds with `npm run build` (Vite). It covers configuration-driven sidebar
 navigation; the Kanban board with drag-and-drop, keyboard card moves,
 filters, saved views (API-backed with a localStorage fallback), calendar view
@@ -255,7 +255,7 @@ kanbanos/
   tests/            integration/ (repository, migrations, agent IPC/messages, live updates,
                     MCP, analytics, triage, auth, query budgets and performance), performance/ (opt-in API latency
                     harness); e2e planned
-  web/              React 18 + TypeScript SPA (Vite, strict TS)
+  web/              React 19 + TypeScript SPA (Vite, strict TS)
   Makefile, docker-compose.yml, Dockerfile, .env.example
 ```
 

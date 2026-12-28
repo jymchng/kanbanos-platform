@@ -951,7 +951,8 @@ It requires `view` through a tenant membership, or one on the board or its
 owner node; other callers get 403 and an unknown board 404.
 
 `/analytics` returns tenant-scoped lead/cycle time per completed card plus a
-daily cumulative-flow snapshot, replayed from the persisted task events.
+daily cumulative-flow snapshot, derived from the persisted task events. Days are
+UTC days.
 `from`/`to` accept `YYYY-MM-DD` or RFC3339 and are inclusive; the default is the
 last 30 days and the range is capped at 366. It requires `view` on the tenant.
 The response is `{from, to, states, summary, cards, flow}`: `cards` carries

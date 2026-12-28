@@ -59,6 +59,8 @@ BEGIN
                     -- A column that no argument names.
                     ('automation_wip_over', 'column_key', '''stored'''),
                     ('board_views', 'sharing', '''private'''),
+                    ('card_completions', 'completed_at', 'now()'),
+                    ('card_state_changes', 'changed_at', 'now()'),
                     ('configuration_versions', 'status', '''draft'''),
                     ('cycles', 'starts_at', 'now()'),
                     ('domain_events', 'published_at', 'now()'),
