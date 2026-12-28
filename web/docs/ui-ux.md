@@ -32,7 +32,7 @@ below `sm`).
       version (edit the same task elsewhere first) surfaces a
       concurrency-conflict toast, not a silent failure.
 - [ ] Workflow action buttons transition the task and refresh state + history.
-- [ ] Thread tab lists comments oldest first, nests replies when the payload
+- [ ] Comments tab lists comments oldest first, nests replies when the payload
       carries `parent_id`, and shows an empty state with a composer.
 - [ ] **Reply** focuses the composer, shows "Replying to …", posts a quoted
       comment with the parent author in `mentions`, and cancels cleanly.

@@ -450,7 +450,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const tabItems = [
     { key: "details", label: "Details" },
     { key: "handoffs", label: `Handoffs${handoffCount}` },
-    { key: "thread", label: `Thread${threadCount}` },
+    { key: "thread", label: `Comments${threadCount}` },
     { key: "activity", label: `Activity${activityCount}` },
     { key: "timeline", label: "Timeline" },
   ];
@@ -533,6 +533,70 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               </p>
             </div>
           ) : null}
+
+          <div>
+            <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
+              Move card
+            </p>
+            {transitionsQuery.isLoading ? (
+              <Skeleton className="h-8 w-48" />
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                {(transitionsQuery.data ?? []).map((transition) => (
+                  <Button
+                    key={transition.key}
+                    size="sm"
+                    variant="outline"
+                    disabled={isSaving}
+                    onClick={() => {
+                      if (transition.key === "reopen") {
+                        setReopenOpen(true);
+                        return;
+                      }
+                      if ((transition.required_fields ?? []).length > 0) {
+                        setResolutionFor(null);
+                        setTransitionError(null);
+                        setTransitionDialog(transition);
+                        return;
+                      }
+                      if (transition.to_terminal) {
+                        setResolutionFor(transition);
+                        setClosing(initialClosing(transition));
+                        return;
+                      }
+                      transitionMutation.mutate({ key: transition.key });
+                    }}
+                    title={transition.description || `Move to ${transition.to}`}
+                  >
+                    {transition.label || transition.key}
+                  </Button>
+                ))}
+                {(transitionsQuery.data ?? []).length === 0 ? (
+                  <p className="text-xs text-slate-500">No transitions available from this state.</p>
+                ) : null}
+                {resolutionFor ? (
+                  <div className="basis-full space-y-2 rounded border border-slate-800 bg-slate-950/60 p-2">
+                    <p className="text-[11px] text-slate-400">
+                      Closing this card with “{resolutionFor.label || resolutionFor.key}”.
+                    </p>
+                    <ResolutionFields transition={resolutionFor} value={closing} onChange={setClosing} />
+                    <div className="flex gap-2">
+                      <Button
+                        size="sm"
+                        disabled={transitionMutation.isPending || !closingComplete(resolutionFor, closing)}
+                        onClick={() => transitionMutation.mutate({ key: resolutionFor.key, closing })}
+                      >
+                        Confirm
+                      </Button>
+                      <Button size="sm" variant="ghost" onClick={() => setResolutionFor(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            )}
+          </div>
 
           <Tabs items={tabItems} value={tab} onChange={setTab} />
 
@@ -746,79 +810,16 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
               <TaskDependencies task={task} />
 
-              <div>
-                <p className="mb-1.5 font-mono text-[10px] font-bold uppercase tracking-label text-slate-500">
-                  Workflow actions
-                </p>
-                {transitionsQuery.isLoading ? (
-                  <Skeleton className="h-8 w-48" />
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    {(transitionsQuery.data ?? []).map((transition) => (
-                      <Button
-                        key={transition.key}
-                        size="sm"
-                        variant="outline"
-                        disabled={isSaving}
-                        onClick={() => {
-                          if (transition.key === "reopen") {
-                            setReopenOpen(true);
-                            return;
-                          }
-                          if ((transition.required_fields ?? []).length > 0) {
-                            setResolutionFor(null);
-                            setTransitionError(null);
-                            setTransitionDialog(transition);
-                            return;
-                          }
-                          if (transition.to_terminal) {
-                            setResolutionFor(transition);
-                            setClosing(initialClosing(transition));
-                            return;
-                          }
-                          transitionMutation.mutate({ key: transition.key });
-                        }}
-                        title={transition.description || `Move to ${transition.to}`}
-                      >
-                        {transition.label || transition.key}
-                      </Button>
-                    ))}
-                    {(transitionsQuery.data ?? []).length === 0 ? (
-                      <p className="text-xs text-slate-500">No transitions available from this state.</p>
-                    ) : null}
-                    {resolutionFor ? (
-                      <div className="basis-full space-y-2 rounded border border-slate-800 bg-slate-950/60 p-2">
-                        <p className="text-[11px] text-slate-400">
-                          Closing this card with “{resolutionFor.label || resolutionFor.key}”.
-                        </p>
-                        <ResolutionFields transition={resolutionFor} value={closing} onChange={setClosing} />
-                        <div className="flex gap-2">
-                          <Button
-                            size="sm"
-                            disabled={transitionMutation.isPending || !closingComplete(resolutionFor, closing)}
-                            onClick={() => transitionMutation.mutate({ key: resolutionFor.key, closing })}
-                          >
-                            Confirm
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => setResolutionFor(null)}>
-                            Cancel
-                          </Button>
-                        </div>
-                      </div>
-                    ) : null}
-                    {!task.cancelled_at ? (
-                      <Button
-                        size="sm"
-                        variant="destructive"
-                        disabled={cancelMutation.isPending}
-                        onClick={() => setCancelOpen(true)}
-                      >
-                        Cancel card
-                      </Button>
-                    ) : null}
-                  </div>
-                )}
-              </div>
+              {!task.cancelled_at ? (
+                <Button
+                  size="sm"
+                  variant="destructive"
+                  disabled={cancelMutation.isPending}
+                  onClick={() => setCancelOpen(true)}
+                >
+                  Cancel card
+                </Button>
+              ) : null}
 
               <section aria-labelledby="task-reviews-heading">
                 <div className="mb-1.5 flex flex-wrap items-center gap-2">
@@ -883,79 +884,79 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
               <p className="text-[10px] text-slate-500">
                 Task {task.id} · last updated {formatDateTime(task.updated_at)}
               </p>
-
-              <CancelTaskDialog
-                open={cancelOpen}
-                cardLabel={`#${task.number} ${task.title}`}
-                pending={cancelMutation.isPending}
-                error={
-                  cancelMutation.error instanceof ApiError
-                    ? cancelMutation.error.message
-                    : cancelMutation.error
-                      ? "Could not cancel the card"
-                      : null
-                }
-                onClose={() => {
-                  if (!cancelMutation.isPending) {
-                    setCancelOpen(false);
-                    cancelMutation.reset();
-                  }
-                }}
-                onConfirm={(reason) => cancelMutation.mutate(reason)}
-              />
-
-              <ReopenTaskDialog
-                open={reopenOpen}
-                cardLabel={`#${task.number} ${task.title}`}
-                cancelReason={task.cancel_reason}
-                pending={reopenMutation.isPending}
-                error={
-                  reopenMutation.error instanceof ApiError
-                    ? reopenMutation.error.message
-                    : reopenMutation.error
-                      ? "Could not reopen the card"
-                      : null
-                }
-                onClose={() => {
-                  if (!reopenMutation.isPending) {
-                    setReopenOpen(false);
-                    reopenMutation.reset();
-                  }
-                }}
-                onConfirm={(note) => reopenMutation.mutate(note)}
-              />
-
-              <TransitionDialog
-                task={task ?? null}
-                transition={transitionDialog}
-                pending={transitionMutation.isPending}
-                error={transitionError}
-                onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
-                onSubmit={(attributes, closing) =>
-                  transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes, closing })
-                }
-              />
-
-              <VersionConflictDialog
-                open={conflictOpen}
-                details={conflict}
-                cardLabel={`#${task.number} ${task.title}`}
-                pending={reapplyMutation.isPending}
-                error={
-                  reapplyMutation.error && !versionConflictDetails(reapplyMutation.error)
-                    ? "Could not re-apply the edit"
-                    : null
-                }
-                onReload={() => void reloadLatest()}
-                onReapply={() => reapplyMutation.mutate()}
-                onClose={() => {
-                  if (!reapplyMutation.isPending) setConflictOpen(false);
-                }}
-              />
             </div>
           ) : null}
 
-          {/* Outside the tab panels: the Activity tab opens it. */}
+          {/* Outside the tab panels: they open from every tab. */}
+          <CancelTaskDialog
+            open={cancelOpen}
+            cardLabel={`#${task.number} ${task.title}`}
+            pending={cancelMutation.isPending}
+            error={
+              cancelMutation.error instanceof ApiError
+                ? cancelMutation.error.message
+                : cancelMutation.error
+                  ? "Could not cancel the card"
+                  : null
+            }
+            onClose={() => {
+              if (!cancelMutation.isPending) {
+                setCancelOpen(false);
+                cancelMutation.reset();
+              }
+            }}
+            onConfirm={(reason) => cancelMutation.mutate(reason)}
+          />
+
+          <ReopenTaskDialog
+            open={reopenOpen}
+            cardLabel={`#${task.number} ${task.title}`}
+            cancelReason={task.cancel_reason}
+            pending={reopenMutation.isPending}
+            error={
+              reopenMutation.error instanceof ApiError
+                ? reopenMutation.error.message
+                : reopenMutation.error
+                  ? "Could not reopen the card"
+                  : null
+            }
+            onClose={() => {
+              if (!reopenMutation.isPending) {
+                setReopenOpen(false);
+                reopenMutation.reset();
+              }
+            }}
+            onConfirm={(note) => reopenMutation.mutate(note)}
+          />
+
+          <TransitionDialog
+            task={task ?? null}
+            transition={transitionDialog}
+            pending={transitionMutation.isPending}
+            error={transitionError}
+            onClose={() => { setTransitionDialog(null); setTransitionError(null); }}
+            onSubmit={(attributes, closing) =>
+              transitionDialog && transitionMutation.mutate({ key: transitionDialog.key, attributes, closing })
+            }
+          />
+
+          <VersionConflictDialog
+            open={conflictOpen}
+            details={conflict}
+            cardLabel={`#${task.number} ${task.title}`}
+            pending={reapplyMutation.isPending}
+            error={
+              reapplyMutation.error && !versionConflictDetails(reapplyMutation.error)
+                ? "Could not re-apply the edit"
+                : null
+            }
+            onReload={() => void reloadLatest()}
+            onReapply={() => reapplyMutation.mutate()}
+            onClose={() => {
+              if (!reapplyMutation.isPending) setConflictOpen(false);
+            }}
+          />
+
           <RevertTaskDialog
             open={revertTarget !== null}
             cardLabel={`#${task.number} ${task.title}`}

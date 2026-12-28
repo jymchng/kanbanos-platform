@@ -39,7 +39,7 @@ export function triageActionLabel(action: TriageAction): string {
 /** Client-side pre-flight; the server repeats every one of these checks. */
 export function triageValidationError(action: TriageAction, draft: TriageDraft): string | null {
   if (action === "assign" && draft.assigneeIds.length === 0) return "Pick at least one assignee.";
-  if (action === "duplicate" && draft.duplicateOfTaskId.trim() === "") return "Enter the original task id.";
+  if (action === "duplicate" && draft.duplicateOfTaskId.trim() === "") return "Choose the original card.";
   if (action === "decline" && draft.note.trim().length < 3) return "A decline needs a note of at least 3 characters.";
   return null;
 }

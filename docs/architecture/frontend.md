@@ -143,8 +143,8 @@ The manual test checklist for all of this is
 
 ## Collaboration surfaces
 
-- **Task drawer** (`features/task/`): Details / Thread / Activity tabs.
-  Thread renders comment threads with reply and resolve, Activity merges
+- **Task drawer** (`features/task/`): Details / Comments / Activity tabs,
+  with the workflow moves above them. Comments renders comment threads with reply and resolve, Activity merges
   transition history and comments, and review verdicts/handoffs render when
   the API returns them. Attachments support paste/drop/picker, thumbnails,
   a lightbox and copy-as-Markdown.
