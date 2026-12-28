@@ -16,8 +16,18 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   it before starting the new server and worker. Alerts are now sent by the
   worker only; the server just queues them (card #476).
 
+- **The worker now deletes old finished deliveries.** From its first minute on it
+  removes email, webhook and automation alert deliveries that were delivered,
+  given up or cancelled more than 90 days ago, at most 10,000 per table and
+  minute. They also disappear from the delivery lists and, for alerts that were
+  given up, from the run history. To keep everything, set `DELIVERY_RETENTION=0`
+  before you start the new worker. Migration `000062` adds an index on
+  the new alert table (card #480).
+
 ### Added
 
+- `DELIVERY_RETENTION` sets how long finished email, webhook and automation alert
+  deliveries are kept (card #480).
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
   webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
 - Groundwork for a tenant setting that limits which cards, boards and nodes a

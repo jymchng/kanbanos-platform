@@ -353,6 +353,9 @@ nothing is due or an error occurs (`internal/application/notification/deliver.go
 - **Duplicates.** Delivery is at least once. A repeated delivery has the same
   `X-KanbanOS-Delivery`, so receivers can discard it.
 
+- **Retention.** Finished rows are deleted after `DELIVERY_RETENTION`, 90 days
+  by default, also in `automation_alert_deliveries`.
+
 The remaining limit is that one endpoint with many due deliveries can occupy
 all slots of its channel, which delays other webhooks but nothing else.
 
