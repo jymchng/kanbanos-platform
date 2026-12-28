@@ -253,7 +253,8 @@ apply. When the board has more cards, `truncated` is `true` and only the newest
 `limit` cards (highest number first) are in `columns`. `total`, `card_count`,
 `wip_usage` and `over_limit` always cover every card on the board;
 `wip_usage` leaves out cancelled cards. Cards that await triage are not board
-cards yet: they are in none of these numbers, only in `hidden_pending_triage`.
+cards yet: they are in none of these numbers, only in `hidden_pending_triage`. `dependencies`
+and `links` hold the relationships between the cards in `columns`.
 
 The snapshot accepts card filters, which search every card of the board and not
 only its newest: `type`, `priority`, `assignee`, `tag`, `milestone`,
