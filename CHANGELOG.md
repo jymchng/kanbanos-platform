@@ -16,6 +16,13 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 - Releasing a card publishes `task.released` and `task.updated`, so boards,
   webhooks, agent subscriptions and `entity_updated` rules notice it (card #475).
+- Groundwork for a tenant setting that limits which cards, boards and nodes a
+  person can read to what their roles cover. Nothing changes yet and the setting
+  cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
+  `tenants.limit_reading` is set by hand. Includes migration 000056. See
+  [limited reading](docs/architecture/policy-engine.md#limited-reading). Cards,
+  their lists, links and changes already follow it; boards, nodes, notifications
+  and event streams do not yet (card #383).
 
 ### Fixed
 

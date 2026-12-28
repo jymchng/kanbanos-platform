@@ -71,7 +71,7 @@ type Repository interface {
 
 	// Agent-filed card provenance (KOS-IMP-30).
 	CreateFiledCard(ctx context.Context, c *dagent.FiledCard) error
-	ListFiledCards(ctx context.Context, tenantID, agentID string, page pagination.PageRequest) ([]FiledCardView, int64, error)
+	ListFiledCards(ctx context.Context, tenantID, agentID string, scope dpolicy.ReadScope, page pagination.PageRequest) ([]FiledCardView, int64, error)
 }
 
 // TaskClaimer is the task-engine surface used for atomic claims.
@@ -113,6 +113,7 @@ type IdentityWriter interface {
 // Enforcer is the authorization boundary.
 type Enforcer interface {
 	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
+	ReadScope(ctx context.Context, tenantID string) (dpolicy.ReadScope, error)
 }
 
 // Events publishes domain events.
