@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -25,6 +25,7 @@ import {
   unwatchTask,
   unvoteTask,
   updateTask,
+  type UpdateTaskInput,
   voteTask,
   watchTask,
   versionConflictDetails,
@@ -35,6 +36,8 @@ import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { TaskWorklogs } from "./TaskWorklogs";
 import { TaskAssignees } from "./TaskAssignees";
 import { TaskClassification } from "./TaskClassification";
+import { TaskPriorityDue } from "./TaskPriorityDue";
+import { RecordName } from "./RecordName";
 import { Drawer } from "@/components/ui/Drawer";
 import { Badge, priorityVariant, stateVariant } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -45,7 +48,8 @@ import { Skeleton, SkeletonList, SkeletonText } from "@/components/ui/Skeleton";
 import { Tabs } from "@/components/ui/Tabs";
 import { Textarea } from "@/components/ui/Textarea";
 import { useToast } from "@/components/feedback/Toast";
-import { formatDate, formatDateTime, formatNumber, formatRelative, shortId } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatRelative } from "@/lib/format";
+import { isUuidV4 } from "@/lib/uuid";
 import { recordRecentTask } from "@/lib/recentTasks";
 const TaskThread = lazy(() => import("./TaskThread").then((module) => ({ default: module.TaskThread })));
 import { TaskDependencies } from "./TaskDependencies";
@@ -201,8 +205,13 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
         comments,
         reviews: reviewsQuery.data,
         handoffs: handoffsQuery.data,
+        others: [
+          ...(engagement?.watcher_ids ?? []),
+          ...history.map((entry) => entry.actor_id),
+          conflict?.actor?.id,
+        ],
       }),
-    [task, comments, reviewsQuery.data, handoffsQuery.data],
+    [task, comments, reviewsQuery.data, handoffsQuery.data, engagement, history, conflict],
   );
   const identitiesQuery = useQuery({
     queryKey: ["identities-by-ids", identityIds],
@@ -240,7 +249,12 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
     }
     return map;
   }, [identitiesQuery.data]);
-  const nameOf = useCallback((identityId: string) => nameById.get(identityId) ?? identityId, [nameById]);
+  const namesPending = identitiesQuery.isPending;
+  const nameOf = useCallback(
+    (identityId: string) =>
+      nameById.get(identityId) ?? (isUuidV4(identityId) ? (namesPending ? "…" : "Unknown member") : identityId),
+    [nameById, namesPending],
+  );
 
   // Board/state changes refresh the task and its transition list, never the
   // thread or timeline: those are paginated caches updated incrementally by
@@ -274,17 +288,17 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   });
 
   const saveMutation = useMutation({
-    mutationFn: (input: { title?: string; description?: string }) => {
+    mutationFn: (input: UpdateTaskInput) => {
       if (!task) throw new Error("Task is not loaded");
       return updateTask(task.id, input, task.version);
     },
-    onSuccess: (updated) => {
+    onSuccess: (updated, input) => {
       queryClient.setQueryData(["task", taskId], updated);
       invalidateTaskCore();
       // The board card carries the version the calendar sends.
       invalidateBoard();
-      setTitleDraft(null);
-      setDescriptionDraft(null);
+      if (input.title !== undefined) setTitleDraft(null);
+      if (input.description !== undefined) setDescriptionDraft(null);
       toast({ variant: "success", title: "Task updated" });
     },
     onError: (error: unknown) => {
@@ -304,18 +318,15 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   const reapplyMutation = useMutation({
     mutationFn: async () => {
       if (!taskId) throw new Error("Task is not loaded");
-      const draft: { title?: string; description?: string } = {};
-      if (titleDraft !== null) draft.title = titleDraft;
-      if (descriptionDraft !== null) draft.description = descriptionDraft;
       const latest = await getTask(taskId);
-      return updateTask(latest.id, draft, latest.version);
+      return updateTask(latest.id, saveMutation.variables ?? {}, latest.version);
     },
     onSuccess: (updated) => {
       queryClient.setQueryData(["task", taskId], updated);
       invalidateTaskCore();
       invalidateBoard();
-      setTitleDraft(null);
-      setDescriptionDraft(null);
+      if (saveMutation.variables?.title !== undefined) setTitleDraft(null);
+      if (saveMutation.variables?.description !== undefined) setDescriptionDraft(null);
       setConflictOpen(false);
       setConflict(null);
       toast({ variant: "success", title: "Edit re-applied on the latest version" });
@@ -585,7 +596,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                     <p className="text-[11px] text-slate-400">
                       Closing this card with “{resolutionFor.label || resolutionFor.key}”.
                     </p>
-                    <ResolutionFields transition={resolutionFor} value={closing} onChange={setClosing} />
+                    <ResolutionFields task={task} transition={resolutionFor} value={closing} onChange={setClosing} />
                     <div className="flex gap-2">
                       <Button
                         size="sm"
@@ -669,13 +680,19 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                 )}
               </div>
 
+              <TaskPriorityDue
+                key={task.id}
+                task={task}
+                pending={saveMutation.isPending}
+                onSave={(input) => saveMutation.mutate(input)}
+              />
+
               <dl className="grid grid-cols-1 gap-x-4 gap-y-3 text-sm sm:grid-cols-2">
-                <Fact label="Due date" value={formatDate(task.due_date) || "Not set"} />
                 <Fact label="Start date" value={formatDate(task.start_date) || "Not set"} />
                 <Fact label="Workflow" value={`${task.workflow_key} · v${task.workflow_version ?? "?"}`} />
-                <Fact label="Board" value={task.board_id ? shortId(task.board_id) : "None"} />
-                <Fact label="Hierarchy node" value={task.node_id ? shortId(task.node_id) : "None"} />
-                <Fact label="Parent task" value={task.parent_id ? shortId(task.parent_id) : "None"} />
+                <Fact label="Board" value={<RecordName kind="board" id={task.board_id} />} />
+                <Fact label="Hierarchy node" value={<RecordName kind="node" id={task.node_id} />} />
+                <Fact label="Parent task" value={<RecordName kind="card" id={task.parent_id} />} />
                 <Fact label="Reporter" value={task.reporter_id ? nameOf(task.reporter_id) : "None"} />
                 <Fact label="Creator" value={task.creator_id ? nameOf(task.creator_id) : "None"} />
                 <Fact
@@ -702,7 +719,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
                       className="text-indigo-300 underline decoration-indigo-800 hover:text-indigo-200"
                       to={`/workspaces/${task.workspace_id}/tasks?task=${task.duplicate_of_task_id}`}
                     >
-                      Duplicate of {shortId(task.duplicate_of_task_id)}
+                      Duplicate of <RecordName kind="card" id={task.duplicate_of_task_id} />
                     </Link>
                   ) : null}
                 </div>
@@ -949,6 +966,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
           <VersionConflictDialog
             open={conflictOpen}
             details={conflict}
+            nameOf={nameOf}
             cardLabel={`#${task.number} ${task.title}`}
             pending={reapplyMutation.isPending}
             error={
@@ -1061,11 +1079,11 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
   );
 }
 
-function Fact({ label, value }: { label: string; value: string }) {
+function Fact({ label, value }: { label: string; value: ReactNode }) {
   return (
     <div className="min-w-0">
       <dt className="text-[10px] uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className="mt-0.5 truncate text-slate-200" title={value}>
+      <dd className="mt-0.5 truncate text-slate-200" title={typeof value === "string" ? value : undefined}>
         {value || "—"}
       </dd>
     </div>

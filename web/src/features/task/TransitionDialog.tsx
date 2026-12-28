@@ -82,10 +82,10 @@ export function TransitionDialog({ task, transition, pending, error, onClose, on
             onChange={(next) => setEdits({ ...edits, [attr.key]: next })}
           />
         ))}
-        {transition.to_terminal ? (
+        {transition.to_terminal && task ? (
           <div className="space-y-2">
             <p className="text-xs font-medium text-slate-200">Resolution</p>
-            <ResolutionFields transition={transition} value={closing} onChange={setClosing} />
+            <ResolutionFields task={task} transition={transition} value={closing} onChange={setClosing} />
           </div>
         ) : null}
       </div>
