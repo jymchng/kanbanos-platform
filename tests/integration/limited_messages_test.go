@@ -388,29 +388,48 @@ func TestLimitedMessagesOfTheWorker(t *testing.T) {
 	sameRefusal(t, "email", refused, gone, email, r.missing)
 
 	// Alerts and digests are about the rule, but not everybody learns the run.
-	alert := func(card *dtask.Task) string {
+	// They wait in a queue, for hours when the rule is quiet: what counts is
+	// what the recipient may read when they are sent.
+	ruleID, runID := id.NewID(), id.NewID()
+	mustExec(r.ctx, t, r.store, `INSERT INTO automation_definitions (id, tenant_id, key, name, trigger, created_by)
+		VALUES ($1::uuid,$2,$1::text,'Limited','{"type":"task_created"}','test')`, ruleID, seedTenantID)
+	t.Cleanup(func() {
+		_, _ = r.store.Exec(context.Background(), `DELETE FROM automation_definitions WHERE id=$1`, ruleID)
+	})
+	queue := func(card *dtask.Task) {
 		t.Helper()
-		err := worker.DispatchAutomationAlert(r.ctx, dautomation.Alert{TenantID: seedTenantID, AutomationID: id.NewID(), RunID: "run-1", TaskID: card.ID,
-			Kind: "digest", Title: "2 alert(s) for rule", Body: "Run run-1", Link: "/automations?run=run-1", RuleLink: "/automations",
-			Channels: []string{"in_app", "email"}, Recipients: []string{r.reader}})
-		if err != nil {
+		if err := worker.DispatchAutomationAlert(r.ctx, dautomation.Alert{TenantID: seedTenantID, AutomationID: ruleID, RunID: runID, TaskID: card.ID,
+			Kind: "digest", Title: "2 alert(s) for rule", Body: "Run " + runID, Link: "/automations?run=" + runID, RuleLink: "/automations",
+			Channels: []string{"in_app", "email"}, Recipients: []string{r.reader}}); err != nil {
 			t.Fatal(err)
+		}
+	}
+	send := func() string {
+		t.Helper()
+		if n, err := worker.DeliverDueAlerts(r.ctx, 100); err != nil || n < 2 {
+			t.Fatalf("sent %d alerts, %v", n, err)
 		}
 		return scalar[string](r.ctx, t, r.store, `SELECT n.body||'|'||e.text_body FROM (SELECT body FROM notifications WHERE recipient_id=$1 AND type='automation_digest' ORDER BY created_at DESC LIMIT 1) n,
 			(SELECT text_body FROM email_deliveries WHERE recipient_id=$1 AND event_type='automation_digest' ORDER BY created_at DESC LIMIT 1) e`, r.reader)
 	}
-	if text := alert(r.own); strings.Count(text, "run-1") != 4 {
-		t.Errorf("digest about a visible card: %s", text)
+	wantRun := func(when string, text string, want bool) {
+		t.Helper()
+		if n := strings.Count(text, runID); want && n != 4 || !want && (n != 0 || strings.Count(text, "/automations") != 2) {
+			t.Errorf("%s: %s", when, text)
+		}
 	}
-	if text := alert(r.hidden); strings.Contains(text, "run-1") || strings.Count(text, "/automations") != 2 {
-		t.Errorf("digest about a hidden card: %s", text)
-	}
-	deliver("digests", 2)
-
-	// Access can end between queueing and sending.
+	queue(r.own)
+	wantRun("alert about a visible card", send(), true)
+	queue(r.hidden)
+	wantRun("alert about a hidden card", send(), false)
+	deliver("alerts", 2)
+	queue(r.own)
 	assign(r.own)
 	mustExec(r.ctx, t, r.store, `DELETE FROM memberships WHERE identity_id=$1`, r.reader)
-	deliver("without a role", 0)
+	wantRun("alert that waited while access was lost", send(), false)
+
+	// An email about the card itself is not sent any more, the alert is.
+	deliver("without a role", 1)
 }
 
 func TestLimitedLiveMessages(t *testing.T) {

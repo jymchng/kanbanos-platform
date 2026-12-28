@@ -291,9 +291,11 @@ describe("without the configure permission", () => {
     expect(screen.queryByRole("button", { name: "Save routing" })).toBeNull();
     expect(mocks.listRoutingAudit).not.toHaveBeenCalled();
 
-    mocks.listAutomationRuns.mockResolvedValue({ items: [{ id: "r1", status: "failed", task_id: "t1", trigger_event: "e", action_results: [{ action_type: "add_tag", status: "failed" }] }], total: 1 });
+    mocks.listAutomationRuns.mockResolvedValue({ items: [{ id: "r1", status: "failed", task_id: "t1", trigger_event: "e", action_results: [{ action_type: "add_tag", status: "failed" }],
+      undelivered_alerts: [{ kind: "failed", channel: "webhook", recipient: "0123456789", reason: "non-2xx response (500)" }] }], total: 1 });
     fireEvent.click(screen.getByRole("button", { name: "View runs" }));
     expect(await screen.findByText("Open card")).toBeTruthy();
+    expect(screen.getByText("failed alert not delivered by webhook to 01234567: non-2xx response (500)")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Retry failed" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Replay preview" })).toBeNull();
 

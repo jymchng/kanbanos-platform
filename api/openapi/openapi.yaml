@@ -3177,6 +3177,7 @@ components:
         actor_id: {type: string, description: "Omitted when empty."}
         started_at: {type: string, format: date-time}
         finished_at: {type: string, format: date-time, description: "Omitted while running."}
+        undelivered_alerts: {type: array, description: "Alerts about the run that were not delivered after the last try; omitted when there is none.", items: {type: object, required: [kind, channel, reason], properties: {kind: {type: string, enum: [failed, resolved, digest, escalated]}, channel: {type: string, enum: [in_app, email, webhook]}, recipient: {type: string, format: uuid, description: "The identity, or the endpoint of a webhook; omitted when no endpoint was reached yet."}, reason: {type: string, description: "Error of the last try, without email addresses and webhook URLs."}}}}
 
     AutomationAlertRoute:
       type: object
