@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -188,7 +189,7 @@ func TestReadingPreviewOfALargeTenant(t *testing.T) {
 				CASE WHEN i%3=0 THEN md5($1::text||i%190)::uuid END, jsonb_build_array(md5($1::text||'p'||i%500)::uuid)
 			FROM generate_series(1,50000) i`,
 	} {
-		mustExec(ctx, t, store, sql, tenant)
+		mustExec(ctx, t, store, strings.ReplaceAll(sql, "$1", "'"+tenant+"'::uuid"))
 	}
 	mustExec(ctx, t, store, `ANALYZE`)
 	policy, repo := apppolicy.NewService(postgres.NewPolicyRepo(store)), postgres.NewTenantRepo(store)
