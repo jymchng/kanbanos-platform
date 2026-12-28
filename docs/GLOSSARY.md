@@ -167,7 +167,7 @@ maps to a concrete type or table it is noted; deep dives live in
   `{"task": "Task", "board": "Board"}`), seeded per tenant. It is stored and
   served; the tenant locale formats dates and numbers in the web app, while
   string translation is a documented partial area.
-- **Web app** -- the React 18 + TypeScript SPA under `web/` (Vite, TanStack
+- **Web app** -- the React 19 + TypeScript SPA under `web/` (Vite, TanStack
   Query, React Router, Tailwind). It is a separate deployable frontend that
   talks to `/api/v1` and `/api/v1/ws`; the Go backend never serves HTML.
 - **WebSocket hub / replay** -- the in-process hub at `/api/v1/ws`: clients

@@ -42,7 +42,7 @@ The initial implementation covers:
 - **Observability** -- Prometheus `/metrics` (HTTP, MCP, outbox/worker, pgx
   pool, Go runtime) and OTLP/HTTP tracing with W3C propagation, both
   no-ops when unconfigured.
-- **Web app** -- React 18 + TypeScript SPA under `web/` with the core views
+- **Web app** -- React 19 + TypeScript SPA under `web/` with the core views
   listed in COVERAGE row 21.
 - **Documentation** -- README, AGENTS.md, architecture/API/MCP/development/
   deployment docs, COVERAGE, changelog and OpenAPI.
