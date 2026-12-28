@@ -5,6 +5,8 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-28
+
 ### Upgrade notes
 
 - The worker does not start any more when the database lacks a table or column
@@ -31,9 +33,6 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   in the settings, or with `/failed-steps`. New metrics:
   `kanbanos_event_step_failures_total` and `kanbanos_event_steps_given_up`. A
   part that is done late can come after later events (card #489).
-
-### Added
-
 - "New rule" on the Automations page offers ready-made rules, for example "Tell
   somebody when a card is overdue". Each says in a sentence what it will do and
   asks only for what is missing; "Start from scratch" opens the empty form
