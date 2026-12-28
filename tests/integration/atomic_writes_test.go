@@ -124,11 +124,11 @@ func TestOperationsAreAllOrNothing(t *testing.T) {
 		return `SELECT count(*)::text FROM identities WHERE username = '` + prefix + name + `'`
 	}
 	execution := func(executionID string) string {
-		return `SELECT concat_ws(' ', e.status, e.logs, p.active_tasks) FROM agent_executions e JOIN agent_profiles p ON p.id = e.agent_id WHERE e.id = '` + executionID + `'`
+		return `SELECT concat_ws(' ', e.status, e.logs) FROM agent_executions e WHERE e.id = '` + executionID + `'`
 	}
 	reviews := `SELECT concat_ws(' ', count(*), string_agg(status, ' ')) FROM task_reviews WHERE task_id = '` + task + `'`
-	claimed := `SELECT concat_ws(' ', t.version, t.assignee_ids, p.active_tasks, (SELECT count(*) FROM agent_executions WHERE agent_id = p.id))
-		FROM tasks t, agent_profiles p WHERE t.id = '` + task + `' AND p.id = '` + agent + `'`
+	claimed := `SELECT concat_ws(' ', t.version, t.assignee_ids, (SELECT string_agg(status, ' ' ORDER BY id) FROM agent_executions WHERE agent_id = '` + agent + `'))
+		FROM tasks t WHERE t.id = '` + task + `'`
 	taskType := `{"name":"Type","workflow_key":"software_dev"}`
 	imported := func(key, name string) string {
 		return `{"domain":"template","key":"` + prefix + key + `","name":"T","versions":[{"version":1,"status":"draft","document":{"name":"` + name + `"}}]}`
@@ -210,7 +210,7 @@ func TestOperationsAreAllOrNothing(t *testing.T) {
 	two := run(must(agentToken, "POST", "/agent/tasks/"+task+"/claim", `{"expected_version":`+version()+`}`))
 	check("fail an execution", "INSERT", "domain_events", two, execution(two), agentToken, "POST", "/agent/executions/"+two+"/fail", `{"error":"no"}`)
 	must(agentToken, "POST", "/agent/tasks/"+task+"/claim", `{"expected_version":`+version()+`}`)
-	check("release a card", "UPDATE", "agent_profiles", agent, claimed, agentToken, "POST", "/agent/tasks/"+task+"/release", `{"expected_version":`+version()+`}`)
+	check("release a card", "INSERT", "domain_events", "task.released", claimed, agentToken, "POST", "/agent/tasks/"+task+"/release", `{"expected_version":`+version()+`}`)
 }
 
 func TestTenantIsCreatedWithItsWorkspace(t *testing.T) {

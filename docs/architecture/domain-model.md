@@ -102,7 +102,8 @@ FinishedAt}`; `Presence{Status, ActiveTaskCount, TaskIDs, LastSeenAt}`
 heartbeats (self-only) that also feed the board activity feed; delegation
 records with audit. Invariants: an agent claims at most `MaxConcurrentTasks`;
 claims are atomic; `ActiveTasks` is the number of cards with an open execution
-of the agent, at most one per card; executions are immutable once completed,
+of the agent, at most one per card; an execution is open only while the agent is
+assigned to the card and the card is not cancelled or archived; executions are immutable once completed,
 failed or cancelled.
 
 ### Event / Audit (`domain/event`, `domain/audit`)

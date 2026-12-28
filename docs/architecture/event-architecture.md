@@ -145,7 +145,8 @@ agent.execution.completed agent.execution.failed
 `task.released` is stored in the transaction in which an agent returns a card,
 together with a `task.updated` whose `changed_fields` are `["assignee_ids"]`.
 Its payload is `{"agent_id": "<identity id>"}`. The agent's open execution
-becomes `cancelled` in the same transaction, without an event of its own.
+becomes `cancelled` in the same transaction, without an event of its own; so it
+does when somebody else takes the agent off the card, or cancels or archives it.
 
 `hierarchy.node.moved` is stored in the transaction that moves the node, or puts
 it at another place under the same parent. The aggregate is the node, the event

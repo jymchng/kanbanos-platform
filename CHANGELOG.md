@@ -11,6 +11,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   counters once. It also cancels open executions of cards that the agent no
   longer holds, and all but the newest open execution of an agent for one card.
   A result sent for one of those afterwards is refused (card #475).
+- Migration `000063_cancel_unassigned_executions` cancels open executions of
+  cards that are cancelled or archived. It adds a trigger to `tasks`, which
+  blocks writes to cards for a moment (card #481).
 - Migration `000060` adds a table for automation alerts and a small index on
   `webhook_deliveries`, which blocks writes to that table while it is built. Run
   it before starting the new server and worker. Alerts are now sent by the
@@ -56,6 +59,10 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   execution, so it no longer counts towards the limits. Releasing a card that the
   agent does not hold, and a result for a finished execution, are now refused
   with `conflict`; both used to lower the counter (card #475).
+- Taking an agent off a card, in any way, and cancelling or archiving the card
+  now cancel the agent's open execution for it. Before, it occupied a place
+  until the agent reported, and for good if the agent never did. A later result
+  is refused with the reason (card #481).
 - **An automation alert that cannot be sent is tried again**, up to 8 times with
   growing pauses, for each recipient and channel separately. Before, it was lost,
   and one recipient that failed kept the alert from the others. Alerts that were

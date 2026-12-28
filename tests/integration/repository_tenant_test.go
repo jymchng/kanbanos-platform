@@ -99,6 +99,7 @@ var sweepArguments = map[string]map[int]any{
 	"AutomationRepo.ListDueTasks":     {3: time.Now().Add(-time.Hour), 4: time.Now().Add(time.Hour)},
 	"AutomationRepo.ListStaleTasks":   {4: (*dautomation.StaleTask)(nil), 5: 50},
 	"TagRepo.TargetResource":          {2: "task"},
+	"TaskRepo.ClaimAtomic":            {2: unassignedTask},
 	"TaskRepo.Watch":                  {3: id.NewID()}, // the shared identity watches already
 	"TaskRepo.Vote":                   {3: id.NewID()},
 }
@@ -113,6 +114,9 @@ var sweepFields = map[string]string{
 	"Task.Resolution":     "",
 	"Worklog.WorkDate":    "2026-01-01",
 }
+
+// unassignedTask is the owner's card that nobody holds.
+var unassignedTask = id.NewID()
 
 // absentAgent is the owner's agent that has no presence.
 var absentAgent = id.NewID()
@@ -151,7 +155,6 @@ var storesReference = map[string]string{
 	"AgentMessageRepo.SubscribeTopic":          "agent_topic_subscriptions.identity_id",
 	"AgentMessageRepo.UpsertEndpoint":          "agent_endpoints.identity_id",
 	"AgentRepo.CreateDelegation":               "agent_delegations.coordinator_agent_id, agent_delegations.delegate_agent_id, agent_delegations.task_id",
-	"AgentRepo.CreateExecution":                "agent_executions.agent_id, agent_executions.parent_id, agent_executions.task_id",
 	"AgentRepo.CreateFiledCard":                "agent_filed_cards.agent_id, agent_filed_cards.board_id, agent_filed_cards.origin_task_id, agent_filed_cards.task_id",
 	"AgentRepo.CreateHandoff":                  "task_handoffs.task_id",
 	"AgentRepo.InsertPresenceEvent":            "agent_presence_events.agent_id",
@@ -310,7 +313,7 @@ func TestRepositoryMethodsAreScopedToTheTenant(t *testing.T) {
 			alone[name] = run(t, name, call, byArgument, false, other, unknown).returned
 		}
 	})
-	mustExec(ctx, t, store, strings.NewReplacer(":owner", owner, ":absent", absentAgent).Replace(tenantSweepSQL))
+	mustExec(ctx, t, store, strings.NewReplacer(":owner", owner, ":absent", absentAgent, ":unassigned", unassignedTask).Replace(tenantSweepSQL))
 
 	before := scalar[string](ctx, t, store, rowsSQL)
 	otherBefore := scalar[string](ctx, t, store, otherRowsSQL)

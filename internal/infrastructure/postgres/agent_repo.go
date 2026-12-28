@@ -22,7 +22,12 @@ type AgentRepo struct {
 
 func NewAgentRepo(store *Store) *AgentRepo { return &AgentRepo{store: store} }
 
-const agentProfileCols = `id, tenant_id, provider, model, runtime, capabilities, supported_tools, endpoint, status, max_concurrent_tasks, max_concurrent_executions, max_active_delegations, active_tasks, metadata, created_at, updated_at`
+// The active tasks are counted, so whatever ends an execution needs no lock on
+// the profile. The column agent_profiles.active_tasks is not used any more.
+const agentProfileCols = `id, tenant_id, provider, model, runtime, capabilities, supported_tools, endpoint, status, max_concurrent_tasks, max_concurrent_executions, max_active_delegations,
+	(SELECT count(DISTINCT e.task_id) FROM agent_executions e
+	  WHERE e.tenant_id=agent_profiles.tenant_id AND e.agent_id=agent_profiles.id AND e.status IN ('running','queued')) AS active_tasks,
+	metadata, created_at, updated_at`
 
 func scanProfile(row pgxRow) (*dagent.Profile, error) {
 	var p dagent.Profile
@@ -42,8 +47,8 @@ func (r *AgentRepo) UpsertProfile(ctx context.Context, p *dagent.Profile) error 
 	db := r.store.db(ctx)
 	ct, err := db.Exec(ctx, `
                 INSERT INTO agent_profiles (id, tenant_id, provider, model, runtime, capabilities, supported_tools, endpoint,
-                        status, max_concurrent_tasks, max_concurrent_executions, max_active_delegations, active_tasks, metadata, created_at, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
+                        status, max_concurrent_tasks, max_concurrent_executions, max_active_delegations, metadata, created_at, updated_at)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
                 ON CONFLICT (id) DO UPDATE SET
                         provider=EXCLUDED.provider, model=EXCLUDED.model, runtime=EXCLUDED.runtime,
                         capabilities=EXCLUDED.capabilities, supported_tools=EXCLUDED.supported_tools, endpoint=EXCLUDED.endpoint,
@@ -53,7 +58,7 @@ func (r *AgentRepo) UpsertProfile(ctx context.Context, p *dagent.Profile) error 
                 WHERE agent_profiles.tenant_id=EXCLUDED.tenant_id`,
 		p.ID, p.TenantID, p.Provider, p.Model, p.Runtime, jsonArray(mustJSON(p.Capabilities)),
 		jsonArray(mustJSON(p.SupportedTools)), p.Endpoint, p.Status,
-		p.MaxConcurrentTasks, p.MaxConcurrentExecutions, p.MaxActiveDelegations, p.ActiveTasks,
+		p.MaxConcurrentTasks, p.MaxConcurrentExecutions, p.MaxActiveDelegations,
 		jsonOrObject(p.Metadata), p.CreatedAt, p.UpdatedAt)
 	if err == nil && ct.RowsAffected() == 0 {
 		return errNotFound("agent profile")
@@ -96,41 +101,12 @@ func (r *AgentRepo) ListProfiles(ctx context.Context, tenantID string, status *d
 	return out, total, wrapQuery(rows.Err(), "list agent profiles")
 }
 
-// IncrementActiveTasks atomically enforces the concurrency limit (PRD 18.7).
-func (r *AgentRepo) IncrementActiveTasks(ctx context.Context, tenantID, agentID string) (bool, error) {
-	db := r.store.db(ctx)
-	ct, err := db.Exec(ctx, `
-                UPDATE agent_profiles SET active_tasks = active_tasks + 1
-                WHERE tenant_id=$1 AND id=$2 AND active_tasks < max_concurrent_tasks`, tenantID, agentID)
-	if err != nil {
-		return false, wrapQuery(err, "increment agent tasks")
-	}
-	return ct.RowsAffected() > 0, nil
-}
-
-func (r *AgentRepo) RecountActiveTasks(ctx context.Context, tenantID, agentID string) error {
-	_, err := r.store.db(ctx).Exec(ctx, `
-                UPDATE agent_profiles SET active_tasks = (
-                        SELECT count(DISTINCT task_id) FROM agent_executions
-                        WHERE tenant_id=$1 AND agent_id=$2 AND status IN ('running','queued'))
-                WHERE tenant_id=$1 AND id=$2`, tenantID, agentID)
-	return wrapQuery(err, "recount agent tasks")
-}
-
 // LockAgent takes the profile row. NO KEY leaves inserts that refer to the
 // agent alone.
 func (r *AgentRepo) LockAgent(ctx context.Context, tenantID, agentID string) error {
 	_, err := r.store.db(ctx).Exec(ctx,
 		`SELECT 1 FROM agent_profiles WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, agentID)
 	return wrapQuery(err, "lock agent")
-}
-
-func (r *AgentRepo) CountRunningExecutions(ctx context.Context, tenantID, agentID string) (int, error) {
-	var n int
-	err := r.store.db(ctx).QueryRow(ctx, `
-                SELECT count(*) FROM agent_executions
-                WHERE tenant_id=$1 AND agent_id=$2 AND status IN ('running','queued')`, tenantID, agentID).Scan(&n)
-	return n, wrapQuery(err, "count running executions")
 }
 
 func (r *AgentRepo) UpsertCapability(ctx context.Context, tenantID string, c *dagent.Capability) error {
@@ -187,15 +163,23 @@ func scanExecution(row pgxRow) (*dagent.Execution, error) {
 	return &e, nil
 }
 
+// CreateExecution locks the card, so that nobody takes the agent off it before
+// the execution is there to be cancelled.
 func (r *AgentRepo) CreateExecution(ctx context.Context, e *dagent.Execution) error {
 	db := r.store.db(ctx)
-	_, err := db.Exec(ctx, `
+	ct, err := db.Exec(ctx, `
                 INSERT INTO agent_executions (id, tenant_id, agent_id, task_id, parent_id, status, input_refs, output_refs, error, token_usage, cost_info, logs, started_at, finished_at, created_at, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
+                SELECT $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6,$7::jsonb,$8::jsonb,$9,$10::jsonb,$11::jsonb,$12::jsonb,
+                       $13::timestamptz,$14::timestamptz,$15::timestamptz,$16::timestamptz
+                FROM tasks t WHERE t.tenant_id=$2 AND t.id=$4 AND t.assignee_ids ? $3::text
+                FOR NO KEY UPDATE`,
 		e.ID, e.TenantID, e.AgentID, interfaceOrNil(stringPtr(e.TaskID)), interfaceOrNil(e.ParentID), e.Status,
 		jsonArray(mustJSON(e.InputRefs)), jsonArray(mustJSON(e.OutputRefs)), e.Error,
 		jsonOrObject(e.TokenUsage), jsonOrObject(e.CostInfo), jsonArray(mustJSON(e.Logs)),
 		timePtr(e.StartedAt), timePtr(e.FinishedAt), e.CreatedAt, e.UpdatedAt)
+	if err == nil && ct.RowsAffected() == 0 {
+		return apperrors.ConcurrencyConflict("agent %s does not hold task %s any more", e.AgentID, e.TaskID)
+	}
 	return wrapQuery(err, "create agent execution")
 }
 
@@ -209,6 +193,11 @@ func stringPtr(s string) *string {
 func (r *AgentRepo) GetExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error) {
 	return scanExecution(r.store.db(ctx).QueryRow(ctx,
 		`SELECT `+execCols+` FROM agent_executions WHERE tenant_id=$1 AND id=$2`, tenantID, executionID))
+}
+
+func (r *AgentRepo) LockExecution(ctx context.Context, tenantID, executionID string) (*dagent.Execution, error) {
+	return scanExecution(r.store.db(ctx).QueryRow(ctx,
+		`SELECT `+execCols+` FROM agent_executions WHERE tenant_id=$1 AND id=$2 FOR NO KEY UPDATE`, tenantID, executionID))
 }
 
 func (r *AgentRepo) UpdateExecution(ctx context.Context, e *dagent.Execution) error {
@@ -234,14 +223,6 @@ func (r *AgentRepo) OpenExecution(ctx context.Context, tenantID, agentID, taskID
 		return nil, nil
 	}
 	return e, err
-}
-
-func (r *AgentRepo) CancelOpenExecutions(ctx context.Context, tenantID, agentID, taskID string) error {
-	_, err := r.store.db(ctx).Exec(ctx, `
-                UPDATE agent_executions SET status='cancelled', finished_at=now(), updated_at=now()
-                WHERE tenant_id=$1 AND agent_id=$2 AND task_id=$3 AND status IN ('running','queued')`,
-		tenantID, agentID, taskID)
-	return wrapQuery(err, "cancel agent executions")
 }
 
 func (r *AgentRepo) ListExecutions(ctx context.Context, tenantID string, f appagent.ExecutionFilter, scope policy.ReadScope, page pagination.PageRequest) ([]dagent.Execution, int64, error) {
