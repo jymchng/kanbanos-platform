@@ -25,8 +25,9 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
   cannot be turned on; the server, the worker and `mcp-stdio` refuse to start when
   `tenants.limit_reading` is set by hand. Includes migration 000056. See
   [limited reading](docs/architecture/policy-engine.md#limited-reading). Cards,
-  their lists, links and changes already follow it; boards, nodes, notifications
-  and event streams do not yet (card #383).
+  their lists, links and changes already follow it, and so do boards, hierarchy
+  nodes, cycles, search and activity; notifications and event streams do not yet
+  (card #383).
 
 ### Fixed
 

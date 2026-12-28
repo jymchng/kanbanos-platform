@@ -165,7 +165,6 @@ func main() {
 	auditRepo := postgres.NewAuditRepo(store)
 
 	// Cross-cutting adapters.
-	auditService := appaudit.NewService(auditRepo)
 	events := postgres.NewOutboxPublisher(store)
 	blobStore, err := storage.New(cfg.Storage)
 	if err != nil {
@@ -175,6 +174,7 @@ func main() {
 
 	// Services (explicit constructor injection).
 	policySvc := apppolicy.NewService(policyRepo, apppolicy.WithReadLimits(readLimits))
+	auditService := appaudit.NewService(auditRepo, policySvc)
 	tenantSvc := apptenant.NewService(tenantRepo, policySvc)
 	identitySvc := appidentity.NewService(identityRepo, policySvc)
 	// Email routing needs a recipient address; identities without one are
@@ -217,7 +217,7 @@ func main() {
 	} else if sockets != nil {
 		agentEventSvc.EnableSocketDelivery(appagentevents.SocketDelivery{Check: sockets.Check, MasterSecret: cfg.AuthSecret})
 	}
-	activitySvc := appactivity.NewService(activityRepo)
+	activitySvc := appactivity.NewService(activityRepo, policySvc)
 	analyticsSvc := appanalytics.NewService(analyticsRepo, policySvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, nil) // executor wired below
 	notificationSvc := appnotification.NewService(notificationRepo, policySvc,

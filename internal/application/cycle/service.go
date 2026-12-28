@@ -34,7 +34,9 @@ type Repository interface {
 	// on the cycle's board (or either does not exist in the tenant).
 	AssignTask(ctx context.Context, tenantID, cycleID, taskID string) (ok bool, err error)
 	ClearTaskCycle(ctx context.Context, tenantID, cycleID, taskID string) (ok bool, err error)
-	ListTasks(ctx context.Context, tenantID, cycleID string) ([]dcycle.Task, error)
+	// ListTasks returns the cards in the scope. A card that moved to another
+	// board can still be in the cycle.
+	ListTasks(ctx context.Context, tenantID, cycleID string, scope dpolicy.ReadScope) ([]dcycle.Task, error)
 	MoveTasks(ctx context.Context, tenantID, fromCycleID, toCycleID string, taskIDs []string) (int, error)
 }
 
@@ -50,9 +52,7 @@ type WorkflowSource interface {
 }
 
 // Enforcer is the authorization boundary.
-type Enforcer interface {
-	Authorize(ctx context.Context, action, resourceType string, res dpolicy.Resource) dpolicy.Decision
-}
+type Enforcer = apppolicy.Reader
 
 // Service implements cycle use cases.
 type Service struct {
@@ -99,6 +99,9 @@ func (s *Service) requireCycle(ctx context.Context, cycleID, action string) (*dc
 		return nil, nil, err
 	}
 	board, err := s.requireBoard(ctx, idn.TenantID, c.BoardID, action)
+	if apperrors.Is(err, apperrors.CodeNotFound) {
+		return nil, nil, apperrors.NotFound("cycle not found") // the caller may not read its board
+	}
 	if err != nil {
 		return nil, nil, err
 	}
@@ -254,7 +257,15 @@ func (s *Service) Tasks(ctx context.Context, cycleID string) ([]dcycle.Task, err
 	if err != nil {
 		return nil, err
 	}
-	return s.repo.ListTasks(ctx, c.TenantID, c.ID)
+	return s.readableTasks(ctx, c)
+}
+
+func (s *Service) readableTasks(ctx context.Context, c *dcycle.Cycle) ([]dcycle.Task, error) {
+	scope, err := s.enforcer.ReadScope(ctx, c.TenantID)
+	if err != nil {
+		return nil, err
+	}
+	return s.repo.ListTasks(ctx, c.TenantID, c.ID, scope)
 }
 
 // AssignTask puts a board card on a cycle.
@@ -332,7 +343,8 @@ func (s *Service) RollForward(ctx context.Context, cycleID, targetCycleID string
 		}
 	}
 
-	tasks, err := s.repo.ListTasks(ctx, c.TenantID, c.ID)
+	// All of them: a hidden card must not stay behind.
+	tasks, err := s.repo.ListTasks(ctx, c.TenantID, c.ID, dpolicy.ReadScope{All: true})
 	if err != nil {
 		return nil, err
 	}
@@ -369,7 +381,7 @@ func (s *Service) Burndown(ctx context.Context, cycleID string) (*dcycle.Burndow
 	if err != nil {
 		return nil, err
 	}
-	tasks, err := s.repo.ListTasks(ctx, c.TenantID, c.ID)
+	tasks, err := s.readableTasks(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -397,8 +409,8 @@ func (s *Service) Velocity(ctx context.Context, boardID string) (*dcycle.Velocit
 	}
 	tasksByCycle := make(map[string][]dcycle.Task, len(cycles))
 	done := map[string]bool{}
-	for _, c := range cycles {
-		tasks, err := s.repo.ListTasks(ctx, idn.TenantID, c.ID)
+	for i, c := range cycles {
+		tasks, err := s.readableTasks(ctx, &cycles[i])
 		if err != nil {
 			return nil, err
 		}

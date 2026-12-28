@@ -130,3 +130,7 @@ func TestStreamingThroughTheFullHandlerChain(t *testing.T) {
 		t.Fatalf("stream ended without an event: %v", lines.Err())
 	})
 }
+
+func (allowAll) ReadScope(context.Context, string) (dpolicy.ReadScope, error) {
+	return dpolicy.ReadScope{All: true}, nil
+}
