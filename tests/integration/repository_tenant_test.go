@@ -108,7 +108,7 @@ var sweepArguments = map[string]map[int]any{
 	"AnalyticsRepo.Completions":       {2: time.Now().Add(-time.Hour)},
 	"AutomationRepo.ListDueTasks":     {3: time.Now().Add(-time.Hour), 4: time.Now().Add(time.Hour)},
 	"AutomationRepo.ListStaleTasks":   {4: (*dautomation.StaleTask)(nil), 5: 50},
-	"TagRepo.TargetResource":          {2: "task"},
+	"TagRepo.TargetResource":          {2: "entity"},
 	"TaskRepo.ClaimAtomic":            {2: unassignedTask},
 	"TaskRepo.Watch":                  {3: id.NewID()}, // the shared identity watches already
 	"TaskRepo.Vote":                   {3: id.NewID()},
@@ -116,13 +116,14 @@ var sweepArguments = map[string]map[int]any{
 
 // sweepFields holds values for record fields with a fixed vocabulary.
 var sweepFields = map[string]string{
-	"DeliveryTarget.Type": "uds",
-	"Endpoint.Kind":       "uds",
-	"FiledCard.Kind":      "follow_up",
-	"Reaction.TargetType": "task",
-	"RoutingAudit.ID":     id.NewID(), // its automation is the stored one
-	"Task.Resolution":     "",
-	"Worklog.WorkDate":    "2026-01-01",
+	"CommentAutomation.Action": id.NewID(), // the stored comment has the shared value
+	"DeliveryTarget.Type":      "uds",
+	"Endpoint.Kind":            "uds",
+	"FiledCard.Kind":           "follow_up",
+	"Reaction.TargetType":      "task",
+	"RoutingAudit.ID":          id.NewID(), // its automation is the stored one
+	"Task.Resolution":          "",
+	"Worklog.WorkDate":         "2026-01-01",
 }
 
 // unassignedTask is the owner's card that nobody holds.
@@ -394,7 +395,7 @@ func TestTagBindingOfAnotherTenant(t *testing.T) {
 	repo, target := postgres.NewTagRepo(store), id.NewID()
 	t.Cleanup(func() { mustExec(ctx, t, store, `DELETE FROM tag_bindings WHERE target_id=$1`, target) })
 	bind := func(tenantID string) error {
-		return repo.Bind(ctx, &dtag.Binding{ID: id.NewID(), TenantID: tenantID, TagKey: "bug", TargetType: dtag.TargetTask,
+		return repo.Bind(ctx, &dtag.Binding{ID: id.NewID(), TenantID: tenantID, TagKey: "bug", TargetType: dtag.TargetEntity,
 			TargetID: target, CreatedBy: "test", CreatedAt: time.Now()})
 	}
 	if first, again := bind(seedTenantID), bind(seedTenantID); first != nil || again != nil {

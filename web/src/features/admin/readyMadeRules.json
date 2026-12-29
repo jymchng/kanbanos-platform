@@ -45,6 +45,33 @@
     "actions": [{ "type": "assign_user", "config": { "identity_id": "reporter" } }]
   },
   {
+    "id": "tell_reporter",
+    "name": "Tell the reporter when a card is done",
+    "sentence": "When a card on any board moves to {state}, its reporter gets a notification.",
+    "asks": ["state"],
+    "trigger": { "type": "workflow_transition" },
+    "conditions": [{ "type": "field", "field": "to_state", "op": "equals", "value": "{{state}}" }],
+    "actions": [{ "type": "send_notification", "config": { "identity_id": "reporter" } }]
+  },
+  {
+    "id": "tag_state",
+    "name": "Tag cards that enter a state",
+    "sentence": "When a card on any board moves to {state}, it gets the tag {tag}.",
+    "asks": ["state", "tag"],
+    "trigger": { "type": "workflow_transition" },
+    "conditions": [{ "type": "field", "field": "to_state", "op": "equals", "value": "{{state}}" }],
+    "actions": [{ "type": "add_tag", "config": { "tag_key": "{{tag}}" } }]
+  },
+  {
+    "id": "comment_state",
+    "name": "Comment when a card enters a state",
+    "sentence": "When a card on any board moves to {state}, this comment is added to it: {text}",
+    "asks": ["state", "text"],
+    "trigger": { "type": "workflow_transition" },
+    "conditions": [{ "type": "field", "field": "to_state", "op": "equals", "value": "{{state}}" }],
+    "actions": [{ "type": "create_comment", "config": { "body": "{{text}}" } }]
+  },
+  {
     "id": "every_monday",
     "name": "Create a card every Monday",
     "sentence": "Every Monday at 09:00 ({zone}), a card {title} of type {new_type} is created on {board}.",

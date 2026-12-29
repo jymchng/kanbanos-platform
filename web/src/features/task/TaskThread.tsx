@@ -24,6 +24,7 @@ import { useLocale } from "@/lib/locale";
 import { recordCommentRender } from "@/lib/renderStats";
 import { useScreenshotUploads } from "./AttachmentUploader";
 import {
+  commentAuthor,
   appendCommentToPages,
   buildCommentThreads,
   CommentPages,
@@ -260,7 +261,7 @@ export function TaskThread({
       <div className="rounded-lg border border-slate-800 bg-slate-900/70 p-3">
         {replyTo ? (
           <div className="mb-2 flex items-center gap-2 rounded border border-indigo-900/60 bg-indigo-950/40 px-2 py-1 text-[11px] text-indigo-200">
-            <span className="truncate">Replying to {nameOf(replyTo.author_id)}</span>
+            <span className="truncate">Replying to {commentAuthor(replyTo, nameOf)}</span>
             <button
               type="button"
               onClick={() => setReplyTo(null)}
@@ -299,7 +300,7 @@ export function TaskThread({
           }}
           placeholder={
             replyTo
-              ? `Reply to ${nameOf(replyTo.author_id)}... (paste a screenshot to attach it)`
+              ? `Reply to ${commentAuthor(replyTo, nameOf)}... (paste a screenshot to attach it)`
               : "Write a comment... (paste a screenshot to attach it)"
           }
         />
@@ -355,7 +356,7 @@ function CommentRowInner({
   const { comment, depth, hiddenReplies } = row;
   if (import.meta.env.DEV) recordCommentRender(comment.id);
   const isResolved = !!comment.resolved_at;
-  const authorName = nameOf(comment.author_id);
+  const authorName = commentAuthor(comment, nameOf);
 
   return (
     <div className={cn("pb-2", depth > 0 && "ml-3 border-l border-slate-800 pl-3")} data-comment-id={comment.id}>
@@ -370,7 +371,7 @@ function CommentRowInner({
             {initialsOf(authorName)}
           </span>
           <span className="text-xs font-medium text-slate-200">{authorName}</span>
-          <span className="text-[10px] uppercase tracking-wide text-slate-500">{comment.author_type}</span>
+          <span className="text-[10px] uppercase tracking-wide text-slate-500">{comment.automation ? "automation" : comment.author_type}</span>
           <span className="text-[10px] text-slate-500" title={formatDateTime(comment.created_at)}>
             {formatRelative(comment.created_at)}
           </span>

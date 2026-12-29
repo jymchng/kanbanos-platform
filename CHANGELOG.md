@@ -5,6 +5,45 @@ Keep a Changelog; versioning is semantic. Dates are delivery dates.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Tags that rules or `POST /tags/bind` set on cards appear on those cards now.
+  Migration `000068` moves them; nobody saw them before. It publishes no events
+  and runs no rules. The version of a card that gets a tag goes up by one, so
+  that a page opened before the upgrade cannot save the card without the tag
+  (card #491).
+- **Rules for "a card is edited" (`entity_updated`) now also run when a rule or
+  `POST /tags/bind` changes a card's tags**, because that is an edit like any
+  other: it publishes `task.updated`, which also reaches webhooks and agents. A
+  rule does not start itself again this way (card #491).
+- `POST /tags/unbind` on a card removes any tag of the card, also one that a
+  person set. Nobody needs more rights for binding and unbinding than before
+  (card #491).
+- While migration `000068` moves tags, changes to those cards wait. While it
+  changes comments, comments cannot be written, and at the end not read either.
+  (Card #491; how long this takes is still to be measured.)
+
+### Added
+
+- The action `send_notification` can go to the card's reporter, with
+  `"identity_id": "reporter"`. Like everybody else, a reporter is not told about
+  a card that they may not see (card #491).
+- Three more ready-made rules: tell the reporter when a card is done, tag cards
+  that enter a state, and comment when a card enters a state (card #491).
+- The tags of an open card can be removed one by one (card #491).
+
+### Changed
+
+- A comment by a rule shows the name of the rule instead of "system", and does
+  not begin with `[automation:…]` any more. Comments that exist already are
+  shown the same way; if the rule is gone, their origin is "Automation". The API
+  names the rule in the new field `automation` (card #491).
+
+### Fixed
+
+- A tag set by a rule was stored where no board, filter, search or rule looked.
+  Cards have one place for tags now (card #491).
+
 ## [1.5.0] - 2026-12-28
 
 ### Upgrade notes

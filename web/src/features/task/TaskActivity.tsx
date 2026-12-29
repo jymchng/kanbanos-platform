@@ -101,7 +101,7 @@ interface TimelineRowProps {
 
 function TimelineRowInner({ entry, isLast, nameOf, reactions = [], onToggleReaction, onRevert }: TimelineRowProps) {
   useLocale();
-  const actor = entry.actorId ? nameOf(entry.actorId) : "system";
+  const actor = entry.actorName || (entry.actorId ? nameOf(entry.actorId) : "system");
   return (
     <div className="relative flex gap-3 pb-4">
       {!isLast ? (
@@ -157,6 +157,7 @@ const sameEntry = (a: TimelineEntry, b: TimelineEntry) =>
   a.kind === b.kind &&
   a.at === b.at &&
   a.actorId === b.actorId &&
+  a.actorName === b.actorName &&
   a.title === b.title &&
   a.detail === b.detail &&
   a.badge === b.badge;

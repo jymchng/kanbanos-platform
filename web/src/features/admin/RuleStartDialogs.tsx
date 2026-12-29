@@ -6,10 +6,11 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Button, Dialog, Input, Select, Spinner } from "@/components/ui";
+import { Button, Dialog, Input, Select, Spinner, Textarea } from "@/components/ui";
 import {
   listBoards,
   listCardTemplates,
+  listTags,
   listTaskTypes,
   listWorkflows,
   type AutomationDef,
@@ -156,7 +157,7 @@ export function NewRuleDialog(props: StartProps) {
 
 const ASK_WORDS: Record<Ask, string> = {
   person: "person", board: "board", wip_board: "board", days: "number of days", state: "state", type: "card type", new_type: "card type",
-  title: "title of the card",
+  title: "title of the card", tag: "tag", text: "text of the comment",
 };
 
 const quoted = (text?: string) => (text?.trim() ? `“${text.trim()}”` : undefined);
@@ -173,6 +174,7 @@ function Questions(props: StartProps & { rule: ReadyMadeRule; onBack: () => void
   const types = useQuery({
     queryKey: ["automation-task-types"], queryFn: ({ signal }) => listTaskTypes(signal), enabled: asked("type") || asked("new_type"),
   });
+  const tags = useQuery({ queryKey: ["automation-tags"], queryFn: () => listTags(undefined, 200), enabled: asked("tag") });
   const people = useNames("person", answers.person ? [answers.person] : []);
   const zone = browserTimeZone();
 
@@ -209,6 +211,8 @@ function Questions(props: StartProps & { rule: ReadyMadeRule; onBack: () => void
     type: quoted(cardTypes.find(([key]) => key === answers.type)?.[1]),
     new_type: quoted(cardTypes.find(([key]) => key === answers.new_type)?.[1]),
     title: quoted(answers.title),
+    tag: quoted(tags.data?.find((tag) => tag.key === answers.tag)?.name),
+    text: quoted(answers.text),
     zone,
   }));
 
@@ -257,11 +261,21 @@ function Questions(props: StartProps & { rule: ReadyMadeRule; onBack: () => void
         );
       case "title":
         return <Labelled label="Title of the card"><Input maxLength={300} value={value} onChange={(e) => set(e.target.value)} /></Labelled>;
+      case "tag":
+        // Tags are set up through the API; there is no page to link to.
+        if (!tags.data?.length) return <p role="status" className="text-sm text-amber-300">There is no tag yet. An administrator can add one through the API (POST /tags).</p>;
+        return (
+          <Labelled label="Which tag?">
+            <Options value={value} empty="Choose…" options={tags.data.map((tag) => [tag.key, tag.name])} onChange={set} />
+          </Labelled>
+        );
+      case "text":
+        return <Labelled label="Text of the comment"><Textarea rows={3} maxLength={10000} value={value} onChange={(e) => set(e.target.value)} /></Labelled>;
     }
   };
 
   return (
-    <Loaded queries={[boards, workflows, types]}>
+    <Loaded queries={[boards, workflows, types, tags]}>
       <DraftForm
         missing={missing}
         blocked={asked("wip_board") && !!board && !hasLimit(board)}

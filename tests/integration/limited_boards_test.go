@@ -34,7 +34,7 @@ func TestLimitedBoards(t *testing.T) {
 	d := newDestinations(t)
 	policy := apppolicy.NewService(postgres.NewPolicyRepo(d.store))
 	cycles := appcycle.NewService(postgres.NewCycleRepo(d.store), d.boards, appworkflow.NewService(postgres.NewWorkflowRepo(d.store)), policy)
-	tags := apptag.NewService(postgres.NewTagRepo(d.store), policy)
+	tags := apptag.NewService(postgres.NewTagRepo(d.store), policy, d.tasks)
 	identities := appidentity.NewService(postgres.NewIdentityRepo(d.store), policy)
 	audits := appaudit.NewService(postgres.NewAuditRepo(d.store), policy)
 	automations := appautomation.NewService(postgres.NewAutomationRepo(d.store), policy, nil).

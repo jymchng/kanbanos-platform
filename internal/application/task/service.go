@@ -2498,12 +2498,11 @@ func (s *Service) AssignUser(ctx context.Context, tenantID, taskID, identityID s
 	})
 }
 
-// AddSystemComment writes an automation's comment on a card, authored by the
-// system. It needs the comment permission of whoever the automation runs as.
-// marker starts the comment and identifies it: a card that already has a
-// comment starting with marker is left alone. Like the automation comments
-// before it, it publishes no event, so it cannot trigger notifications.
-func (s *Service) AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error {
+// AddAutomationComment writes a rule's comment on a card, authored by the
+// system. It needs the comment permission of whoever the rule runs as. A card
+// that already has a comment of this action is left alone. It publishes no
+// event, so it cannot trigger notifications or rules.
+func (s *Service) AddAutomationComment(ctx context.Context, tenantID, taskID string, by dtask.CommentAutomation, body string) error {
 	t, err := s.card(ctx, tenantID, taskID)
 	if err != nil {
 		return err
@@ -2511,19 +2510,10 @@ func (s *Service) AddSystemComment(ctx context.Context, tenantID, taskID, marker
 	if err := s.require(ctx, dpolicy.ActionComment, taskResource(t)); err != nil {
 		return err
 	}
-	comments, err := s.repo.ListComments(ctx, tenantID, taskID)
-	if err != nil {
-		return err
-	}
-	for _, c := range comments {
-		if strings.HasPrefix(c.Body, marker) {
-			return nil
-		}
-	}
 	now := clock.Now()
 	return s.repo.AddComment(ctx, &dtask.Comment{
 		ID: id.NewID(), TenantID: tenantID, TaskID: taskID, AuthorID: "system", AuthorType: "system",
-		Body: marker + " " + body, CreatedAt: now, UpdatedAt: now,
+		Body: body, Automation: &by, CreatedAt: now, UpdatedAt: now,
 	})
 }
 

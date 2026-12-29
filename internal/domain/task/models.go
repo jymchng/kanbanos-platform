@@ -283,8 +283,21 @@ type Comment struct {
 	ResolutionNote string     `json:"resolution_note,omitempty"`
 	Replies        []Comment  `json:"replies,omitempty"`
 	ReplyCount     int        `json:"reply_count"`
-	CreatedAt      time.Time  `json:"created_at"`
-	UpdatedAt      time.Time  `json:"updated_at"`
+	// Automation is set for a comment that an automation rule wrote.
+	Automation *CommentAutomation `json:"automation,omitempty"`
+	CreatedAt  time.Time          `json:"created_at"`
+	UpdatedAt  time.Time          `json:"updated_at"`
+}
+
+// CommentAutomation names the rule that wrote a comment.
+type CommentAutomation struct {
+	RuleKey string `json:"rule_key"`
+	// RuleName is what the rule was called then, or "Automation" for an old
+	// comment of a deleted rule.
+	RuleName string `json:"rule_name"`
+	// Action is the original run and the index of the action. A card has one
+	// comment for each.
+	Action string `json:"-"`
 }
 
 // Resolved reports whether the comment thread entry was resolved.

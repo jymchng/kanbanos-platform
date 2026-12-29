@@ -71,12 +71,12 @@ func (r *recordingEngines) GetIdentity(_ context.Context, _, identityID string) 
 	return person, nil
 }
 
-// AddSystemComment needs a caller, as the card's read scope does.
-func (r *recordingEngines) AddSystemComment(ctx context.Context, _, _, marker, body string) error {
+// AddAutomationComment needs a caller, as the card's read scope does.
+func (r *recordingEngines) AddAutomationComment(ctx context.Context, _, _ string, by dtask.CommentAutomation, body string) error {
 	if _, ok := appctx.IdentityFrom(ctx); !ok {
 		return apperrors.Unauthorized("authentication required")
 	}
-	return r.note(ctx, "comment %s %s", marker, body)
+	return r.note(ctx, "comment by %s (%s) %s: %s", by.RuleName, by.RuleKey, by.Action, body)
 }
 func (r *recordingEngines) CheckAutomatedCard(context.Context, apptask.AutomatedCard) error {
 	return nil
@@ -116,11 +116,13 @@ func TestExecutorActsOrExplains(t *testing.T) {
 	}{
 		{"add tag", "add_tag", `{"tag_key":"bug"}`, card, "tag bug", ""},
 		{"remove tag", "remove_tag", `{"tag_key":"bug"}`, card, "untag bug", ""},
-		{"comment", "create_comment", `{"body":"hi"}`, card, "comment [automation:rule:run-1:2] hi", ""},
+		{"comment", "create_comment", `{"body":"hi"}`, card, "comment by Rule (rule) run-1:2: hi", ""},
 		{"transition", "change_status", `{"transition_key":"start","note":"n"}`, card, "transition start n", ""},
 		{"assign", "assign_user", `{"identity_id":"` + execPerson + `"}`, card, "assign " + execPerson, ""},
 		{"notify the actor", "send_notification", ``, card, "notify [" + execActor + "] about task", ""},
 		{"notify someone", "send_notification", `{"identity_id":"` + execPerson + `"}`, nobody, "notify [" + execPerson + "] about task", ""},
+		{"notify the reporter", "send_notification", `{"identity_id":"reporter"}`, nobody, "notify [" + execPerson + "] about task", ""},
+		{"notify the reporter without a card", "send_notification", `{"identity_id":"reporter"}`, other, "", "needs a card"},
 		{"notify without a card", "send_notification", ``, other, "notify [" + execActor + "] about agent_execution", ""},
 
 		{"assign, nobody named", "assign_user", `{}`, card, "", "requires identity_id"},

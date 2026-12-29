@@ -21,7 +21,7 @@ type TaskActions interface {
 	Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error)
 	Transition(ctx context.Context, tenantID, taskID string, in apptask.TransitionInput) (*dtask.Task, error)
 	AssignUser(ctx context.Context, tenantID, taskID, identityID string) error
-	AddSystemComment(ctx context.Context, tenantID, taskID, marker, body string) error
+	AddAutomationComment(ctx context.Context, tenantID, taskID string, by dtask.CommentAutomation, body string) error
 	CheckAutomatedCard(ctx context.Context, card apptask.AutomatedCard) error
 	CreateAutomatedCard(ctx context.Context, card apptask.AutomatedCard) (*dtask.Task, error)
 }
@@ -88,11 +88,11 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 		if err != nil {
 			return err
 		}
-		// The marker is derived from the original run and action index, so a
-		// retry or replay of the same action recognizes its earlier comment.
+		// A retry or replay has the same original run and action index, and so
+		// does not comment again.
 		origin, index := actionOrigin(evt)
-		marker := fmt.Sprintf("[automation:%s:%s:%d]", def.Key, origin, index)
-		return e.tasks.AddSystemComment(systemUnlessCaller(ctx, evt.TenantID), evt.TenantID, evt.AggregateID, marker, body)
+		return e.tasks.AddAutomationComment(systemUnlessCaller(ctx, evt.TenantID), evt.TenantID, evt.AggregateID,
+			dtask.CommentAutomation{RuleKey: def.Key, RuleName: def.Name, Action: fmt.Sprintf("%s:%d", origin, index)}, body)
 
 	case dautomation.ActionChangeState:
 		transitionKey, err := cardAction(action, evt, "transition_key")
@@ -113,8 +113,22 @@ func (e *executor) Execute(ctx context.Context, def *dautomation.Definition, act
 		// Stale events set ActorID to an assignee; an explicit identity_id in
 		// the action config wins when the rule targets someone specific.
 		recipient := action.ConfigString("identity_id")
-		if recipient == "" {
+		switch recipient {
+		case "":
 			recipient = evt.ActorID
+		case dautomation.Reporter:
+			// Whether they may see the card is checked like for everybody else:
+			// an inbox and an email leave out what their reader may not see.
+			if _, err := cardAction(action, evt, "identity_id"); err != nil {
+				return err
+			}
+			card, err := e.tasks.Get(systemUnlessCaller(ctx, evt.TenantID), evt.TenantID, evt.AggregateID)
+			if err != nil {
+				return err
+			}
+			if recipient = card.ReporterID; !appid.IsValid(recipient) {
+				return apperrors.Validation("the card has no reporter to notify")
+			}
 		}
 		if !appid.IsValid(recipient) {
 			return apperrors.Validation("send_notification has nobody to notify (%q is not an identity); set identity_id", recipient)

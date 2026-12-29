@@ -88,7 +88,7 @@ func TestReadyMadeRules(t *testing.T) {
 		_, _ = store.Exec(context.Background(), `DELETE FROM notifications WHERE recipient_id=$1`, person)
 		_, _ = store.Exec(context.Background(), `DELETE FROM identities WHERE id=$1`, person)
 	})
-	board, cards := fixtureBoard(t, ctx, store, 8)
+	board, cards := fixtureBoard(t, ctx, store, 9)
 	_, elsewhere := fixtureBoard(t, ctx, store, 3)
 	mustExec(ctx, t, store, `UPDATE board_definitions SET columns=$2::jsonb WHERE id=$1`, board,
 		`[{"key":"todo","label":"To do","state_keys":["backlog","ready"]},{"key":"doing","label":"Doing","state_keys":["implementation"],"wip_limit":1}]`)
@@ -124,6 +124,11 @@ func TestReadyMadeRules(t *testing.T) {
 	for _, card := range cards[4:] { // these move
 		still(card, 0, `[]`)
 	}
+	// It moves to "ready", like cards[4:7] do. The rules for that state look at any board.
+	mustExec(ctx, t, store, `UPDATE tasks SET reporter_id=$2, tags='["typed"]' WHERE id=$1`, cards[8], person)
+	tag := "ready_" + id.NewID()[:8]
+	mustExec(ctx, t, store, `INSERT INTO tags (id, tenant_id, key, name) VALUES ($1,$2,$3,$3)`, id.NewID(), seedTenantID, tag)
+	t.Cleanup(func() { _, _ = store.Exec(context.Background(), `DELETE FROM tags WHERE key=$1`, tag) })
 
 	var bug, task, failed, fine string
 	scenarios := map[string]readyMade{
@@ -178,7 +183,34 @@ func TestReadyMadeRules(t *testing.T) {
 			effects: func() (int, int) {
 				// The sentence says that the reporter is told too.
 				return min(assigned(cards[6]), scalar[int](ctx, t, store,
-					`SELECT count(*)::int FROM notifications WHERE recipient_id=$1 AND resource_id=$2`, person, cards[6])), assigned(cards[7])
+					`SELECT count(*)::int FROM notifications WHERE recipient_id=$1 AND resource_id=$2 AND title NOT LIKE '%REPORTER TOLD'`, person, cards[6])), assigned(cards[7])
+			},
+		},
+		"tell_reporter": {
+			provoke: func() {
+				move(cards[8], "ready_it")
+			},
+			effects: func() (int, int) {
+				return told("REPORTER TOLD", cards[8]), told("REPORTER TOLD", cards[7])
+			},
+		},
+		"tag_state": {
+			provoke: func() {},
+			effects: func() (int, int) {
+				count := func(card, tags string) int {
+					return scalar[int](ctx, t, store, `SELECT count(*)::int FROM tasks WHERE id=$1 AND `+tags, card, tag)
+				}
+				return count(cards[8], `tags=jsonb_build_array('typed', $2::text)`), count(cards[7], `tags ? $2`)
+			},
+		},
+		"comment_state": {
+			provoke: func() {},
+			effects: func() (int, int) {
+				count := func(card string) int {
+					return scalar[int](ctx, t, store, `SELECT count(*)::int FROM task_comments
+						WHERE task_id=$1 AND automation_name='COMMENTED' AND body=E'Please check\nthe result'`, card)
+				}
+				return count(cards[8]), count(cards[7])
 			},
 		},
 		"every_monday": {
@@ -215,7 +247,7 @@ func TestReadyMadeRules(t *testing.T) {
 	}
 	// The name of a rule is the title of its message.
 	names := map[string]string{"overdue": "OVERDUE HERE", "overdue_anywhere": "OVERDUE ANYWHERE", "not_moving": "STILL HERE",
-		"not_moving_anywhere": "STILL ANYWHERE", "column_full": "COLUMN FULL"}
+		"not_moving_anywhere": "STILL ANYWHERE", "column_full": "COLUMN FULL", "tell_reporter": "REPORTER TOLD", "comment_state": "COMMENTED"}
 
 	var order []string
 	for name, rule := range offered {
@@ -223,7 +255,7 @@ func TestReadyMadeRules(t *testing.T) {
 			t.Fatalf("the web app offers %q, for which there is no scenario", name)
 		}
 		order = append(order, name)
-		filled := strings.NewReplacer("PERSON", person, "BOARD", board).Replace(string(rule))
+		filled := strings.NewReplacer("PERSON", person, "BOARD", board, "TAG", tag).Replace(string(rule))
 		var draft map[string]any
 		if err := json.Unmarshal([]byte(filled), &draft); err != nil {
 			t.Fatal(err)

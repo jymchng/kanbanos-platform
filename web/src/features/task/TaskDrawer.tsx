@@ -35,6 +35,7 @@ import { errTextWithCode } from "@/lib/errors";
 import { AttachmentPanel, useScreenshotUploads } from "./AttachmentUploader";
 import { TaskWorklogs } from "./TaskWorklogs";
 import { TaskAssignees } from "./TaskAssignees";
+import { TaskTags } from "./TaskTags";
 import { TaskClassification } from "./TaskClassification";
 import { TaskPriorityDue } from "./TaskPriorityDue";
 import { RecordName } from "./RecordName";
@@ -742,20 +743,7 @@ export default function TaskDrawer({ taskId, onClose }: TaskDrawerProps) {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <TaskAssignees key={task.id} task={task} nameOf={nameOf} />
-                <div>
-                  <p className="text-[10px] uppercase tracking-wide text-slate-500">Tags</p>
-                  <div className="mt-1 flex flex-wrap gap-1">
-                    {(task.tags ?? []).length === 0 ? (
-                      <span className="text-xs text-slate-500">None</span>
-                    ) : (
-                      (task.tags ?? []).map((tag) => (
-                        <Badge key={tag} variant="slate">
-                          {tag}
-                        </Badge>
-                      ))
-                    )}
-                  </div>
-                </div>
+                <TaskTags task={task} />
               </div>
 
               <div>

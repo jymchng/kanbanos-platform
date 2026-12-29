@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
   listAutomationRuns: vi.fn(),
   listBoards: vi.fn(),
   listCardTemplates: vi.fn(),
+  listTags: vi.fn(),
   listIdentitiesByIds: vi.fn(),
   listTaskTypes: vi.fn(),
   listWorkflows: vi.fn(),
@@ -66,6 +67,7 @@ beforeEach(() => {
   mocks.listWorkflows.mockResolvedValue(workflows);
   mocks.listTaskTypes.mockResolvedValue([]);
   mocks.listCardTemplates.mockResolvedValue([]);
+  mocks.listTags.mockResolvedValue([{ id: "g1", tenant_id: "t1", key: "check", name: "Please check" }]);
   const rita = { id: RITA, display_name: "Rita", username: "rita" };
   mocks.searchIdentities.mockResolvedValue({ items: [rita], hasMore: false });
   mocks.listIdentitiesByIds.mockResolvedValue([rita]);
@@ -139,6 +141,25 @@ describe("a ready-made rule", () => {
     expect(screen.getByRole("button", { name: "Create rule" })).toHaveProperty("disabled", true);
     choose("Which board?", "b1");
     expect(screen.getByRole("button", { name: "Create rule" })).toHaveProperty("disabled", false);
+  });
+
+  it("asks for a tag that exists, and says when there is none", async () => {
+    await open("New rule");
+    click("Tag cards that enter a state");
+    await screen.findByLabelText("Which state?");
+    choose("Which state?", "doing");
+    click("Create rule");
+    expect(screen.getByRole("alert").textContent).toContain("Still missing: tag.");
+    choose("Which tag?", "check");
+    await screen.findByText("When a card on any board moves to “Doing”, it gets the tag “Please check”.");
+    click("Create rule");
+    await waitFor(() => expect(sent()).toEqual([expect.objectContaining({ actions: [{ type: "add_tag", config: { tag_key: "check" } }] })]));
+
+    cleanup();
+    mocks.listTags.mockResolvedValue([]);
+    await open("New rule");
+    click("Tag cards that enter a state");
+    expect((await screen.findByText(/There is no tag yet/)).getAttribute("role")).toBe("status");
   });
 
   it("offers to load the choices again, and an empty form", async () => {

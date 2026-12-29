@@ -8,9 +8,9 @@ import (
 	"github.com/kanbanos/platform/internal/shared/id"
 )
 
-// AssignReporter is the identity_id of an assign_user action that assigns the
-// card's reporter.
-const AssignReporter = "reporter"
+// Reporter is the identity_id of an assign_user or send_notification action that
+// stands for the card's reporter.
+const Reporter = "reporter"
 
 // WIPTriggerConfig narrows a wip_limit_exceeded rule to a board, or to one
 // column of it. Without a board every column with a limit counts.

@@ -306,6 +306,11 @@ func (s *Service) react(ctx context.Context, def *dautomation.Definition, evt de
 	if !conditionsMatch(def.Conditions, payload, evt) {
 		return nil
 	}
+	if evt.AutomationCause().Rule == def.Key && onlyTagsChanged(evt) {
+		// A rule for edited cards that tags the card ends here. That is no loop
+		// to alert anybody about: it would be one for each card it tags.
+		return nil
+	}
 	if reason := loopReason(def.Key, evt.AutomationCause()); reason != "" {
 		return s.recordStopped(ctx, def, evt, reason)
 	}
@@ -328,6 +333,14 @@ func loopReason(rule string, cause devent.AutomationCause) string {
 			rule, cause.Rule, cause.Depth, MaxChainDepth, cause.Root)
 	}
 	return ""
+}
+
+func onlyTagsChanged(evt devent.Event) bool {
+	var payload struct {
+		ChangedFields []string `json:"changed_fields"`
+	}
+	_ = json.Unmarshal(evt.Payload, &payload)
+	return evt.Type == devent.TypeTaskUpdated && slices.Equal(payload.ChangedFields, []string{"tags"})
 }
 
 // recordStopped keeps a failed run without action results, so administrators

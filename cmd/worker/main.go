@@ -174,7 +174,7 @@ func main() {
 		identitySvc,
 	)
 
-	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc), notificationSvc, identitySvc,
+	executor := appautomation.NewExecutor(automationTasks, apptag.NewService(tagRepo, policySvc, automationTasks), notificationSvc, identitySvc,
 		appagent.NewAssignCheck(postgres.NewAgentRepo(store), automationTypes), policySvc)
 	automationSvc := appautomation.NewService(automationRepo, policySvc, executor).WithAlerts(notificationSvc).
 		WithBoardLoads(appboard.NewLoadReader(postgres.NewBoardRepo(store), taskRepo))

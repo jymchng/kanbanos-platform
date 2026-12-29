@@ -676,6 +676,9 @@ task_attachments tenant_id
 task_attachments uploaded_by
 task_comments author_id
 task_comments author_type
+task_comments automation_action
+task_comments automation_key
+task_comments automation_name
 task_comments body
 task_comments created_at
 task_comments id

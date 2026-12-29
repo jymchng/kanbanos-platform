@@ -188,7 +188,7 @@ role.
 
 Publication hooks (`SyncSchema`, `UpsertMaterialized`) do not check again,
 because `Publish` did. Automation actions run in the worker as the system
-actor, and the tags they set are recorded as created by `system`.
+actor.
 
 ## Ids in requests
 

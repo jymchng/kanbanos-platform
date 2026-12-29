@@ -210,7 +210,7 @@ func main() {
 		apptask.WithVersionStore(postgres.NewTaskVersionRepo(store)))
 	boardSvc := appboard.NewService(boardRepo, taskSvc, workflowSvc, policySvc)
 	cycleSvc := appcycle.NewService(cycleRepo, boardSvc, workflowSvc, policySvc)
-	tagSvc := apptag.NewService(tagRepo, policySvc)
+	tagSvc := apptag.NewService(tagRepo, policySvc, taskSvc)
 	entitySvc := appentity.NewService(entityRepo, policySvc)
 	featureFlagSvc := appfeatureflag.NewService(postgres.NewFeatureFlagRepo(store), policySvc)
 	agentSvc := appagent.NewService(agentRepo, taskSvc, taskTypeSvc, identitySvc, policySvc, events, store,
