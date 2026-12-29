@@ -183,6 +183,24 @@ The manual test checklist for all of this is
 - Shared skeletons, empty/error states, an error boundary and toasts are the
   standard loading/failure vocabulary (`web/docs/ui-ux.md`).
 
+## Updates while a tab is open
+
+The server and the web app are separate images. "New version" means a new build
+of the web files, because only that changes with a reload; an update of the API
+server alone is not announced.
+
+- `vite.config.ts` writes the build id, a hash of `index.html` with its hashed
+  file names, into a meta tag. nginx repeats it as `X-KanbanOS-Web-Build` on every
+  API answer, and `lib/webBuild.ts` compares the two. There is no extra request.
+  An idle tab notices too: replacing the web container closes its WebSocket, and
+  the notifications are loaded again when it reconnects.
+- `NewVersionNotice` shows the offer. `lib/unsavedText.ts` finds typed text in any
+  field on the page, so a new form needs nothing for the warning. It cannot tell
+  that a field was saved in place, and then warns too often.
+- Load pages, tabs and dialogs with `lazyPart` (`lib/lazyPart.tsx`), not with
+  React's `lazy`: it replaces a part whose file is gone with the same offer. A
+  test checks this.
+
 ## What the UI relies on
 
 - Enveloped responses (`{"data","meta"}`) and the stable error-code list.

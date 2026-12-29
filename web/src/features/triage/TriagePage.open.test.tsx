@@ -103,6 +103,6 @@ describe("opening cards from the triage inbox", () => {
     serve();
     await closePanel();
     await screen.findByText("Inbox zero");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Triage inbox" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Triage inbox" })));
   });
 });

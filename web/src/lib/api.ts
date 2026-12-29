@@ -9,6 +9,7 @@ import {
   rateLimitDelayMs,
 } from "./rateLimit";
 import { ApiError, toApiError } from "./errors";
+import { noteServedBuild } from "./webBuild";
 
 export { ApiError };
 
@@ -173,6 +174,7 @@ async function fetchWithRateLimitRetry(url: string, init: RequestInit, path: str
   let attempt = 0;
   for (;;) {
     const response = await fetch(url, init);
+    noteServedBuild(response.headers);
     // 503 is transient like 429; both may carry Retry-After.
     if (response.status !== 429 && response.status !== 503) return response;
     const retryAfter = response.headers.get("Retry-After");

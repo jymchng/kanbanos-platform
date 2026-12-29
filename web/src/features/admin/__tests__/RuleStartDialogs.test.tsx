@@ -116,7 +116,7 @@ describe("a ready-made rule", () => {
     await open("New rule");
     click("Hand a card back to its reporter");
     const which = await screen.findByLabelText("Which state?");
-    expect(document.activeElement).toBe(which);
+    await waitFor(() => expect(document.activeElement).toBe(which));
     choose("Which state?", "doing");
     click("Open in the full form");
     expect(await screen.findByDisplayValue("Hand a card back to its reporter")).toBeTruthy();

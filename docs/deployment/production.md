@@ -39,7 +39,16 @@ cloud-native in the plain sense: stateless processes + one PostgreSQL.
 - **Web SPA**: `web/` builds to static assets (`npm run build`). Serve them
   from a static host or the shipped nginx image, with SPA fallback to
   `index.html` and `/api` + `/api/v1/ws` proxied to the server fleet
-  ([web/nginx.conf](../../web/nginx.conf)).
+  ([web/nginx.conf](../../web/nginx.conf)). With a host or proxy of your own:
+  - Add `X-KanbanOS-Web-Build` to the answers under `/api/`, with the id that
+    the build wrote into `<meta name="kanbanos-build">` in `dist/index.html`.
+    Open tabs compare it with their own and offer a reload. The shipped image
+    does this by itself. Without the header nothing breaks: tabs then notice an
+    update only when a file is missing.
+  - Send `Cache-Control: no-cache` with `index.html`, and answer 404 for a
+    missing file under `/assets/`, not `index.html`.
+  - With several web replicas, a new tab can offer a reload while old ones still
+    answer. It stops when all are updated.
 
 ## Horizontal scaling
 
