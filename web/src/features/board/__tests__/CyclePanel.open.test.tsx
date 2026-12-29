@@ -80,7 +80,7 @@ describe("opening cards from the cycle panel", () => {
     serve();
     await closePanel();
     await screen.findByText("No cards in this cycle.");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Cards in cycle" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Cards in cycle" })));
   });
 
   it("leaves focus alone when the board opened the same card", async () => {

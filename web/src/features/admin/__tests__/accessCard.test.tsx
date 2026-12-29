@@ -122,7 +122,7 @@ describe("giving access", () => {
     )).toBeTruthy();
     await user.click(screen.getByRole("button", { name: "Grant" }));
     const done = await screen.findByText("Bob now has Tenant admin on Payments.");
-    expect(document.activeElement).toBe(done);
+    await waitFor(() => expect(document.activeElement).toBe(done));
     expect(writes).toEqual([{ method: "POST", path: "/memberships", body: {
       identity_id: "u2", resource_type: "hierarchy_node", resource_id: node, workspace_id: "w1", role_keys: ["tenant_admin"],
     } }]);
@@ -186,7 +186,7 @@ describe("giving access", () => {
     fireEvent.click(await screen.findByRole("checkbox", { name: "Viewer" }));
     fireEvent.click(screen.getByRole("button", { name: "Grant" }));
     const alert = await screen.findByText("Nothing was granted. server says no");
-    expect(document.activeElement).toBe(alert);
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
 });
 
@@ -198,7 +198,7 @@ describe("revoking", () => {
     show(<AccessCard identity={bob} />);
     fireEvent.click((await screen.findAllByRole("button", { name: /^Revoke/ }))[1]);
     const done = await screen.findByText("Bob no longer has Viewer on the whole tenant.");
-    expect(document.activeElement).toBe(done);
+    await waitFor(() => expect(document.activeElement).toBe(done));
     expect(writes.map((w) => `${w.method} ${w.path}`)).toEqual(["DELETE /memberships/m2"]);
   });
 

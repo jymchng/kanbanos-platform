@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -64,7 +64,7 @@ describe("the limit on reading", () => {
     await user.click(screen.getByRole("button", { name: "Limit reading" }));
     expect(setReading).toHaveBeenCalledWith("t1", true);
     const done = await screen.findByText(/Reading is limited to roles now/);
-    expect(document.activeElement).toBe(done);
+    await waitFor(() => expect(document.activeElement).toBe(done));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("switch", { checked: true })).toBeTruthy();
     expect(screen.getByText("12 of 20 people and agents see less than everything.")).toBeTruthy();

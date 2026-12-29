@@ -129,7 +129,7 @@ describe("editing an automation rule", () => {
     await openPage([broken]);
     await press("Fix this rule");
     const action = (await screen.findByLabelText("Action 2 type")) as HTMLSelectElement;
-    expect(document.activeElement).toBe(action);
+    await waitFor(() => expect(document.activeElement).toBe(action));
     expect(action.selectedOptions[0].textContent).toBe("create_task (not available)");
     expect(document.getElementById(action.getAttribute("aria-describedby")!)?.textContent).toContain("is not supported");
     expect(screen.getByLabelText("Action 1 type").getAttribute("aria-invalid")).toBeNull();
