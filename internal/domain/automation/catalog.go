@@ -78,7 +78,7 @@ func SupportedTypes() Catalog {
 			{Type: ActionCreateComment, Description: "Comment on the card", NeedsCard: true, Config: []ConfigField{
 				{Key: "body", Description: "text of the comment", Required: true}}},
 			{Type: ActionSendNotification, Description: "Notify a person", Config: []ConfigField{
-				{Key: "identity_id", Description: "ID of the person; whoever caused the event if empty"}}},
+				{Key: "identity_id", Description: "ID of the person, or \"reporter\" for the card's reporter; whoever caused the event if empty"}}},
 			// A card that a stale rule creates goes stale as well and would start
 			// the rule again, without end.
 			{Type: ActionCreateTask, Description: "Create a card", Config: createTaskFields, NotWith: []TriggerType{TriggerTaskStale}},
@@ -114,7 +114,7 @@ func (a Action) Problem() string {
 				return fmt.Sprintf("%s action requires %s (%s)", a.Type, field.Key, field.Description)
 			}
 			if value := a.ConfigString(field.Key); field.Key == "identity_id" && value != "" && !id.IsValid(value) &&
-				(a.Type != ActionAssignUser || value != AssignReporter) {
+				value != Reporter {
 				return fmt.Sprintf("%s action has identity_id %q, which is not an identity ID", a.Type, value)
 			}
 		}
@@ -172,7 +172,7 @@ func (d *Definition) Problems() []string {
 		}
 		if problem := action.Problem(); problem != "" {
 			problems = append(problems, fmt.Sprintf("actions[%d]: %s", i, problem))
-		} else if trigger != nil && !trigger.AboutCard && needsCard[action.Type] {
+		} else if trigger != nil && !trigger.AboutCard && (needsCard[action.Type] || action.ConfigString("identity_id") == Reporter) {
 			problems = append(problems, fmt.Sprintf("actions[%d]: %s action needs a card, but trigger %s is not about one",
 				i, action.Type, trigger.Type))
 		} else if slices.Contains(notWith[action.Type], d.Trigger.Type) {

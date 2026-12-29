@@ -116,6 +116,7 @@ export function TaskTimeline({ taskId, enabled, nameOf }: TaskTimelineProps) {
         <ol className="space-y-0">
           {entries.map((entry: TaskTimelineEntry, index) => {
             const meta = kindMeta(entry.kind);
+            const rule = typeof entry.meta?.rule_name === "string" ? entry.meta.rule_name : "";
             return (
               <li key={`${entry.kind}-${entry.id}`} className="relative flex gap-3 pb-4">
                 {index !== entries.length - 1 ? (
@@ -137,8 +138,8 @@ export function TaskTimeline({ taskId, enabled, nameOf }: TaskTimelineProps) {
                     </p>
                   ) : null}
                   <p className="mt-1 text-[10px] text-slate-500">
-                    {entry.actor_id ? nameOf(entry.actor_id) : "system"}
-                    {entry.actor_type ? ` · ${entry.actor_type}` : ""}
+                    {rule || (entry.actor_id ? nameOf(entry.actor_id) : "system")}
+                    {rule ? " · automation" : entry.actor_type ? ` · ${entry.actor_type}` : ""}
                   </p>
                 </div>
               </li>

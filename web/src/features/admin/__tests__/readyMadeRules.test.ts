@@ -3,6 +3,7 @@ import { freeKey, READY_MADE_RULES, readyMadeDraft, type Answers } from "../read
 
 const ANSWERS: Answers = {
   person: "PERSON", board: "BOARD", wip_board: "BOARD", days: "3", state: "ready", type: "bug", new_type: "task", title: "Weekly review",
+  tag: "TAG", text: "Please check\nthe result",
 };
 
 // Run `npx vitest run readyMadeRules -u` after a change of the rules, and add a scenario for a new one

@@ -139,6 +139,15 @@ describe("TaskDrawer data loading", () => {
     expect(updateTask).toHaveBeenCalledWith("task-1", { assignee_ids: ["u-new"] }, 1);
   }, 15_000);
 
+  it("shows the tags of the card and removes one", async () => {
+    vi.mocked(getTask).mockResolvedValue({ ...task, tags: ["typed", "by-rule"] });
+    vi.mocked(updateTask).mockResolvedValue({ ...task, tags: ["typed"], version: 2 });
+    renderDrawer();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove tag by-rule" }, { timeout: 5000 }));
+    await waitFor(() => expect(updateTask).toHaveBeenCalledWith("task-1", { tags: ["typed"] }, 1));
+    expect(await screen.findByText('Tag "by-rule" removed')).toBeTruthy();
+  }, 15_000);
+
   it("keeps the thread and timeline lazy until their tabs open", async () => {
     const user = userEvent.setup();
     renderDrawer();

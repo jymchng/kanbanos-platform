@@ -504,7 +504,7 @@ GET|POST /tag-categories
 GET|POST /tags?q=&category=
 POST /tags/bind   {tag_key, target_type, target_id}
 POST /tags/unbind {tag_key, target_type, target_id}
-GET  /tags/for-target?target_type=&target_id=
+GET  /tags/for-target?target_type=&target_id=   # for a card its own tags
 ```
 
 ## Entities
@@ -806,10 +806,10 @@ list that saving a rule is checked against and that the web form offers.
 |---|---|---|
 | `change_status` | `transition_key` (required), `note` | Applies the transition |
 | `assign_user` | `identity_id` (required; an ID or `reporter`) | Adds that active person or agent, or the card's reporter, to the assignees and keeps the others |
-| `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action |
-| `add_tag`, `remove_tag` | `tag_key` (required) | Tags or untags the card; nothing to do is a success, a tag that does not exist is not |
+| `create_comment` | `body` (required) | Adds a comment by `system`, once per original run and action; its `automation` has the `rule_key` and `rule_name` |
+| `add_tag`, `remove_tag` | `tag_key` (required) | Changes the card's `tags` and publishes `task.updated`; nothing to do is a success, a tag that does not exist is not |
 | `create_task` | `title` (required), `board_id`, `type_key`, `template_id`, `description`, `priority`, `assignee_ids`, `tags` | Creates a card, once per original run and action; not with `task_stale` |
-| `send_notification` | `identity_id` | Notifies that identity, or else whoever caused the event |
+| `send_notification` | `identity_id` | Notifies that identity, the card's reporter if it is `reporter`, or else whoever caused the event |
 
 An action that is unsupported, lacks required config or has no card to act on
 is recorded as `failed` with the reason, and so is the run.

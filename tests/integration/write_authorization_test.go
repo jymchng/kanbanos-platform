@@ -57,7 +57,7 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 	nodes := apphierarchy.NewService(postgres.NewHierarchyRepo(store), policy, postgres.NewOutboxPublisher(store))
 	entities := appentity.NewService(postgres.NewEntityRepo(store), policy)
 	tagRepo := postgres.NewTagRepo(store)
-	tags := apptag.NewService(tagRepo, policy)
+	tags := apptag.NewService(tagRepo, policy, cardService(store, policy))
 
 	department := apphierarchy.CreateNodeInput{
 		WorkspaceID: workspace, SchemaID: schema, NodeTypeKey: "department", Name: "KOS-IMP-31", ParentID: &orgNode,
@@ -123,13 +123,9 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 	t.Cleanup(func() {
 		c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_, _ = store.Exec(c, `DELETE FROM tag_bindings WHERE target_type='task' AND target_id=$1`, task)
+		_, _ = store.Exec(c, `DELETE FROM domain_events WHERE aggregate_id=$1`, task)
 		_, _ = store.Exec(c, `DELETE FROM tasks WHERE id=$1`, task)
 	})
-	res, err := tagRepo.TargetResource(ctx, seedTenantID, string(dtag.TargetTask), task)
-	if err != nil || res.BoardID == nil || res.Attributes["creator_id"] == "" {
-		t.Fatalf("TargetResource(task) = %+v, %v", res, err)
-	}
 	for _, target := range []struct {
 		kind   dtag.TargetType
 		id     string
@@ -152,14 +148,16 @@ func TestWriteAuthorizationAgainstDatabase(t *testing.T) {
 			t.Errorf("tag %s: %v", kind, err)
 		}
 		forbidden("viewer untags "+kind, tags.UntagTarget(as(carol), seedTenantID, tagKey, kind, target.id))
-		if err := tags.UntagTarget(ctx, seedTenantID, tagKey, kind, target.id); err != nil {
-			t.Errorf("automation untags %s: %v", kind, err)
+		if err := tags.UntagTarget(as(who), seedTenantID, tagKey, kind, target.id); err != nil {
+			t.Errorf("untag %s: %v", kind, err)
 		}
 	}
-	if err := tags.TagTarget(ctx, seedTenantID, tagKey, string(dtag.TargetTask), task); err != nil {
-		t.Errorf("automation tags a task: %v", err)
+	// Tagging a card is an edit of it.
+	if got := scalar[string](ctx, t, store, `SELECT concat_ws(' ', version, (SELECT string_agg(type || ' ' || actor_id, ',') FROM domain_events WHERE aggregate_id=t.id::text))
+		FROM tasks t WHERE id=$1`, task); got != "3 task.updated "+bob+",task.updated "+bob {
+		t.Errorf("card after tag and untag = %s, want version 3 and two updates by bob", got)
 	}
-	if err := tags.TagTarget(ctx, seedTenantID, tagKey, string(dtag.TargetTask), id.NewID()); !apperrors.Is(err, apperrors.CodeNotFound) {
+	if err := tags.TagTarget(as(bob), seedTenantID, tagKey, string(dtag.TargetTask), id.NewID()); !apperrors.Is(err, apperrors.CodeNotFound) {
 		t.Errorf("unknown task: err = %v, want not found", err)
 	}
 }

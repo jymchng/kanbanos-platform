@@ -1106,30 +1106,41 @@ func (r *TaskRepo) DeleteRelationship(ctx context.Context, tenantID, relID strin
 }
 
 const commentCols = `id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions,
-        resolved_at, resolved_by, resolution_note, created_at, updated_at`
+        resolved_at, resolved_by, resolution_note, created_at, updated_at, automation_key, automation_name, automation_action`
 
 func scanComment(row pgxRow) (*dtask.Comment, error) {
 	var c dtask.Comment
 	var parentID *string
 	var mentions []byte
+	var ruleKey, ruleName, action *string
 	if err := row.Scan(&c.ID, &c.TenantID, &c.TaskID, &parentID, &c.AuthorID, &c.AuthorType, &c.Body,
 		&c.Internal, &mentions, &c.ResolvedAt, &c.ResolvedBy, &c.ResolutionNote,
-		&c.CreatedAt, &c.UpdatedAt); err != nil {
+		&c.CreatedAt, &c.UpdatedAt, &ruleKey, &ruleName, &action); err != nil {
 		return nil, wrapQuery(err, "comment row")
+	}
+	if ruleKey != nil && ruleName != nil && action != nil {
+		c.Automation = &dtask.CommentAutomation{RuleKey: *ruleKey, RuleName: *ruleName, Action: *action}
 	}
 	c.ParentID = parentID
 	c.Mentions = scanStrings(mentions)
 	return &c, nil
 }
 
+// AddComment stores a comment. It does nothing for one of an automation action
+// that has commented on the card already.
 func (r *TaskRepo) AddComment(ctx context.Context, c *dtask.Comment) error {
 	db := r.store.db(ctx)
+	var ruleKey, ruleName, action any
+	if a := c.Automation; a != nil {
+		ruleKey, ruleName, action = a.RuleKey, a.RuleName, a.Action
+	}
 	_, err := db.Exec(ctx, `
                 INSERT INTO task_comments (id, tenant_id, task_id, parent_id, author_id, author_type, body, internal, mentions,
-                        resolved_at, resolved_by, resolution_note, created_at, updated_at)
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+                        resolved_at, resolved_by, resolution_note, created_at, updated_at, automation_key, automation_name, automation_action)
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                ON CONFLICT (task_id, automation_key, automation_action) WHERE automation_key IS NOT NULL DO NOTHING`,
 		c.ID, c.TenantID, c.TaskID, interfaceOrNil(c.ParentID), c.AuthorID, c.AuthorType, c.Body, c.Internal,
-		jsonArray(mustJSON(c.Mentions)), timePtr(c.ResolvedAt), c.ResolvedBy, c.ResolutionNote, c.CreatedAt, c.UpdatedAt)
+		jsonArray(mustJSON(c.Mentions)), timePtr(c.ResolvedAt), c.ResolvedBy, c.ResolutionNote, c.CreatedAt, c.UpdatedAt, ruleKey, ruleName, action)
 	if err != nil {
 		return wrapQuery(err, "add comment")
 	}
@@ -1844,7 +1855,7 @@ func (r *TaskRepo) Timeline(ctx context.Context, tenantID, taskID string, f dtas
 			SELECT 'comment', cm.id::text, cm.created_at, cm.author_id, cm.author_type,
 			       CASE WHEN cm.parent_id IS NULL THEN 'Comment' ELSE 'Reply' END,
 			       left(cm.body, 500),
-			       jsonb_build_object('comment_id', cm.id, 'parent_id', cm.parent_id, 'internal', cm.internal)
+			       jsonb_build_object('comment_id', cm.id, 'parent_id', cm.parent_id, 'internal', cm.internal, 'rule_name', cm.automation_name)
 			FROM task_comments cm WHERE cm.tenant_id=$1 AND cm.task_id=$2
 			UNION ALL
 			SELECT 'link', tr.id::text, tr.created_at, tr.created_by, 'identity',

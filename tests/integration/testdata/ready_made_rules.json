@@ -164,6 +164,81 @@
       }
     ]
   },
+  "tell_reporter": {
+    "key": "rule_tell_reporter",
+    "name": "Tell the reporter when a card is done",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "workflow_transition"
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "to_state",
+        "op": "equals",
+        "value": "ready"
+      }
+    ],
+    "actions": [
+      {
+        "type": "send_notification",
+        "config": {
+          "identity_id": "reporter"
+        }
+      }
+    ]
+  },
+  "tag_state": {
+    "key": "rule_tag_state",
+    "name": "Tag cards that enter a state",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "workflow_transition"
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "to_state",
+        "op": "equals",
+        "value": "ready"
+      }
+    ],
+    "actions": [
+      {
+        "type": "add_tag",
+        "config": {
+          "tag_key": "TAG"
+        }
+      }
+    ]
+  },
+  "comment_state": {
+    "key": "rule_comment_state",
+    "name": "Comment when a card enters a state",
+    "description": "",
+    "enabled": true,
+    "trigger": {
+      "type": "workflow_transition"
+    },
+    "conditions": [
+      {
+        "type": "field",
+        "field": "to_state",
+        "op": "equals",
+        "value": "ready"
+      }
+    ],
+    "actions": [
+      {
+        "type": "create_comment",
+        "config": {
+          "body": "Please check\nthe result"
+        }
+      }
+    ]
+  },
   "every_monday": {
     "key": "rule_every_monday",
     "name": "Create a card every Monday",

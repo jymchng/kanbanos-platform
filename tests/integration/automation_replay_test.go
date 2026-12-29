@@ -202,7 +202,7 @@ func TestAutomationRetryAndReplayActLikeTheWorker(t *testing.T) {
 		t.Helper()
 		return scalar[string](ctx, t, store, `SELECT state_key || ' history=' ||
 			(SELECT count(*) FROM workflow_transition_history WHERE task_id=t.id) || ' comments=' ||
-			(SELECT coalesce(string_agg(author_type || ':' || regexp_replace(body, '^\[[^]]*\] ', ''), ','), '') FROM task_comments WHERE task_id=t.id)
+			(SELECT coalesce(string_agg(author_type || ':' || body, ','), '') FROM task_comments WHERE task_id=t.id)
 			FROM tasks t WHERE id=$1`, taskID)
 	}
 
@@ -262,12 +262,10 @@ func TestAutomationRetryAndReplayActLikeTheWorker(t *testing.T) {
 		tag := "replay-" + id.NewID()[:8]
 		mustExec(ctx, t, store, `INSERT INTO tags (id, tenant_id, key, name) VALUES ($1,$2,$3,$3)`, id.NewID(), seedTenantID, tag)
 		t.Cleanup(func() {
-			_, _ = store.Exec(context.Background(), `DELETE FROM tag_bindings WHERE tag_key=$1`, tag)
 			_, _ = store.Exec(context.Background(), `DELETE FROM tags WHERE key=$1`, tag)
 		})
 		tagger, card := newRule(t, `[{"type":"add_tag","config":{"tag_key":"`+tag+`"}}]`), newCard(t)
-		mustExec(ctx, t, store, `INSERT INTO tag_bindings (id, tenant_id, tag_key, target_type, target_id, created_by) VALUES ($1,$2,$3,'task',$4,$5)`,
-			id.NewID(), seedTenantID, tag, card, seedHumanID)
+		mustExec(ctx, t, store, `UPDATE tasks SET tags=jsonb_build_array($2::text) WHERE id=$1`, card, tag)
 		runID := failedRun(t, tagger, card, 1)
 		for _, operation := range []string{"retry", "replay?dry_run=false"} {
 			if _, run := call(t, seedHumanID, tagger, runID, operation); run.Status != "completed" {
@@ -283,8 +281,8 @@ func TestAutomationRetryAndReplayActLikeTheWorker(t *testing.T) {
 		if got := countRuns(ctx, t, store, "completed", tagger); got != 3 {
 			t.Errorf("completed runs = %d, want 3", got)
 		}
-		if got := scalar[int](ctx, t, store, `SELECT count(*)::int FROM tag_bindings WHERE target_id=$1`, card); got != 1 {
-			t.Errorf("tag bindings = %d, want 1", got)
+		if got := scalar[string](ctx, t, store, `SELECT tags::text FROM tasks WHERE id=$1`, card); got != `["`+tag+`"]` {
+			t.Errorf("tags = %s, want the tag once", got)
 		}
 	})
 

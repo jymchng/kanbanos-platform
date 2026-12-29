@@ -134,7 +134,7 @@ WITH ` + feedFloor + `, feed AS (
 		feedTaskOfRow + feedTop + `
         UNION ALL
         (SELECT c.id::text || ':created' AS id, 'comment', 'comment.created', t.id::text AS task_id, t.title,
-               c.author_id, c.author_type, '',
+               c.author_id, c.author_type, COALESCE(c.automation_name, ''),
                left(c.body, 280),
                jsonb_build_object('comment_id', c.id, 'parent_id', c.parent_id, 'internal', c.internal),
                c.created_at AS occurred_at

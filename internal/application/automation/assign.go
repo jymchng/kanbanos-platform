@@ -35,7 +35,7 @@ func (e *executor) assign(ctx context.Context, def *dautomation.Definition, acti
 	if err := e.ownerMayAssign(ctx, def, card); err != nil {
 		return err
 	}
-	if identityID == dautomation.AssignReporter {
+	if identityID == dautomation.Reporter {
 		if identityID = card.ReporterID; !appid.IsValid(identityID) {
 			return apperrors.Validation("the card has no reporter to assign")
 		}

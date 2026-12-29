@@ -2,7 +2,6 @@ package postgres
 
 import (
 	"context"
-	"encoding/json"
 
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtag "github.com/kanbanos/platform/internal/domain/tag"
@@ -209,30 +208,13 @@ func (r *TagRepo) ListBindingsForTag(ctx context.Context, tenantID, tagKey strin
 	return out, total, wrapQuery(rows.Err(), "list bindings for tag")
 }
 
-// TargetResource implements tag.Repository. The attributes match the ones the
+// TargetResource implements tag.Repository for entities and nodes. The attributes match the ones the
 // owning service passes, so the same policy rules apply to tagging.
 func (r *TagRepo) TargetResource(ctx context.Context, tenantID, targetType, targetID string) (dpolicy.Resource, error) {
 	res := dpolicy.Resource{Type: targetType, ID: targetID, TenantID: tenantID}
 	db := r.store.db(ctx)
 	var creator, workspace, typeKey string
 	switch dtag.TargetType(targetType) {
-	case dtag.TargetTask:
-		var state string
-		var raw []byte
-		if err := db.QueryRow(ctx, `
-			SELECT node_id, board_id, creator_id, workspace_id, type_key, state_key, assignee_ids
-			FROM tasks WHERE tenant_id=$1 AND id=$2`, tenantID, targetID).
-			Scan(&res.NodeID, &res.BoardID, &creator, &workspace, &typeKey, &state, &raw); err != nil {
-			return res, wrapQuery(err, "task")
-		}
-		var assignees []string
-		if err := json.Unmarshal(raw, &assignees); err != nil {
-			return res, apperrors.Internal("task assignees: %v", err)
-		}
-		res.AnyMembership = true
-		res.Attributes = map[string]any{
-			"assignee_ids": assignees, "creator_id": creator, "state_key": state, "type_key": typeKey, "workspace_id": workspace,
-		}
 	case dtag.TargetEntity:
 		if err := db.QueryRow(ctx, `
 			SELECT hierarchy_node_id, created_by, workspace_id, type_key

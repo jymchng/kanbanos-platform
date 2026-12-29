@@ -91,7 +91,8 @@ func TestRulesThatCannotRunAreRefused(t *testing.T) {
 		{"trigger that never fires", rule(dautomation.TriggerWebhookReceived, dautomation.ActionAddTag, `{"tag_key":"bug"}`), []string{`"webhook_received"`, "workflow_transition", "task_stale"}},
 		{"action without code", rule(onMove, dautomation.ActionAssignAgent, `{}`), []string{"actions[0]", `"assign_agent"`, "change_status", "assign_user"}},
 		{"missing config", rule(onMove, dautomation.ActionChangeState, `{}`), []string{"change_status", "transition_key"}},
-		{"reporter is no recipient", rule(onMove, dautomation.ActionSendNotification, `{"identity_id":"reporter"}`), []string{"identity_id", "reporter"}},
+		{"notify the reporter", rule(onMove, dautomation.ActionSendNotification, `{"identity_id":"reporter"}`), nil},
+		{"reporter of no card", rule(dautomation.TriggerAgentExecFailed, dautomation.ActionSendNotification, `{"identity_id":"reporter"}`), []string{"needs a card", "agent_execution_failed"}},
 		{"identity is not an ID", rule(onMove, dautomation.ActionSendNotification, `{"identity_id":"bob"}`), []string{"identity_id", "bob"}},
 		{"card action without a card", rule(dautomation.TriggerAgentExecFailed, dautomation.ActionAddTag, `{"tag_key":"bug"}`), []string{"needs a card", "agent_execution_failed"}},
 	}
@@ -115,6 +116,7 @@ func TestRulesThatCannotRunAreRefused(t *testing.T) {
 		"schedule, conditions":  {conditional, []string{"conditions", "scheduled"}},
 		"schedule moves card":   {scheduled(daily, dautomation.ActionAddTag, `{"tag_key":"bug"}`), []string{"needs a card"}},
 		"schedule tells nobody": {scheduled(daily, dautomation.ActionSendNotification, `{}`), []string{"identity_id"}},
+		"schedule, reporter":    {scheduled(daily, dautomation.ActionSendNotification, `{"identity_id":"reporter"}`), []string{"needs a card"}},
 		"stale card":            {rule(dautomation.TriggerTaskStale, dautomation.ActionCreateTask, cardConfig), []string{"task_stale", "start the rule again"}},
 		"card without title":    {rule(onMove, dautomation.ActionCreateTask, `{"type_key":"task","board_id":"`+execCard+`"}`), []string{"title"}},
 		"card without board":    {rule(onMove, dautomation.ActionCreateTask, `{"title":"x","type_key":"task"}`), []string{"board_id"}},

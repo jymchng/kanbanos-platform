@@ -9,6 +9,7 @@ import (
 	apppolicy "github.com/kanbanos/platform/internal/application/policy"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtag "github.com/kanbanos/platform/internal/domain/tag"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
 	"github.com/kanbanos/platform/internal/shared/clock"
 	appctx "github.com/kanbanos/platform/internal/shared/ctx"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
@@ -32,7 +33,7 @@ type Repository interface {
 	ListBindingsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]dtag.Binding, error)
 	ListBindingsForTag(ctx context.Context, tenantID, tagKey string, page pagination.PageRequest) ([]dtag.Binding, int64, error)
 
-	// TargetResource describes a tag target for authorization: the node and
+	// TargetResource describes an entity or a node for authorization: the node and
 	// board it is placed on, its creator and assignees. NotFound if the tenant
 	// has no such target.
 	TargetResource(ctx context.Context, tenantID, targetType, targetID string) (dpolicy.Resource, error)
@@ -42,10 +43,19 @@ type Repository interface {
 type Service struct {
 	repo     Repository
 	enforcer apppolicy.Reader
+	cards    CardTags
 }
 
-func NewService(repo Repository, enforcer apppolicy.Reader) *Service {
-	return &Service{repo: repo, enforcer: enforcer}
+// CardTags changes the tags of cards, which are part of the card. Only entities
+// and nodes have bindings. Its methods check the permission to edit the card.
+type CardTags interface {
+	Get(ctx context.Context, tenantID, taskID string) (*dtask.Task, error)
+	AddTag(ctx context.Context, tenantID, taskID, tag string) error
+	RemoveTag(ctx context.Context, tenantID, taskID, tag string) (bool, error)
+}
+
+func NewService(repo Repository, enforcer apppolicy.Reader, cards CardTags) *Service {
+	return &Service{repo: repo, enforcer: enforcer, cards: cards}
 }
 
 // requireConfigure authorizes changes to the tenant's tag vocabulary.
@@ -65,7 +75,7 @@ func (s *Service) requireEditTarget(ctx context.Context, tenantID, targetType, t
 	return apppolicy.Require(ctx, s.enforcer, dpolicy.ActionEdit, res)
 }
 
-// target finds a tagged record that the caller names. A card or node outside
+// target finds an entity or a node that the caller names. A node outside
 // the caller's read scope is not found, exactly like one that does not exist.
 func (s *Service) target(ctx context.Context, tenantID, targetType, targetID string) (dpolicy.Resource, error) {
 	scope, err := s.enforcer.ReadScope(ctx, tenantID)
@@ -77,21 +87,8 @@ func (s *Service) target(ctx context.Context, tenantID, targetType, targetID str
 		return dpolicy.Resource{}, err
 	}
 	workspaceID, _ := res.Attributes["workspace_id"].(string)
-	place := func(id *string) string {
-		if id == nil {
-			return ""
-		}
-		return *id
-	}
-	switch dtag.TargetType(targetType) {
-	case dtag.TargetTask:
-		if !scope.Card(workspaceID, place(res.NodeID), place(res.BoardID)) {
-			return dpolicy.Resource{}, apperrors.NotFound("task not found")
-		}
-	case dtag.TargetHierarchyNode:
-		if !scope.Node(workspaceID, res.ID) {
-			return dpolicy.Resource{}, apperrors.NotFound("hierarchy node not found")
-		}
+	if targetType == string(dtag.TargetHierarchyNode) && !scope.Node(workspaceID, res.ID) {
+		return dpolicy.Resource{}, apperrors.NotFound("hierarchy node not found")
 	}
 	return res, nil
 }
@@ -204,9 +201,14 @@ func (s *Service) Search(ctx context.Context, tenantID, query string, page pagin
 	return pagination.NewPage(items, total, page), nil
 }
 
-// TagTarget attaches a tag to a task, entity, or hierarchy node. Automations
-// call it without an identity and are recorded as "system".
+// TagTarget attaches a tag to a task, entity, or hierarchy node.
 func (s *Service) TagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error {
+	if targetType == string(dtag.TargetTask) {
+		if _, err := s.repo.GetTag(ctx, tenantID, tagKey); err != nil {
+			return err
+		}
+		return s.cards.AddTag(ctx, tenantID, targetID, tagKey)
+	}
 	if err := s.requireEditTarget(ctx, tenantID, targetType, targetID); err != nil {
 		return err
 	}
@@ -230,10 +232,19 @@ func (s *Service) TagTarget(ctx context.Context, tenantID, tagKey, targetType, t
 var ErrNotTagged = apperrors.NotFound("tag binding not found")
 
 func (s *Service) UntagTarget(ctx context.Context, tenantID, tagKey, targetType, targetID string) error {
-	if err := s.requireEditTarget(ctx, tenantID, targetType, targetID); err != nil {
-		return err
+	var err error
+	if targetType == string(dtag.TargetTask) {
+		var removed bool
+		if removed, err = s.cards.RemoveTag(ctx, tenantID, targetID, tagKey); err != nil || removed {
+			return err
+		}
+		err = ErrNotTagged
+	} else {
+		if err := s.requireEditTarget(ctx, tenantID, targetType, targetID); err != nil {
+			return err
+		}
+		err = s.repo.Unbind(ctx, tenantID, tagKey, targetType, targetID)
 	}
-	err := s.repo.Unbind(ctx, tenantID, tagKey, targetType, targetID)
 	if apperrors.Is(err, apperrors.CodeNotFound) {
 		if _, err := s.repo.GetTag(ctx, tenantID, tagKey); err != nil {
 			return err
@@ -244,6 +255,15 @@ func (s *Service) UntagTarget(ctx context.Context, tenantID, tagKey, targetType,
 }
 
 func (s *Service) TagsForTarget(ctx context.Context, tenantID, targetType, targetID string) ([]string, error) {
+	if targetType == string(dtag.TargetTask) {
+		card, err := s.cards.Get(ctx, tenantID, targetID)
+		if apperrors.Is(err, apperrors.CodeNotFound) {
+			return []string{}, nil
+		} else if err != nil {
+			return nil, err
+		}
+		return append([]string{}, card.Tags...), nil
+	}
 	scope, err := s.enforcer.ReadScope(ctx, tenantID)
 	if err != nil {
 		return nil, err

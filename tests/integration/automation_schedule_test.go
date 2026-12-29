@@ -39,15 +39,21 @@ func (withoutCreate) Authorize(_ context.Context, action, _ string, _ dpolicy.Re
 	return dpolicy.Decision{Allowed: action != dpolicy.ActionCreate, Reason: "no create"}
 }
 
+// cardService changes cards with the rights that cards gives.
+func cardService(store *postgres.Store, cards apptask.Enforcer) *apptask.Service {
+	return apptask.NewService(postgres.NewTaskRepo(store), appworkflow.NewService(postgres.NewWorkflowRepo(store)),
+		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), policytest.AllowAll{}), cards, postgres.NewOutboxPublisher(store), store,
+		appidentity.NewService(postgres.NewIdentityRepo(store), apppolicy.NewService(postgres.NewPolicyRepo(store))))
+}
+
 // scheduleWorker is an automation service like the worker's, on its own pool.
 func scheduleWorker(t *testing.T, store *postgres.Store, cards apptask.Enforcer) *appautomation.Service {
 	t.Helper()
 	all := policytest.AllowAll{}
+	tasks := cardService(store, cards)
 	identities := appidentity.NewService(postgres.NewIdentityRepo(store), apppolicy.NewService(postgres.NewPolicyRepo(store)))
-	tasks := apptask.NewService(postgres.NewTaskRepo(store), appworkflow.NewService(postgres.NewWorkflowRepo(store)),
-		apptask.NewTaskTypeService(postgres.NewTaskTypeRepo(store), all), cards, postgres.NewOutboxPublisher(store), store, identities)
 	return appautomation.NewService(postgres.NewAutomationRepo(store), all,
-		appautomation.NewExecutor(tasks, apptag.NewService(postgres.NewTagRepo(store), all), noNotifications{}, identities, nil, cards))
+		appautomation.NewExecutor(tasks, apptag.NewService(postgres.NewTagRepo(store), all, tasks), noNotifications{}, identities, nil, cards))
 }
 
 type scheduleFixture struct {

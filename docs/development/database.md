@@ -16,8 +16,8 @@ managed by `cmd/migrate`.
 | Entities | `entity_type_definitions`, `entities`, `entity_relationships` | `attributes` jsonb validated against type schemas |
 | Boards | `board_types`, `board_definitions`, `board_views` | `columns/swimlanes/wip/allowed_views/card_fields` jsonb |
 | Workflow | `workflow_definitions` (published snapshots), `workflow_instances`, `workflow_transition_history` | history append-only |
-| Tasks | `workspace_sequences` (per-workspace numbering), `tasks`, `task_relationships`, `task_comments` (threads + resolution), `task_attachments`, `task_reviews`, `task_handoffs` | `attributes/tags/assignee_ids` jsonb, optimistic `version` |
-| Tags | `tag_categories`, `tags`, `tag_bindings` | polymorphic bind to any target type |
+| Tasks | `workspace_sequences` (per-workspace numbering), `tasks`, `task_relationships`, `task_comments` (threads + resolution; `automation_*` for a comment by a rule, unique per card, rule, run and action), `task_attachments`, `task_reviews`, `task_handoffs` | `attributes/tags/assignee_ids` jsonb, optimistic `version` |
+| Tags | `tag_categories`, `tags`, `tag_bindings` | `tag_bindings` is for entities and nodes; a card has its tags in `tasks.tags` |
 | Policy | `roles`, `policy_rules` | role permissions jsonb; ABAC rules |
 | Agents | `agent_profiles`, `agent_capabilities`, `agent_executions`, `agent_delegations`, `agent_presence`, `agent_presence_events` | executions carry `logs/token_usage/cost_info` jsonb; presence is heartbeat state plus an append-only event log |
 | Automation | `automation_definitions`, `automation_runs` | `trigger/conditions/actions/execution_policy` jsonb |

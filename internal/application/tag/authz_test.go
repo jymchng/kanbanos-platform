@@ -2,12 +2,15 @@ package tag_test
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"testing"
 
 	"github.com/kanbanos/platform/internal/application/policy/policytest"
 	apptag "github.com/kanbanos/platform/internal/application/tag"
 	dpolicy "github.com/kanbanos/platform/internal/domain/policy"
 	dtag "github.com/kanbanos/platform/internal/domain/tag"
+	dtask "github.com/kanbanos/platform/internal/domain/task"
 	apperrors "github.com/kanbanos/platform/internal/shared/errors"
 )
 
@@ -66,15 +69,14 @@ func TestTagWriteAuthorization(t *testing.T) {
 			_, err := s.UpsertTag(ctx, apptag.UpsertTagInput{Key: "kk", Name: "K"})
 			return err
 		}, []string{"tenant_admin"}, []string{"viewer", "member", "tenant_admin@p1"}},
-		{"TagTarget by node", bind("task", "on-node"), []string{"member", "member@p1"}, []string{"viewer", "agent_worker", "member@p2", "member@board:b1"}},
-		{"TagTarget by board", bind("task", "on-board"), []string{"member", "member@board:b1"}, []string{"viewer", "member@board:b2", "member@p1"}},
-		{"TagTarget entity", bind("entity", "on-node"), []string{"member", "member@p1"}, []string{"viewer", "member@p2"}},
+		{"TagTarget by board", bind("entity", "on-board"), []string{"member", "member@board:b1"}, []string{"viewer", "member@board:b2", "member@p1"}},
+		{"TagTarget entity", bind("entity", "on-node"), []string{"member", "member@p1"}, []string{"viewer", "agent_worker", "member@p2", "member@board:b1"}},
 		{"TagTarget node", bind("hierarchy_node", "on-node"), []string{"member", "member@c1"}, []string{"viewer", "member@p2"}},
-		{"UntagTarget", unbind("task", "on-node"), []string{"member", "member@p1"}, []string{"viewer", "member@p2"}},
+		{"UntagTarget", unbind("entity", "on-node"), []string{"member", "member@p1"}, []string{"viewer", "member@p2"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			repo := &fakeTagRepo{}
-			svc := apptag.NewService(repo, policytest.New(map[string]string{"c1": "p1"}))
+			svc := apptag.NewService(repo, policytest.New(map[string]string{"c1": "p1"}), nil)
 			for _, who := range tc.denied {
 				if err := tc.write(svc, policytest.Context(who)); !apperrors.Is(err, apperrors.CodeForbidden) {
 					t.Errorf("%s: err = %v, want forbidden", who, err)
@@ -95,20 +97,52 @@ func TestTagWriteAuthorization(t *testing.T) {
 	}
 }
 
-// The worker's automation executor tags tasks without an identity.
-func TestTagTargetWithoutIdentityIsTheSystem(t *testing.T) {
-	repo := &fakeTagRepo{}
-	svc := apptag.NewService(repo, policytest.New(nil))
-	if err := svc.TagTarget(context.Background(), "t1", "go", "task", "on-board"); err != nil {
-		t.Fatalf("TagTarget: %v", err)
+// cardTags is one card, "card", with its tags.
+type cardTags struct{ tags []string }
+
+func (c *cardTags) Get(_ context.Context, _, id string) (*dtask.Task, error) {
+	if id != "card" {
+		return nil, apperrors.NotFound("task not found")
 	}
-	if repo.bound == nil || repo.bound.CreatedBy != "system" {
-		t.Fatalf("binding = %+v, want created by system", repo.bound)
+	return &dtask.Task{ID: id, Tags: c.tags}, nil
+}
+func (c *cardTags) AddTag(_ context.Context, _, _, tag string) error {
+	c.tags = append(c.tags, tag)
+	return nil
+}
+func (c *cardTags) RemoveTag(_ context.Context, _, _, tag string) (bool, error) {
+	n := len(c.tags)
+	c.tags = slices.DeleteFunc(c.tags, func(other string) bool { return other == tag })
+	return len(c.tags) < n, nil
+}
+
+// Tags of a card are its own; there is no second place for them.
+func TestTagsOfACardAreOnTheCard(t *testing.T) {
+	repo, cards, ctx := &fakeTagRepo{}, &cardTags{tags: []string{"typed"}}, policytest.Context("member")
+	svc := apptag.NewService(repo, policytest.New(nil), cards)
+	if err := svc.TagTarget(ctx, "t1", "go", "task", "card"); err != nil {
+		t.Fatal(err)
 	}
-	if err := svc.UntagTarget(context.Background(), "t1", "go", "task", "on-board"); err != nil {
-		t.Fatalf("UntagTarget: %v", err)
+	if got, err := svc.TagsForTarget(ctx, "t1", "task", "card"); err != nil || !slices.Equal(got, []string{"typed", "go"}) {
+		t.Errorf("tags = %v, %v, want typed and go", got, err)
 	}
-	if err := svc.TagTarget(context.Background(), "t1", "go", "task", "missing"); !apperrors.Is(err, apperrors.CodeNotFound) {
+	if got, err := svc.TagsForTarget(ctx, "t1", "task", "other"); err != nil || got == nil || len(got) != 0 {
+		t.Errorf("tags of an unknown card = %v, %v, want none", got, err)
+	}
+	if err := svc.UntagTarget(ctx, "t1", "typed", "task", "card"); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.UntagTarget(ctx, "t1", "typed", "task", "card"); !errors.Is(err, apptag.ErrNotTagged) {
+		t.Errorf("remove a tag the card lacks = %v, want ErrNotTagged", err)
+	}
+	if repo.writes != 0 {
+		t.Errorf("%d bindings written for a card, want none", repo.writes)
+	}
+}
+
+func TestUnknownTagTarget(t *testing.T) {
+	svc := apptag.NewService(&fakeTagRepo{}, policytest.New(nil), nil)
+	if err := svc.TagTarget(context.Background(), "t1", "go", "entity", "missing"); !apperrors.Is(err, apperrors.CodeNotFound) {
 		t.Errorf("missing target: err = %v, want not found", err)
 	}
 	if err := svc.TagTarget(context.Background(), "t1", "go", "tenant", "t1"); !apperrors.Is(err, apperrors.CodeValidation) {

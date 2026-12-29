@@ -180,7 +180,7 @@ func TestRemoveTagNeedsAnExistingTag(t *testing.T) {
 	t.Cleanup(func() {
 		_, _ = store.Exec(context.Background(), `DELETE FROM tags WHERE tenant_id=$1 AND key=$2`, seedTenantID, tag)
 	})
-	exec := appautomation.NewExecutor(nil, apptag.NewService(postgres.NewTagRepo(store), policytest.AllowAll{}), nil, nil, nil, nil)
+	exec := appautomation.NewExecutor(nil, apptag.NewService(postgres.NewTagRepo(store), policytest.AllowAll{}, cardService(store, policytest.AllowAll{})), nil, nil, nil, nil)
 	remove := func(key string) error {
 		return exec.Execute(ctx, &dautomation.Definition{}, dautomation.Action{Type: dautomation.ActionRemoveTag,
 			Config: json.RawMessage(`{"tag_key":"` + key + `"}`)}, devent.Event{TenantID: seedTenantID, AggregateType: "task", AggregateID: tasks[0]})
@@ -200,8 +200,7 @@ func TestReplayOfAReplay(t *testing.T) {
 	_, tasks := fixtureBoard(t, ctx, store, 1)
 	const tag = "child-runs"
 	mustExec(ctx, t, store, `INSERT INTO tags (id, tenant_id, key, name, created_at) VALUES ($1,$2,$3,$3,now()) ON CONFLICT DO NOTHING`, id.NewID(), seedTenantID, tag)
-	mustExec(ctx, t, store, `INSERT INTO tag_bindings (id, tenant_id, tag_key, target_type, target_id, created_by, created_at)
-		VALUES ($1,$2,$3,'task',$4,'x',now())`, id.NewID(), seedTenantID, tag, tasks[0])
+	mustExec(ctx, t, store, `UPDATE tasks SET tags=jsonb_build_array($2::text) WHERE id=$1`, tasks[0], tag)
 	rule, first := id.NewID(), id.NewID()
 	mustExec(ctx, t, store, `INSERT INTO automation_definitions (id, tenant_id, key, name, trigger, conditions, actions, execution_policy, created_by)
 		VALUES ($1,$2,$3,$3,'{"type":"task_assigned"}','[]',jsonb_build_array(
@@ -250,5 +249,8 @@ func TestReplayOfAReplay(t *testing.T) {
 	}
 	if n := scalar[int](ctx, t, store, `SELECT count(*)::int FROM task_comments WHERE task_id=$1`, tasks[0]); n != 1 {
 		t.Errorf("comments = %d, want 1", n)
+	}
+	if tags := scalar[string](ctx, t, store, `SELECT tags::text FROM tasks WHERE id=$1`, tasks[0]); tags != "[]" {
+		t.Errorf("tags = %s, want the tag removed", tags)
 	}
 }

@@ -973,6 +973,8 @@ export interface TaskComment {
   resolution_note?: string;
   replies?: TaskComment[];
   reply_count?: number;
+  /** Set when an automation rule wrote the comment. */
+  automation?: { rule_key: string; rule_name: string };
   created_at: string;
   updated_at: string;
 }
@@ -2172,8 +2174,8 @@ export async function previewSchedule(config: object, signal?: AbortSignal): Pro
   return request<{ next_runs: string[] }>("/automations/schedule-preview", { method: "POST", body: { config }, signal });
 }
 
-export async function listTags(q?: string): Promise<Page<Tag>> {
-  return list<Tag>("/tags", { query: { q } });
+export async function listTags(q?: string, limit?: number): Promise<Page<Tag>> {
+  return list<Tag>("/tags", { query: { q, limit } });
 }
 
 export async function listConfigs(domain?: string, workspaceId?: string): Promise<Page<ConfigDefinition>> {

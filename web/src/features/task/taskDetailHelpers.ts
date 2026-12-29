@@ -144,6 +144,11 @@ export function appendCommentToPages(
 // Activity timeline
 // ---------------------------------------------------------------------------
 
+/** Who wrote a comment: a person, an agent, or the rule that did it. */
+export function commentAuthor(comment: TaskComment, nameOf: (identityId: string) => string): string {
+  return comment.automation?.rule_name || nameOf(comment.author_id);
+}
+
 export type TimelineKind = "transition" | "comment";
 
 export interface TimelineEntry {
@@ -151,6 +156,8 @@ export interface TimelineEntry {
   kind: TimelineKind;
   at: string;
   actorId?: string;
+  /** Who did it, if that is no identity. */
+  actorName?: string;
   title: string;
   detail?: string;
   badge?: string;
@@ -185,6 +192,7 @@ export function buildTimeline(history: TaskHistoryEntry[], comments: TaskComment
       kind: "comment",
       at: comment.created_at,
       actorId: comment.author_id,
+      actorName: comment.automation?.rule_name,
       title: comment.internal ? "Internal note" : "Comment",
       detail: comment.body.length > 200 ? `${comment.body.slice(0, 200)}…` : comment.body,
       badge: comment.parent_id ? "reply" : undefined,
@@ -248,7 +256,8 @@ export function referencedIdentityIds(sources: IdentityReferenceSources): string
   add(sources.task?.triaged_by);
 
   const addComment = (comment: TaskComment) => {
-    add(comment.author_id);
+    // One id that is none, like "system", makes the server refuse the whole list.
+    if (comment.author_type !== "system") add(comment.author_id);
     add(comment.resolved_by);
     addAll(comment.mentions);
     for (const reply of comment.replies ?? []) addComment(reply);
